@@ -1,0 +1,31 @@
+using Core.Application.Common;
+using Core.Application.Abstractions;
+{{#if cacheable}}
+using Core.Application.Caching;
+{{/if}}
+using AstraFlow.Mediator;
+using {{module.name}}.Application.DTOs;
+
+namespace {{module.name}}.Application.Queries;
+
+/// <summary>
+/// Get {{entity.camelNamePlural}} with pagination
+/// </summary>
+public sealed record Get{{entity.namePlural}}Query(
+int Page = 1,
+int PageSize = 20,
+string? Search = null
+) : IQuery<Result<PagedResult<{{entity.name}}ListResponse>>>;
+
+/// <summary>
+/// Get {{entity.camelName}} by ID{{#if cacheable}} — cached for 10 minutes{{/if}}
+/// </summary>
+{{#if cacheable}}
+public sealed record Get{{entity.name}}ByIdQuery(string Id) : IQuery<Result<{{entity.name}}Response>>, ICacheable
+{
+    public string CacheKey => $"{{entity.namePlural}}:{Id}";
+    public TimeSpan? Expiration => TimeSpan.FromMinutes(10);
+}
+{{else}}
+public sealed record Get{{entity.name}}ByIdQuery(string Id) : IQuery<Result<{{entity.name}}Response>>;
+{{/if}}

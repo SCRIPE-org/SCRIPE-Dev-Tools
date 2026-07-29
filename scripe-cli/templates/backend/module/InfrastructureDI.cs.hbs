@@ -1,0 +1,100 @@
+using Core.Domain.Abstractions;
+using Core.Application.Abstractions.Seeding;
+using Core.Infrastructure;
+using Core.Infrastructure.Architecture;
+using Core.Infrastructure.BackgroundJobs;
+using Core.Infrastructure.Database;
+using Core.Infrastructure.Persistence;
+using {{module.name}}.Application;
+using {{module.name}}.Application.Abstractions;
+{{#unless withNoEntity}}
+using {{module.name}}.Domain.Interfaces;
+{{/unless}}
+using {{module.name}}.Infrastructure.BackgroundJobs;
+using {{module.name}}.Infrastructure.Providers;
+using {{module.name}}.Infrastructure.Persistence;
+{{#unless withNoEntity}}
+using {{module.name}}.Infrastructure.Persistence.Repositories;
+{{/unless}}
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace {{module.name}}.Infrastructure;
+
+/// <summary>
+/// {{module.name}} module dependency injection registration.
+/// NOTE: Audit logs and notifications are centralized in the Identity module.
+/// This module does NOT register IAuditDbContext or INotificationDbContext.
+/// </summary>
+public static class DependencyInjection
+{
+    /// <summary>
+    /// Add {{module.name}} module services
+    /// </summary>
+    public static IServiceCollection Add{{module.name}}Module(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+{{#if withWebhooks}}
+        // Register Application services (mapping rules, webhook events)
+        var webhookRegistry = services.BuildServiceProvider().GetService<Core.Application.Abstractions.IWebhookEventRegistry>();
+        services.Add{{module.name}}Application(webhookRegistry);
+{{else}}
+        // Register Application services (mapping rules)
+        services.Add{{module.name}}Application();
+{{/if}}
+
+        // Multi-Database Architecture
+        services.AddModuleMultiProviderDatabase<
+            {{module.name}}DbContext,
+            SqlServer{{module.name}}DbContext,
+            Oracle{{module.name}}DbContext,
+            PostgreSql{{module.name}}DbContext
+        >(configuration, "{{module.name}}");
+
+        // Register {{module.name}} context in the outbox processing registry
+        services.AddOutboxProcessing<{{module.name}}DbContext>();
+
+        // Register UnitOfWork for {{module.name}} context
+        services.AddScoped<I{{module.name}}UnitOfWork, {{module.name}}UnitOfWork>();
+
+        {{#unless withNoEntity}}
+        // Register repositories
+        services.AddScoped<I{{entity.name}}Repository, {{entity.name}}Repository>();
+        {{/unless}}
+
+        // Register soft-delete cleanup background job (IAutoRegisteredJob — auto-discovered by all providers)
+        services.AddScoped<{{module.name}}SoftDeleteCleanupJob>();
+        services.AddScoped<IAutoRegisteredJob>(sp =>
+            sp.GetRequiredService<{{module.name}}SoftDeleteCleanupJob>());
+
+        // Register module in the Module Registry
+        services.AddSingleton<IModuleRegistration>(new {{module.name}}ModuleRegistration());
+
+        // Register module seeder for CLI seed command (scripe db seed)
+        services.AddSingleton<IModuleSeeder, {{module.name}}ModuleSeeder>();
+
+        // Register permission + menu providers (auto-discovered by DatabaseSeeder at startup)
+        // The DatabaseSeeder calls GetServices<IModulePermissionProvider>() and
+        // GetServices<IModuleMenuProvider>() — no manual edits to PermissionSeeder.cs needed.
+        services.AddSingleton<IModulePermissionProvider, {{module.name}}PermissionProvider>();
+        services.AddSingleton<IModuleMenuProvider, {{module.name}}MenuProvider>();
+
+        return services;
+    }
+}
+
+/// <summary>
+/// {{module.name}} module registration (auto-registers in ModuleRegistry at startup)
+/// </summary>
+internal class {{module.name}}ModuleRegistration : IModuleRegistration
+{
+    public void Register(ModuleRegistry registry)
+    {
+        {{#unless withNoEntity}}
+        registry.Register("{{module.name}}", "/api/v1/{{entity.kebabNamePlural}}", "1.0");
+        {{else}}
+        registry.Register("{{module.name}}", "/api/v1/{{module.kebabName}}", "1.0");
+        {{/unless}}
+    }
+}

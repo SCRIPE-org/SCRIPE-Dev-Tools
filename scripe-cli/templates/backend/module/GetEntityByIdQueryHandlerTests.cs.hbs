@@ -1,0 +1,83 @@
+using Core.Application.Abstractions;
+using Core.Application.Common;
+using Core.Application.Localization;
+using AstraFlow.Mapper;
+using FluentAssertions;
+using NSubstitute;
+using {{module.name}}.Application.Queries;
+using {{module.name}}.Application.DTOs;
+using {{module.name}}.Domain.Entities;
+using {{module.name}}.Domain.Interfaces;
+
+namespace {{module.name}}.Application.Tests.Queries;
+
+using Entity = {{module.name}}.Domain.Entities.{{entity.name}};
+
+public sealed class Get{{entity.name}}ByIdQueryHandlerTests
+{
+    private readonly I{{entity.name}}Repository _repository = Substitute.For<I{{entity.name}}Repository>();
+    private readonly IIdEncryptionService _idEncryption = Substitute.For<IIdEncryptionService>();
+    private readonly IMapper _mapper = Substitute.For<IMapper>();
+    private readonly ILocalizer _l = Substitute.For<ILocalizer>();
+    private readonly Get{{entity.name}}ByIdQueryHandler _handler;
+
+    public Get{{entity.name}}ByIdQueryHandlerTests()
+    {
+        _handler = new Get{{entity.name}}ByIdQueryHandler(_repository, _idEncryption, _mapper, _l);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnResponse_WhenEntityExists()
+    {
+        // Arrange
+        var query = new Get{{entity.name}}ByIdQuery("encrypted-id");
+        var decryptedGuid = Guid.NewGuid();
+        var existingEntity = new Entity { Id = decryptedGuid };
+        var expectedResponse = new {{entity.name}}Response { Id = query.Id };
+
+        _idEncryption.Decrypt(query.Id).Returns(decryptedGuid);
+        _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns(existingEntity);
+        _mapper.Map<{{entity.name}}Response>(existingEntity).Returns(expectedResponse);
+
+        // Act
+        var result = await _handler.Handle(query, CancellationToken.None);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Should().Be(expectedResponse);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnNotFound_WhenIdIsInvalid()
+    {
+        // Arrange
+        var query = new Get{{entity.name}}ByIdQuery("invalid-id");
+        _idEncryption.Decrypt(query.Id).Returns(Guid.Empty);
+
+        // Act
+        var result = await _handler.Handle(query, CancellationToken.None);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Code.Should().Be(ErrorCodes.InvalidId);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnNotFound_WhenEntityDoesNotExist()
+    {
+        // Arrange
+        var query = new Get{{entity.name}}ByIdQuery("encrypted-id");
+        var decryptedGuid = Guid.NewGuid();
+
+        _idEncryption.Decrypt(query.Id).Returns(decryptedGuid);
+        _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns((Entity?)null);
+        _l.NotFound(Arg.Any<string>()).Returns("Not found");
+
+        // Act
+        var result = await _handler.Handle(query, CancellationToken.None);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Code.Should().Be(ErrorCodes.NotFound);
+    }
+}

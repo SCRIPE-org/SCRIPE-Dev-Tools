@@ -1,0 +1,27 @@
+using Core.Domain.Abstractions;
+using {{module.name}}.Domain.Entities;
+
+namespace {{module.name}}.Domain.Interfaces;
+
+using Entity = Entities.{{entity.name}};
+
+/// <summary>
+      /// {{entity.name}} repository interface
+      /// </summary>
+public interface I{{entity.name}}Repository : IRepository<Entity, Guid>
+      {
+      /// <summary>
+            /// Get paginated list of {{entity.camelNamePlural}} with optional search
+            /// </summary>
+      Task<(IReadOnlyList<Entity> Items, int TotalCount)> GetPagedAsync(
+            int page,
+            int pageSize,
+            string? search = null,
+            CancellationToken ct = default
+            );
+
+            /// <summary>
+                  /// Check if a {{entity.camelName}} with the given name already exists
+                  /// </summary>
+            Task<bool> NameExistsAsync(string name, Guid? excludeId = null, CancellationToken ct = default);
+                  }

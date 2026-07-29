@@ -1,0 +1,21 @@
+/**
+* I{{entity.name}}Repository Interface
+*
+* Defines the contract for {{entity.name}} data access.
+*/
+import type { {{entity.name}} } from "../entities/{{entity.name}}";
+
+export interface {{entity.name}}ListParams {
+page: number;
+pageSize: number;
+search?: string;
+}
+
+export interface I{{entity.name}}Repository {
+getAll(params: {{entity.name}}ListParams): Promise<{ items: {{entity.name}}[]; totalCount: number; page: number;
+      pageSize: number; totalPages: number; hasNextPage: boolean; hasPreviousPage: boolean; }>;
+      getById(id: string): Promise<{{entity.name}}>;
+            create(data: Record<string, unknown>): Promise<string>;
+                        update(id: string, data: Record<string, unknown>): Promise<void>;
+                                    delete(id: string): Promise<void>;
+                                          }

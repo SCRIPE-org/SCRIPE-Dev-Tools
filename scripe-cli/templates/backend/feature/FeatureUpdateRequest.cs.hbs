@@ -1,0 +1,20 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace {{module.name}}.Application.DTOs;
+
+/// <summary>
+      /// Update {{entity.camelName}} request DTO
+      /// </summary>
+public sealed class Update{{entity.name}}Request
+{
+{{#each properties}}
+{{#if isRequired}}
+[Required]
+{{/if}}
+{{#each constraints}}{{#if (eq type "max")}}
+[MaxLength({{value}})]
+{{/if}}{{/each}}
+public {{csharpType}} {{name}} { get; set; }{{#if (and isRequired (eq csharpType "string"))}} = null!;{{/if}}
+
+{{/each}}
+}

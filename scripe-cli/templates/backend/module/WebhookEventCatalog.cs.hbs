@@ -1,0 +1,23 @@
+using Core.Application.Abstractions;
+
+namespace {{module.name}}.Application;
+
+/// <summary>
+/// Declares all webhook event types owned by the {{module.name}} module.
+/// Called once during startup by the module's DI registration.
+///
+/// Each event key follows the pattern: "{entity}.{action}"
+/// Categories group events in the webhook subscription UI.
+/// </summary>
+internal static class WebhookEventCatalog
+{
+    public static void Register(IWebhookEventRegistry registry)
+    {
+{{#unless withNoEntity}}
+        // ─── {{entity.name}} Lifecycle ─────────────────────────────────
+        registry.Register("{{entity.kebabName}}.created", "{{entity.name}}", "New {{entity.camelName}} created");
+        registry.Register("{{entity.kebabName}}.updated", "{{entity.name}}", "{{entity.name}} updated");
+        registry.Register("{{entity.kebabName}}.deleted", "{{entity.name}}", "{{entity.name}} soft-deleted");
+{{/unless}}
+    }
+}

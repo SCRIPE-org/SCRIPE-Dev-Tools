@@ -1,0 +1,13 @@
+namespace {{module.name}}.Application.DTOs;
+
+/// <summary>
+      /// {{entity.name}} detail response DTO
+      /// </summary>
+public sealed record {{entity.name}}Response(
+string Id,
+{{#each properties}}
+{{csharpResponseType}} {{name}},
+{{/each}}
+DateTime CreatedAt,
+DateTime? ModifiedAt
+);

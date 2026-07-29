@@ -1,0 +1,54 @@
+using Core.Application.Abstractions;
+using Core.Application.Common;
+using Core.Application.Localization;
+using AstraFlow.Mapper;
+using AstraFlow.Mediator;
+using {{module.name}}.Application.DTOs;
+using {{module.name}}.Domain.Interfaces;
+
+namespace {{module.name}}.Application.Queries;
+
+/// <summary>
+/// Handler for Get{{entity.name}}ByIdQuery
+/// </summary>
+public sealed class Get{{entity.name}}ByIdQueryHandler
+    : IRequestHandler<Get{{entity.name}}ByIdQuery, Result<{{entity.name}}Response>>
+{
+    private readonly I{{entity.name}}Repository _repository;
+    private readonly IIdEncryptionService _idEncryption;
+    private readonly IMapper _mapper;
+    private readonly ILocalizer _l;
+
+    public Get{{entity.name}}ByIdQueryHandler(
+        I{{entity.name}}Repository repository,
+        IIdEncryptionService idEncryption,
+        IMapper mapper,
+        ILocalizer localizer)
+    {
+        _repository = repository;
+        _idEncryption = idEncryption;
+        _mapper = mapper;
+        _l = localizer;
+    }
+
+    public async Task<Result<{{entity.name}}Response>> Handle(
+        Get{{entity.name}}ByIdQuery request,
+        CancellationToken ct)
+    {
+        var id = _idEncryption.Decrypt(request.Id);
+        if (id == Guid.Empty)
+        {
+            return Error.NotFound(
+                ErrorCodes.InvalidId,
+                _l["entity.invalidId", new { entity = _l.Entity("{{entity.camelName}}") }]);
+        }
+
+        var entity = await _repository.GetByIdAsync(id, ct);
+        if (entity == null || entity.IsDeleted)
+        {
+            return Error.NotFound(ErrorCodes.NotFound, _l.NotFound("{{entity.camelName}}"));
+        }
+
+        return _mapper.Map<{{entity.name}}Response>(entity);
+    }
+}

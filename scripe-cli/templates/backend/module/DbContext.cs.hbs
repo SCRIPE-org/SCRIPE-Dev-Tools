@@ -1,0 +1,45 @@
+using Core.Application.Abstractions;
+using Core.Infrastructure.Database;
+{{#unless withNoEntity}}
+using {{module.name}}.Domain.Entities;
+{{/unless}}
+using Microsoft.EntityFrameworkCore;
+
+namespace {{module.name}}.Infrastructure.Persistence;
+
+/// <summary>
+    /// /// {{module.name}} module database context.
+    /// /// NOTE: Audit logs and notifications are centralized in the Identity module.
+    /// /// This DbContext does NOT implement IAuditDbContext or INotificationDbContext.
+    /// /// </summary>
+public abstract class {{module.name}}DbContext : BaseDbContext
+{
+public {{module.name}}DbContext(
+DbContextOptions options,
+DatabaseOptions databaseOptions,
+ICurrentUser? currentUser = null)
+: base(options, databaseOptions, currentUser)
+{
+}
+
+/// <summary>
+    /// Override schema - null means use provider default (dbo for SQL Server).
+    /// Set to a specific value if this module uses a custom schema.
+    /// </summary>
+protected override string? Schema => null;
+
+{{#unless withNoEntity}}
+// ── DbSets ──────────────────────────────────────────────
+public DbSet<{{entity.name}}> {{entity.namePlural}} => Set<{{entity.name}}>();
+        {{else}}
+        // DbSets will be added here as entities are created
+        // public DbSet<{Entity}> {Entities} => Set<{Entity}>();
+                {{/unless}}
+
+                protected override void OnModelCreating(ModelBuilder modelBuilder)
+                {
+                base.OnModelCreating(modelBuilder);
+                modelBuilder.ApplyConfigurationsFromAssembly(typeof({{module.name}}DbContext).Assembly);
+                ApplyTenantFilters(modelBuilder);
+                }
+                }

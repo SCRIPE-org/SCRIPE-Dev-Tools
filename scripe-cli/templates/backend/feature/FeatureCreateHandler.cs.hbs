@@ -1,0 +1,48 @@
+using Core.Application.Abstractions;
+using Core.Application.Common;
+using Core.Application.Localization;
+using AstraFlow.Mediator;
+using Core.Domain.Abstractions;
+using {{module.name}}.Application.Abstractions;
+using {{module.name}}.Domain.Entities;
+using {{module.name}}.Domain.Interfaces;
+
+namespace {{module.name}}.Application.Commands;
+
+/// <summary>
+/// Handler for Create{{entity.name}}Command
+/// </summary>
+public sealed class Create{{entity.name}}CommandHandler : IRequestHandler<Create{{entity.name}}Command, Result<string>>
+{
+    private readonly I{{entity.name}}Repository _repository;
+    private readonly IIdEncryptionService _idEncryption;
+    private readonly I{{module.name}}UnitOfWork _unitOfWork;
+    private readonly ILocalizer _l;
+
+    public Create{{entity.name}}CommandHandler(
+        I{{entity.name}}Repository repository,
+        IIdEncryptionService idEncryption,
+        I{{module.name}}UnitOfWork unitOfWork,
+        ILocalizer localizer)
+    {
+        _repository = repository;
+        _idEncryption = idEncryption;
+        _unitOfWork = unitOfWork;
+        _l = localizer;
+    }
+
+    public async Task<Result<string>> Handle(Create{{entity.name}}Command request, CancellationToken ct)
+    {
+        var entity = new {{entity.name}}
+        {
+            {{#each properties}}
+            {{name}} = request.{{name}},
+            {{/each}}
+        };
+
+        await _repository.AddAsync(entity, ct);
+        await _unitOfWork.SaveChangesAsync(ct);
+
+        return _idEncryption.Encrypt(entity.Id);
+    }
+}

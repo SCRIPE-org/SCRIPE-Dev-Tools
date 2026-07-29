@@ -1,0 +1,9 @@
+import { V1 } from "@/core/config/api-endpoints/_shared";
+
+export const {{entity.upperSnakeName}}_ENDPOINTS = {
+  LIST: `${V1}/{{entity.namePlural}}`,
+  BY_ID: (id: string) => `${V1}/{{entity.namePlural}}/${id}`,
+  CREATE: `${V1}/{{entity.namePlural}}`,
+  UPDATE: (id: string) => `${V1}/{{entity.namePlural}}/${id}`,
+  DELETE: (id: string) => `${V1}/{{entity.namePlural}}/${id}`,
+} as const;

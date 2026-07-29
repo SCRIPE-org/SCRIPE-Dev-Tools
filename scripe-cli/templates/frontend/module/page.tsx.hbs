@@ -1,0 +1,25 @@
+import { Metadata } from "next";
+import dynamic from "next/dynamic";
+import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
+
+// P5.4: Dynamic import with loading skeleton for code splitting
+const {{entity.name}}ListView = dynamic(() =>
+  import("@modules/{{module.kebabName}}/core/src/presentation/views/{{entity.name}}ListView").then((m) => ({
+    default: m.{{entity.name}}ListView,
+  }))
+);
+
+export const metadata: Metadata = {
+  title: "{{module.name}} | SCRIPE",
+  description: "Manage {{module.name}}",
+};
+
+export default function {{module.name}}Page() {
+  return (
+    <main>
+      <ModuleErrorBoundary moduleName="{{module.name}}">
+        <{{entity.name}}ListView />
+      </ModuleErrorBoundary>
+    </main>
+  );
+}

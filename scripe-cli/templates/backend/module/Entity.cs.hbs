@@ -1,0 +1,22 @@
+using System.ComponentModel.DataAnnotations;
+using Core.Domain.Abstractions;
+
+namespace {{module.name}}.Domain.Entities;
+
+/// <summary>
+      /// {{entity.name}} entity - Pure data class.
+      /// </summary>
+public class {{entity.name}} : AuditableEntity<Guid>, ITenantAwareEntity
+      {
+      [Required]
+      [MaxLength(200)]
+      public string Name { get; set; } = null!;
+
+      [MaxLength(500)]
+      public string? Description { get; set; }
+
+      /// <summary>
+      /// The tenant this {{entity.camelName}} belongs to. Null means system/global-level.
+      /// </summary>
+      public Guid? TenantId { get; set; }
+      }

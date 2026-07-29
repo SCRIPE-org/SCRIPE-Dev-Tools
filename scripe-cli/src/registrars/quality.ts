@@ -1,0 +1,85 @@
+// ─── Quality & Testing Registrar ─────────────────────────────────
+// Registers: test, lint, format, check, analyze, e2e, storybook, packages, deps
+
+import type { Command } from "commander";
+import { lintCommand, formatCommand } from "../commands/code-quality.js";
+import { checkCommand } from "../commands/check.js";
+import { runTestsCommand } from "../commands/run-tests.js";
+import { storybookCommand, e2eCommand, depsCommand, analyzeCommand } from "../commands/advanced.js";
+import { addPackageCommand, removePackageCommand, outdatedCommand } from "../commands/packages.js";
+
+export function registerQualityCommands(program: Command): void {
+  program.command("test").description("Run tests")
+    .argument("[target]", "frontend | backend (default: all)")
+    .option("--coverage", "With coverage report")
+    .option("--watch", "Watch mode")
+    .option("--verbose", "Verbose output")
+    .action((target, opts) => runTestsCommand(target, opts));
+
+  program.command("lint").description("Lint code (ESLint + dotnet format)")
+    .argument("[target]", "frontend | backend (default: all)")
+    .option("--fix", "Auto-fix issues")
+    .option("--dry-run", "Preview what --fix would change")
+    .action((target, opts) => lintCommand(target, opts));
+
+  program.command("format").description("Format code (Prettier + dotnet format)")
+    .argument("[target]", "frontend | backend (default: all)")
+    .option("--check", "Verify-only mode (CI)")
+    .option("--dry-run", "Same as --check with diff output")
+    .action((target, opts) => formatCommand(target, opts));
+
+  program.command("analyze").description("Bundle and code analysis")
+    .argument("[target]", "frontend | backend")
+    .option("--size", "Show bundle size table")
+    .option("--deps", "Dependency count breakdown per module")
+    .action((target, opts) => analyzeCommand(target, opts));
+
+  program.command("check").description("Pre-push quality gate (lint + format + build + test + locales)")
+    .option("--quick", "Skip tests (lint + build only)")
+    .option("--fix", "Auto-fix lint + format issues, then build")
+    .option("--json", "JSON results for CI")
+    .action((opts) => checkCommand(opts));
+
+  program.command("storybook").description("Component library (Storybook)")
+    .option("--build", "Build static output")
+    .option("--port <port>", "Custom port (default: 6006)")
+    .action((opts) => storybookCommand(opts));
+
+  program.command("e2e").description("Run Playwright E2E tests")
+    .argument("[suite]", "Specific test file/suite")
+    .option("--headed", "Visible browser")
+    .option("--ui", "Playwright UI mode")
+    .option("--debug", "Step-by-step debug")
+    .option("--update-snapshots", "Update visual baselines")
+    .action((suite, opts) => e2eCommand(suite, opts));
+
+  // ── Packages ──
+  program.command("add").description("Add packages to frontend, backend, or CLI")
+    .argument("<target>", "frontend | backend | cli")
+    .argument("<packages...>", "Package names to add")
+    .option("-D, --dev", "Dev dependency (frontend only)")
+    .option("-m, --module <name>", "Target module (backend only)")
+    .option("-l, --layer <layer>", "Target layer: Domain | Application | Infrastructure (default: Application)")
+    .option("--dry-run", "Preview only")
+    .action((target, packages, opts) => addPackageCommand(target, packages, opts));
+
+  program.command("remove-pkg").description("Remove packages from frontend, backend, or CLI")
+    .argument("<target>", "frontend | backend | cli")
+    .argument("<packages...>", "Package names to remove")
+    .option("-m, --module <name>", "Target module (backend only)")
+    .option("-l, --layer <layer>", "Target layer (backend)")
+    .option("--dry-run", "Preview only")
+    .action((target, packages, opts) => removePackageCommand(target, packages, opts));
+
+  program.command("outdated").description("Check for outdated dependencies")
+    .argument("[target]", "frontend | backend | cli (default: all)")
+    .option("--json", "JSON output for CI")
+    .action((target, opts) => outdatedCommand(target, opts));
+
+  program.command("deps").description("Show dependency tree/list")
+    .argument("[target]", "frontend | backend")
+    .option("-m, --module <name>", "Specific module (backend)")
+    .option("--tree", "Full dependency tree")
+    .option("--json", "JSON output")
+    .action((target, opts) => depsCommand(target, opts));
+}

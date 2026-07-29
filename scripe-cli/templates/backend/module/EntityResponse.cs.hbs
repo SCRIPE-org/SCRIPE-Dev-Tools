@@ -1,0 +1,13 @@
+namespace {{module.name}}.Application.DTOs;
+
+/// <summary>
+      /// Response DTO for {{entity.camelName}} details (GET by ID)
+      /// </summary>
+public sealed record {{entity.name}}Response(
+string Id,
+string Name,
+string? Description,
+bool IsActive,
+DateTime CreatedAt,
+DateTime? ModifiedAt
+);

@@ -1,0 +1,673 @@
+/**
+ * Extended code generation commands:
+ * scripe new-dto / new-mapper / new-repository / new-service / new-seeder / new-test / new-controller / new-job / new-integration-test
+ */
+
+import chalk from "chalk";
+import { loadConfig } from "../config/scripe-config.js";
+import { writeFileSync } from "fs";
+import { join } from "path";
+import * as print from "../utils/printer.js";
+import { ensureDir } from "./codegen-utils.js";
+
+// ── DTO Generator ──
+
+export async function newDtoCommand(
+  module: string, entity: string,
+  opts: { properties?: string; dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const props = opts.properties?.split(",").map(p => {
+    const [name, type] = p.trim().split(":");
+    return { name: name.trim(), type: (type || "string").trim() };
+  }) ?? [];
+
+  const dtoDir = join(config.paths.backend.modulesDir, module, `${module}.Application`, "DTOs", entity);
+  const responseFile = join(dtoDir, `${entity}Response.cs`);
+  const listResponseFile = join(dtoDir, `${entity}ListResponse.cs`);
+  const createRequestFile = join(dtoDir, `Create${entity}Request.cs`);
+  const updateRequestFile = join(dtoDir, `Update${entity}Request.cs`);
+
+  const propLines = props.map(p => `    public ${p.type} ${p.name} { get; set; }`).join("\n");
+
+  const responseContent = `namespace ${module}.Application.DTOs.${entity};
+
+public class ${entity}Response
+{
+    public string Id { get; set; } = string.Empty;
+${propLines}
+    public DateTime CreatedAt { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+}
+`;
+
+  const listResponseContent = `namespace ${module}.Application.DTOs.${entity};
+
+public class ${entity}ListResponse
+{
+    public string Id { get; set; } = string.Empty;
+${propLines}
+    public DateTime CreatedAt { get; set; }
+}
+`;
+
+  const createRequestContent = `namespace ${module}.Application.DTOs.${entity};
+
+public class Create${entity}Request
+{
+${propLines}
+}
+`;
+
+  const updateRequestContent = `namespace ${module}.Application.DTOs.${entity};
+
+public class Update${entity}Request
+{
+    public string Id { get; set; } = string.Empty;
+${propLines}
+    public byte[]? RowVersion { get; set; }
+}
+`;
+
+  const files = [
+    { path: responseFile, content: responseContent },
+    { path: listResponseFile, content: listResponseContent },
+    { path: createRequestFile, content: createRequestContent },
+    { path: updateRequestFile, content: updateRequestContent },
+  ];
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    files.forEach(f => print.fileAction("CREATE", f.path));
+    return;
+  }
+
+  files.forEach(f => {
+    ensureDir(f.path);
+    writeFileSync(f.path, f.content, "utf-8");
+    print.fileAction("CREATE", f.path);
+  });
+
+  print.done(`Created ${entity} DTOs (Response, ListResponse, CreateRequest, UpdateRequest)`);
+}
+
+// ── Mapper Generator ──
+
+export async function newMapperCommand(
+  module: string, entity: string,
+  opts: { dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const file = join(config.paths.backend.modulesDir, module, `${module}.Application`, "Mapping", `${entity}MappingRule.cs`);
+
+  const content = `using AstraFlow.Mapper;
+using ${module}.Application.DTOs.${entity};
+
+namespace ${module}.Application.Mapping;
+
+using Entity = ${module}.Domain.Entities.${entity};
+
+public sealed class ${entity}MappingRule : IDeclaredObjectMappingRule
+{
+    private static readonly ObjectMappingPair[] MappingPairs =
+    [
+        ObjectMappingPair.Create<Entity, ${entity}Response>(),
+        ObjectMappingPair.Create<Entity, ${entity}ListResponse>()
+    ];
+
+    private readonly SecureIdMapper _ids;
+
+    public ${entity}MappingRule(SecureIdMapper ids)
+    {
+        _ids = ids;
+    }
+
+    public IReadOnlyCollection<ObjectMappingPair> DeclaredMappings => MappingPairs;
+
+    public bool CanMap(Type sourceType, Type destinationType) =>
+        MappingPairs.Any(pair => pair.SourceType == sourceType && pair.DestinationType == destinationType);
+
+    public object? Map(object? source, Type destinationType, IMapper mapper)
+    {
+        if (source is not Entity entity)
+        {
+            return null;
+        }
+
+        if (destinationType == typeof(${entity}Response))
+        {
+            throw new NotImplementedException("Complete ${entity}Response mapping with the DTO constructor fields.");
+        }
+
+        if (destinationType == typeof(${entity}ListResponse))
+        {
+            throw new NotImplementedException("Complete ${entity}ListResponse mapping with the DTO constructor fields.");
+        }
+
+        throw new InvalidOperationException(
+            $"No ${entity} mapping from '{source.GetType().FullName}' to '{destinationType.FullName}'.");
+    }
+}
+`;
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    print.fileAction("CREATE", file);
+    return;
+  }
+
+  ensureDir(file);
+  writeFileSync(file, content, "utf-8");
+  print.done(`Created ${entity}MappingRule mapper`);
+  print.fileAction("CREATE", file);
+}
+
+// ── Repository Generator ──
+
+export async function newRepositoryCommand(
+  module: string, entity: string,
+  opts: { dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const interfaceFile = join(config.paths.backend.modulesDir, module, `${module}.Domain`, "Interfaces", `I${entity}Repository.cs`);
+  const implFile = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "Persistence", "Repositories", `${entity}Repository.cs`);
+
+  const interfaceContent = `using SCRIPE.Core.Domain.Interfaces;
+using ${module}.Domain.Entities;
+
+namespace ${module}.Domain.Interfaces;
+
+public interface I${entity}Repository : IRepository<${entity}>
+{
+}
+`;
+
+  const implContent = `using SCRIPE.Core.Infrastructure.Persistence;
+using ${module}.Domain.Entities;
+using ${module}.Domain.Interfaces;
+using ${module}.Infrastructure.Persistence;
+
+namespace ${module}.Infrastructure.Persistence.Repositories;
+
+public class ${entity}Repository : BaseRepository<${entity}, ${module}DbContext>, I${entity}Repository
+{
+    public ${entity}Repository(${module}DbContext context) : base(context)
+    {
+    }
+}
+`;
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    print.fileAction("CREATE", interfaceFile);
+    print.fileAction("CREATE", implFile);
+    return;
+  }
+
+  ensureDir(interfaceFile);
+  ensureDir(implFile);
+  writeFileSync(interfaceFile, interfaceContent, "utf-8");
+  writeFileSync(implFile, implContent, "utf-8");
+
+  print.done(`Created I${entity}Repository interface + ${entity}Repository implementation`);
+  print.fileAction("CREATE", interfaceFile);
+  print.fileAction("CREATE", implFile);
+  print.warn(`Register in ${module}.Infrastructure/DependencyInjection.cs:`);
+  print.warn(`  services.AddScoped<I${entity}Repository, ${entity}Repository>();`);
+  print.warn(`If using UnitOfWork, inject I${module}UnitOfWork (not raw DbContext) in handlers.`);
+}
+
+// ── Service Generator ──
+
+export async function newServiceCommand(
+  module: string, name: string,
+  opts: { dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const interfaceFile = join(config.paths.backend.modulesDir, module, `${module}.Application`, "Services", `I${name}Service.cs`);
+  const implFile = join(config.paths.backend.modulesDir, module, `${module}.Application`, "Services", `${name}Service.cs`);
+
+  const interfaceContent = `namespace ${module}.Application.Services;
+
+public interface I${name}Service
+{
+    // TODO: Define service contract
+}
+`;
+
+  const implContent = `using Microsoft.Extensions.Logging;
+
+namespace ${module}.Application.Services;
+
+public class ${name}Service : I${name}Service
+{
+    private readonly ILogger<${name}Service> _logger;
+
+    public ${name}Service(ILogger<${name}Service> logger)
+    {
+        _logger = logger;
+    }
+
+    // TODO: Implement service methods
+}
+`;
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    print.fileAction("CREATE", interfaceFile);
+    print.fileAction("CREATE", implFile);
+    return;
+  }
+
+  ensureDir(interfaceFile);
+  ensureDir(implFile);
+  writeFileSync(interfaceFile, interfaceContent, "utf-8");
+  writeFileSync(implFile, implContent, "utf-8");
+
+  print.done(`Created ${name}Service + interface`);
+  print.fileAction("CREATE", interfaceFile);
+  print.fileAction("CREATE", implFile);
+  print.warn(`Register in DI: services.AddScoped<I${name}Service, ${name}Service>();`);
+}
+
+// ── Seeder Generator ──
+
+export async function newSeederCommand(
+  module: string, name: string,
+  opts: { dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const file = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "Persistence", "Seeders", `${name}Seeder.cs`);
+
+  const content = `using Microsoft.Extensions.Logging;
+using ${module}.Infrastructure.Persistence;
+
+namespace ${module}.Infrastructure.Persistence.Seeders;
+
+public class ${name}Seeder
+{
+    private readonly ${module}DbContext _context;
+    private readonly ILogger<${name}Seeder> _logger;
+
+    public ${name}Seeder(${module}DbContext context, ILogger<${name}Seeder> logger)
+    {
+        _context = context;
+        _logger = logger;
+    }
+
+    public async Task SeedAsync()
+    {
+        _logger.LogInformation("Seeding ${name} data...");
+
+        // TODO: Add seed data
+        // if (!await _context.Entities.AnyAsync())
+        // {
+        //     _context.Entities.AddRange(new[] { ... });
+        //     await _context.SaveChangesAsync();
+        // }
+
+        _logger.LogInformation("${name} seeding complete");
+    }
+}
+`;
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    print.fileAction("CREATE", file);
+    return;
+  }
+
+  ensureDir(file);
+  writeFileSync(file, content, "utf-8");
+  print.done(`Created ${name}Seeder`);
+  print.fileAction("CREATE", file);
+  print.warn(`Wire into DatabaseSeeder.cs: await new ${name}Seeder(context, logger).SeedAsync();`);
+}
+
+// ── Test Generator ──
+
+export async function newTestCommand(
+  module: string, entity: string,
+  opts: { type?: string; dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const testType = opts.type || "unit";
+  const testDir = testType === "unit"
+    ? join(config.paths.backend.root, "tests", `${module}.UnitTests`)
+    : join(config.paths.backend.root, "tests", `${module}.IntegrationTests`);
+
+  const testFile = join(testDir, `${entity}Tests.cs`);
+
+  const content = `using Xunit;
+using Moq;
+using FluentAssertions;
+using ${module}.Application.Commands;
+using ${module}.Domain.Entities;
+using ${module}.Domain.Interfaces;
+
+namespace ${module}.${testType === "unit" ? "UnitTests" : "IntegrationTests"};
+
+public class ${entity}Tests
+{
+    private readonly Mock<I${entity}Repository> _repositoryMock;
+
+    public ${entity}Tests()
+    {
+        _repositoryMock = new Mock<I${entity}Repository>();
+    }
+
+    [Fact]
+    public async Task Create${entity}_WithValidData_ShouldSucceed()
+    {
+        // Arrange
+        // TODO: Setup test data
+
+        // Act
+        // TODO: Execute command
+
+        // Assert
+        // TODO: Verify result
+    }
+
+    [Fact]
+    public async Task Get${entity}ById_WithInvalidId_ShouldReturnNotFound()
+    {
+        // Arrange
+        _repositoryMock.Setup(r => r.GetByIdAsync(It.IsAny<Guid>(), default))
+            .ReturnsAsync((${module}.Domain.Entities.${entity}?)null);
+
+        // Act & Assert
+        // TODO: Verify not found behavior
+    }
+}
+`;
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    print.fileAction("CREATE", testFile);
+    return;
+  }
+
+  ensureDir(testFile);
+  writeFileSync(testFile, content, "utf-8");
+  print.done(`Created ${entity} ${testType} tests`);
+  print.fileAction("CREATE", testFile);
+}
+
+// ── Controller Generator ──
+
+export async function newControllerCommand(
+  module: string, entity: string,
+  opts: { dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const file = join(config.paths.backend.root, "src", "Host", "API", "Controllers", module, `${entity}sController.cs`);
+
+  const entityPlural = entity.endsWith("s") ? entity : `${entity}s`;
+  const moduleLower = module.charAt(0).toLowerCase() + module.slice(1);
+  const entityLower = entity.charAt(0).toLowerCase() + entity.slice(1);
+
+  const content = `using AstraFlow.Mediator;
+using Core.Infrastructure.Attributes;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+
+namespace API.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+[Authorize]
+[EnableRateLimiting("per-user")]
+[AdminOnly]
+[BelongsToModule("${module}")]
+[ApiVersion("1.0")]
+public class ${entityPlural}Controller : ControllerBase
+{
+    private readonly ISender _mediator;
+
+    public ${entityPlural}Controller(ISender mediator)
+    {
+        _mediator = mediator;
+    }
+
+    [HttpGet]
+    [PermissionRequired("${moduleLower}.${entityLower}s.view")]
+    public async Task<IActionResult> GetAll(int page = 1, int pageSize = 20, string? search = null)
+    {
+        // var query = new Get${entityPlural}Query(page, pageSize, search);
+        // var result = await _mediator.Send(query);
+        // return Ok(result);
+        return Ok();
+    }
+
+    [HttpGet("{id}")]
+    [PermissionRequired("${moduleLower}.${entityLower}s.view")]
+    public async Task<IActionResult> GetById(string id)
+    {
+        // var query = new Get${entity}ByIdQuery(id);
+        // var result = await _mediator.Send(query);
+        // return result.IsSuccess ? Ok(result.Value) : NotFound(result.Error);
+        return Ok();
+    }
+
+    [HttpPost]
+    [PermissionRequired("${moduleLower}.${entityLower}s.create")]
+    public async Task<IActionResult> Create([FromBody] object request)
+    {
+        // var command = new Create${entity}Command(...);
+        // var result = await _mediator.Send(command);
+        // return result.IsSuccess ? CreatedAtAction(nameof(GetById), new { id = result.Value }, null) : BadRequest(result.Error);
+        return Ok();
+    }
+
+    [HttpPut("{id}")]
+    [PermissionRequired("${moduleLower}.${entityLower}s.update")]
+    public async Task<IActionResult> Update(string id, [FromBody] object request)
+    {
+        // var command = new Update${entity}Command(id, ...);
+        // var result = await _mediator.Send(command);
+        // return result.IsSuccess ? Ok() : BadRequest(result.Error);
+        return Ok();
+    }
+
+    [HttpDelete("{id}")]
+    [PermissionRequired("${moduleLower}.${entityLower}s.delete")]
+    public async Task<IActionResult> Delete(string id)
+    {
+        // var command = new Delete${entity}Command(id);
+        // var result = await _mediator.Send(command);
+        // return result.IsSuccess ? NoContent() : NotFound(result.Error);
+        return Ok();
+    }
+}
+`;
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    print.fileAction("CREATE", file);
+    return;
+  }
+
+  ensureDir(file);
+  writeFileSync(file, content, "utf-8");
+  print.done(`Created ${entityPlural}Controller`);
+  print.fileAction("CREATE", file);
+}
+
+// ── Background Job Generator ──
+
+export async function newJobCommand(
+  module: string, name: string,
+  opts: { schedule?: string; dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const file = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "BackgroundJobs", `${name}Job.cs`);
+  const cron = opts.schedule || "0 3 * * *"; // Default: daily 3 AM
+  const kebabModule = module.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
+  const kebabName = name.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
+
+  const content = `using Core.Infrastructure.BackgroundJobs;
+using Microsoft.Extensions.Logging;
+using ${module}.Infrastructure.Persistence;
+
+namespace ${module}.Infrastructure.BackgroundJobs;
+
+/// <summary>
+/// ${name} background job -- runs on schedule: ${cron}
+/// Auto-discovered via IAutoRegisteredJob (no manual registration needed).
+/// </summary>
+public class ${name}Job : IAutoRegisteredJob
+{
+    private readonly ${module}DbContext _context;
+    private readonly ILogger<${name}Job> _logger;
+
+    public ${name}Job(${module}DbContext context, ILogger<${name}Job> logger)
+    {
+        _context = context;
+        _logger = logger;
+    }
+
+    public string JobId => "${kebabModule}-${kebabName}";
+    public string CronExpression => "${cron}";
+
+    public async Task ExecuteAsync(CancellationToken cancellationToken = default)
+    {
+        _logger.LogInformation("${name}Job started at {Time}", DateTime.UtcNow);
+
+        try
+        {
+            // TODO: Implement job logic
+
+            await _context.SaveChangesAsync(cancellationToken);
+            _logger.LogInformation("${name}Job completed successfully");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "${name}Job failed");
+            throw;
+        }
+    }
+}
+`;
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    print.fileAction("CREATE", file);
+    return;
+  }
+
+  ensureDir(file);
+  writeFileSync(file, content, "utf-8");
+  print.done(`Created ${name}Job implementing IAutoRegisteredJob (schedule: ${cron})`);
+  print.fileAction("CREATE", file);
+  print.warn(`Register BOTH lines in ${module}.Infrastructure/DependencyInjection.cs:`);
+  print.warn(`  services.AddScoped<${name}Job>();`);
+  print.warn(`  services.AddScoped<IAutoRegisteredJob>(sp => sp.GetRequiredService<${name}Job>());`);
+}
+
+// ── Integration Test Generator ──
+
+export async function newIntegrationTestCommand(
+  module: string,
+  opts: { dryRun?: boolean }
+): Promise<void> {
+  const config = loadConfig();
+  const testDir = join(config.paths.backend.root, "tests", `${module}.IntegrationTests`);
+
+  const csprojFile = join(testDir, `${module}.IntegrationTests.csproj`);
+  const factoryFile = join(testDir, "CustomWebApplicationFactory.cs");
+  const baseTestFile = join(testDir, "BaseIntegrationTest.cs");
+
+  const targetFramework = config.defaults?.targetFramework || "net10.0";
+  const mvcTestingVersion = targetFramework.replace("net", "") + ".*";
+
+  const csprojContent = `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>${targetFramework}</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="${mvcTestingVersion}" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+    <PackageReference Include="xunit" Version="2.*" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.*" />
+    <PackageReference Include="FluentAssertions" Version="7.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\\..\\src\\Host\\API\\SCRIPE.API.csproj" />
+  </ItemGroup>
+</Project>
+`;
+
+  const factoryContent = `using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ${module}.IntegrationTests;
+
+public class CustomWebApplicationFactory : WebApplicationFactory<Program>
+{
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.ConfigureServices(services =>
+        {
+            // TODO: Replace real DB with in-memory for tests
+            // var descriptor = services.SingleOrDefault(d => d.ServiceType == typeof(DbContextOptions<${module}DbContext>));
+            // if (descriptor != null) services.Remove(descriptor);
+            // services.AddDbContext<${module}DbContext>(opt => opt.UseInMemoryDatabase("TestDb"));
+        });
+    }
+}
+`;
+
+  const baseTestContent = `using System.Net.Http.Headers;
+using System.Net.Http.Json;
+
+namespace ${module}.IntegrationTests;
+
+public abstract class BaseIntegrationTest : IClassFixture<CustomWebApplicationFactory>
+{
+    protected readonly HttpClient Client;
+
+    protected BaseIntegrationTest(CustomWebApplicationFactory factory)
+    {
+        Client = factory.CreateClient();
+        // TODO: Add auth token for tests
+        // Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+    }
+
+    protected async Task<T?> GetAsync<T>(string url)
+        => await Client.GetFromJsonAsync<T>(url);
+
+    protected async Task<HttpResponseMessage> PostAsync<T>(string url, T body)
+        => await Client.PostAsJsonAsync(url, body);
+}
+`;
+
+  const files = [
+    { path: csprojFile, content: csprojContent },
+    { path: factoryFile, content: factoryContent },
+    { path: baseTestFile, content: baseTestContent },
+  ];
+
+  if (opts.dryRun) {
+    print.dryRunBanner();
+    files.forEach(f => print.fileAction("CREATE", f.path));
+    return;
+  }
+
+  files.forEach(f => {
+    ensureDir(f.path);
+    writeFileSync(f.path, f.content, "utf-8");
+    print.fileAction("CREATE", f.path);
+  });
+
+  print.done(`Created ${module} integration test project with WebApplicationFactory`);
+  print.warn(`Add to solution: dotnet sln add tests/${module}.IntegrationTests`);
+}

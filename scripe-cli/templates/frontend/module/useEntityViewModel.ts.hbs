@@ -1,0 +1,47 @@
+/**
+* {{entity.name}} ViewModel
+*
+* Handles all state management for the {{entity.name}} list view.
+* Uses useCrudViewModel for standard CRUD operations.
+*/
+"use client";
+
+import { useCrudViewModel } from "@core/crud/hooks/useCrudViewModel";
+import { get{{module.name}}Container } from "../../../../di";
+import type { {{entity.name}} } from "../../domain/entities/{{entity.name}}";
+
+export function use{{entity.name}}ViewModel() {
+const { {{entity.camelName}}Repository } = get{{module.name}}Container();
+
+const vm = useCrudViewModel(["{{entity.camelName}}"], {
+getAll: async (params) => {
+const res = await {{entity.camelName}}Repository.getAll({
+page: params.page,
+pageSize: params.pageSize,
+search: params.search,
+});
+return {
+items: res.items || [],
+pagination: {
+itemsCount: res.totalCount,
+pageSize: params.pageSize,
+page: params.page,
+pagesCount: res.totalPages,
+},
+};
+},
+create: async (data) => {
+const id = await {{entity.camelName}}Repository.create(data as Record<string, unknown>);
+  return { id } as unknown as {{entity.name}};
+  },
+  update: async (id, data) => {
+  await {{entity.camelName}}Repository.update(id, data as Record<string, unknown>);
+    return { id } as unknown as {{entity.name}};
+    },
+    delete: async (id) => {
+    await {{entity.camelName}}Repository.delete(id);
+    },
+    });
+
+    return { vm };
+    }

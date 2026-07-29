@@ -1,0 +1,290 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+/* ─── SCRIPE Studio Design Tokens ──────────────────────────────── */
+:root {
+  /* Typography */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+
+  /* Light Mode */
+  --bg-primary: 248 250 252;        /* slate-50 */
+  --bg-surface: 255 255 255;        /* white */
+  --bg-surface-hover: 241 245 249;  /* slate-100 */
+  --bg-inset: 226 232 240;          /* slate-300 */
+  --border-primary: 203 213 225;    /* slate-300 */
+  --border-subtle: 226 232 240;     /* slate-200 */
+  --text-primary: 15 23 42;         /* slate-900 */
+  --text-secondary: 100 116 139;    /* slate-500 */
+  --text-muted: 148 163 184;        /* slate-400 */
+
+  /* Accent Colors (shared) */
+  --accent-blue: 59 130 246;
+  --accent-cyan: 6 182 212;
+  --accent-green: 34 197 94;
+  --accent-amber: 245 158 11;
+  --accent-red: 239 68 68;
+  --accent-purple: 139 92 246;
+  --accent-primary: 59 130 246;
+
+  /* Surface aliases (used by module detail, devserver, generators, etc.) */
+  --surface-base: 241 245 249;       /* same as bg-surface-hover */
+  --surface-hover: 226 232 240;      /* slightly darker */
+  --surface-elevated: 255 255 255;   /* same as bg-surface */
+  --bg-base: 241 245 249;            /* input backgrounds */
+  --border-default: 203 213 225;     /* same as border-primary */
+
+  /* Glass Effect */
+  --glass-bg: rgba(255, 255, 255, 0.7);
+  --glass-border: rgba(203, 213, 225, 0.5);
+  --glass-blur: 12px;
+
+  /* Sidebar */
+  --sidebar-width: 260px;
+  --sidebar-collapsed-width: 68px;
+  --header-height: 56px;
+  --status-bar-height: 32px;
+
+  /* Page Layout — unified spacing tokens */
+  --page-padding-x: 24px;
+  --page-padding-y: 24px;
+  --page-gap: 24px;
+  --page-max-width: none;  /* pages can override via class */
+
+  /* Animations */
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-normal: 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-slow: 300ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ─── Dark Mode ────────────────────────────────────────────────── */
+.dark {
+  --bg-primary: 10 15 30;           /* Deep navy */
+  --bg-surface: 15 20 40;           /* Card surfaces */
+  --bg-surface-hover: 22 28 52;     /* Hover states */
+  --bg-inset: 8 12 25;              /* Inset panels */
+  --border-primary: 40 48 80;       /* Borders */
+  --border-subtle: 30 36 65;        /* Subtle borders */
+  --text-primary: 226 232 240;      /* Bright text */
+  --text-secondary: 148 163 184;    /* Muted text */
+  --text-muted: 100 116 139;        /* Very muted */
+
+  /* Surface aliases (dark mode) */
+  --surface-base: 22 28 52;
+  --surface-hover: 30 36 65;
+  --surface-elevated: 15 20 40;
+  --bg-base: 22 28 52;
+  --border-default: 40 48 80;
+  --accent-primary: 96 165 250;
+
+  /* Darker glass */
+  --glass-bg: rgba(15, 20, 40, 0.6);
+  --glass-border: rgba(40, 48, 80, 0.5);
+}
+
+/* ─── Base Styles ──────────────────────────────────────────────── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--border-primary)) transparent;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: rgb(var(--bg-primary));
+  color: rgb(var(--text-primary));
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ─── Glassmorphism Card ───────────────────────────────────────── */
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  transition: all var(--transition-normal);
+}
+
+.glass-card:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 4px 6px -1px rgba(0, 0, 0, 0.1),
+    0 2px 4px -2px rgba(0, 0, 0, 0.1);
+}
+
+.dark .glass-card:hover {
+  box-shadow:
+    0 4px 20px -1px rgba(59, 130, 246, 0.08),
+    0 2px 8px -2px rgba(59, 130, 246, 0.05);
+  border-color: rgba(59, 130, 246, 0.2);
+}
+
+/* ─── Bento Grid ───────────────────────────────────────────────── */
+.bento-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  padding: 16px;
+}
+
+.bento-item-2x1 {
+  grid-column: span 2;
+}
+
+.bento-item-1x2 {
+  grid-row: span 2;
+}
+
+@media (max-width: 768px) {
+  .bento-grid {
+    grid-template-columns: 1fr;
+  }
+  .bento-item-2x1 {
+    grid-column: span 1;
+  }
+}
+
+/* ─── Status Dots ──────────────────────────────────────────────── */
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.status-dot-running {
+  background: rgb(var(--accent-green));
+  box-shadow: 0 0 8px rgba(var(--accent-green), 0.6);
+  animation: pulse-green 2s ease-in-out infinite;
+}
+
+.status-dot-stopped {
+  background: rgb(var(--text-muted));
+}
+
+.status-dot-error {
+  background: rgb(var(--accent-red));
+  box-shadow: 0 0 8px rgba(var(--accent-red), 0.6);
+  animation: pulse-red 1.5s ease-in-out infinite;
+}
+
+.status-dot-building {
+  background: rgb(var(--accent-amber));
+  box-shadow: 0 0 8px rgba(var(--accent-amber), 0.6);
+  animation: pulse-amber 1s ease-in-out infinite;
+}
+
+@keyframes pulse-green {
+  0%, 100% { opacity: 1; box-shadow: 0 0 4px rgba(var(--accent-green), 0.4); }
+  50% { opacity: 0.7; box-shadow: 0 0 12px rgba(var(--accent-green), 0.8); }
+}
+
+@keyframes pulse-red {
+  0%, 100% { opacity: 1; box-shadow: 0 0 4px rgba(var(--accent-red), 0.4); }
+  50% { opacity: 0.7; box-shadow: 0 0 12px rgba(var(--accent-red), 0.8); }
+}
+
+@keyframes pulse-amber {
+  0%, 100% { opacity: 1; box-shadow: 0 0 4px rgba(var(--accent-amber), 0.4); }
+  50% { opacity: 0.7; box-shadow: 0 0 12px rgba(var(--accent-amber), 0.8); }
+}
+
+/* ─── Log Viewer ───────────────────────────────────────────────── */
+.log-viewer {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  background: rgb(var(--bg-inset));
+  border-radius: 8px;
+  padding: 12px;
+  overflow-y: auto;
+  max-height: 400px;
+}
+
+.log-line-info { color: rgb(var(--accent-blue)); }
+.log-line-warn { color: rgb(var(--accent-amber)); }
+.log-line-error { color: rgb(var(--accent-red)); }
+.log-line-debug { color: rgb(var(--text-muted)); }
+
+/* ─── Custom Scrollbar ─────────────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--border-primary));
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--text-muted));
+}
+
+/* ─── Focus Management ─────────────────────────────────────────── */
+:focus-visible {
+  outline: 2px solid rgb(var(--accent-blue));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ─── Utility Animations ───────────────────────────────────────── */
+.animate-slide-in {
+  animation: slideIn 200ms ease-out;
+}
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fade-in {
+  animation: fadeIn 300ms ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ─── Interactive Element Cursor ──────────────────────────────── */
+button,
+[role="button"],
+a,
+[onclick],
+select,
+summary,
+label[for],
+input[type="checkbox"],
+input[type="radio"],
+.cursor-pointer {
+  cursor: pointer;
+}
+
+button:disabled,
+[disabled] {
+  cursor: not-allowed;
+}
+
+/* ─── Page Container (unified spacing) ────────────────────────── */
+/* Apply to the outermost wrapper div in every page for consistent spacing */
+.page-container {
+  padding: var(--page-padding-y) var(--page-padding-x);
+  display: flex;
+  flex-direction: column;
+  gap: var(--page-gap);
+  animation: fadeIn 300ms ease-out;
+}
+
+/* Width-constrained variants */
+.page-container--md { max-width: 64rem; margin-inline: auto; width: 100%; }
+.page-container--lg { max-width: 80rem; margin-inline: auto; width: 100%; }
+.page-container--xl { max-width: 96rem; margin-inline: auto; width: 100%; }
+

@@ -1,0 +1,59 @@
+/**
+* {{entity.name}} Service
+*
+* Handles all API calls for {{entity.name}}.
+* Returns Models (DTOs) - Repository uses Mapper to convert to Entities.
+*/
+import type { IApiService } from "@core/interfaces/api.interface";
+import { buildUrl } from "@/core/config/api-endpoints/_shared";
+import {
+  {{entity.name}}Model,
+  type {{entity.name}}Json,
+  type {{entity.name}}ListResponseJson,
+} from "../models/{{entity.name}}Model";
+import type {
+  I{{entity.name}}Service,
+  {{entity.name}}ListResult,
+} from "../../domain/interfaces/I{{entity.name}}Service";
+import { {{entity.upperSnakeName}}_ENDPOINTS } from "./{{entity.kebabName}}.endpoints";
+
+export class {{entity.name}}Service implements I{{entity.name}}Service {
+  constructor(private readonly api: IApiService) {}
+
+  async getAll(params: { page: number; pageSize: number; search?: string }): Promise<{{entity.name}}ListResult> {
+    const url = buildUrl({{entity.upperSnakeName}}_ENDPOINTS.LIST, {
+      page: params.page,
+      pageSize: params.pageSize,
+      search: params.search,
+    });
+
+    const response = await this.api.get<{{entity.name}}ListResponseJson>(url);
+
+    return {
+      items: response.items.map((json) => {{entity.name}}Model.fromJson(json)),
+      totalCount: response.totalCount,
+      page: response.page,
+      pageSize: response.pageSize,
+      totalPages: response.totalPages,
+      hasNextPage: response.hasNextPage,
+      hasPreviousPage: response.hasPreviousPage,
+    };
+  }
+
+  async getById(id: string): Promise<{{entity.name}}Model> {
+    const json = await this.api.get<{{entity.name}}Json>({{entity.upperSnakeName}}_ENDPOINTS.BY_ID(id));
+    return {{entity.name}}Model.fromJson(json);
+  }
+
+  async create(data: Record<string, unknown>): Promise<{ id: string }> {
+    return this.api.post<{ id: string }>({{entity.upperSnakeName}}_ENDPOINTS.CREATE, data);
+  }
+
+  async update(id: string, data: Record<string, unknown>): Promise<void> {
+    await this.api.put({{entity.upperSnakeName}}_ENDPOINTS.UPDATE(id), data);
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.api.delete({{entity.upperSnakeName}}_ENDPOINTS.DELETE(id));
+  }
+}

@@ -1,0 +1,17 @@
+using Core.Domain.Primitives;
+
+namespace {{module.name}}.Domain.Entities;
+
+/// <summary>
+      /// {{entity.name}} entity
+      /// </summary>
+public class {{entity.name}} : AuditableEntity<Guid>
+      {
+      {{#each properties}}
+      public {{csharpType}} {{name}} { get; set; }{{#if (and isRequired (eq csharpType "string"))}} =
+      null!;{{/if}}
+      {{#if isForeignKey}}
+      public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;
+      {{/if}}
+      {{/each}}
+      }

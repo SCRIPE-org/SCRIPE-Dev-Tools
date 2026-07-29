@@ -1,0 +1,143 @@
+/**
+ * scripe doctor Full prerequisite and health check
+ */
+
+import chalk from "chalk";
+import { loadConfig } from "../config/scripe-config.js";
+import { existsSync, readFileSync } from "fs";
+import { join } from "path";
+import * as print from "../utils/printer.js";
+import { getVersion, commandExists, checkPort } from "../utils/runner.js";
+
+export async function doctorCommand(opts: { full?: boolean; json?: boolean }): Promise<void> {
+      const config = loadConfig();
+      const results: { category: string; label: string; ok: boolean | "warn"; value?: string; detail?: string }[] = [];
+
+      // ── Prerequisites ──
+      const checks: [string, string, string, string?][] = [
+            ["Node.js", "node", "20", "--version"],
+            ["pnpm", "pnpm", "8", "--version"],
+            [".NET SDK", "dotnet", "8", "--version"],
+            ["Docker", "docker", "20", "--version"],
+            ["Git", "git", "2", "--version"],
+      ];
+
+      for (const [label, cmd, minMajor, flag] of checks) {
+            const exists = commandExists(cmd);
+            const ver = exists ? getVersion(cmd, flag) : null;
+            const majorOk = ver ? parseInt(ver.split(".")[0]) >= parseInt(minMajor) : false;
+            results.push({
+                  category: "Prerequisites",
+                  label,
+                  ok: exists && majorOk ? true : exists ? "warn" : false,
+                  value: ver ?? "not found",
+ detail: !exists ? "install required" : !majorOk ? `${minMajor} required` : undefined,
+            });
+      }
+
+      // EF Core Tools
+      const efVer = getVersion("dotnet-ef", "--version") ?? getVersion("dotnet ef", "--version");
+      results.push({
+            category: "Prerequisites",
+            label: "EF Core Tools",
+            ok: efVer ? true : "warn",
+            value: efVer ?? "not found",
+            detail: !efVer ? "install: dotnet tool install -g dotnet-ef" : undefined,
+      });
+
+      // ── Configuration ──
+      const configFile = join(config.rootDir, "scripe.config.json");
+      results.push({ category: "Configuration", label: "scripe.config.json", ok: existsSync(configFile), value: existsSync(configFile) ? "found" : "missing" });
+
+      const envFile = join(config.paths.frontend.root, ".env");
+      const envExists = existsSync(envFile);
+      let envVarCount = 0;
+      if (envExists) {
+            const content = readFileSync(envFile, "utf-8");
+            envVarCount = content.split("\n").filter((l) => l.trim() && !l.startsWith("#") && l.includes("=")).length;
+      }
+      results.push({ category: "Configuration", label: ".env", ok: envExists, value: envExists ? `found (${envVarCount} vars)` : "missing" });
+
+      const envExample = join(config.paths.frontend.root, ".env.example");
+      results.push({ category: "Configuration", label: ".env.example", ok: existsSync(envExample), value: existsSync(envExample) ? "found" : "missing" });
+
+      const appSettingsPath = join(config.paths.backend.hostDir, "appsettings.json");
+      let appSettingsOk = false;
+      try {
+            let content = readFileSync(appSettingsPath, "utf-8")
+                  .replace(/^\uFEFF/, "")
+                  .replace(/^\s*\/\/.*$/gm, "");
+            JSON.parse(content);
+            appSettingsOk = true;
+      } catch { /* invalid */ }
+      results.push({ category: "Configuration", label: "appsettings.json", ok: appSettingsOk, value: appSettingsOk ? "valid JSON" : "invalid" });
+
+      const slnPath = config.paths.backend.solutionFile;
+      results.push({ category: "Configuration", label: "Backend .sln", ok: existsSync(slnPath), value: existsSync(slnPath) ? "found" : "missing" });
+
+      // ── Locale Integrity ──
+      const registryPath = join(config.paths.frontend.root, "src", "core", "locales", "module-registry.ts");
+      if (existsSync(registryPath)) {
+            const content = readFileSync(registryPath, "utf-8");
+            const importCount = (content.match(/import\s+\{/g) || []).length;
+            results.push({ category: "Locale Integrity", label: "module-registry.ts", ok: true, value: `${importCount} modules registered` });
+      }
+
+      // ── Connectivity (--full) ──
+      if (opts.full) {
+            const redisOk = await checkPort("localhost", 6379);
+            results.push({
+                  category: "Connectivity",
+                  label: "Redis",
+                  ok: redisOk ? true : "warn",
+                  value: "localhost:6379",
+ detail: redisOk ? "connected" : "not reachable scripe docker up redis",
+            });
+
+            const rabbitOk = await checkPort("localhost", 5672);
+            results.push({
+                  category: "Connectivity",
+                  label: "RabbitMQ",
+                  ok: rabbitOk ? true : "warn",
+                  value: "localhost:5672",
+ detail: rabbitOk ? "connected" : "not reachable scripe docker up rabbitmq",
+            });
+
+            const sqlOk = await checkPort("localhost", 1433);
+            results.push({
+                  category: "Connectivity",
+                  label: "SQL Server",
+                  ok: sqlOk ? true : "warn",
+                  value: "localhost:1433",
+                  detail: sqlOk ? "connected" : "not reachable",
+            });
+      }
+
+      // ── Output ──
+      if (opts.json) {
+            console.log(JSON.stringify(results, null, 2));
+            return;
+      }
+
+      print.header("SCRIPE Doctor", "");
+
+      let currentCategory = "";
+      let hasFailures = false;
+
+      for (const r of results) {
+            if (r.category !== currentCategory) {
+                  currentCategory = r.category;
+                  print.section(currentCategory);
+            }
+            print.statusLine(r.ok, r.label, r.value, r.detail);
+            if (r.ok === false) hasFailures = true;
+      }
+
+      console.log();
+      if (hasFailures) {
+            print.error("Some checks failed. Fix the issues above and re-run.");
+            process.exit(1);
+      } else {
+            print.success("All checks passed!");
+      }
+}

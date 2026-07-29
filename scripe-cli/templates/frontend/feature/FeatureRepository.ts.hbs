@@ -1,0 +1,52 @@
+/**
+* {{entity.name}} Repository Implementation
+*
+* Implements I{{entity.name}}Repository using the {{entity.name}}Service.
+* Uses {{entity.name}}Mapper to convert between Models (DTOs) and Entities.
+*
+* Clean Architecture Pattern:
+* - Service handles API calls, returns Models
+* - Repository uses Mapper to convert to Entities
+* - ViewModel uses Repository, works with Entities
+*/
+import type { I{{entity.name}}Repository, {{entity.name}}ListParams } from
+"../../domain/interfaces/I{{entity.name}}Repository";
+import type { I{{entity.name}}Service } from "../../domain/interfaces/I{{entity.name}}Service";
+import type { {{entity.name}} } from "../../domain/entities/{{entity.name}}";
+import { {{entity.name}}Mapper } from "../mappers/{{entity.name}}Mapper";
+
+export class {{entity.name}}Repository implements I{{entity.name}}Repository {
+constructor(private readonly service: I{{entity.name}}Service) {}
+
+async getAll(params: {{entity.name}}ListParams) {
+const result = await this.service.getAll(params);
+
+return {
+items: result.items.map((model) => {{entity.name}}Mapper.toEntity(model)),
+totalCount: result.totalCount,
+page: result.page,
+pageSize: result.pageSize,
+totalPages: result.totalPages,
+hasNextPage: result.hasNextPage,
+hasPreviousPage: result.hasPreviousPage,
+};
+}
+
+async getById(id: string): Promise<{{entity.name}}> {
+      const model = await this.service.getById(id);
+      return {{entity.name}}Mapper.toEntity(model);
+      }
+
+      async create(data: Record<string, unknown>): Promise<string> {
+                  const response = await this.service.create(data);
+                  return response.id;
+                  }
+
+                  async update(id: string, data: Record<string, unknown>): Promise<void> {
+                              await this.service.update(id, data);
+                              }
+
+                              async delete(id: string): Promise<void> {
+                                    await this.service.delete(id);
+                                    }
+                                    }

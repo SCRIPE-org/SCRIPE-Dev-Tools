@@ -1,0 +1,85 @@
+using AstraFlow.Mediator;
+using Core.Application.Abstractions;
+{{#if cacheable}}
+using Core.Application.Caching;
+{{/if}}
+{{#if withWebhooks}}
+using Core.Application.Abstractions;
+{{/if}}
+
+namespace {{module.name}}.Application.Commands;
+
+/// <summary>
+/// Create a new {{entity.camelName}}
+/// </summary>
+public sealed record Create{{entity.name}}Command(
+{{#each properties}}
+{{csharpType}} {{name}}{{#unless @last}},{{/unless}}
+{{/each}}
+{{#if cacheable}}
+) : ICommand<string>, IInvalidatesCache{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{
+    public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
+    {{#if withWebhooks}}
+    public string WebhookEventType => "{{entity.kebabName}}.created";
+    {{/if}}
+}
+{{else}}
+) : ICommand<string>{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{{#if withWebhooks}}
+{
+    public string WebhookEventType => "{{entity.kebabName}}.created";
+}
+{{else}}
+;
+{{/if}}
+{{/if}}
+
+/// <summary>
+/// Update an existing {{entity.camelName}}
+/// </summary>
+public sealed record Update{{entity.name}}Command(
+    string Id,
+{{#each properties}}
+    {{csharpType}} {{name}}{{#unless @last}},{{/unless}}
+{{/each}}
+{{#if cacheable}}
+) : ICommand, IInvalidatesCache{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{
+    public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
+    {{#if withWebhooks}}
+    public string WebhookEventType => "{{entity.kebabName}}.updated";
+    {{/if}}
+}
+{{else}}
+) : ICommand{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{{#if withWebhooks}}
+{
+    public string WebhookEventType => "{{entity.kebabName}}.updated";
+}
+{{else}}
+;
+{{/if}}
+{{/if}}
+
+/// <summary>
+/// Delete a {{entity.camelName}} (soft delete)
+/// </summary>
+{{#if cacheable}}
+public sealed record Delete{{entity.name}}Command(string Id) : ICommand, IInvalidatesCache{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{
+    public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
+    {{#if withWebhooks}}
+    public string WebhookEventType => "{{entity.kebabName}}.deleted";
+    {{/if}}
+}
+{{else}}
+public sealed record Delete{{entity.name}}Command(string Id) : ICommand{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{{#if withWebhooks}}
+{
+    public string WebhookEventType => "{{entity.kebabName}}.deleted";
+}
+{{else}}
+;
+{{/if}}
+{{/if}}

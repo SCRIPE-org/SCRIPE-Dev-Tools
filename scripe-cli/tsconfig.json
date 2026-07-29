@@ -1,0 +1,29 @@
+﻿{
+      "compilerOptions": {
+            "target": "ES2022",
+            "module": "NodeNext",
+            "moduleResolution": "NodeNext",
+            "outDir": "./dist",
+            "rootDir": ".",
+            "strict": true,
+            "esModuleInterop": true,
+            "skipLibCheck": true,
+            "forceConsistentCasingInFileNames": true,
+            "resolveJsonModule": true,
+            "declaration": true,
+            "declarationMap": true,
+            "sourceMap": true
+      },
+      "include": [
+            "bin/**/*.ts",
+            "src/**/*.ts"
+      ],
+      "exclude": [
+            "node_modules",
+            "dist",
+            "templates",
+            "**/*.test.ts",
+            "src/generators/docs-sync.ts",
+            "src/generators/docs-sync-helpers.ts"
+      ]
+}

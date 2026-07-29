@@ -1,0 +1,55 @@
+using Core.Domain.Specifications;
+using Core.Infrastructure.Persistence;
+using {{module.name}}.Domain.Interfaces;
+using {{module.name}}.Domain.Specifications;
+using {{module.name}}.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{module.name}}.Infrastructure.Persistence.Repositories;
+
+using Entity = {{module.name}}.Domain.Entities.{{entity.name}};
+
+/// <summary>
+      /// {{entity.name}} repository implementation
+      /// </summary>
+public class {{entity.name}}Repository : Repository<Entity, Guid>, I{{entity.name}}Repository
+      {
+      public {{entity.name}}Repository({{module.name}}DbContext context)
+      : base(context) { }
+
+      public async Task<(IReadOnlyList<Entity> Items, int TotalCount)> GetPagedAsync(
+            int page,
+            int pageSize,
+            string? search = null,
+            CancellationToken ct = default)
+            {
+            var query = AsNoTracking().Where(new NotDeletedSpec<Entity>());
+
+                  if (!string.IsNullOrEmpty(search))
+                  {
+                  query = query.Where(new {{entity.name}}SearchSpec(search));
+                  }
+
+                  var totalCount = await query.CountAsync(ct);
+
+                  var items = await query
+                  .OrderByDescending(e => e.CreatedAt)
+                  .Skip((page - 1) * pageSize)
+                  .Take(pageSize)
+                  .ToListAsync(ct);
+
+                  return (items, totalCount);
+                  }
+
+                  public async Task<bool> NameExistsAsync(
+                        string name,
+                        Guid? excludeId = null,
+                        CancellationToken ct = default)
+                        {
+                        return await AsNoTracking()
+                        .AnyAsync(
+                        e => e.Name == name && (!excludeId.HasValue || e.Id != excludeId.Value),
+                        ct
+                        );
+                        }
+                        }

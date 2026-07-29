@@ -1,0 +1,70 @@
+using Core.Application.Abstractions;
+using Core.Application.Common;
+using Core.Application.Localization;
+using AstraFlow.Mediator;
+using Core.Domain.Abstractions;
+using {{module.name}}.Application.Abstractions;
+using {{module.name}}.Domain.Interfaces;
+
+namespace {{module.name}}.Application.Commands;
+
+using Entity = {{module.name}}.Domain.Entities.{{entity.name}};
+
+/// <summary>
+/// Handler for Create{{entity.name}}Command
+/// </summary>
+public sealed class Create{{entity.name}}CommandHandler : IRequestHandler<Create{{entity.name}}Command, Result<string>>
+{
+    private readonly I{{entity.name}}Repository _repository;
+    private readonly IIdEncryptionService _idEncryption;
+    private readonly I{{module.name}}UnitOfWork _unitOfWork;
+    private readonly ILocalizer _l;
+    private readonly ICurrentUser _currentUser;
+
+    public Create{{entity.name}}CommandHandler(
+        I{{entity.name}}Repository repository,
+        IIdEncryptionService idEncryption,
+        I{{module.name}}UnitOfWork unitOfWork,
+        ILocalizer localizer,
+        ICurrentUser currentUser)
+    {
+        _repository = repository;
+        _idEncryption = idEncryption;
+        _unitOfWork = unitOfWork;
+        _l = localizer;
+        _currentUser = currentUser;
+    }
+
+    public async Task<Result<string>> Handle(Create{{entity.name}}Command request, CancellationToken ct)
+    {
+        // Trusted tenant context only — EffectiveTenantId honours a system admin's
+        // X-Tenant-Context override; the raw TenantId claim does not. Fail closed
+        // when no tenant context is present rather than defaulting or accepting one
+        // from the request.
+        var tenantId = _currentUser.EffectiveTenantId;
+        if (!tenantId.HasValue)
+        {
+            return Error.Unauthorized(ErrorCodes.NotAuthenticated, "A tenant context is required.");
+        }
+
+        // Check name uniqueness
+        if (await _repository.NameExistsAsync(request.Name, null, ct))
+        {
+            return Error.Conflict(ErrorCodes.AlreadyExists, _l.AlreadyExists("{{entity.camelName}}"));
+        }
+
+        var entity = new Entity
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId.Value,
+            Name = request.Name,
+            Description = request.Description,
+            IsActive = true,
+        };
+
+        await _repository.AddAsync(entity, ct);
+        await _unitOfWork.SaveChangesAsync(ct);
+
+        return _idEncryption.Encrypt(entity.Id);
+    }
+}

@@ -1,0 +1,47 @@
+/**
+* {{entity.name}} Mapper
+*
+* Converts between {{entity.name}}Model (DTO) and {{entity.name}} (Entity).
+* Repository uses this to transform service responses.
+*/
+import { {{entity.name}}, type {{entity.name}}Data } from "../../domain/entities/{{entity.name}}";
+import { {{entity.name}}Model, type {{entity.name}}Json } from "../models/{{entity.name}}Model";
+
+export class {{entity.name}}Mapper {
+/**
+* Convert {{entity.name}}Model to {{entity.name}} Entity
+*/
+static toEntity(model: {{entity.name}}Model): {{entity.name}} {
+const data: {{entity.name}}Data = {
+id: model.id,
+{{#each properties}}
+{{camelName}}: model.{{camelName}},
+{{/each}}
+createdAt: model.createdAt,
+modifiedAt: model.modifiedAt,
+};
+return new {{entity.name}}(data);
+}
+
+/**
+* Convert {{entity.name}} Entity to {{entity.name}}Model
+*/
+static toModel(entity: {{entity.name}}): {{entity.name}}Model {
+return new {{entity.name}}Model(
+entity.id,
+{{#each properties}}
+entity.{{camelName}},
+{{/each}}
+entity.createdAt,
+entity.modifiedAt,
+);
+}
+
+/**
+* Convert {{entity.name}}Json (raw API) to {{entity.name}} Entity
+*/
+static fromJsonToEntity(json: {{entity.name}}Json): {{entity.name}} {
+const model = {{entity.name}}Model.fromJson(json);
+return {{entity.name}}Mapper.toEntity(model);
+}
+}

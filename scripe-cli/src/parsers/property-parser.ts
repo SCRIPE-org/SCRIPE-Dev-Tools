@@ -1,0 +1,241 @@
+/**
+ * Property Parser
+ *
+ * Parses the SCRIPE property definition syntax into structured data
+ * that can be used by both backend and frontend generators.
+ *
+ * Syntax: "Name:type:constraint1:constraint2, ..."
+ *
+ * Examples:
+ *   Title:string:required:max(200)
+ *   Amount:decimal:required:min(0)
+ *   Status:enum(Draft|Sent|Paid|Overdue):required:default(Draft)
+ *   ClientId:FK:Client:required
+ *   Notes:string?:max(1000)
+ *   Tags:string[]?
+ */
+
+import {
+      splitPropertyParts, parseForeignKey, parseEnum,
+      parseConstraints, extractDefault, applyZodConstraints,
+} from './property-parser-helpers.js';
+
+export interface ParsedProperty {
+      /** Property name as provided: "Title" */
+      name: string;
+      /** C# type: "string", "decimal", "DateTime", "Guid", "int", etc. */
+      csharpType: string;
+      /** Whether nullable in C#: "string?" */
+      isNullable: boolean;
+      /** Zod type string: "z.string()", "z.number()", etc. */
+      zodType: string;
+      /** TypeScript type: "string", "number", "Date", "boolean", etc. */
+      tsType: string;
+      /** Whether required (validation) */
+      isRequired: boolean;
+      /** Whether it's a foreign key */
+      isForeignKey: boolean;
+      /** FK target entity name (e.g., "Client") */
+      fkEntity?: string;
+      /** Whether it's an enum */
+      isEnum: boolean;
+      /** Enum values (e.g., ["Draft", "Sent", "Paid"]) */
+      enumValues?: string[];
+      /** Whether it's an array type */
+      isArray: boolean;
+      /** Validation constraints */
+      constraints: PropertyConstraint[];
+      /** Default value */
+      defaultValue?: string;
+      /** Form input type hint */
+      formInputType: string;
+}
+
+export interface PropertyConstraint {
+      type: "max" | "min" | "maxLength" | "minLength" | "range" | "regex" | "email" | "url";
+      value?: number;
+      min?: number;
+      max?: number;
+      pattern?: string;
+}
+
+/** Base type mapping */
+interface TypeMapping {
+      csharpType: string;
+      tsType: string;
+      zodType: string;
+      formInputType: string;
+}
+
+const TYPE_MAP: Record<string, TypeMapping> = {
+      string: {
+            csharpType: "string",
+            tsType: "string",
+            zodType: "z.string()",
+            formInputType: "text",
+      },
+      int: {
+            csharpType: "int",
+            tsType: "number",
+            zodType: "z.number().int()",
+            formInputType: "number",
+      },
+      long: {
+            csharpType: "long",
+            tsType: "number",
+            zodType: "z.number().int()",
+            formInputType: "number",
+      },
+      decimal: {
+            csharpType: "decimal",
+            tsType: "number",
+            zodType: "z.number()",
+            formInputType: "number",
+      },
+      double: {
+            csharpType: "double",
+            tsType: "number",
+            zodType: "z.number()",
+            formInputType: "number",
+      },
+      float: {
+            csharpType: "float",
+            tsType: "number",
+            zodType: "z.number()",
+            formInputType: "number",
+      },
+      bool: {
+            csharpType: "bool",
+            tsType: "boolean",
+            zodType: "z.boolean()",
+            formInputType: "switch",
+      },
+      boolean: {
+            csharpType: "bool",
+            tsType: "boolean",
+            zodType: "z.boolean()",
+            formInputType: "switch",
+      },
+      datetime: {
+            csharpType: "DateTime",
+            tsType: "Date",
+            zodType: "z.coerce.date()",
+            formInputType: "date",
+      },
+      guid: {
+            csharpType: "Guid",
+            tsType: "string",
+            zodType: "z.string().uuid()",
+            formInputType: "text",
+      },
+};
+
+/**
+ * Parse a full properties string into structured property definitions.
+ *
+ * @param input - The properties string, e.g.,
+ *   "Title:string:required:max(200), Amount:decimal:required:min(0)"
+ */
+export function parseProperties(input: string): ParsedProperty[] {
+      const cleaned = input
+            .replace(/\n/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+
+      if (!cleaned) return [];
+
+      return cleaned
+            .split(",")
+            .map((p) => p.trim())
+            .filter(Boolean)
+            .map(parseOneProperty);
+}
+
+/**
+ * Parse a single property definition.
+ *
+ * Format: Name:type[:constraint1][:constraint2]...
+ */
+function parseOneProperty(definition: string): ParsedProperty {
+      const parts = splitPropertyParts(definition);
+
+      if (parts.length < 2) {
+            throw new Error(
+                  `Invalid property definition: "${definition}". Expected at least Name:Type.`
+            );
+      }
+
+      const name = parts[0];
+      const rawType = parts[1];
+      const modifiers = parts.slice(2);
+
+      // Detect nullable (trailing ?)
+      const isNullable = rawType.endsWith("?");
+      const baseType = isNullable ? rawType.slice(0, -1) : rawType;
+
+      // Detect array (trailing [])
+      const isArray = baseType.endsWith("[]");
+      const elementType = isArray ? baseType.slice(0, -2) : baseType;
+
+      // Detect FK
+      if (elementType.toUpperCase() === "FK") {
+            return parseForeignKey(name, parts, modifiers);
+      }
+
+      // Detect enum
+      const enumMatch = elementType.match(/^enum\(([^)]+)\)$/i);
+      if (enumMatch) {
+            return parseEnum(name, enumMatch[1], modifiers, isNullable);
+      }
+
+      // Regular type
+      const typeLower = elementType.toLowerCase();
+      const mapping = TYPE_MAP[typeLower];
+      if (!mapping) {
+            throw new Error(
+                  `Unknown type "${elementType}" in property "${name}". ` +
+                  `Supported: ${Object.keys(TYPE_MAP).join(", ")}, enum(...), FK:Entity`
+            );
+      }
+
+      const constraints = parseConstraints(modifiers);
+      const isRequired = modifiers.some((m) => m.toLowerCase() === "required");
+      const defaultValue = extractDefault(modifiers);
+
+      let csharpType = mapping.csharpType;
+      let zodType = mapping.zodType;
+      let tsType = mapping.tsType;
+
+      if (isArray) {
+            csharpType = `List<${csharpType}>`;
+            zodType = `z.array(${zodType})`;
+            tsType = `${tsType}[]`;
+      }
+
+      if (isNullable) {
+            csharpType += "?";
+            zodType += ".optional().nullable()";
+      } else if (!isRequired) {
+            zodType += ".optional()";
+      }
+
+      // Add Zod constraints
+      zodType = applyZodConstraints(zodType, constraints, typeLower);
+
+      return {
+            name,
+            csharpType,
+            isNullable,
+            zodType,
+            tsType,
+            isRequired,
+            isForeignKey: false,
+            isEnum: false,
+            isArray,
+            constraints,
+            defaultValue,
+            formInputType: isArray ? "tags" : mapping.formInputType,
+      };
+}
+
+// All private helpers are in ./property-parser-helpers.ts

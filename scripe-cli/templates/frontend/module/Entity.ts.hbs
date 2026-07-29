@@ -1,0 +1,38 @@
+/**
+ * {{entity.name}} Entity
+ *
+ * Domain entity representing a {{entity.name}} in the system.
+ */
+
+/**
+ * {{entity.name}} data from API
+ */
+export interface {{entity.name}}Data {
+  id: string;
+  name: string;
+  createdAt: string;
+  modifiedAt?: string;
+}
+
+/**
+ * {{entity.name}} entity class
+ */
+export class {{entity.name}} {
+  constructor(public readonly data: {{entity.name}}Data) {}
+
+  get id(): string {
+    return this.data.id;
+  }
+
+  get name(): string {
+    return this.data.name;
+  }
+
+  get createdAt(): string {
+    return this.data.createdAt;
+  }
+
+  get modifiedAt(): string | undefined {
+    return this.data.modifiedAt;
+  }
+}

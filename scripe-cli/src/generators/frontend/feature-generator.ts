@@ -1,0 +1,240 @@
+/**
+ * Frontend Feature Generator
+ *
+ * Generates frontend CRUD files for a feature entity within an EXISTING module.
+ * Creates a nested sub-module structure: module/feature-name/src/...
+ * Wires Service + Repository into the module's DI container.
+ */
+
+import { join } from "path";
+import { existsSync } from "fs";
+import { createFile, normalizeEndings } from "../../utils/file-ops.js";
+import { renderTemplate } from "../../utils/template-engine.js";
+import { createNamingContext, toCamelCase } from "../../utils/naming.js";
+import { log } from "../../utils/logger.js";
+import type { ResolvedConfig } from "../../config/scripe-config.js";
+import type { ParsedProperty } from "../../parsers/property-parser.js";
+import { wireDIContainer, wireEntityPermissions } from "./module-wirers.js";
+import { resolveFrontendModulePath } from "../../utils/scanner.js";
+
+export interface FrontendFeatureResult {
+      filesCreated: string[];
+      filesModified: string[];
+}
+
+/**
+ * Generate frontend CRUD files for a feature entity within an existing module.
+ *
+ * Creates a nested sub-module structure:
+ *   module/
+ * di.ts parent DI (modified)
+ * feature-name/
+ * src/
+ * domain/entities/
+ * domain/interfaces/
+ * data/models/
+ * data/mappers/
+ * data/services/
+ * data/repositories/
+ * presentation/viewmodels/
+ *               presentation/views/
+ */
+export async function generateFrontendFeature(
+      moduleName: string,
+      entityName: string,
+      properties: ParsedProperty[],
+      config: ResolvedConfig,
+      dryRun = false
+): Promise<FrontendFeatureResult> {
+      const moduleNaming = createNamingContext(moduleName);
+      const entityNaming = createNamingContext(entityName);
+      const templatesDir = config.paths.cli.templatesDir;
+      const moduleDir = resolveFrontendModulePath(config.paths.frontend.modulesDir, moduleNaming.kebabName);
+
+      // Validate module exists
+      if (!existsSync(moduleDir) && !dryRun) {
+            throw new Error(
+                  `Frontend module "${moduleNaming.kebabName}" does not exist at ${moduleDir}. ` +
+                  `Run "scripe new-module ${moduleNaming.name}" first.`
+            );
+      }
+
+      const result: FrontendFeatureResult = {
+            filesCreated: [],
+            filesModified: [],
+      };
+
+      // Enrich properties with camelCase names for frontend
+      const enrichedProperties = properties.map((p) => ({
+            ...p,
+            camelName: toCamelCase(p.name),
+      }));
+
+      // List properties = first 5 non-FK
+      const listProperties = enrichedProperties.filter((p) => !p.isForeignKey).slice(0, 5);
+
+      // First display property
+      const firstDisplay = enrichedProperties.find((p) => p.csharpType === "string" && !p.isForeignKey);
+      const firstDisplayProperty = firstDisplay ? toCamelCase(firstDisplay.name) : "id";
+
+      const context = {
+            module: moduleNaming,
+            entity: entityNaming,
+            properties: enrichedProperties,
+            listProperties,
+            firstDisplayProperty,
+      };
+
+ log.header(`Frontend Feature: ${entityNaming.name} ${moduleNaming.kebabName}/${entityNaming.kebabName}`);
+
+      // ── Sub-module root ──
+      // Feature lives as a nested sub-module: module/feature-name/src/
+      const featureDir = join(moduleDir, entityNaming.kebabName);
+
+      // ── Domain Layer ──
+      const domainDir = join(featureDir, "src", "domain");
+      createFrontendFile(
+            join(domainDir, "entities"),
+            `${entityNaming.name}.ts`,
+            "frontend/feature/FeatureEntity.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(domainDir, "interfaces"),
+            `I${entityNaming.name}Repository.ts`,
+            "frontend/feature/FeatureIRepository.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(domainDir, "interfaces"),
+            `I${entityNaming.name}Service.ts`,
+            "frontend/feature/FeatureIService.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+
+      // ── Data Layer ──
+      const dataDir = join(featureDir, "src", "data");
+      createFrontendFile(
+            join(dataDir, "models"),
+            `${entityNaming.name}Model.ts`,
+            "frontend/feature/FeatureModel.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(dataDir, "mappers"),
+            `${entityNaming.name}Mapper.ts`,
+            "frontend/feature/FeatureMapper.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(dataDir, "services"),
+            `${entityNaming.kebabName}.endpoints.ts`,
+            "frontend/feature/FeatureEndpoints.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(dataDir, "services"),
+            `${entityNaming.name}Service.ts`,
+            "frontend/feature/FeatureService.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(dataDir, "repositories"),
+            `${entityNaming.name}Repository.ts`,
+            "frontend/feature/FeatureRepository.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+
+      // ── Presentation Layer ──
+      const presentationDir = join(featureDir, "src", "presentation");
+      createFrontendFile(
+            join(presentationDir, "viewmodels"),
+            `use${entityNaming.name}ViewModel.ts`,
+            "frontend/feature/FeatureViewModel.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(presentationDir, "views"),
+            `${entityNaming.name}ListView.tsx`,
+            "frontend/feature/FeatureListView.tsx.hbs",
+            context, templatesDir, result, dryRun
+      );
+
+      // ── Route Page ──
+      const routeDir = join(
+            config.paths.frontend.appDir,
+            "(modules)",
+            moduleNaming.kebabName,
+            entityNaming.kebabNamePlural
+      );
+      createFrontendFile(
+            routeDir,
+            "page.tsx",
+            "frontend/feature/FeaturePage.tsx.hbs",
+            context, templatesDir, result, dryRun
+      );
+
+      // ── Auto-Wiring ──
+      if (!dryRun) {
+            log.blank();
+            log.header("Auto-Wiring into existing module");
+
+            // Wire DI container (Service + Repository)
+            try {
+                  wireDIContainer(moduleDir, moduleNaming, entityNaming);
+                  log.modified(`di.ts (added ${entityNaming.name}Service + ${entityNaming.name}Repository)`);
+                  result.filesModified.push(join(moduleDir, "di.ts"));
+            } catch (e) {
+                  log.warn(`Could not modify di.ts: ${(e as Error).message}`);
+            }
+
+            // Wire permissions.ts
+            try {
+                  const permissionsPath = join(
+                        config.paths.frontend.coreDir,
+                        "common", "types", "permissions.ts"
+                  );
+                  if (existsSync(permissionsPath)) {
+                        wireEntityPermissions(permissionsPath, moduleNaming, entityNaming);
+                        log.modified("permissions.ts (added entity permissions)");
+                        result.filesModified.push(permissionsPath);
+                  } else {
+ log.warn("permissions.ts not found skipping permission wiring");
+                  }
+            } catch (e) {
+                  log.warn(`Could not modify permissions.ts: ${(e as Error).message}`);
+            }
+      }
+
+      return result;
+}
+
+// ── Helpers ──
+
+function createFrontendFile(
+      dir: string,
+      fileName: string,
+      templatePath: string,
+      context: Record<string, unknown>,
+      templatesDir: string,
+      result: FrontendFeatureResult,
+      dryRun: boolean
+): void {
+      const filePath = join(dir, fileName);
+      const content = renderTemplate(templatesDir, templatePath, context);
+      const normalized = normalizeEndings(content, false);
+
+      if (dryRun) {
+            log.dryRun(filePath);
+      } else {
+            const created = createFile(filePath, normalized);
+            if (created) {
+                  log.created(filePath);
+                  result.filesCreated.push(filePath);
+            } else {
+                  log.skipped(filePath);
+            }
+      }
+}
+
+// All wirer functions are in ./module-wirers.ts

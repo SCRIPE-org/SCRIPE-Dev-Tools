@@ -1,0 +1,15 @@
+using Core.Infrastructure.Persistence;
+using {{module.name}}.Application.Abstractions;
+
+namespace {{module.name}}.Infrastructure.Persistence;
+
+/// <summary>
+      /// {{module.name}}-specific Unit of Work.
+      /// Extends the core UnitOfWork to strictly inject and wrap {{module.name}}DbContext.
+      /// </summary>
+public sealed class {{module.name}}UnitOfWork : UnitOfWork, I{{module.name}}UnitOfWork
+{
+public {{module.name}}UnitOfWork({{module.name}}DbContext context) : base(context)
+{
+}
+}

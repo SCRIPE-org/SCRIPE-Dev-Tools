@@ -1,0 +1,31 @@
+{
+  "name": "@scripe/studio-engine",
+  "version": "4.0.0",
+  "private": true,
+  "description": "SCRIPE Studio Engine — CLI executor, WebSocket server, process manager",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.8.0",
+    "chalk": "^5.4.1",
+    "chokidar": "^4.0.3",
+    "cors": "^2.8.5",
+    "docx": "^9.6.1",
+    "express": "^5.1.0",
+    "glob": "^11.0.1",
+    "socket.io": "^4.8.1",
+    "tree-kill": "^1.2.2"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

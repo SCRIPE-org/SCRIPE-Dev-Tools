@@ -1,0 +1,32 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using {{module.name}}.Domain.Entities;
+
+namespace {{module.name}}.Infrastructure.Persistence.Configurations;
+
+public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.name}}>
+{
+    public void Configure(EntityTypeBuilder<{{entity.name}}> builder)
+    {
+        builder.ToTable("{{entity.namePlural}}");
+        builder.HasKey(e => e.Id);
+
+        {{#each properties}}
+        {{#if isRequired}}
+        builder.Property(e => e.{{name}})
+            .IsRequired(){{#each constraints}}{{#if (eq type "max")}}
+            .HasMaxLength({{value}}){{/if}}{{/each}};
+        {{else if isForeignKey}}
+        builder.HasOne(e => e.{{fkEntity}}Navigation)
+            .WithMany()
+            .HasForeignKey(e => e.{{name}})
+            .OnDelete(DeleteBehavior.Restrict);
+        {{else}}
+        {{#each constraints}}{{#if (eq type "max")}}
+        builder.Property(e => e.{{../name}})
+            .HasMaxLength({{value}});
+        {{/if}}{{/each}}
+        {{/if}}
+        {{/each}}
+    }
+}

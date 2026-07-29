@@ -1,0 +1,25 @@
+/**
+ * I{{entity.name}}Service Interface
+ *
+ * Defines the contract for {{entity.name}} API operations.
+ * Implemented by {{entity.name}}Service in the data layer.
+ */
+import type { {{entity.name}}Model } from "../../data/models/{{entity.name}}Model";
+
+export interface {{entity.name}}ListResult {
+  items: {{entity.name}}Model[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+}
+
+export interface I{{entity.name}}Service {
+  getAll(params: { page: number; pageSize: number; search?: string }): Promise<{{entity.name}}ListResult>;
+  getById(id: string): Promise<{{entity.name}}Model>;
+  create(data: Record<string, unknown>): Promise<{ id: string }>;
+  update(id: string, data: Record<string, unknown>): Promise<void>;
+  delete(id: string): Promise<void>;
+}

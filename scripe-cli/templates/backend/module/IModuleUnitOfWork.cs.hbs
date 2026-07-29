@@ -1,0 +1,11 @@
+using Core.Domain.Abstractions;
+
+namespace {{module.name}}.Application.Abstractions;
+
+/// <summary>
+      /// Module-specific Unit of Work to prevent DI collisions in multi-database architectures.
+      /// Ensures that {{module.name}} module handlers strictly commit transactions to the {{module.name}}DbContext.
+      /// </summary>
+public interface I{{module.name}}UnitOfWork : IUnitOfWork
+{
+}

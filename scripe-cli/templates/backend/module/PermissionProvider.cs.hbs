@@ -1,0 +1,67 @@
+using Core.Application.Abstractions.Seeding;
+
+namespace {{module.name}}.Infrastructure.Providers;
+
+/// <summary>
+/// {{module.name}} module permission provider.
+///
+/// Owns all CRUD permissions for {{entity.namePlural}} and supplies them
+/// to the global PermissionSeeder via the IModulePermissionProvider DI pattern.
+///
+/// ARCHITECTURE: Zero dependency on Identity's PermissionSeeder.cs.
+/// Adding new entities: append PermissionDefinition entries here.
+/// The DatabaseSeeder discovers all providers at startup via
+///   GetServices&lt;IModulePermissionProvider&gt;()
+///
+/// OWNED RESOURCES: {{entity.kebabNamePlural}}
+/// </summary>
+public sealed class {{module.name}}PermissionProvider : IModulePermissionProvider
+{
+    public string ModuleName => "{{module.name}}";
+
+    public IReadOnlyList<PermissionDefinition> GetPermissions() =>
+        new List<PermissionDefinition>
+        {
+            // ── {{entity.name}} Management ──
+            new(
+                Resource: "{{entity.kebabNamePlural}}",
+                Action: "view",
+                DescriptionEn: "View the list of {{entity.camelNamePlural}} and their basic information.",
+                DescriptionAr: "عرض قائمة {{entity.namePlural}} ومعلوماتهم الأساسية.",
+                NameEn: "View {{entity.namePlural}}",
+                NameAr: "عرض {{entity.namePlural}}",
+                Category: "{{module.name}} Management",
+                RequiredModule: "{{module.name}}"
+            ),
+            new(
+                Resource: "{{entity.kebabNamePlural}}",
+                Action: "create",
+                DescriptionEn: "Create new {{entity.camelName}} records.",
+                DescriptionAr: "إنشاء سجلات {{entity.name}} جديدة.",
+                NameEn: "Create {{entity.name}}",
+                NameAr: "إنشاء {{entity.name}}",
+                Category: "{{module.name}} Management",
+                RequiredModule: "{{module.name}}"
+            ),
+            new(
+                Resource: "{{entity.kebabNamePlural}}",
+                Action: "update",
+                DescriptionEn: "Modify existing {{entity.camelName}} details.",
+                DescriptionAr: "تعديل تفاصيل {{entity.name}} الحالي.",
+                NameEn: "Update {{entity.name}}",
+                NameAr: "تعديل {{entity.name}}",
+                Category: "{{module.name}} Management",
+                RequiredModule: "{{module.name}}"
+            ),
+            new(
+                Resource: "{{entity.kebabNamePlural}}",
+                Action: "delete",
+                DescriptionEn: "Delete a {{entity.camelName}} record (soft delete).",
+                DescriptionAr: "حذف سجل {{entity.name}} (حذف مؤقت).",
+                NameEn: "Delete {{entity.name}}",
+                NameAr: "حذف {{entity.name}}",
+                Category: "{{module.name}} Management",
+                RequiredModule: "{{module.name}}"
+            ),
+        }.AsReadOnly();
+}

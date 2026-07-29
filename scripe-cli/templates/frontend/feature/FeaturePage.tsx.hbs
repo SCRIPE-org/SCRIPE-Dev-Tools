@@ -1,0 +1,21 @@
+/**
+ * {{entity.name}} Page
+ *
+ * Server component that imports and renders the {{entity.name}} list view.
+ */
+import { Metadata } from "next";
+import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
+import { {{entity.name}}ListView } from "@modules/{{module.kebabName}}/{{entity.kebabName}}/src/presentation/views/{{entity.name}}ListView";
+
+export const metadata: Metadata = {
+  title: "{{entity.namePlural}}",
+  description: "Manage {{entity.namePlural}}",
+};
+
+export default function {{entity.namePlural}}Page() {
+  return (
+    <ModuleErrorBoundary moduleName="{{entity.camelName}}.title">
+      <{{entity.name}}ListView />
+    </ModuleErrorBoundary>
+  );
+}

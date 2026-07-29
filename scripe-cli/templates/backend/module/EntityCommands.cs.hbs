@@ -1,0 +1,60 @@
+using AstraFlow.Mediator;
+using Core.Application.Abstractions;
+{{#if cacheable}}
+using Core.Application.Caching;
+{{/if}}
+{{#if withWebhooks}}
+using Core.Application.Abstractions;
+{{/if}}
+
+namespace {{module.name}}.Application.Commands;
+
+/// <summary>
+/// Create a new {{entity.camelName}}
+/// </summary>
+public sealed record Create{{entity.name}}Command(
+string Name,
+string? Description
+) : ICommand<string>, IRequireFeature{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{
+    public string RequiredFeatureName => "{{module.name}}.Enabled";
+    {{#if cacheable}}
+    public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
+    {{/if}}
+    {{#if withWebhooks}}
+    public string WebhookEventType => "{{entity.kebabName}}.created";
+    {{/if}}
+}
+
+/// <summary>
+/// Update an existing {{entity.camelName}}
+/// </summary>
+public sealed record Update{{entity.name}}Command(
+string Id,
+string Name,
+string? Description,
+bool IsActive
+) : ICommand, IRequireFeature{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{
+    public string RequiredFeatureName => "{{module.name}}.Enabled";
+    {{#if cacheable}}
+    public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
+    {{/if}}
+    {{#if withWebhooks}}
+    public string WebhookEventType => "{{entity.kebabName}}.updated";
+    {{/if}}
+}
+
+/// <summary>
+/// Delete a {{entity.camelName}} (soft delete)
+/// </summary>
+public sealed record Delete{{entity.name}}Command(string Id) : ICommand, IRequireFeature{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+{
+    public string RequiredFeatureName => "{{module.name}}.Enabled";
+    {{#if cacheable}}
+    public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
+    {{/if}}
+    {{#if withWebhooks}}
+    public string WebhookEventType => "{{entity.kebabName}}.deleted";
+    {{/if}}
+}

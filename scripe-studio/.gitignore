@@ -1,0 +1,42 @@
+# ─── SCRIPE Studio .gitignore ──────────────────────────────────────
+
+# Dependencies
+node_modules/
+
+# Build output
+engine/dist/
+ui/.next/
+ui/out/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Database (SQLite dev data — regenerated on start)
+engine/*.db
+engine/*.db-journal
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Debug logs
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Turbopack
+.turbo/

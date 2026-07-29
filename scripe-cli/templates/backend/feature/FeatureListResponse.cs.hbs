@@ -1,0 +1,11 @@
+namespace {{module.name}}.Application.DTOs;
+
+/// <summary>
+      /// {{entity.name}} list response DTO (used in paginated lists)
+      /// </summary>
+public sealed record {{entity.name}}ListResponse(
+string Id,
+{{#each listProperties}}
+{{csharpResponseType}} {{name}}{{#unless @last}},{{/unless}}
+{{/each}}
+);

@@ -1,0 +1,12 @@
+/**
+ * {{module.name}} Module Permissions
+ *
+ * Covers: {{entity.name}} management operations
+ */
+export const {{module.upperSnakeName}}_PERMISSIONS = {
+  // ── {{entity.name}} ─────────────────────────────────────────────
+  {{entity.upperSnakeName}}_VIEW: "{{entity.camelName}}.view",
+  {{entity.upperSnakeName}}_CREATE: "{{entity.camelName}}.create",
+  {{entity.upperSnakeName}}_UPDATE: "{{entity.camelName}}.update",
+  {{entity.upperSnakeName}}_DELETE: "{{entity.camelName}}.delete",
+} as const;

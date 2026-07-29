@@ -1,0 +1,36 @@
+using System.Reflection;
+using AstraFlow.Mapper;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace {{module.name}}.Application;
+
+/// <summary>
+/// {{module.name}} Application layer DI registration
+/// </summary>
+public static class DependencyInjection
+{
+    /// <summary>
+    /// Add {{module.name}} Application services.
+    /// </summary>
+    public static IServiceCollection Add{{module.name}}Application(
+        this IServiceCollection services{{#if withWebhooks}},
+        Core.Application.Abstractions.IWebhookEventRegistry? webhookRegistry = null{{/if}})
+    {
+{{#unless withNoEntity}}
+        services.AddScoped<IObjectMappingRule, Mapping.{{entity.name}}MappingRule>();
+{{/unless}}
+{{#if withWebhooks}}
+
+        // Webhook event catalog — delegates to dedicated file (SRP)
+        if (webhookRegistry is not null)
+            WebhookEventCatalog.Register(webhookRegistry);
+{{/if}}
+
+        return services;
+    }
+
+    /// <summary>
+    /// Get assembly for SCRIPE mediator registration
+    /// </summary>
+    public static Assembly GetAssembly() => typeof(DependencyInjection).Assembly;
+}

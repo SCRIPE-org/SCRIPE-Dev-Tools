@@ -1,0 +1,280 @@
+/**
+ * SCRIPE CLI -- Architecture Compliance Audit Command
+ *
+ * Usage:
+ *   scripe arch-check                          # Full deep scan
+ *   scripe arch-check --target frontend        # Frontend only
+ *   scripe arch-check --target backend -m Identity  # Backend specific module
+ *   scripe arch-check --depth quick            # Structure-only scan
+ *   scripe arch-check --exclude docs,home      # Exclude modules
+ *   scripe arch-check --rules FE-001,BE-007    # Specific rules only
+ *   scripe arch-check --export docx -o ./reports/   # Export DOCX
+ *   scripe arch-check --json                   # Raw JSON output
+ */
+
+import chalk from "chalk";
+import { writeFileSync, mkdirSync, existsSync } from "fs";
+import { join, resolve } from "path";
+import { loadConfig } from "../config/scripe-config.js";
+import * as print from "../utils/printer.js";
+import {
+  type Violation,
+  type ArchReport,
+  calculateScore,
+  discoverFrontendModules, scanFrontendFeature,
+  discoverBackendModules,  scanBackendModule,
+} from "./arch-check-scanner.js";
+
+interface ArchCheckCliOpts {
+  target?: string;
+  depth?: string;
+  module?: string[];
+  exclude?: string[];
+  rules?: string[];
+  export?: string;
+  output?: string;
+  json?: boolean;
+}
+
+// ── Rendering helpers ─────────────────────────────────────────────
+
+function severityIcon(s: string): string {
+ return s === "critical" ? chalk.red("") : s === "warning" ? chalk.yellow("") : chalk.blue("");
+}
+
+function scoreColor(score: number): typeof chalk {
+  if (score >= 80) return chalk.green;
+  if (score >= 50) return chalk.yellow;
+  return chalk.red;
+}
+
+function scoreLabel(score: number): string {
+  if (score >= 90) return "Excellent";
+  if (score >= 80) return "Good";
+  if (score >= 60) return "Needs Work";
+  if (score >= 40) return "Poor";
+  return "Critical";
+}
+
+function printViolation(v: Violation): void {
+  const location = v.feature ? `${v.module}/${v.feature}` : v.module;
+  console.log("");
+  console.log(`    ${severityIcon(v.severity)} ${chalk.bold(v.id)}  ${chalk.gray(location)}`);
+  console.log(`      ${v.message}`);
+ if (v.file) console.log(` ${chalk.gray(` ${v.file}${v.line ? `:${v.line}` : ""}`)}`);
+  if (v.actual) console.log(`      ${chalk.red(`Found: ${v.actual}`)}`);
+  if (v.expected) console.log(`      ${chalk.green(`Expected: ${v.expected}`)}`);
+ if (v.fix) console.log(` ${chalk.cyan(` ${v.fix}`)}`);
+}
+
+// ── Main Command ──────────────────────────────────────────────────
+
+export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
+  const config = loadConfig();
+  const scripeRoot = process.cwd();
+
+  if (!opts.json) {
+    console.log("");
+    console.log(chalk.bold("️ SCRIPE Architecture Compliance Auditor"));
+    console.log(chalk.gray("━".repeat(50)));
+    console.log("");
+  }
+
+  const target = (opts.target as "all" | "frontend" | "backend") ?? "all";
+  const depth  = (opts.depth  as "quick" | "standard" | "deep") ?? "deep";
+
+  if (!opts.json) {
+    console.log(chalk.gray(`  Target: ${chalk.white(target)}  |  Depth: ${chalk.white(depth)}`));
+    if (opts.module?.length)  console.log(chalk.gray(`  Modules: ${chalk.white(opts.module.join(", "))}`));
+    if (opts.exclude?.length) console.log(chalk.gray(`  Exclude: ${chalk.white(opts.exclude.join(", "))}`));
+    console.log("");
+    console.log(chalk.gray("  Scanning..."));
+    console.log("");
+  }
+
+  const startTime = Date.now();
+  const allViolations: Violation[] = [];
+  const moduleScores: ArchReport["modules"] = [];
+
+  try {
+    // ── Frontend Scan ──
+    if (target === "all" || target === "frontend") {
+      const frontendModules = discoverFrontendModules(config.paths.frontend.root);
+      for (const mod of frontendModules) {
+        if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;
+        if (opts.exclude?.some(e => mod.module.toLowerCase().includes(e.toLowerCase()))) continue;
+
+        const modViolations: Violation[] = [];
+        const featureScores: ArchReport["modules"][0]["featureScores"] = [];
+
+        for (const feat of mod.features) {
+          let fv = scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth);
+          if (opts.rules?.length) {
+            const rulesFilter = opts.rules.flatMap(r => r.split(","));
+            fv = fv.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+          }
+          modViolations.push(...fv);
+          featureScores.push({
+            feature: feat.name,
+            score: calculateScore(fv),
+            criticalCount: fv.filter(v => v.severity === "critical").length,
+            warningCount:  fv.filter(v => v.severity === "warning").length,
+            infoCount:     fv.filter(v => v.severity === "info").length,
+          });
+        }
+
+        allViolations.push(...modViolations);
+        moduleScores.push({
+          module: mod.module, target: "frontend",
+          score: calculateScore(modViolations),
+          criticalCount: modViolations.filter(v => v.severity === "critical").length,
+          warningCount:  modViolations.filter(v => v.severity === "warning").length,
+          infoCount:     modViolations.filter(v => v.severity === "info").length,
+          featureScores,
+        });
+      }
+    }
+
+    // ── Backend Scan ──
+    if (target === "all" || target === "backend") {
+      const backendModules = discoverBackendModules(config.paths.backend.root);
+      const modulesDir = join(config.paths.backend.root, "src", "Modules");
+
+      for (const modName of backendModules) {
+        if (opts.module?.length  && !opts.module.some(m => modName.toLowerCase().includes(m.toLowerCase()))) continue;
+        if (opts.exclude?.some(e => modName.toLowerCase().includes(e.toLowerCase()))) continue;
+
+        const mv = scanBackendModule(modulesDir, modName, depth, scripeRoot);
+        allViolations.push(...mv);
+        const s = calculateScore(mv);
+        const c = mv.filter(v => v.severity === "critical").length;
+        const w = mv.filter(v => v.severity === "warning").length;
+        const i = mv.filter(v => v.severity === "info").length;
+        moduleScores.push({
+          module: modName, target: "backend", score: s,
+          criticalCount: c, warningCount: w, infoCount: i,
+          featureScores: [{ feature: modName, score: s, criticalCount: c, warningCount: w, infoCount: i }],
+        });
+      }
+    }
+
+    const durationMs = Date.now() - startTime;
+
+    // ── Build report ──
+    const feMods = moduleScores.filter(m => m.target === "frontend");
+    const beMods = moduleScores.filter(m => m.target === "backend");
+    const feScore = feMods.length > 0 ? Math.round(feMods.reduce((s, m) => s + m.score, 0) / feMods.length) : null;
+    const beScore = beMods.length > 0 ? Math.round(beMods.reduce((s, m) => s + m.score, 0) / beMods.length) : null;
+    const scores = [feScore, beScore].filter((s): s is number => s !== null);
+    const overallScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 100;
+
+    const report: ArchReport = {
+      timestamp: new Date().toISOString(),
+      duration_ms: durationMs,
+      options: { target, depth, modules: opts.module, exclude: opts.exclude },
+      overallScore,
+      frontendScore: feScore,
+      backendScore:  beScore,
+      totalViolations: allViolations.length,
+      bySeverity: {
+        critical: allViolations.filter(v => v.severity === "critical").length,
+        warning:  allViolations.filter(v => v.severity === "warning").length,
+        info:     allViolations.filter(v => v.severity === "info").length,
+      },
+      modules:    moduleScores.sort((a, b) => a.score - b.score),
+      violations: allViolations.sort((a, b) => {
+        const sev: Record<string, number> = { critical: 0, warning: 1, info: 2 };
+        return (sev[a.severity] ?? 2) - (sev[b.severity] ?? 2);
+      }),
+    };
+
+    // ── JSON output ──
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+      process.exitCode = report.bySeverity.critical > 0 ? 1 : 0;
+      return;
+    }
+
+    // ── Pretty output ──
+    const sc = scoreColor(report.overallScore);
+ console.log(chalk.bold(" Results"));
+    console.log(chalk.gray("━".repeat(50)));
+    console.log("");
+    console.log(`  Overall Score: ${sc.bold(`${report.overallScore}/100`)} ${sc(scoreLabel(report.overallScore))}`);
+    if (report.frontendScore !== null) console.log(`  Frontend:      ${scoreColor(report.frontendScore).bold(`${report.frontendScore}/100`)}`);
+    if (report.backendScore  !== null) console.log(`  Backend:       ${scoreColor(report.backendScore).bold(`${report.backendScore}/100`)}`);
+    console.log("");
+ console.log(` ${chalk.red.bold(` ${report.bySeverity.critical} Critical`)} | ${chalk.yellow.bold(` ${report.bySeverity.warning} Warning`)} | ${chalk.blue.bold(` ${report.bySeverity.info} Info`)}`);
+    console.log(`  ${chalk.gray(`Scanned in ${report.duration_ms}ms`)}`);
+    console.log("");
+
+    // ── Module table ──
+    if (report.modules.length > 0) {
+      console.log(chalk.bold("  Module Scores"));
+      console.log(chalk.gray("  " + "─".repeat(60)));
+ console.log(chalk.gray(` ${"Module".padEnd(25)} ${"Target".padEnd(10)} ${"Score".padEnd(8)} ${"".padEnd(5)} ${"".padEnd(5)} `));
+      console.log(chalk.gray("  " + "─".repeat(60)));
+      for (const m of report.modules) {
+        const msc = scoreColor(m.score);
+        console.log(`  ${chalk.white(m.module.padEnd(25))} ${m.target.padEnd(10)} ${msc.bold(String(m.score).padEnd(8))} ${String(m.criticalCount).padEnd(5)} ${String(m.warningCount).padEnd(5)} ${m.infoCount}`);
+      }
+      console.log(chalk.gray("  " + "─".repeat(60)));
+      console.log("");
+    }
+
+    // ── Violations ──
+    if (report.violations.length > 0) {
+      const criticals = report.violations.filter(v => v.severity === "critical");
+      if (criticals.length > 0) {
+ console.log(chalk.red.bold(` CRITICAL VIOLATIONS (${criticals.length})`));
+        console.log(chalk.gray("  " + "━".repeat(50)));
+        for (const v of criticals) printViolation(v);
+        console.log("");
+      }
+      const warnings = report.violations.filter(v => v.severity === "warning");
+      if (warnings.length > 0) {
+ console.log(chalk.yellow.bold(` WARNINGS (${warnings.length})`));
+        console.log(chalk.gray("  " + "━".repeat(50)));
+        for (const v of warnings) printViolation(v);
+        console.log("");
+      }
+      const infos = report.violations.filter(v => v.severity === "info");
+      if (infos.length > 0) {
+ console.log(chalk.blue.bold(` INFO (${infos.length})`));
+        console.log(chalk.gray("  " + "━".repeat(50)));
+        for (const v of infos) printViolation(v);
+        console.log("");
+      }
+    } else {
+ console.log(chalk.green.bold(" ✅ No violations found -- architecture is fully compliant!"));
+      console.log("");
+    }
+
+    // ── Export ──
+    if (opts.export) {
+      const outputDir = resolve(opts.output ?? "./reports");
+      if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const format  = opts.export.toLowerCase();
+
+      if (format === "json") {
+        const filePath = join(outputDir, `arch-report-${dateStr}.json`);
+        writeFileSync(filePath, JSON.stringify(report, null, 2));
+ console.log(chalk.green(` JSON report saved to: ${filePath}`));
+      } else {
+        console.log(chalk.yellow(`  ⚠️  DOCX/HTML export is available via Studio (scripe studio → Quality → Architecture Compliance → Export)`));
+        const filePath = join(outputDir, `arch-report-${dateStr}.json`);
+        writeFileSync(filePath, JSON.stringify(report, null, 2));
+ console.log(chalk.green(` JSON fallback saved to: ${filePath}`));
+      }
+      console.log("");
+    }
+
+    process.exitCode = report.bySeverity.critical > 0 ? 1 : 0;
+
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    print.error(`Architecture check failed: ${message}`);
+    process.exitCode = 2;
+  }
+}

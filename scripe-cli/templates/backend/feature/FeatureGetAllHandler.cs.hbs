@@ -1,0 +1,44 @@
+using Core.Application.Common;
+using AstraFlow.Mapper;
+using AstraFlow.Mediator;
+using Core.Application.Abstractions;
+using {{module.name}}.Application.DTOs;
+using {{module.name}}.Domain.Interfaces;
+
+namespace {{module.name}}.Application.Queries;
+
+/// <summary>
+/// Handler for Get{{entity.namePlural}}Query
+/// </summary>
+public sealed class Get{{entity.namePlural}}QueryHandler
+    : IRequestHandler<Get{{entity.namePlural}}Query, Result<PagedResult<{{entity.name}}ListResponse>>>
+{
+    private readonly I{{entity.name}}Repository _repository;
+    private readonly IMapper _mapper;
+
+    public Get{{entity.namePlural}}QueryHandler(
+        I{{entity.name}}Repository repository,
+        IMapper mapper)
+    {
+        _repository = repository;
+        _mapper = mapper;
+    }
+
+    public async Task<Result<PagedResult<{{entity.name}}ListResponse>>> Handle(
+        Get{{entity.namePlural}}Query request,
+        CancellationToken ct)
+    {
+        var (items, totalCount) = await _repository.GetPagedAsync(
+            request.Page,
+            request.PageSize,
+            request.Search,
+            ct);
+
+        var dtos = _mapper.Map<List<{{entity.name}}ListResponse>>(items);
+        return new PagedResult<{{entity.name}}ListResponse>(
+            dtos,
+            totalCount,
+            request.Page,
+            request.PageSize);
+    }
+}

@@ -1,0 +1,68 @@
+/**
+ * {{entity.name}} Model (DTO)
+ *
+ * Represents the API data transfer object for {{entity.name}}.
+ * Service uses this for API communication.
+ * Mapper converts between {{entity.name}}Model <-> {{entity.name}} Entity.
+ */
+
+/**
+ * {{entity.name}} JSON shape from API
+ */
+export interface {{entity.name}}Json {
+  id: string;
+  name: string;
+  createdAt: string;
+  modifiedAt?: string;
+}
+
+/**
+ * Paginated {{entity.name}} list response from API
+ */
+export interface {{entity.name}}ListResponseJson {
+  items: {{entity.name}}Json[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+}
+
+/**
+ * {{entity.name}} Model class
+ *
+ * Wraps API JSON with fromJson/toJson methods.
+ */
+export class {{entity.name}}Model {
+  constructor(
+    public readonly id: string,
+    public readonly name: string,
+    public readonly createdAt: string,
+    public readonly modifiedAt?: string,
+  ) {}
+
+  /**
+   * Create {{entity.name}}Model from API JSON
+   */
+  static fromJson(json: {{entity.name}}Json): {{entity.name}}Model {
+    return new {{entity.name}}Model(
+      json.id,
+      json.name,
+      json.createdAt,
+      json.modifiedAt,
+    );
+  }
+
+  /**
+   * Convert {{entity.name}}Model to API JSON
+   */
+  toJson(): {{entity.name}}Json {
+    return {
+      id: this.id,
+      name: this.name,
+      createdAt: this.createdAt,
+      modifiedAt: this.modifiedAt,
+    };
+  }
+}

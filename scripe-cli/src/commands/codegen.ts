@@ -1,0 +1,395 @@
+/**
+ * Code generation commands:
+ * scripe new-event / new-spec / new-validator / new-enum / new-middleware / new-hook / new-component / new-page
+ */
+
+import chalk from "chalk";
+import { loadConfig } from "../config/scripe-config.js";
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from "fs";
+import { join } from "path";
+import * as print from "../utils/printer.js";
+import { ensureDir, parseSimpleProperties as parseProperties, parseValidationProps } from "./codegen-helpers.js";
+import { resolveFrontendModulePath } from "../utils/scanner.js";
+
+// ── Event Generator ──
+
+export async function newEventCommand(
+      module: string, eventName: string,
+      opts: { properties?: string; dryRun?: boolean }
+): Promise<void> {
+      const config = loadConfig();
+      const props = parseProperties(opts.properties);
+
+      const eventFile = join(config.paths.backend.modulesDir, module, `${module}.Domain`, "Events", `${eventName}Event.cs`);
+      const handlerFile = join(config.paths.backend.modulesDir, module, `${module}.Application`, "EventHandlers", `${eventName}EventHandler.cs`);
+
+      const eventContent = `using AstraFlow.Mediator;
+
+namespace ${module}.Domain.Events;
+
+public record ${eventName}Event(${props.map((p) => `${p.type} ${p.name}`).join(", ")}) : INotification;
+`;
+
+      const handlerContent = `using AstraFlow.Mediator;
+using Microsoft.Extensions.Logging;
+using ${module}.Domain.Events;
+
+namespace ${module}.Application.EventHandlers;
+
+public class ${eventName}EventHandler : INotificationHandler<${eventName}Event>
+{
+    private readonly ILogger<${eventName}EventHandler> _logger;
+
+    public ${eventName}EventHandler(ILogger<${eventName}EventHandler> logger)
+    {
+        _logger = logger;
+    }
+
+    public Task Handle(${eventName}Event notification, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("Handling ${eventName} event");
+        // TODO: Implement event handling logic
+        return Task.CompletedTask;
+    }
+}
+`;
+
+      if (opts.dryRun) {
+            print.dryRunBanner();
+            print.fileAction("CREATE", eventFile);
+            print.fileAction("CREATE", handlerFile);
+            return;
+      }
+
+      ensureDir(eventFile);
+      ensureDir(handlerFile);
+      writeFileSync(eventFile, eventContent, "utf-8");
+      writeFileSync(handlerFile, handlerContent, "utf-8");
+
+      print.done(`Created ${eventName} event + handler`);
+      print.fileAction("CREATE", eventFile);
+      print.fileAction("CREATE", handlerFile);
+}
+
+// ── Specification Generator ──
+
+export async function newSpecCommand(
+      module: string, entity: string,
+      opts: { filter?: string; dryRun?: boolean }
+): Promise<void> {
+      const config = loadConfig();
+      const filters = opts.filter?.split(",") ?? ["search"];
+
+      const specFile = join(config.paths.backend.modulesDir, module, `${module}.Domain`, "Specifications", `${entity}SearchSpec.cs`);
+
+      const filterLogic = filters.map((f) => {
+            switch (f.trim()) {
+                  case "search": return `        if (!string.IsNullOrWhiteSpace(search))\n        {\n            Query.Where(x => x.Name.Contains(search));\n        }`;
+                  case "status": return `        // TODO: Add status filter\n        // if (status.HasValue) Query.Where(x => x.Status == status.Value);`;
+                  case "dateRange": return `        // TODO: Add date range filter\n        // if (from.HasValue) Query.Where(x => x.CreatedAt >= from.Value);`;
+                  default: return `        // TODO: Implement ${f} filter`;
+            }
+      }).join("\n\n");
+
+      const content = `using Ardalis.Specification;
+using ${module}.Domain.Entities;
+
+namespace ${module}.Domain.Specifications;
+
+public class ${entity}SearchSpec : Specification<${entity}>
+{
+    public ${entity}SearchSpec(string? search = null)
+    {
+${filterLogic}
+
+        Query.OrderByDescending(x => x.CreatedAt);
+    }
+}
+`;
+
+      if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", specFile); return; }
+
+      ensureDir(specFile);
+      writeFileSync(specFile, content, "utf-8");
+      print.done(`Created ${entity}SearchSpec`);
+      print.fileAction("CREATE", specFile);
+}
+
+// ── Validator Generator ──
+
+export async function newValidatorCommand(
+      module: string, command: string,
+      opts: { properties?: string; dryRun?: boolean }
+): Promise<void> {
+      const config = loadConfig();
+      const props = parseValidationProps(opts.properties);
+
+      const validatorFile = join(config.paths.backend.modulesDir, module, `${module}.Application`, "Validators", `${command}CommandValidator.cs`);
+
+      const rules = props.map((p) => {
+            let rule = `        RuleFor(x => x.${p.name})`;
+            if (p.required) rule += `.NotEmpty().WithMessage("${p.name} is required")`;
+            if (p.maxLength) rule += `.MaximumLength(${p.maxLength}).WithMessage("${p.name} must not exceed ${p.maxLength} characters")`;
+            if (p.min !== undefined) rule += `.GreaterThanOrEqualTo(${p.min})`;
+            return `${rule};`;
+      }).join("\n");
+
+      const content = `using FluentValidation;
+using ${module}.Application.Commands;
+
+namespace ${module}.Application.Validators;
+
+public class ${command}CommandValidator : AbstractValidator<${command}Command>
+{
+    public ${command}CommandValidator()
+    {
+${rules}
+    }
+}
+`;
+
+      if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", validatorFile); return; }
+
+      ensureDir(validatorFile);
+      writeFileSync(validatorFile, content, "utf-8");
+      print.done(`Created ${command}CommandValidator`);
+      print.fileAction("CREATE", validatorFile);
+}
+
+// ── Enum Generator ──
+
+export async function newEnumCommand(
+      module: string, enumName: string, valuesStr: string,
+      opts: { dryRun?: boolean }
+): Promise<void> {
+      const config = loadConfig();
+      const values = valuesStr.split(",").map((v) => v.trim());
+
+      const enumFile = join(config.paths.backend.modulesDir, module, `${module}.Domain`, "Enums", `${enumName}.cs`);
+
+      const members = values.map((v, i) => `    ${v} = ${i}`).join(",\n");
+      const content = `namespace ${module}.Domain.Enums;\n\npublic enum ${enumName}\n{\n${members}\n}\n`;
+
+      if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", enumFile); return; }
+
+      ensureDir(enumFile);
+      writeFileSync(enumFile, content, "utf-8");
+      print.done(`Created ${enumName} enum with ${values.length} values`);
+      print.fileAction("CREATE", enumFile);
+}
+
+// ── Middleware Generator ──
+
+export async function newMiddlewareCommand(
+      name: string,
+      opts: { wire?: boolean; dryRun?: boolean }
+): Promise<void> {
+      const config = loadConfig();
+      const middlewareFile = join(config.paths.backend.hostDir, "Middleware", `${name}Middleware.cs`);
+
+      const content = `using System.Net;
+
+namespace API.Middleware;
+
+public class ${name}Middleware
+{
+    private readonly RequestDelegate _next;
+    private readonly ILogger<${name}Middleware> _logger;
+
+    public ${name}Middleware(RequestDelegate next, ILogger<${name}Middleware> logger)
+    {
+        _next = next;
+        _logger = logger;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        // TODO: Implement middleware logic
+        _logger.LogDebug("${name}Middleware executing");
+
+        await _next(context);
+    }
+}
+
+public static class ${name}MiddlewareExtensions
+{
+    public static IApplicationBuilder Use${name}(this IApplicationBuilder builder)
+    {
+        return builder.UseMiddleware<${name}Middleware>();
+    }
+}
+`;
+
+      if (opts.dryRun) {
+            print.dryRunBanner();
+            print.fileAction("CREATE", middlewareFile);
+            if (opts.wire) print.fileAction("MODIFY", join(config.paths.backend.hostDir, "Extensions", "MiddlewarePipeline.cs"), "add middleware to pipeline");
+            return;
+      }
+
+      ensureDir(middlewareFile);
+      writeFileSync(middlewareFile, content, "utf-8");
+      print.done(`Created ${name}Middleware`);
+      print.fileAction("CREATE", middlewareFile);
+
+      if (opts.wire) {
+            const pipelinePath = join(config.paths.backend.hostDir, "Extensions", "MiddlewarePipeline.cs");
+            if (existsSync(pipelinePath)) {
+                  let pipelineContent = readFileSync(pipelinePath, "utf-8");
+                  const mapControllersLine = "        app.MapControllers();";
+                  if (pipelineContent.includes(mapControllersLine)) {
+                        pipelineContent = pipelineContent.replace(
+                              mapControllersLine,
+                              `        app.Use${name}();\r\n${mapControllersLine}`
+                        );
+                        writeFileSync(pipelinePath, pipelineContent, "utf-8");
+                        print.fileAction("MODIFY", pipelinePath, "added middleware to pipeline");
+                  } else {
+                        print.warn("Could not find app.MapControllers() in MiddlewarePipeline.cs. Please wire manually.");
+                  }
+            } else {
+                  print.warn("MiddlewarePipeline.cs not found. Auto-wiring skipped.");
+            }
+      }
+}
+
+// ── React Hook Generator ──
+
+export async function newHookCommand(
+      module: string, hookName: string,
+      opts: { dryRun?: boolean }
+): Promise<void> {
+      const config = loadConfig();
+
+      // Determine if system submodule or standalone module
+      const hookDir = module === "system"
+            ? join(config.paths.frontend.root, "src", "core", "hooks")
+            : join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "viewmodels");
+
+      const hookFile = join(hookDir, `${hookName}.ts`);
+
+      const content = `"use client";
+
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+
+
+const QUERY_KEY = ["${hookName.replace("use", "").toLowerCase()}"];
+
+export function ${hookName}() {
+  const queryClient = useQueryClient();
+
+  const query = useQuery({
+    queryKey: QUERY_KEY,
+    queryFn: async () => {
+      // TODO: Call repository method
+      return [];
+    },
+  });
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+  };
+
+  return {
+    data: query.data,
+    isLoading: query.isLoading,
+    error: query.error,
+    refetch: query.refetch,
+    invalidate,
+  };
+}
+`;
+
+      if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", hookFile); return; }
+
+      ensureDir(hookFile);
+      writeFileSync(hookFile, content, "utf-8");
+      print.done(`Created ${hookName}`);
+      print.fileAction("CREATE", hookFile);
+}
+
+// ── React Component Generator ──
+
+export async function newComponentCommand(
+      module: string, componentName: string,
+      opts: { type?: "ui" | "view"; dryRun?: boolean }
+): Promise<void> {
+      const config = loadConfig();
+      const type = opts.type ?? "ui";
+
+      const compDir = type === "view"
+            ? join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "views")
+            : join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "components");
+
+      const compFile = join(compDir, `${componentName}.tsx`);
+
+      const content = `"use client";
+
+interface ${componentName}Props {
+  // TODO: Define props
+}
+
+export function ${componentName}({}: ${componentName}Props) {
+  return (
+    <div>
+      <h2>${componentName}</h2>
+      {/* TODO: Implement component */}
+    </div>
+  );
+}
+`;
+
+      if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", compFile); return; }
+
+      ensureDir(compFile);
+      writeFileSync(compFile, content, "utf-8");
+      print.done(`Created ${componentName} (${type})`);
+      print.fileAction("CREATE", compFile);
+}
+
+// ── Next.js Page Generator ──
+
+export async function newPageCommand(
+      route: string,
+      opts: { permission?: string; dryRun?: boolean }
+): Promise<void> {
+      const config = loadConfig();
+      const pageDir = join(config.paths.frontend.root, "src", "app", "(modules)", ...route.split("/"));
+      const pageFile = join(pageDir, "page.tsx");
+
+      const componentName = route.split("/").pop()!
+            .replace(/\[.*\]/g, "")
+            .split("-")
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join("") || "Page";
+
+      const content = `export default function ${componentName}Page() {
+  return (
+    <div>
+      <h1>${componentName}</h1>
+      {/* TODO: Import and render the view component */}
+    </div>
+  );
+}
+`;
+
+      if (opts.dryRun) {
+            print.dryRunBanner();
+            print.fileAction("CREATE", pageFile);
+            if (opts.permission) {
+                  print.fileAction("MODIFY", "src/core/common/types/permissions.ts", `add "${opts.permission}"`);
+            }
+            return;
+      }
+
+      ensureDir(pageFile);
+      writeFileSync(pageFile, content, "utf-8");
+      print.done(`Created page: /${route}`);
+      print.fileAction("CREATE", pageFile);
+
+      if (opts.permission) {
+            print.warn(`Remember to add "${opts.permission}" to permissions.ts and PAGE_PERMISSIONS`);
+      }
+}
+
+// ── Helpers ──

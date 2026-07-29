@@ -1,0 +1,47 @@
+using Core.Application.Abstractions;
+using Core.Infrastructure.Database;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{module.name}}.Infrastructure.Persistence;
+
+/// <summary>
+/// SQL Server specific DbContext for {{module.name}} module.
+/// </summary>
+public sealed class SqlServer{{module.name}}DbContext : {{module.name}}DbContext
+{
+    public SqlServer{{module.name}}DbContext(
+        DbContextOptions<SqlServer{{module.name}}DbContext> options,
+        DatabaseOptions databaseOptions,
+        ICurrentUser? currentUser = null)
+        : base(options, databaseOptions, currentUser)
+    {
+    }
+}
+
+/// <summary>
+/// Oracle specific DbContext for {{module.name}} module.
+/// </summary>
+public sealed class Oracle{{module.name}}DbContext : {{module.name}}DbContext
+{
+    public Oracle{{module.name}}DbContext(
+        DbContextOptions<Oracle{{module.name}}DbContext> options,
+        DatabaseOptions databaseOptions,
+        ICurrentUser? currentUser = null)
+        : base(options, databaseOptions, currentUser)
+    {
+    }
+}
+
+/// <summary>
+/// PostgreSQL specific DbContext for {{module.name}} module.
+/// </summary>
+public sealed class PostgreSql{{module.name}}DbContext : {{module.name}}DbContext
+{
+    public PostgreSql{{module.name}}DbContext(
+        DbContextOptions<PostgreSql{{module.name}}DbContext> options,
+        DatabaseOptions databaseOptions,
+        ICurrentUser? currentUser = null)
+        : base(options, databaseOptions, currentUser)
+    {
+    }
+}

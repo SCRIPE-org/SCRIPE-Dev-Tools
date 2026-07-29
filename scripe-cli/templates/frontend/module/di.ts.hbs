@@ -1,0 +1,57 @@
+/**
+* {{module.name}} Module DI Container
+*
+* Provides dependency injection for the {{module.name}} module.
+*
+* Clean Architecture Pattern:
+* - Services wrap IApiService (API calls only)
+* - Repositories use Services and map Models → Entities
+* - ViewModels use Repositories
+*/
+import { getModuleApiService } from "@/core/services/api-factory";
+
+// Service
+import { {{entity.name}}Service } from "./core/src/data/services/{{entity.name}}Service";
+
+// Repository
+import { {{entity.name}}Repository } from "./core/src/data/repositories/{{entity.name}}Repository";
+
+// Interfaces
+import type { I{{entity.name}}Repository } from "./core/src/domain/interfaces/I{{entity.name}}Repository";
+import type { I{{entity.name}}Service } from "./core/src/domain/interfaces/I{{entity.name}}Service";
+
+export interface {{module.name}}Container {
+{{entity.camelName}}Service: I{{entity.name}}Service;
+{{entity.camelName}}Repository: I{{entity.name}}Repository;
+}
+
+let _container: {{module.name}}Container | null = null;
+
+/**
+* Get the {{module.name}} container (lazy initialization)
+*/
+export function get{{module.name}}Container(): {{module.name}}Container {
+if (!_container) {
+const apiService = getModuleApiService("{{module.upperSnakeName}}");
+
+// Create Service (wraps IApiService)
+const {{entity.camelName}}Service = new {{entity.name}}Service(apiService);
+
+// Create Repository (uses Service)
+_container = {
+{{entity.camelName}}Service,
+{{entity.camelName}}Repository: new {{entity.name}}Repository({{entity.camelName}}Service),
+};
+}
+
+return _container;
+}
+
+/**
+* {{module.name}} container accessor (for use in components)
+*/
+export const {{entity.camelName}}Container = {
+get {{entity.camelName}}Repository() {
+return get{{module.name}}Container().{{entity.camelName}}Repository;
+},
+};
