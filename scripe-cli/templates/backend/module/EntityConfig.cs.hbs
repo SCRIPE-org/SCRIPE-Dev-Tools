@@ -8,7 +8,6 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
 {
     public void Configure(EntityTypeBuilder<{{entity.name}}> builder)
     {
-        builder.ToTable("{{entity.namePlural}}");
         builder.HasKey(e => e.Id);
 
         // If this entity becomes tenant-aware (ITenantAwareEntity), uncomment:
