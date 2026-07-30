@@ -73,36 +73,44 @@ export function calculateScore(violations: Violation[]): number {
 
 // ── Frontend Scanner ──────────────────────────────────────────────
 
-export function discoverFrontendModules(frontendRoot: string): Array<{ module: string; features: Array<{ name: string; srcPath: string }> }> {
-  const results: Array<{ module: string; features: Array<{ name: string; srcPath: string }> }> = [];
+export function discoverFrontendModules(frontendRoot: string): Array<{ module: string; features: Array<{ name: string; srcPath: string; coreNested: boolean }> }> {
+  const results: Array<{ module: string; features: Array<{ name: string; srcPath: string; coreNested: boolean }> }> = [];
   const modulesDir = join(frontendRoot, "src", "modules");
   if (!existsSync(modulesDir)) return results;
 
   for (const category of readdirSync(modulesDir).filter(d => statSync(join(modulesDir, d)).isDirectory())) {
+    // "_template" can appear either as a top-level category (modules/_template)
+    // or nested one level in (modules/shared/_template) - skip both. Checking
+    // only the outer loop variable here missed the nested case entirely, which
+    // let the scaffold module fall through to full scanning and produce false
+    // FE-002/FE-003/FE-006/FE-016 criticals against placeholder .gitkeep dirs.
     if (category === "_template") continue;
     const catDir = join(modulesDir, category);
     const directSrcDir = join(catDir, "src");
 
     if (existsSync(directSrcDir) && statSync(directSrcDir).isDirectory()) {
       // Standalone module (e.g. profile, docs)
-      results.push({ module: category, features: [{ name: category, srcPath: directSrcDir }] });
+      results.push({ module: category, features: [{ name: category, srcPath: directSrcDir, coreNested: false }] });
     } else {
       // Category folder or modular setup (e.g. identity, monitoring, catalog)
       for (const mod of readdirSync(catDir).filter(d => statSync(join(catDir, d)).isDirectory())) {
+        if (mod === "_template") continue;
         let srcDir = join(catDir, mod, "src");
+        let coreNested = false;
         // Also support sub-modules nested under core directory (SCRIPE pattern)
         if (!existsSync(srcDir) && existsSync(join(catDir, mod, "core", "src"))) {
           srcDir = join(catDir, mod, "core", "src");
+          coreNested = true;
         }
         if (!existsSync(srcDir)) continue;
-        results.push({ module: `${category}/${mod}`, features: [{ name: mod, srcPath: srcDir }] });
+        results.push({ module: `${category}/${mod}`, features: [{ name: mod, srcPath: srcDir, coreNested }] });
       }
     }
   }
   return results;
 }
 
-export function scanFrontendFeature(srcPath: string, featureName: string, moduleName: string, depth: string): Violation[] {
+export function scanFrontendFeature(srcPath: string, featureName: string, moduleName: string, depth: string, coreNested: boolean = false): Violation[] {
   const violations: Violation[] = [];
   let idCounter = 0;
   const vid = () => `FE-V${String(++idCounter).padStart(3, "0")}`;
@@ -287,9 +295,15 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
     violations.push({ id: vid(), severity: "info", module: moduleName, feature: featureName, rule: "FE-015: Barrel Export", message: "No index.ts barrel export at module root", fix: "Create index.ts re-exporting public API" });
   }
 
-  const parts = moduleName.split("/");
-  const isNested = parts.length === 2;
-  const moduleRootFolder = isNested ? resolve(srcPath, "..", "..") : resolve(srcPath, "..");
+  // moduleRootFolder must reflect how many real directories srcPath sits below
+  // the module root, NOT how many "/"-separated segments are in moduleName.
+  // Those previously matched by coincidence for the common case (category/mod
+  // with mod/core/src) but diverged for standalone modules pushed as
+  // "category/mod" with a direct mod/src (e.g. "shared/docs" -> shared/docs/src,
+  // one level deep, not two) - which produced a false "no di.ts" critical
+  // because it looked for di.ts one directory too high (at the category root
+  // "shared/di.ts" instead of the actual module root "shared/docs/di.ts").
+  const moduleRootFolder = coreNested ? resolve(srcPath, "..", "..") : resolve(srcPath, "..");
   if (!existsSync(join(moduleRootFolder, "di.ts")) && !isUtility) {
     violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-016: DI Container", message: "No di.ts dependency injection container at module root", file: join(moduleRootFolder, "di.ts"), fix: "Create di.ts to register module services and repositories" });
   }
