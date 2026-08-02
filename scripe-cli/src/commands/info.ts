@@ -22,7 +22,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       const events = scan.scanDomainEvents(config.paths.backend.modulesDir);
 
       // Read versions
-      const cliPkg = readPkg(join(config.rootDir, "tools", "scripe-cli", "package.json"));
+      const cliPkg = readPkg(join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli", "package.json"));
       const fePkg = readPkg(join(config.paths.frontend.root, "package.json"));
       const dotnetVer = getVersion("dotnet", "--version") ?? "unknown";
       const nodeVer = getVersion("node", "--version") ?? "unknown";

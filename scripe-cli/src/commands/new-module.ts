@@ -84,7 +84,7 @@ export async function newModuleCommand(
                         name: "colorHue",
                         message: "Color hue (0-360, hit Enter for random):",
                         default: () => Math.floor(Math.random() * 360).toString(),
-                        validate: (input) => {
+                        validate: (input: string) => {
                               const num = parseInt(input, 10);
                               return (!isNaN(num) && num >= 0 && num <= 360) || "Must be 0-360";
                         },

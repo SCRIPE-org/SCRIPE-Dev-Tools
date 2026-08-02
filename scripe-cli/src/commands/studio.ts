@@ -9,12 +9,35 @@ import { existsSync } from "fs";
 import chalk from "chalk";
 import { openBrowser } from "../utils/open-browser.js";
 import { cleanEnv } from "../utils/runner.js";
+import { findProjectRoot, resolveDevToolDir } from "../config/scripe-config.js";
 
 interface StudioOptions {
   dev?: boolean;
   port?: string;
   enginePort?: string;
   browser?: boolean;
+}
+
+function resolveStudioPath(cwd: string = process.cwd()): { studioDir: string; root: string } {
+  const cwdCandidates = [
+    resolve(cwd, "scripe-studio"),
+    resolve(cwd, "SCRIPE-Dev-Tools", "scripe-studio"),
+    resolve(cwd, "..", "scripe-studio"),
+  ];
+
+  for (const candidate of cwdCandidates) {
+    if (existsSync(candidate)) {
+      return { studioDir: candidate, root: cwd };
+    }
+  }
+
+  try {
+    const { rootDir } = findProjectRoot();
+    const studioDir = resolveDevToolDir(rootDir, "scripe-studio");
+    return { studioDir, root: rootDir };
+  } catch {
+    return { studioDir: resolve(cwd, "SCRIPE-Dev-Tools", "scripe-studio"), root: cwd };
+  }
 }
 
 export function registerStudioCommand(program: any) {
@@ -26,12 +49,11 @@ export function registerStudioCommand(program: any) {
     .option("--engine-port <port>", "Engine port (default: 4201)", "4201")
     .option("--no-browser", "Don't auto-open browser")
     .action(async (options: StudioOptions) => {
-      const root = process.cwd();
-      const studioDir = resolve(root, "tools", "scripe-studio");
+      const { studioDir, root } = resolveStudioPath(process.cwd());
 
       if (!existsSync(studioDir)) {
  console.error(chalk.red(" Studio not found at:"), studioDir);
-        console.log(chalk.dim("  Make sure you're running from the SCRIPE root"));
+        console.log(chalk.dim("  Make sure you're running from the SCRIPE root or SCRIPE-Dev-Tools directory"));
         process.exit(1);
       }
 
@@ -132,8 +154,7 @@ export function registerStudioCommand(program: any) {
     .command("build")
     .description("Build Studio engine + UI for production (without starting)")
     .action(async () => {
-      const root = process.cwd();
-      const studioDir = resolve(root, "tools", "scripe-studio");
+      const { studioDir } = resolveStudioPath(process.cwd());
 
       if (!existsSync(studioDir)) {
  console.error(chalk.red(" Studio not found at:"), studioDir);

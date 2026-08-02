@@ -53,7 +53,7 @@ export async function addPackageCommand(
             }
             case "cli": {
                   run(`npm install ${packages.join(" ")}`, {
-                        cwd: join(config.rootDir, "tools", "scripe-cli"),
+                        cwd: join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli"),
                         stdio: "inherit",
                         label: "CLI",
                   });
@@ -103,7 +103,7 @@ export async function removePackageCommand(
             }
             case "cli": {
                   run(`npm uninstall ${packages.join(" ")}`, {
-                        cwd: join(config.rootDir, "tools", "scripe-cli"),
+                        cwd: join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli"),
                         stdio: "inherit",
                   });
                   break;
@@ -148,7 +148,7 @@ export async function outdatedCommand(
       // CLI
       if (!target || target === "cli") {
             console.log(chalk.magenta("  [CLI]"));
-            const result = tryRun("npm outdated", { cwd: join(config.rootDir, "tools", "scripe-cli") });
+            const result = tryRun("npm outdated", { cwd: join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli") });
             console.log(result.output || chalk.dim("  All packages up to date"));
       }
 }

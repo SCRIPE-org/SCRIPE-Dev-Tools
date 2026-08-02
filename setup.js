@@ -20,7 +20,7 @@ function log(msg, color = colors.reset) {
 function runCommand(command, cwd) {
   log(`\n> Running: ${command}`, colors.cyan);
   try {
-    execSync(command, { cwd, stdio: 'inherit' });
+    execSync(command, { cwd, stdio: 'inherit', env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: 'true' } });
   } catch (error) {
     log(`\n❌ Error executing: ${command}`, colors.red);
     if (process.platform === 'win32' && command.includes('npm link')) {

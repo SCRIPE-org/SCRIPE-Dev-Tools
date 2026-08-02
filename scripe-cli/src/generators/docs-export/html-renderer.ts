@@ -5,6 +5,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { marked } from "marked";
+// @ts-ignore
 import hljs from "highlight.js";
 import type { DocFile, ExportConfig } from "./types.js";
 import { orderFiles, splitByScope, groupByDirectory, slugify, prettifyFolder } from "./collector.js";
