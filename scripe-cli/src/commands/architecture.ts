@@ -364,7 +364,7 @@ export async function openCommand(
   const config = loadConfig();
   const targets: Record<string, string> = {
     "studio": `http://localhost:4200`,
-    "swagger": `http://localhost:${(config as any).backendPort || 5001}/swagger`,
+    "swagger": `http://localhost:${(config as any).backendPort || 5035}/swagger`,
     "frontend": `http://localhost:${(config as any).frontendPort || 3000}`,
     "dashboard": `http://localhost:${(config as any).frontendPort || 3000}/dashboard`,
   };
