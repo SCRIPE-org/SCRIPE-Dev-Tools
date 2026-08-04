@@ -288,7 +288,7 @@ export async function reportCommand(
 
   // Check health
   try {
-    execSync(`curl -s http://localhost:${(config as any).backendPort || 5001}/health`, { encoding: "utf-8" });
+    execSync(`curl -s http://localhost:${(config as any).backendPort || 5035}/health`, { encoding: "utf-8" });
  console.log(` Backend Health: ${chalk.green(" Healthy")}`);
   } catch {
  console.log(` Backend Health: ${chalk.red(" Not reachable")}`);

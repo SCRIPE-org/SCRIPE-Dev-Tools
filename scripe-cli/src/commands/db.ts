@@ -1,9 +1,9 @@
 import { join } from "path";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { readFileSync, existsSync, readdirSync, statSync } from "fs";
 import { loadConfig } from "../config/scripe-config.js";
 import { log } from "../utils/logger.js";
-import { toPascalCase } from "../utils/naming.js";
+import { toPascalCase, assertSafeName } from "../utils/naming.js";
 import { resolveEnvironment, detectDatabaseProviderForEnv, ensureRestore } from "../utils/resolve-environment.js";
 import { cleanEnv } from "../utils/runner.js";
 
@@ -24,6 +24,8 @@ function resolveProviders(providerOpt?: string): string[] {
 }
 
 export async function dbAddMigrationCommand(name: string, moduleNameRaw: string, providerOpt?: string, envFlag?: string) {
+      assertSafeName(name, "migration name");
+      assertSafeName(moduleNameRaw, "module name");
       const moduleName = toPascalCase(moduleNameRaw);
       const config = loadConfig();
       ensureRestore();
@@ -42,12 +44,14 @@ export async function dbAddMigrationCommand(name: string, moduleNameRaw: string,
             const contextName = `${provider}${moduleName}DbContext`;
             const outputDir = `Migrations/${provider}`;
 
-            const cmd = `dotnet ef migrations add ${name} --project "${moduleDir}" --startup-project "${apiProjectDir}" --context ${contextName} --output-dir ${outputDir}`;
+            // Argument-array invocation (no shell): `name`/`moduleName` can never be
+            // interpreted as extra shell commands, regardless of their contents.
+            const args = ["ef", "migrations", "add", name, "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName, "--output-dir", outputDir];
 
             try {
-                  log.info(`> ${cmd}`);
-                  execSync(cmd, { 
-                        stdio: "inherit", 
+                  log.info(`> dotnet ${args.join(" ")}`);
+                  execFileSync("dotnet", args, {
+                        stdio: "inherit",
                         env: { ...cleanEnv(), ...resolved.envVars }
                   });
                   log.success(`Successfully generated ${provider} migration.`);
@@ -64,6 +68,7 @@ export async function dbAddMigrationCommand(name: string, moduleNameRaw: string,
 }
 
 export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOpt?: string, envFlag?: string) {
+      assertSafeName(moduleNameRaw, "module name");
       const moduleName = toPascalCase(moduleNameRaw);
       const config = loadConfig();
       ensureRestore();
@@ -84,12 +89,13 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
  log.info(`Removing latest migration for ${provider}...${useForce ? " (force not active provider)" : ""}`);
 
             const contextName = `${provider}${moduleName}DbContext`;
-            const cmd = `dotnet ef migrations remove --project "${moduleDir}" --startup-project "${apiProjectDir}" --context ${contextName}${useForce ? " --force" : ""}`;
+            const args = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
+            if (useForce) args.push("--force");
 
             try {
-                  log.info(`> ${cmd}`);
-                  execSync(cmd, { 
-                        stdio: "inherit", 
+                  log.info(`> dotnet ${args.join(" ")}`);
+                  execFileSync("dotnet", args, {
+                        stdio: "inherit",
                         env: { ...cleanEnv(), ...resolved.envVars }
                   });
                   log.success(`Successfully removed ${provider} migration.`);
@@ -112,12 +118,12 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
       // 1. Remove from active provider first to ensure DB checks pass
       log.info(`Removing latest migration for active provider (${activeProvider})...`);
       const activeContextName = `${activeProvider}${moduleName}DbContext`;
-      const activeCmd = `dotnet ef migrations remove --project "${moduleDir}" --startup-project "${apiProjectDir}" --context ${activeContextName}`;
+      const activeArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", activeContextName];
 
       try {
-            log.info(`> ${activeCmd}`);
-            execSync(activeCmd, { 
-                  stdio: "inherit", 
+            log.info(`> dotnet ${activeArgs.join(" ")}`);
+            execFileSync("dotnet", activeArgs, {
+                  stdio: "inherit",
                   env: { ...cleanEnv(), ...resolved.envVars }
             });
             log.success(`Successfully removed active ${activeProvider} migration.`);
@@ -131,12 +137,12 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
             log.info(`Force removing latest migration for ${provider}...`);
 
             const contextName = `${provider}${moduleName}DbContext`;
-            const cmd = `dotnet ef migrations remove --project "${moduleDir}" --startup-project "${apiProjectDir}" --context ${contextName} --force`;
+            const forceArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName, "--force"];
 
             try {
-                  log.info(`> ${cmd}`);
-                  execSync(cmd, { 
-                        stdio: "inherit", 
+                  log.info(`> dotnet ${forceArgs.join(" ")}`);
+                  execFileSync("dotnet", forceArgs, {
+                        stdio: "inherit",
                         env: { ...cleanEnv(), ...resolved.envVars }
                   });
                   log.success(`Successfully force-removed ${provider} migration.`);
@@ -153,7 +159,9 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
 }
 
 
-export async function dbUpdateCommand(moduleNameRaw: string, providerOpt: string | undefined, migration?: string, envFlag?: string) {
+export async function dbUpdateCommand(moduleNameRaw: string, providerOpt: string | undefined, migration?: string, envFlag?: string, confirm?: boolean) {
+      assertSafeName(moduleNameRaw, "module name");
+      if (migration) assertSafeName(migration, "migration name");
       const moduleName = toPascalCase(moduleNameRaw);
       const config = loadConfig();
       ensureRestore();
@@ -161,6 +169,14 @@ export async function dbUpdateCommand(moduleNameRaw: string, providerOpt: string
       const apiProjectDir = config.paths.backend.hostDir;
       const provider = providerOpt || detectDatabaseProviderForEnv(apiProjectDir, envFlag);
       const resolved = resolveEnvironment(envFlag);
+
+      // Symmetric with `db reset`'s --confirm gate: applying migrations to
+      // Production must be an explicit, deliberate action, not a fat-fingered
+      // default target.
+      if (resolved.aspnetEnv === "Production" && !confirm) {
+            log.error(`Refusing to update the PRODUCTION database for "${moduleName}". Use --confirm to proceed.`);
+            process.exit(1);
+      }
 
  log.header(`SCRIPE CLI DB Update: ${moduleName} (${provider}) [${resolved.label}]`);
 
@@ -171,16 +187,16 @@ export async function dbUpdateCommand(moduleNameRaw: string, providerOpt: string
       const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
       const contextName = `${provider}${moduleName}DbContext`;
 
-      let cmd = `dotnet ef database update`;
-      if (migration) {
-            cmd += ` ${migration}`;
-      }
-      cmd += ` --project "${moduleDir}" --startup-project "${apiProjectDir}" --context ${contextName}`;
+      // Argument-array invocation (no shell): `migration`/`moduleName` can
+      // never be interpreted as extra shell commands, regardless of contents.
+      const args = ["ef", "database", "update"];
+      if (migration) args.push(migration);
+      args.push("--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName);
 
       try {
-            log.info(`> ${cmd}`);
-            execSync(cmd, { 
-                  stdio: "inherit", 
+            log.info(`> dotnet ${args.join(" ")}`);
+            execFileSync("dotnet", args, {
+                  stdio: "inherit",
                   env: { ...cleanEnv(), ...resolved.envVars }
             });
             log.success(`Successfully updated ${provider} database for ${moduleName}.`);
@@ -207,12 +223,20 @@ function discoverModules(modulesDir: string): string[] {
             .sort();
 }
 
-export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string) {
+export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string, confirm?: boolean) {
       const config = loadConfig();
       ensureRestore();
       const apiProjectDir = config.paths.backend.hostDir;
       const provider = providerOpt || detectDatabaseProviderForEnv(apiProjectDir, envFlag);
       const resolved = resolveEnvironment(envFlag);
+
+      // Symmetric with `db reset`'s --confirm gate: applying migrations to
+      // Production must be an explicit, deliberate action, not a fat-fingered
+      // default target.
+      if (resolved.aspnetEnv === "Production" && !confirm) {
+            log.error("Refusing to update ALL module databases in PRODUCTION. Use --confirm to proceed.");
+            process.exit(1);
+      }
 
       const modules = discoverModules(config.paths.backend.modulesDir);
 
@@ -236,13 +260,13 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string)
             const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
             const contextName = `${provider}${moduleName}DbContext`;
 
-            const cmd = `dotnet ef database update --project "${moduleDir}" --startup-project "${apiProjectDir}" --context ${contextName}`;
+            const args = ["ef", "database", "update", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
 
             try {
                   log.info(`[${moduleName}] Updating database...`);
-                  log.info(`> ${cmd}`);
-                  execSync(cmd, { 
-                        stdio: "inherit", 
+                  log.info(`> dotnet ${args.join(" ")}`);
+                  execFileSync("dotnet", args, {
+                        stdio: "inherit",
                         env: { ...cleanEnv(), ...resolved.envVars }
                   });
                   log.success(`[${moduleName}] Database updated successfully.`);

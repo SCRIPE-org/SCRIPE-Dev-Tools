@@ -67,7 +67,7 @@ export async function secretScanCommand(): Promise<void> {
 
 export async function corsCheckCommand(opts: { url?: string }): Promise<void> {
   const config = loadConfig();
-  const url = opts.url || `http://localhost:${(config as any).backendPort || 5001}`;
+  const url = opts.url || `http://localhost:${(config as any).backendPort || 5035}`;
  console.log(chalk.bold("\n CORS Configuration Check\n"));
   console.log(`  Target: ${chalk.cyan(url)}`);
   try {

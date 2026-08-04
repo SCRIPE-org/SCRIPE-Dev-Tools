@@ -453,7 +453,7 @@ scripe sync-api <url> -m <module> [options]
 
 | Argument | Description |
 |---|---|
-| `<url>` | Swagger JSON URL (e.g., `https://localhost:5001/swagger/v1/swagger.json`) |
+| `<url>` | Swagger JSON URL (e.g., `https://localhost:5035/swagger/v1/swagger.json`) |
 
 | Option | Description |
 |---|---|
@@ -463,7 +463,7 @@ scripe sync-api <url> -m <module> [options]
 **Example:**
 
 ```bash
-scripe sync-api https://localhost:5001/swagger/v1/swagger.json -m products
+scripe sync-api https://localhost:5035/swagger/v1/swagger.json -m products
 ```
 
 **What gets generated:**
@@ -1342,7 +1342,7 @@ scripe open <target>
 | Target | Opens |
 |---|---|
 | `studio` | Studio UI at `http://localhost:4200` |
-| `swagger` | Swagger UI at `https://localhost:5001/swagger` |
+| `swagger` | Swagger UI at `https://localhost:5035/swagger` |
 | `frontend` | Frontend at `http://localhost:3000` |
 | `dashboard` | Studio dashboard |
 | `<module>` | Module directory in file explorer |
@@ -1834,7 +1834,7 @@ scripe cors check [--url <url>]
 
 | Option | Default | Description |
 |---|---|---|
-| `--url` | `https://localhost:5001` | Backend URL to test |
+| `--url` | `https://localhost:5035` | Backend URL to test |
 
 Sends preflight requests and validates: allowed origins, methods, headers, credentials policy, and max-age configuration.
 

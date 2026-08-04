@@ -35,7 +35,7 @@ public sealed class Get{{entity.name}}ByIdQueryHandlerTests
         var existingEntity = new Entity { Id = decryptedGuid };
         var expectedResponse = new {{entity.name}}Response { Id = query.Id };
 
-        _idEncryption.Decrypt(query.Id).Returns(decryptedGuid);
+        _idEncryption.TryDecrypt(query.Id).Returns(decryptedGuid);
         _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns(existingEntity);
         _mapper.Map<{{entity.name}}Response>(existingEntity).Returns(expectedResponse);
 
@@ -52,7 +52,7 @@ public sealed class Get{{entity.name}}ByIdQueryHandlerTests
     {
         // Arrange
         var query = new Get{{entity.name}}ByIdQuery("invalid-id");
-        _idEncryption.Decrypt(query.Id).Returns(Guid.Empty);
+        _idEncryption.TryDecrypt(query.Id).Returns((Guid?)null);
 
         // Act
         var result = await _handler.Handle(query, CancellationToken.None);
@@ -69,7 +69,7 @@ public sealed class Get{{entity.name}}ByIdQueryHandlerTests
         var query = new Get{{entity.name}}ByIdQuery("encrypted-id");
         var decryptedGuid = Guid.NewGuid();
 
-        _idEncryption.Decrypt(query.Id).Returns(decryptedGuid);
+        _idEncryption.TryDecrypt(query.Id).Returns(decryptedGuid);
         _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns((Entity?)null);
         _l.NotFound(Arg.Any<string>()).Returns("Not found");
 

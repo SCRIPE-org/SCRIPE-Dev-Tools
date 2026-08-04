@@ -9,7 +9,7 @@ import { join } from "path";
 import { existsSync, writeFileSync, readFileSync } from "fs";
 import { createFile, ensureDir, readFile, insertBefore, insertAfter, normalizeEndings, stripJsonComments } from "../../utils/file-ops.js";
 import { renderTemplate } from "../../utils/template-engine.js";
-import { createNamingContext, toSingular, toPascalCase, type NamingContext } from "../../utils/naming.js";
+import { createNamingContext, toSingular, toPascalCase, assertSafeName, type NamingContext } from "../../utils/naming.js";
 import { addModuleToSln } from "./sln-modifier.js";
 import { log } from "../../utils/logger.js";
 import type { ResolvedConfig } from "../../config/scripe-config.js";
@@ -52,6 +52,11 @@ export async function generateBackendModule(
       dryRun = false,
       moduleOptions: BackendModuleOptions = {}
 ): Promise<BackendModuleResult> {
+      // Validate BEFORE any path is built from this name: naming.ts derives every
+      // path/file-name variant (name, kebabName, ...) from the same raw string, so
+      // a single check here closes traversal/absolute-path injection for all of them.
+      assertSafeName(moduleName, "module name");
+      if (moduleOptions.entityName) assertSafeName(moduleOptions.entityName, "entity name");
       const naming = createNamingContext(moduleName);
       const moduleDir = join(config.paths.backend.modulesDir, naming.name);
       const templatesDir = config.paths.cli.templatesDir;

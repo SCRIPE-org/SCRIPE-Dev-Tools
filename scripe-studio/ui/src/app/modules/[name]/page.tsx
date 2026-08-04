@@ -447,13 +447,13 @@ export default function ModuleDetailPage() {
                                 ? "bg-gradient-to-br from-emerald-500/20 to-green-500/20"
                                 : isReservedByOther
                                   ? "bg-gradient-to-br from-amber-500/20 to-orange-500/20"
-                                  : "bg-gradient-to-br from-violet-500/20 to-purple-500/20"
+                                  : "bg-[rgb(var(--surface-hover))]"
                             )}>
                               {isLinkedHere
                                 ? <Check className="w-3.5 h-3.5 text-emerald-400" />
                                 : isReservedByOther
                                   ? <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                                  : <Globe className="w-3.5 h-3.5 text-violet-400" />}
+                                  : <Globe className="w-3.5 h-3.5 text-[rgb(var(--text-muted))]" />}
                             </div>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2">
@@ -551,7 +551,7 @@ export default function ModuleDetailPage() {
                     <input
                       id={`sync-api-url-${name}`}
                       type="text"
-                      placeholder="https://localhost:5001/swagger/v1/swagger.json"
+                      placeholder="https://localhost:5035/swagger/v1/swagger.json"
                       className="flex-1 px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] placeholder:text-[rgb(var(--text-muted))] focus:outline-none focus:ring-1 focus:ring-blue-500/50"
                     />
                     <button

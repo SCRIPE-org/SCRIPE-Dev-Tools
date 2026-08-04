@@ -7,7 +7,7 @@
  * - Repository method stubs grouped by tag
  *
  * Usage:
- *   scripe sync-api https://localhost:5001/swagger/v1/swagger.json -m Products
+ *   scripe sync-api https://localhost:5035/swagger/v1/swagger.json -m Products
  *   scripe sync-api ./swagger.json -m Products --dry-run
  */
 

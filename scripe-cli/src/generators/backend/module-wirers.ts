@@ -368,7 +368,7 @@ export function wireFrontendEnv(frontendRoot: string, naming: NamingContext, por
     "# ============================================",
     "",
     "# Base API URL (monolith mode - all modules use this)",
-    "NEXT_PUBLIC_API_URL=https://localhost:5001/api",
+    "NEXT_PUBLIC_API_URL=https://localhost:5035/api",
     "",
     "# ── Module-Specific API URLs (microservice mode) ──",
     "# Leave empty to use NEXT_PUBLIC_API_URL as fallback",

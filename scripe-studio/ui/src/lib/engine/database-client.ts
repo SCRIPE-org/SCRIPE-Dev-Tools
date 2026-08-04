@@ -12,8 +12,11 @@ export const databaseClient = {
     request<{ id: string }>(`/database/status?${all ? "all=true" : ""}${module ? `&module=${module}` : ""}${env ? `&env=${env}` : ""}`),
   databaseBackup: (options?: { module?: string; all?: boolean; output?: string; env?: string }) =>
     request<{ id: string }>("/database/backup", { method: "POST", body: JSON.stringify(options ?? {}) }),
-  databaseReset: (module: string, env?: string) =>
-    request<{ id: string }>("/database/reset", { method: "POST", body: JSON.stringify({ module, env }) }),
+  // `confirm` must exactly match `module` -- the engine rejects the reset
+  // otherwise. This is what actually proves a user confirmed the action;
+  // it must be the value typed into the confirmation dialog, not assumed.
+  databaseReset: (module: string, confirm: string, env?: string) =>
+    request<{ id: string }>("/database/reset", { method: "POST", body: JSON.stringify({ module, confirm, env }) }),
 
   // Extended
   dbCompare: (source: string, target: string, module?: string) =>

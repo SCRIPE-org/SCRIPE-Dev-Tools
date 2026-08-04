@@ -83,7 +83,7 @@ export function registerScaffoldingCommands(program: Command): void {
 
   program.command("sync-api")
     .description("Generate frontend proxy code from Swagger/OpenAPI JSON")
-    .argument("<url>", "Swagger JSON URL (e.g., https://localhost:5001/swagger/v1/swagger.json)")
+    .argument("<url>", "Swagger JSON URL (e.g., https://localhost:5035/swagger/v1/swagger.json)")
     .requiredOption("-m, --module <module>", "Target frontend module name")
     .option("--dry-run", "Preview files without creating them")
     .action(async (url: string, opts: Record<string, unknown>) => {
