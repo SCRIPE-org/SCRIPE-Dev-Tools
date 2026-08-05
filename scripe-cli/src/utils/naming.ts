@@ -127,6 +127,33 @@ export function assertSafeRoutePath(route: string, label = "route"): string {
       return route;
 }
 
+/** Characters allowed in an npm/NuGet package specifier: name, scope, version range. */
+const SAFE_PACKAGE_SPEC_PATTERN = /^[A-Za-z0-9@/_.^~+-]+$/;
+
+/**
+ * Validate a user-supplied package specifier (npm or NuGet) before it is
+ * interpolated into a package-manager shell command (`pnpm add`, `npm
+ * install`, `dotnet add package`, etc.). Package managers on Windows are
+ * invoked through a shell (see naming.ts callers in packages.ts), so this
+ * is the only line of defense against shell metacharacters in a package
+ * name/version -- covers plain names ("lodash"), scoped names
+ * ("@scope/name"), and version ranges ("lodash@^4.17.21").
+ *
+ * @throws Error if the spec is empty or contains disallowed characters.
+ */
+export function assertSafePackageSpec(spec: string, label = "package"): string {
+      if (typeof spec !== "string" || spec.trim().length === 0) {
+            throw new Error(`Invalid ${label}: must be a non-empty string.`);
+      }
+      if (!SAFE_PACKAGE_SPEC_PATTERN.test(spec)) {
+            throw new Error(
+                  `Invalid ${label} "${spec}": only letters, digits, "@", "/", "-", "_", ".", "^", "~" and "+" ` +
+                  `are allowed (no spaces or shell characters).`
+            );
+      }
+      return spec;
+}
+
 export function createNamingContext(entityName: string): NamingContext {
       const name = toPascalCase(entityName);
       const namePlural = toPlural(name);

@@ -10,7 +10,7 @@ import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readdirSync, writeFileSync, mkdirSync } from "fs";
 import { join } from "path";
-import { execSync } from "child_process";
+import { execSync, execFileSync } from "child_process";
 import * as print from "../utils/printer.js";
 export { secretScanCommand, corsCheckCommand, permissionsAuditCommand, licenseCheckCommand, ciPipelineCommand } from "./enterprise-security.js";
 
@@ -62,11 +62,19 @@ export async function cacheFlushCommand(
   }
 
   const redis = (config as any).redis?.connectionString || "localhost:6379";
+  const redisHost = redis.split(":")[0];
+  const redisPort = redis.split(":")[1] || "6379";
   try {
     if (opts.all) {
-      execSync(`redis-cli -h ${redis.split(":")[0]} -p ${redis.split(":")[1] || "6379"} FLUSHALL`, { encoding: "utf-8" });
+      execFileSync("redis-cli", ["-h", redisHost, "-p", redisPort, "FLUSHALL"], { encoding: "utf-8" });
     } else if (opts.prefix) {
-      execSync(`redis-cli -h ${redis.split(":")[0]} -p ${redis.split(":")[1] || "6379"} --scan --pattern "${opts.prefix}*" | xargs redis-cli DEL`, { encoding: "utf-8" });
+      // Two argument-array invocations instead of a shell pipe (`| xargs`):
+      // `opts.prefix` can never be interpreted as extra shell commands this way.
+      const scanned = execFileSync("redis-cli", ["-h", redisHost, "-p", redisPort, "--scan", "--pattern", `${opts.prefix}*`], { encoding: "utf-8" });
+      const keys = scanned.split("\n").map(k => k.trim()).filter(Boolean);
+      if (keys.length > 0) {
+        execFileSync("redis-cli", ["-h", redisHost, "-p", redisPort, "DEL", ...keys], { encoding: "utf-8" });
+      }
     }
     print.done("Cache flushed successfully");
   } catch {
@@ -80,7 +88,7 @@ export async function cacheStatsCommand(): Promise<void> {
 
   const redis = (config as any).redis?.connectionString || "localhost:6379";
   try {
-    const info = execSync(`redis-cli -h ${redis.split(":")[0]} -p ${redis.split(":")[1] || "6379"} INFO memory`, { encoding: "utf-8" });
+    const info = execFileSync("redis-cli", ["-h", redis.split(":")[0], "-p", redis.split(":")[1] || "6379", "INFO", "memory"], { encoding: "utf-8" });
     const lines = info.split("\n").filter(l => l.includes(":"));
     for (const line of lines.slice(0, 10)) {
       const [key, value] = line.split(":");
@@ -111,7 +119,11 @@ export async function webhookTestCommand(
 
   if (opts.url) {
     try {
-      execSync(`curl -X POST -H "Content-Type: application/json" -d '${payload}' "${opts.url}"`, { encoding: "utf-8" });
+      // Argument-array invocation (no shell): `payload` embeds the raw
+      // `eventType` CLI argument, and `opts.url` is a raw --url value; neither
+      // can be interpreted as extra shell commands this way (classic
+      // `curl -d 'JSON'` injection is exactly what this avoids).
+      execFileSync("curl", ["-X", "POST", "-H", "Content-Type: application/json", "-d", payload, opts.url], { encoding: "utf-8" });
       print.done("Webhook dispatched successfully");
     } catch {
  print.error("Webhook dispatch failed verify URL is reachable");
@@ -161,12 +173,14 @@ export async function benchmarkCommand(
   try {
     // Try bombardier first, then ab, then curl loop
     execSync("bombardier --version", { encoding: "utf-8", stdio: "pipe" });
-    execSync(`bombardier -c 10 -d ${duration} -r ${parseInt(rps)} ${url}`, { encoding: "utf-8", stdio: "inherit" });
+    // Argument-array invocation (no shell): `duration`/`rps`/`url` are raw CLI
+    // values and can never be interpreted as extra shell commands this way.
+    execFileSync("bombardier", ["-c", "10", "-d", duration, "-r", String(parseInt(rps)), url], { encoding: "utf-8", stdio: "inherit" });
   } catch {
     try {
       execSync("ab -V", { encoding: "utf-8", stdio: "pipe" });
       const secs = parseInt(duration.replace("s", ""));
-      execSync(`ab -n ${parseInt(rps) * secs} -c 10 ${url}`, { encoding: "utf-8", stdio: "inherit" });
+      execFileSync("ab", ["-n", String(parseInt(rps) * secs), "-c", "10", url], { encoding: "utf-8", stdio: "inherit" });
     } catch {
       print.warn("No benchmark tool found. Install: bombardier, ab, or hey");
       console.log(chalk.dim("  PowerShell alternative:"));
@@ -185,8 +199,11 @@ export async function changelogCommand(
  console.log(chalk.bold("\n Generating Changelog\n"));
 
   try {
-    const log = execSync(
-      `git log ${since}..HEAD --pretty=format:"%h %s (%an, %ar)" --no-merges`,
+    // Argument-array invocation (no shell): `since` (from --since) can never
+    // be interpreted as extra shell commands, regardless of its contents.
+    const log = execFileSync(
+      "git",
+      ["log", `${since}..HEAD`, "--pretty=format:%h %s (%an, %ar)", "--no-merges"],
       { cwd: config.rootDir, encoding: "utf-8" }
     ).trim();
 
@@ -288,7 +305,7 @@ export async function reportCommand(
 
   // Check health
   try {
-    execSync(`curl -s http://localhost:${(config as any).backendPort || 5035}/health`, { encoding: "utf-8" });
+    execFileSync("curl", ["-s", `http://localhost:${(config as any).backendPort || 5035}/health`], { encoding: "utf-8" });
  console.log(` Backend Health: ${chalk.green(" Healthy")}`);
   } catch {
  console.log(` Backend Health: ${chalk.red(" Not reachable")}`);

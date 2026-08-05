@@ -29,7 +29,16 @@ interface StartOptions {
  * Resolve frontend port: CLI flag config scanning env fallback 3000
  */
 function resolveFrontendPort(overridePort?: string): string {
-  if (overridePort) return overridePort;
+  if (overridePort) {
+    // `port` is later passed to `pnpm` (a Windows .cmd shim spawned through a
+    // shell -- see spawnPrefixed), so it must be validated here at the
+    // source rather than relying on shell quoting to neutralize it.
+    if (!/^\d{1,5}$/.test(overridePort)) {
+      console.error(chalk.red(` Invalid --port "${overridePort}": must be a number.`));
+      process.exit(1);
+    }
+    return overridePort;
+  }
 
   // Try to read from frontend .env files
   const config = loadConfig();
@@ -161,6 +170,9 @@ export async function startCommand(
       }, 3000);
     }
 
+    // pnpm resolves to a .cmd/.ps1 shim on Windows and needs a shell to launch;
+    // `port` is validated as numeric in resolveFrontendPort() above, so it
+    // can't carry shell metacharacters through this shell:true invocation.
     const fe = spawn("pnpm", ["start", "-p", port], {
       cwd: config.paths.frontend.root,
       stdio: "inherit",
@@ -192,10 +204,10 @@ export async function startCommand(
       console.log(chalk.dim(`  Mode: Published DLL (${dllName})`));
       console.log(chalk.dim(`  Dir:  ${publishDir}\n`));
 
+      // dotnet is a real executable and runs fine without a shell.
       const be = spawn("dotnet", [dllName], {
         cwd: publishDir,
         stdio: "inherit",
-        shell: true,
         env: { ...cleanEnv(), ...resolved.envVars },
       });
 
@@ -212,7 +224,6 @@ export async function startCommand(
       const be = spawn("dotnet", ["run", "--configuration", "Release", "--no-launch-profile"], {
         cwd: config.paths.backend.hostDir,
         stdio: "inherit",
-        shell: true,
         env: { ...cleanEnv(), ...resolved.envVars },
       });
 

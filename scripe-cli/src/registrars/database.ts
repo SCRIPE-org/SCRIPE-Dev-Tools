@@ -83,9 +83,9 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action((opts) => dbBackupCommand(opts));
 
-  db.command("compare").description("Compare database schemas")
-    .argument("<source>", "Source environment")
-    .argument("<target>", "Target environment")
+  db.command("compare").description("[NOT YET IMPLEMENTED] Lists local migration-file counts per module/provider -- does not connect to <source>/<target> or diff schemas")
+    .argument("<source>", "Accepted, echoed to output, not otherwise used yet")
+    .argument("<target>", "Accepted, echoed to output, not otherwise used yet")
     .option("-m, --module <name>", "Specific module")
     .action((src, tgt, opts) => dbCompareCommand(src, tgt, opts));
 
@@ -97,25 +97,25 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-m, --module <name>", "Specific module")
     .action((opts) => dbHistoryCommand(opts));
 
-  db.command("generate-seed").description("Generate seeder from current data")
+  db.command("generate-seed").description("Scaffold an empty seeder class template (does not read current DB rows)")
     .argument("<module>", "Module name")
     .argument("<entity>", "Entity name")
     .option("--dry-run", "Preview files")
     .action((mod, entity, opts) => dbGenerateSeedCommand(mod, entity, opts));
 
-  db.command("anonymize").description("Scramble PII data in local database")
+  db.command("anonymize").description("[NOT YET IMPLEMENTED] Prints the anonymization strategy only -- does not modify the database")
     .option("-m, --module <name>", "Specific module")
     .option("--dry-run", "Preview changes")
     .action((opts) => dbAnonymizeCommand(opts));
 
-  db.command("export").description("Export module data as SQL/JSON")
+  db.command("export").description("Export module schema as SQL (dotnet ef dbcontext script); --format json [default] is NOT YET IMPLEMENTED")
     .option("-m, --module <name>", "Specific module")
     .option("--format <format>", "Format: sql | json", "json")
     .option("-o, --output <path>", "Output directory")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action((opts) => dbExportCommand(opts));
 
-  db.command("import").description("Import data from SQL/JSON file")
+  db.command("import").description("[NOT YET IMPLEMENTED] Validates that <file> exists -- does not parse or execute an import")
     .argument("<file>", "File to import")
     .option("-m, --module <name>", "Target module")
     .action((file, opts) => dbImportCommand(file, opts));

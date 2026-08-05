@@ -111,17 +111,30 @@ export function cleanEnv(): NodeJS.ProcessEnv {
       return env;
 }
 
+/**
+ * npm-ecosystem commands that resolve to a .cmd/.ps1 shim on Windows: Node
+ * can only launch these through a shell (spawn without `shell` fails with
+ * ENOENT/EINVAL). Real executables (dotnet, git, docker...) don't need it.
+ */
+const WINDOWS_SHELL_COMMANDS = new Set(["pnpm", "npm", "npx", "yarn", "scripe"]);
+
 export function spawnPrefixed(
       cmd: string,
       args: string[],
       opts: { cwd: string; prefix: string; color: (s: string) => string; env?: Record<string, string> }
 ): ChildProcess {
-      // Join cmd + args to avoid DEP0190 (shell:true + args is deprecated in Node 22+)
-      const fullCmd = [cmd, ...args].join(" ");
-      const child = spawn(fullCmd, [], {
+      // Pass `cmd`/`args` straight through instead of joining into one string.
+      // Joining used to be done "to avoid DEP0190 (shell:true + args is
+      // deprecated)", but that only silenced the warning -- Node still runs
+      // shell:true commands unescaped either way, so callers must not pass
+      // unvalidated user input in `args` when `cmd` needs a shell. Since most
+      // commands here (dotnet, git, docker) are real executables, only
+      // opt into `shell` for the ones that actually require it.
+      const needsShell = process.platform === "win32" && WINDOWS_SHELL_COMMANDS.has(cmd);
+      const child = spawn(cmd, args, {
             cwd: opts.cwd,
             stdio: ["ignore", "pipe", "pipe"],
-            shell: true,
+            shell: needsShell,
             env: { ...cleanEnv(), ...opts.env },
       });
 

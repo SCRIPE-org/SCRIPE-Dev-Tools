@@ -9,6 +9,7 @@ import { join } from "path";
 import * as print from "../utils/printer.js";
 import * as scan from "../utils/scanner.js";
 import { getVersion } from "../utils/runner.js";
+import { redactForDisplay } from "../utils/secrets.js";
 
 export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       const config = loadConfig();
@@ -64,7 +65,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       print.kv("Frontend", `Next.js ${fePkg?.dependencies?.next ?? "?"} / React ${fePkg?.dependencies?.react ?? "?"} / TypeScript ${fePkg?.devDependencies?.typescript ?? "?"}`, 4);
       print.kv("CLI", `scripe-cli v${cliPkg?.version ?? "?"}`, 4);
       print.kv("Database", `${dbProvider} (${dbMode} mode)`, 4);
-      print.kv("Cache", appSettings?.RedisConnectionString ? `Redis (${appSettings.RedisConnectionString})` : "Redis", 4);
+      print.kv("Cache", appSettings?.RedisConnectionString ? `Redis (${redactForDisplay("RedisConnectionString", appSettings.RedisConnectionString)})` : "Redis", 4);
       print.kv("Jobs", bgProvider, 4);
       console.log();
 
