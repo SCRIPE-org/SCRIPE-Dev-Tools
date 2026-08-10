@@ -44,7 +44,7 @@ export class GeneratorsController implements IController {
     gen("hook", (b) => ["new-hook", validateIdentifier(b.module, "module"), sanitizeArg(b.name, "hook name")]);
     gen("component", (b) => {
       const a = ["new-component", validateIdentifier(b.module, "module"), sanitizeArg(b.name, "component name")];
-      if (b.type) a.push("--type", validateTarget(b.type, ["ui", "view"], "component type"));
+      if (b.type) a.push("--type", validateTarget(b.type, ["ui", "view", "form", "card", "list", "dialog"], "component type"));
       return a;
     });
     gen("page", (b) => {
