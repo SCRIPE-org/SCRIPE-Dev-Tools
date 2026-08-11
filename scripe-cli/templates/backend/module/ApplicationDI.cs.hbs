@@ -3,6 +3,9 @@ using AstraFlow.Mapper;
 using Microsoft.Extensions.DependencyInjection;
 {{#if withCustomFields}}
 using Core.Application.Abstractions;
+{{#unless withNoEntity}}
+using {{module.name}}.Application.Services;
+{{/unless}}
 {{/if}}
 
 namespace {{module.name}}.Application;
