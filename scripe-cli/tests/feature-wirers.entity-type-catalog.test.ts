@@ -470,6 +470,29 @@ describe("from-scratch path — module predates Phase 6 (or used --no-custom-fie
     expect(read(diPath).match(/AddSingleton<IEntityTypeCatalog/g)).toHaveLength(1);
   });
 
+  it("the both-missing-from-scratch sequence registers exactly one of each — never a double registration", () => {
+    // Real generator call order (feature-generator.ts step 7): catalog wirer
+    // first, then checker wirer, both unconditionally calling
+    // wireEntityTypeRegistryDI when Application DI exists (see the comments on
+    // both from-scratch branches above). Correctness here rests entirely on
+    // wireEntityTypeRegistryDI's own needsCatalog/needsChecker guards: the
+    // catalog wirer's call adds *both* lines (nothing was registered yet), so
+    // the checker wirer's own call must find both already present and no-op.
+    // A "byte-identical on re-run" check (see the sibling test below) would
+    // NOT catch a regression here — if this first run over-registered, a
+    // second identical run's own idempotency guard would still report "no
+    // further changes" and mask it. Only a direct count on the first run's
+    // output pins "exactly one", which is what this test does.
+    wireEntityTypeCatalogEntry(catalogPath, workOrder, note);
+    wireEntityExistenceCheckerEntry(checkerPath, workOrder, note);
+
+    const di = read(diPath);
+    expect(di.match(/AddSingleton<IEntityTypeCatalog/g)).toHaveLength(1);
+    expect(di.match(/AddScoped<IEntityExistenceChecker/g)).toHaveLength(1);
+    expect(di.match(/using Core\.Application\.Abstractions;/g)).toHaveLength(1);
+    expect(di.match(/using WorkOrder\.Application\.Services;/g)).toHaveLength(1);
+  });
+
   it("the whole from-scratch sequence is a byte-identical no-op on re-run", () => {
     wireEntityTypeCatalogEntry(catalogPath, workOrder, note);
     wireEntityExistenceCheckerEntry(checkerPath, workOrder, note);
