@@ -73,6 +73,36 @@ export function unwirePermissions(seederPath: string, entity: NamingContext): vo
   writeFileSync(seederPath, content, "utf-8");
 }
 
+// ── Application Mapping Rule Unwiring ──────────────────────────────
+//
+// The exact inverse of feature-wirers.ts's wireApplicationMappingRule. Without
+// this, remove-feature deletes {Entity}MappingRule.cs but leaves
+// {Module}.Application/DependencyInjection.cs still registering it, failing
+// {Module}.Application with CS0246.
+//
+// Unlike the entity-type catalog/checker below, this registration is not
+// gated by withCustomFields -- ApplicationDI.cs.hbs emits it under
+// `{{#unless withNoEntity}}` alone -- so it must be un-wired regardless of
+// whether custom fields are enabled for the module.
+
+/**
+ * Remove the entity's `services.AddScoped<IObjectMappingRule, Mapping.{Entity}MappingRule>();`
+ * registration from {Module}.Application/DependencyInjection.cs.
+ */
+export function unwireApplicationMappingRule(appDiPath: string, entity: NamingContext): boolean {
+  if (!existsSync(appDiPath)) return false;
+
+  const original = readFile(appDiPath);
+  const content = original.replace(
+    new RegExp(`[ \\t]*services\\.AddScoped<IObjectMappingRule,\\s*Mapping\\.${entity.name}MappingRule>\\(\\);[ \\t]*\\r?\\n`),
+    ""
+  );
+  if (content === original) return false;
+
+  writeFileSync(appDiPath, content, "utf-8");
+  return true;
+}
+
 // ── Entity-Type Catalog / Existence Checker Unwiring ──────────────
 //
 // The exact inverse of feature-wirers.ts's wireEntityTypeCatalogEntry /

@@ -183,13 +183,13 @@ export async function generateBackendFeature(
       await createFeatureFile(
             join(testsProjectDir, "Commands"),
             `Create${entityNaming.name}CommandHandlerTests.cs`,
-            "backend/module/CreateEntityCommandHandlerTests.cs.hbs",
+            "backend/feature/FeatureCreateHandlerTests.cs.hbs",
             context, templatesDir, result, dryRun
       );
       await createFeatureFile(
             join(testsProjectDir, "Commands"),
             `Update${entityNaming.name}CommandHandlerTests.cs`,
-            "backend/module/UpdateEntityCommandHandlerTests.cs.hbs",
+            "backend/feature/FeatureUpdateHandlerTests.cs.hbs",
             context, templatesDir, result, dryRun
       );
       await createFeatureFile(

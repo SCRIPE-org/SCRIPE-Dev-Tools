@@ -150,12 +150,13 @@ export function wirePermissionsTs(permissionsPath: string, module: NamingContext
   writeFileSync(permissionsPath, content, "utf-8");
 }
 
-function appendEntityToModulePermissions(modulePermissionsPath: string, entity: NamingContext): void {
-  if (!existsSync(modulePermissionsPath)) return;
+/** Returns whether the entity's permission constants were actually written. */
+function appendEntityToModulePermissions(modulePermissionsPath: string, entity: NamingContext): boolean {
+  if (!existsSync(modulePermissionsPath)) return false;
   let content = readFileSync(modulePermissionsPath, "utf-8");
 
   const upper = entity.upperSnakeName;
-  if (content.includes(`${upper}_VIEW`)) return;
+  if (content.includes(`${upper}_VIEW`)) return true;
 
   const block = [
     `  // ── ${entity.name} ─────────────────────────────────────────────`,
@@ -168,10 +169,10 @@ function appendEntityToModulePermissions(modulePermissionsPath: string, entity: 
 
   const closingPattern = "} as const;";
   const idx = content.lastIndexOf(closingPattern);
-  if (idx !== -1) {
-    content = content.slice(0, idx) + block + content.slice(idx);
-    writeFileSync(modulePermissionsPath, content, "utf-8");
-  }
+  if (idx === -1) return false;
+  content = content.slice(0, idx) + block + content.slice(idx);
+  writeFileSync(modulePermissionsPath, content, "utf-8");
+  return true;
 }
 
 // ─── permissions.ts (feature-level) ─────────────────────────────────────────
@@ -179,23 +180,32 @@ function appendEntityToModulePermissions(modulePermissionsPath: string, entity: 
 /**
  * Append entity permission constants and route mapping to permissions.ts.
  * Used by the feature generator.
+ *
+ * @param moduleDir The module's real directory (as resolved by the caller via
+ *   `resolveFrontendModulePath` / the module generator's own workspace choice) —
+ *   NOT derived by walking up from permissionsPath, since the module's workspace
+ *   segment (`shared`, `admin`, `billing`, ...) isn't inferable from that path.
+ * @returns whether the module-level permission-constants.ts was actually updated.
+ *   The central permissions.ts route mapping is only added when it was, so a
+ *   missing/unresolvable permission-constants.ts never leaves a route mapping
+ *   referencing a SYSTEM_PERMISSIONS constant that doesn't exist.
  */
-export function wireEntityPermissions(permissionsPath: string, module: NamingContext, entity: NamingContext): void {
+export function wireEntityPermissions(
+  moduleDir: string,
+  permissionsPath: string,
+  module: NamingContext,
+  entity: NamingContext
+): { moduleConstantsUpdated: boolean } {
   // 1. Update module-level permission-constants.ts
-  const modulePermissionsPath = join(
-    permissionsPath,
-    "..", "..", "..",
-    "modules",
-    module.kebabName,
-    "permission-constants.ts"
-  );
-  appendEntityToModulePermissions(modulePermissionsPath, entity);
+  const modulePermissionsPath = join(moduleDir, "permission-constants.ts");
+  const moduleConstantsUpdated = appendEntityToModulePermissions(modulePermissionsPath, entity);
+  if (!moduleConstantsUpdated) return { moduleConstantsUpdated };
 
   // 2. Add route mapping to central permissions.ts
   let content = readFileSync(permissionsPath, "utf-8");
   const upperPlural = entity.upperSnakeName;
 
-  if (content.includes(`"/${module.kebabName}/${entity.kebabNamePlural}":`)) return;
+  if (content.includes(`"/${module.kebabName}/${entity.kebabNamePlural}":`)) return { moduleConstantsUpdated };
 
   const routeLine = `  "/${module.kebabName}/${entity.kebabNamePlural}": [SYSTEM_PERMISSIONS.${upperPlural}_VIEW],`;
   const pagePermEnd = content.lastIndexOf("};");
@@ -209,6 +219,8 @@ export function wireEntityPermissions(permissionsPath: string, module: NamingCon
       writeFileSync(permissionsPath, content, "utf-8");
     }
   }
+
+  return { moduleConstantsUpdated };
 }
 
 // ─── module-registry.ts ───────────────────────────────────────────────────────
@@ -228,11 +240,33 @@ export function wireModuleRegistry(registryPath: string, naming: NamingContext):
   if (markerIdx === -1) return;
   content = content.slice(0, markerIdx) + importLine + "\n" + content.slice(markerIdx);
 
-  const enClosing = content.indexOf("\n);", content.indexOf("allModulesEn"));
-  if (enClosing !== -1) content = content.slice(0, enClosing) + `\n  ${alias}En,` + content.slice(enClosing);
+  let enClosing = content.indexOf("\n);", content.indexOf("allModulesEn"));
+  if (enClosing !== -1) {
+    content = ensureTrailingComma(content, enClosing);
+    enClosing = content.indexOf("\n);", content.indexOf("allModulesEn"));
+    content = content.slice(0, enClosing) + `\n  ${alias}En,` + content.slice(enClosing);
+  }
 
-  const arClosing = content.indexOf("\n);", content.indexOf("allModulesAr"));
-  if (arClosing !== -1) content = content.slice(0, arClosing) + `\n  ${alias}Ar,` + content.slice(arClosing);
+  let arClosing = content.indexOf("\n);", content.indexOf("allModulesAr"));
+  if (arClosing !== -1) {
+    content = ensureTrailingComma(content, arClosing);
+    arClosing = content.indexOf("\n);", content.indexOf("allModulesAr"));
+    content = content.slice(0, arClosing) + `\n  ${alias}Ar,` + content.slice(arClosing);
+  }
 
   writeFileSync(registryPath, content, "utf-8");
+}
+
+/**
+ * A call's last argument doesn't need a trailing comma, so an existing last
+ * entry may not have one. Add it before splicing in a new entry right after
+ * it — otherwise the result is `existingEntry\n  newEntry,` with no separator.
+ */
+function ensureTrailingComma(content: string, beforeIdx: number): string {
+  let i = beforeIdx - 1;
+  while (i >= 0 && /\s/.test(content[i])) i--;
+  if (i >= 0 && content[i] !== ",") {
+    return content.slice(0, i + 1) + "," + content.slice(i + 1);
+  }
+  return content;
 }

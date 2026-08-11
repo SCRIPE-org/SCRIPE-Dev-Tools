@@ -210,9 +210,14 @@ export async function generateFrontendFeature(
                         "common", "types", "permissions.ts"
                   );
                   if (existsSync(permissionsPath)) {
-                        wireEntityPermissions(permissionsPath, moduleNaming, entityNaming);
-                        log.modified("permissions.ts (added entity permissions)");
-                        result.filesModified.push(permissionsPath);
+                        const { moduleConstantsUpdated } = wireEntityPermissions(moduleDir, permissionsPath, moduleNaming, entityNaming);
+                        if (moduleConstantsUpdated) {
+                              log.modified("permissions.ts (added entity permissions)");
+                              result.filesModified.push(permissionsPath);
+                              result.filesModified.push(join(moduleDir, "permission-constants.ts"));
+                        } else {
+                              log.warn(`permission-constants.ts not found under ${moduleDir} skipping entity permission wiring`);
+                        }
                   } else {
  log.warn("permissions.ts not found skipping permission wiring");
                   }

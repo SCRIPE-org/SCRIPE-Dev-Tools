@@ -33,7 +33,17 @@ public sealed class Get{{entity.name}}ByIdQueryHandlerTests
         var query = new Get{{entity.name}}ByIdQuery("encrypted-id");
         var decryptedGuid = Guid.NewGuid();
         var existingEntity = new Entity { Id = decryptedGuid };
-        var expectedResponse = new {{entity.name}}Response { Id = query.Id };
+{{#if properties}}
+        var expectedResponse = new {{entity.name}}Response(
+            query.Id,
+            {{#each properties}}
+            default!,
+            {{/each}}
+            DateTime.UtcNow,
+            null);
+{{else}}
+        var expectedResponse = new {{entity.name}}Response(query.Id, "Test Name", null, true, DateTime.UtcNow, null);
+{{/if}}
 
         _idEncryption.TryDecrypt(query.Id).Returns(decryptedGuid);
         _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns(existingEntity);

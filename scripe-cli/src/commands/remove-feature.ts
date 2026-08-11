@@ -21,6 +21,7 @@ import {
   findLastEntity, findLastFrontendEntity, askConfirmation,
   unwireDbSet, unwireDI, unwirePermissions, unwireFrontendPermissions,
   unwireEntityTypeCatalogEntry, unwireEntityExistenceCheckerEntry, unwireEntityTypeRegistryDI,
+  unwireApplicationMappingRule,
 } from "./remove-feature-helpers.js";
 import { resolveFrontendModulePath } from "../utils/scanner.js";
 
@@ -185,9 +186,9 @@ export async function removeFeatureCommand(
 
             if (existsSync(catalogPath)) modsToMake.push(catalogPath);
             if (existsSync(checkerPath)) modsToMake.push(checkerPath);
-            if ((existsSync(catalogPath) || existsSync(checkerPath)) && existsSync(appDiPath)) {
-                  modsToMake.push(appDiPath);
-            }
+            // Application DI also carries the entity's mapping-rule registration,
+            // which is wired independently of custom fields being enabled.
+            if (existsSync(appDiPath)) modsToMake.push(appDiPath);
       }
 
       if (doFrontend) {
@@ -258,6 +259,18 @@ export async function removeFeatureCommand(
                         modifiedCount++;
                   } catch (e) {
                         log.warn(`Could not modify DI: ${(e as Error).message}`);
+                  }
+            }
+
+            // Remove Application mapping-rule DI registration
+            if (existsSync(appDiPath)) {
+                  try {
+                        if (unwireApplicationMappingRule(appDiPath, entity)) {
+                              log.modified("DependencyInjection.cs (removed mapping rule registration)");
+                              modifiedCount++;
+                        }
+                  } catch (e) {
+                        log.warn(`Could not modify Application DI: ${(e as Error).message}`);
                   }
             }
 

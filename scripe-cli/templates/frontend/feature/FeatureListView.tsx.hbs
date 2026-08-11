@@ -15,7 +15,7 @@ import { useModuleLocales } from "@core/hooks/use-module-locales";
 
 // P5.4: React.memo prevents unnecessary re-renders
 export const {{entity.name}}ListView = React.memo(function {{entity.name}}ListView() {
-  useModuleLocales(() => import("../../../locales"), "{{module.kebabName}}");
+  useModuleLocales(() => import("@modules/{{module.kebabName}}/core/locales"), "{{module.kebabName}}");
 const { vm } = use{{entity.name}}ViewModel();
 
 const config: CrudConfig<{{entity.name}}> = {
