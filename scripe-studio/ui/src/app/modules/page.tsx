@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Blocks, Plus, Server, Globe, Layers, ChevronRight, WifiOff, RefreshCcw, X, Webhook, Box,
-  Eye, Zap, Trash2,
+  Eye, Zap, Trash2, Tag,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { engineApi, getEnginePort, type ModuleInfo } from "@/lib/engine-client";
@@ -25,6 +25,7 @@ export default function ModulesPage() {
   const [dryRun, setDryRun] = useState(false);
   const [noCache, setNoCache] = useState(false);
   const [noCleanerBgService, setNoCleanerBgService] = useState(false);
+  const [noCustomFields, setNoCustomFields] = useState(false);
   const [creating, setCreating] = useState(false);
 
   // Workspace & Tenancy parameters
@@ -60,6 +61,7 @@ export default function ModulesPage() {
         dryRun: dryRun || undefined,
         noCache: noCache || undefined,
         noCleanerBgService: noCleanerBgService || undefined,
+        noCustomFields: noCustomFields || undefined,
         workspaceType,
         contextScope,
         featureFlag: featureFlag.trim() || undefined,
@@ -77,6 +79,7 @@ export default function ModulesPage() {
       setDryRun(false);
       setNoCache(false);
       setNoCleanerBgService(false);
+      setNoCustomFields(false);
       setWorkspaceType("Module");
       setContextScope("TenantOnly");
       setFeatureFlag("");
@@ -151,6 +154,7 @@ export default function ModulesPage() {
               setDryRun(false);
               setNoCache(false);
               setNoCleanerBgService(false);
+              setNoCustomFields(false);
               setWorkspaceType("Module");
               setContextScope("TenantOnly");
               setFeatureFlag("");
@@ -399,13 +403,27 @@ export default function ModulesPage() {
                   No Cleanup Job
                 </label>
               )}
+
+              {/* No Custom Fields toggle — only for backend */}
+              {createOption !== "frontend" && (
+                <label className={cn(
+                  "flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer border text-xs font-medium transition-all select-none",
+                  noCustomFields
+                    ? "bg-fuchsia-500/20 text-fuchsia-400 border-fuchsia-500/30"
+                    : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--surface-hover))]"
+                )}>
+                  <input type="checkbox" className="sr-only" checked={noCustomFields} onChange={e => setNoCustomFields(e.target.checked)} />
+                  <Tag className="w-3.5 h-3.5" />
+                  No Custom Fields
+                </label>
+              )}
             </div>
 
             {/* Summary hint */}
             <p className="text-[10px] text-[rgb(var(--text-muted))] leading-relaxed">
               {withNoEntity
                 ? "Creates a bare module skeleton with no initial entity. Add entities later with new-feature."
-                : `Creates a ${createOption === "full" ? "full-stack" : createOption} module${entityName ? ` with entity "${entityName}"` : " with an auto-named initial entity"}${withWebhooks ? " with IWebhookEmitter on all CRUD commands" : ""}${noCache ? ", no caching" : ""}${noCleanerBgService ? ", no cleanup job" : ""}${dryRun ? " (DRY RUN — preview only)" : ""}.`
+                : `Creates a ${createOption === "full" ? "full-stack" : createOption} module${entityName ? ` with entity "${entityName}"` : " with an auto-named initial entity"}${withWebhooks ? " with IWebhookEmitter on all CRUD commands" : ""}${noCache ? ", no caching" : ""}${noCleanerBgService ? ", no cleanup job" : ""}${noCustomFields ? ", no custom fields" : ""}${dryRun ? " (DRY RUN — preview only)" : ""}.`
               }
             </p>
 
