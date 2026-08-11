@@ -8,10 +8,13 @@
  * - wirePermissionSeeder → seeds CRUD permissions in PermissionSeeder.cs
  * - wireWebhookEvents    → registers lifecycle events in WebhookEventCatalog.cs
  * - wireWebhookRegistry  → wires IWebhookEventRegistry in Infrastructure DI
+ * - wireEntityTypeCatalogEntry     → registers the entity type in {Module}EntityTypeCatalog.cs
+ * - wireEntityExistenceCheckerEntry → adds the entity's case/ctor param to {Module}EntityExistenceChecker.cs
+ * - wireEntityTypeRegistryDI       → registers both of the above in Application DI
  */
 
-import { join } from "path";
-import { existsSync, writeFileSync } from "fs";
+import { dirname, join } from "path";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { readFile } from "../../utils/file-ops.js";
 import type { NamingContext } from "../../utils/naming.js";
 
@@ -244,6 +247,311 @@ export function wireWebhookRegistry(infraDiPath: string, module: NamingContext):
   }
 
   writeFileSync(infraDiPath, content, "utf-8");
+}
+
+// ─── {Module}EntityTypeCatalog.cs / {Module}EntityExistenceChecker.cs ─────────
+//
+// These three wirers are the `new-feature` (entity #2, #3, …) counterpart to the
+// `new-module` templates EntityTypeCatalog.cs.hbs / EntityExistenceChecker.cs.hbs,
+// which only ever emit a module's *first* entity. Ground truth for "correctly
+// appended" output is the hand-written, currently-shipping
+// ResourceSchedulingBookingEntityTypeCatalog.cs / …EntityExistenceChecker.cs.
+
+/**
+ * The cross-module entity-type key ("workmanagement.work-item").
+ *
+ * Derived exactly the way module-generator.ts / feature-generator.ts derive the
+ * `entityTypeModulePrefix` template variable (`naming.name.toLowerCase()`), NOT
+ * from `module.kebabName` — those diverge for compound module names
+ * ("resourceschedulingbooking" vs "resource-scheduling-booking"), and the shipped
+ * backend keys use the un-hyphenated form. The wirers receive a NamingContext
+ * rather than the generator's precomputed template context, so it is recomputed
+ * here from the same source expression.
+ */
+function entityTypeKeyFor(module: NamingContext, entity: NamingContext): string {
+  return `${module.name.toLowerCase()}.${entity.kebabName}`;
+}
+
+/** Leading whitespace of the final line of `text`, or null when single-line. */
+function lastLineIndent(text: string): string | null {
+  const nl = text.lastIndexOf("\n");
+  if (nl === -1) return null;
+  return /^[ \t]*/.exec(text.slice(nl + 1))?.[0] ?? null;
+}
+
+/**
+ * Register a newly generated entity in the module's {Module}EntityTypeCatalog.cs.
+ *
+ * Models `wireWebhookEvents` above: identical two-branch shape (idempotency guard
+ * then splice after the last `registry.Register(` line when the file exists;
+ * otherwise write the file from scratch and patch DI). The search string is
+ * literally the same one — both catalogs register through a `registry.Register(`
+ * call — so the splice logic is a direct structural copy.
+ */
+export function wireEntityTypeCatalogEntry(
+  catalogPath: string,
+  module: NamingContext,
+  entity: NamingContext
+): void {
+  const key = entityTypeKeyFor(module, entity);
+  // Arg order matches IEntityTypeRegistry.Register(key, owningModule,
+  // displayNameEn, displayNameAr, permissionResource). DisplayNameAr repeats the
+  // English text — the same documented placeholder EntityTypeCatalog.cs.hbs emits,
+  // flagged by the TODO that template writes above this method's first line.
+  const registerLine =
+    `        registry.Register("${key}", "${module.name}", "${entity.name}", "${entity.name}", "${entity.kebabNamePlural}");`;
+
+  if (existsSync(catalogPath)) {
+    let content = readFile(catalogPath);
+    // Quoted on both sides, so "widget.widget" never matches "widget.widget-item".
+    if (content.includes(`"${key}"`)) return;
+
+    const lastRegisterIdx = content.lastIndexOf("registry.Register(");
+    if (lastRegisterIdx !== -1) {
+      const endOfLine = content.indexOf(";", lastRegisterIdx);
+      if (endOfLine === -1) return;
+      content = content.slice(0, endOfLine + 1) + "\r\n" + registerLine + content.slice(endOfLine + 1);
+    } else {
+      // Catalog exists but registers nothing yet: fall back to the closing brace
+      // of the Register method, the same fallback wireWebhookEvents uses.
+      const closingBrace = content.lastIndexOf("}");
+      const secondLast = content.lastIndexOf("}", closingBrace - 1);
+      if (secondLast === -1) return;
+      content = content.slice(0, secondLast) + registerLine + "\r\n    " + content.slice(secondLast);
+    }
+
+    writeFileSync(catalogPath, content, "utf-8");
+    return;
+  }
+
+  // ── Create the catalog from scratch (module predates Phase 6, or was
+  //    generated with --no-custom-fields). Mirrors EntityTypeCatalog.cs.hbs. ──
+  const catalogContent =
+    `using Core.Application.Abstractions;\r\n\r\n` +
+    `namespace ${module.name}.Application;\r\n\r\n` +
+    `/// <summary>\r\n` +
+    `/// Registers ${module.name}'s entity type(s) with the cross-module entity-type\r\n` +
+    `/// registry (see Core.Application.Abstractions.IEntityTypeRegistry). Consumed by\r\n` +
+    `/// Custom Fields and other cross-module features that resolve entity types by key.\r\n` +
+    `/// </summary>\r\n` +
+    `public sealed class ${module.name}EntityTypeCatalog : IEntityTypeCatalog\r\n{\r\n` +
+    `    public void Register(IEntityTypeRegistry registry)\r\n    {\r\n` +
+    `        // TODO: DisplayNameAr below is a placeholder (same text as DisplayNameEn) --\r\n` +
+    `        // the generator cannot translate an arbitrary entity name. Replace with a\r\n` +
+    `        // real Arabic translation before this entity type ships.\r\n` +
+    registerLine + `\r\n    }\r\n}\r\n`;
+  mkdirSync(dirname(catalogPath), { recursive: true });
+  writeFileSync(catalogPath, catalogContent, "utf-8");
+
+  // A from-scratch catalog means this module's Application DI was generated
+  // before the registration block existed, so it needs patching too. Done here
+  // (rather than in wireEntityExistenceCheckerEntry) so it fires exactly once
+  // per module — never on the append path.
+  const appDiPath = join(dirname(catalogPath), "DependencyInjection.cs");
+  if (existsSync(appDiPath)) wireEntityTypeRegistryDI(appDiPath, module);
+}
+
+/**
+ * Add a newly generated entity's case to the module's
+ * {Module}EntityExistenceChecker.cs.
+ *
+ * Same two-branch shape as `wireWebhookEvents`, but the existing-file branch has
+ * to make three coordinated edits instead of one, because the class is a primary-
+ * constructor type whose repositories, HandledKeys and switch arms must stay in
+ * sync:
+ *   1. a new `I{Entity}Repository {param}` primary-constructor parameter,
+ *   2. a new HandledKeys entry — load-bearing, not cosmetic:
+ *      Core.Application.Services.EntityExistenceRegistry selects a checker with
+ *      `HandledKeys.Contains(entityTypeKey)`, so an entity missing from that list
+ *      is never routed here and every existence check for it silently returns
+ *      false,
+ *   3. a new switch arm before the `_ => false,` default.
+ * All three are computed against in-memory content and the file is only written
+ * once all three succeed — a partial splice would not compile.
+ */
+export function wireEntityExistenceCheckerEntry(
+  checkerPath: string,
+  module: NamingContext,
+  entity: NamingContext
+): void {
+  const key = entityTypeKeyFor(module, entity);
+
+  if (existsSync(checkerPath)) {
+    let content = readFile(checkerPath);
+    if (content.includes(`"${key}"`)) return;
+
+    const ctor = ensureCheckerCtorParam(content, module, entity);
+    content = insertHandledKey(ctor.content, key);
+    content = insertSwitchArm(content, key, ctor.paramName);
+
+    const domainUsing = `using ${module.name}.Domain.Interfaces;`;
+    if (!content.includes(domainUsing)) content = domainUsing + "\r\n" + content;
+
+    writeFileSync(checkerPath, content, "utf-8");
+    return;
+  }
+
+  // ── Create from scratch. Mirrors EntityExistenceChecker.cs.hbs. No DI patch
+  //    here: wireEntityTypeCatalogEntry's from-scratch branch already does it.
+  //    The Application/Services directory itself may not exist: module-generator
+  //    only creates it when the module was generated WITH custom fields, which
+  //    is precisely the case this branch does not cover. ──
+  const checkerContent =
+    `using Core.Application.Abstractions;\r\n` +
+    `using ${module.name}.Domain.Interfaces;\r\n\r\n` +
+    `namespace ${module.name}.Application.Services;\r\n\r\n` +
+    `/// <summary>\r\n` +
+    `/// Tenant scoping is handled by the repository's underlying DbContext (automatic\r\n` +
+    `/// EF query filter on ${entity.name}.TenantId) -- the explicit tenantId parameter\r\n` +
+    `/// is accepted for interface consistency but the ambient filter already does the\r\n` +
+    `/// real enforcement, the same pattern every CLI-generated existence checker uses.\r\n` +
+    `/// </summary>\r\n` +
+    `public sealed class ${module.name}EntityExistenceChecker(\r\n` +
+    `    I${entity.name}Repository ${entity.camelNamePlural}\r\n` +
+    `) : IEntityExistenceChecker\r\n{\r\n` +
+    `    public IReadOnlyList<string> HandledKeys { get; } = ["${key}"];\r\n\r\n` +
+    `    public async Task<bool> ExistsAsync(string entityTypeKey, Guid entityId, Guid? tenantId, CancellationToken ct)\r\n` +
+    `    {\r\n` +
+    `        return entityTypeKey switch\r\n        {\r\n` +
+    `            "${key}" => await ${entity.camelNamePlural}.GetByIdAsync(entityId, ct) is not null,\r\n` +
+    `            _ => false,\r\n        };\r\n    }\r\n}\r\n`;
+  mkdirSync(dirname(checkerPath), { recursive: true });
+  writeFileSync(checkerPath, checkerContent, "utf-8");
+}
+
+/**
+ * Insert `I{Entity}Repository {param}` into the checker's primary-constructor
+ * parameter list, and report the parameter name the switch arm must call.
+ *
+ * The list is located by a regex bounded by the class name and the
+ * `) : IEntityExistenceChecker` base-list marker; the non-greedy body plus that
+ * trailing marker pins the correct closing paren. The insert then keys off "the
+ * last non-whitespace character of the parameter list" rather than off a comma,
+ * which is what makes the 1-param and 2+-param shapes collapse into one rule:
+ * shipped checkers never put a trailing comma before `)`, so the 1-param case
+ * ("IWidgetItemRepository widgetItems") and the N-param case (…", \n    IBlackout…")
+ * both end on an identifier and both need a `,` + newline + indent prepended to
+ * the new parameter. A pre-existing trailing comma is still tolerated.
+ */
+function ensureCheckerCtorParam(
+  content: string,
+  module: NamingContext,
+  entity: NamingContext
+): { content: string; paramName: string } {
+  const ctorRe = new RegExp(
+    `class\\s+${module.name}EntityExistenceChecker\\s*\\(([\\s\\S]*?)\\)\\s*:\\s*IEntityExistenceChecker`
+  );
+  const match = ctorRe.exec(content);
+  if (!match) {
+    throw new Error(
+      `Could not locate the ${module.name}EntityExistenceChecker primary-constructor parameter list`
+    );
+  }
+
+  const params = match[1];
+
+  // Already injected (e.g. a hand-written checker that takes the repository but
+  // does not yet handle this key): reuse its declared name, never duplicate it.
+  const existing = new RegExp(`\\bI${entity.name}Repository\\s+(\\w+)`).exec(params);
+  if (existing) return { content, paramName: existing[1] };
+
+  const paramName = entity.camelNamePlural;
+  const paramDecl = `I${entity.name}Repository ${paramName}`;
+  const paramsStart = match.index + match[0].indexOf("(") + 1;
+  const trimmed = params.replace(/\s+$/, "");
+  const insertAt = paramsStart + trimmed.length;
+
+  let addition: string;
+  if (trimmed.length === 0) {
+    addition = `\r\n    ${paramDecl}\r\n`;
+  } else if (params.includes("\n")) {
+    const indent = lastLineIndent(trimmed) ?? "    ";
+    addition = `${trimmed.endsWith(",") ? "" : ","}\r\n${indent}${paramDecl}`;
+  } else {
+    addition = `${trimmed.endsWith(",") ? " " : ", "}${paramDecl}`;
+  }
+
+  return { content: content.slice(0, insertAt) + addition + content.slice(insertAt), paramName };
+}
+
+/**
+ * Add `key` to the checker's `HandledKeys` collection expression, preserving
+ * whichever of the two shipped layouts the file uses: the single-line
+ * `= ["a", "b"];` form (WorkManagement, Identity, EntityExistenceChecker.cs.hbs)
+ * or the multi-line trailing-comma block (ResourceSchedulingBooking, Hrms,
+ * PartyKernel, OrganizationCore).
+ */
+function insertHandledKey(content: string, key: string): string {
+  const match = /HandledKeys\s*\{\s*get;\s*\}\s*=\s*\[/.exec(content);
+  if (!match) throw new Error("Could not locate the HandledKeys collection expression");
+
+  const openIdx = match.index + match[0].length - 1;
+  const closeIdx = content.indexOf("]", openIdx);
+  if (closeIdx === -1) throw new Error("Could not locate the end of the HandledKeys collection expression");
+
+  const inner = content.slice(openIdx + 1, closeIdx);
+  const trimmed = inner.replace(/\s+$/, "");
+  const insertAt = openIdx + 1 + trimmed.length;
+
+  let addition: string;
+  if (trimmed.length === 0) {
+    addition = `"${key}"`;
+  } else if (inner.includes("\n")) {
+    const indent = lastLineIndent(trimmed) ?? "        ";
+    addition = `${trimmed.endsWith(",") ? "" : ","}\r\n${indent}"${key}",`;
+  } else {
+    addition = `${trimmed.endsWith(",") ? " " : ", "}"${key}"`;
+  }
+
+  return content.slice(0, insertAt) + addition + content.slice(insertAt);
+}
+
+/** Add a switch arm immediately above the `_ => false,` default, at its indent. */
+function insertSwitchArm(content: string, key: string, paramName: string): string {
+  const match = /^([ \t]*)_\s*=>\s*false\s*,?\s*$/m.exec(content);
+  if (!match) throw new Error("Could not locate the `_ => false,` default switch arm");
+
+  const arm = `${match[1]}"${key}" => await ${paramName}.GetByIdAsync(entityId, ct) is not null,\r\n`;
+  return content.slice(0, match.index) + arm + content.slice(match.index);
+}
+
+/**
+ * Register {Module}EntityTypeCatalog / {Module}EntityExistenceChecker in an
+ * Application/DependencyInjection.cs that predates Phase 6 — i.e. one rendered
+ * from ApplicationDI.cs.hbs before Task 2 added its conditional registration
+ * block, so it has no registration to be idempotent about.
+ *
+ * Models `wireWebhookRegistry`: read, guard on the marker interface, patch, write.
+ * Insertion point and the "prepend any missing using" idiom are `wireDI`'s
+ * (lines 73-82). Both usings are mandatory — `IEntityTypeCatalog`/
+ * `IEntityExistenceChecker` live in Core.Application.Abstractions, and the checker
+ * class lives in {Module}.Application.Services, a *child* of this file's own
+ * {Module}.Application namespace, which a parent namespace does not see
+ * implicitly (CS0246).
+ */
+export function wireEntityTypeRegistryDI(appDiPath: string, module: NamingContext): void {
+  let content = readFile(appDiPath);
+  if (content.includes("IEntityTypeCatalog")) return;
+
+  // First line carries no indent: the `return services;` insertion point already
+  // sits after that line's own leading whitespace.
+  const registration =
+    `// ── Entity-Type Registry (cross-module entity-type catalog) ────────────\r\n` +
+    `        services.AddSingleton<IEntityTypeCatalog, ${module.name}EntityTypeCatalog>();\r\n` +
+    `        services.AddScoped<IEntityExistenceChecker, ${module.name}EntityExistenceChecker>();`;
+
+  const returnIdx = content.indexOf("return services;");
+  if (returnIdx === -1) {
+    throw new Error(`Could not locate "return services;" in ${appDiPath}`);
+  }
+  content = content.slice(0, returnIdx) + registration + "\r\n\r\n        " + content.slice(returnIdx);
+
+  const abstractionsUsing = "using Core.Application.Abstractions;";
+  const servicesUsing = `using ${module.name}.Application.Services;`;
+  if (!content.includes(abstractionsUsing)) content = abstractionsUsing + "\r\n" + content;
+  if (!content.includes(servicesUsing)) content = servicesUsing + "\r\n" + content;
+
+  writeFileSync(appDiPath, content, "utf-8");
 }
 
 // ─── MenuProvider.cs ─────────────────────────────────────────────────────────
