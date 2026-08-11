@@ -32,6 +32,7 @@ export default function ModuleDetailPage() {
   const [featureEntity, setFeatureEntity] = useState("");
   const [featureProps, setFeatureProps] = useState("");
   const [featureWithWebhooks, setFeatureWithWebhooks] = useState(false);
+  const [featureNoCustomFields, setFeatureNoCustomFields] = useState(false);
   const [addingFeature, setAddingFeature] = useState(false);
 
   // Frontend mapping state (one backend → many frontends)
@@ -150,12 +151,14 @@ export default function ModuleDetailPage() {
     try {
       await engineApi.addFeature(name!, featureEntity.trim(), featureProps.trim(), {
         withWebhooks: featureWithWebhooks || undefined,
+        noCustomFields: featureNoCustomFields || undefined,
       });
       toast.success(`Feature "${featureEntity}" creation started`);
       setShowAddFeature(false);
       setFeatureEntity("");
       setFeatureProps("");
       setFeatureWithWebhooks(false);
+      setFeatureNoCustomFields(false);
       // Refresh
       setTimeout(async () => {
         const mods = await engineApi.getModules();
@@ -279,6 +282,18 @@ export default function ModuleDetailPage() {
               />
               <label htmlFor="feature-webhooks" className="text-xs text-[rgb(var(--text-secondary))] cursor-pointer select-none">
                 Enable Webhook Events <span className="text-[rgb(var(--text-muted))]">(IWebhookEmitter on CRUD commands)</span>
+              </label>
+            </div>
+            <div className="flex items-center gap-2 py-1">
+              <input
+                type="checkbox"
+                id="feature-no-custom-fields"
+                checked={featureNoCustomFields}
+                onChange={e => setFeatureNoCustomFields(e.target.checked)}
+                className="w-4 h-4 rounded border-[rgb(var(--border-subtle))] accent-violet-500 cursor-pointer"
+              />
+              <label htmlFor="feature-no-custom-fields" className="text-xs text-[rgb(var(--text-secondary))] cursor-pointer select-none">
+                Skip Custom Fields Registration
               </label>
             </div>
             <button onClick={handleAddFeature} disabled={addingFeature || !featureEntity.trim() || !featureProps.trim()}
