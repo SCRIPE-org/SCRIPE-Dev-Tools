@@ -391,8 +391,7 @@ export function wireEntityExistenceCheckerEntry(
     return;
   }
 
-  // ── Create from scratch. Mirrors EntityExistenceChecker.cs.hbs. No DI patch
-  //    here: wireEntityTypeCatalogEntry's from-scratch branch already does it.
+  // ── Create from scratch. Mirrors EntityExistenceChecker.cs.hbs.
   //    The Application/Services directory itself may not exist: module-generator
   //    only creates it when the module was generated WITH custom fields, which
   //    is precisely the case this branch does not cover. ──
@@ -417,6 +416,17 @@ export function wireEntityExistenceCheckerEntry(
     `            _ => false,\r\n        };\r\n    }\r\n}\r\n`;
   mkdirSync(dirname(checkerPath), { recursive: true });
   writeFileSync(checkerPath, checkerContent, "utf-8");
+
+  // A from-scratch checker needs its DI registration too, and it cannot rely on
+  // wireEntityTypeCatalogEntry having triggered the patch: when the catalog file
+  // already exists, that wirer takes its append branch and never touches DI, so a
+  // checker created here would exist as a class that nothing ever resolves.
+  // Safe to call unconditionally now that wireEntityTypeRegistryDI guards each
+  // registration line independently — a catalog line already present is left
+  // alone, and a run where both are present writes nothing at all.
+  // checkerPath is {appDir}/Services/{Module}EntityExistenceChecker.cs.
+  const appDiPath = join(dirname(dirname(checkerPath)), "DependencyInjection.cs");
+  if (existsSync(appDiPath)) wireEntityTypeRegistryDI(appDiPath, module);
 }
 
 /**
@@ -521,24 +531,44 @@ function insertSwitchArm(content: string, key: string, paramName: string): strin
  * from ApplicationDI.cs.hbs before Task 2 added its conditional registration
  * block, so it has no registration to be idempotent about.
  *
- * Models `wireWebhookRegistry`: read, guard on the marker interface, patch, write.
- * Insertion point and the "prepend any missing using" idiom are `wireDI`'s
- * (lines 73-82). Both usings are mandatory — `IEntityTypeCatalog`/
- * `IEntityExistenceChecker` live in Core.Application.Abstractions, and the checker
- * class lives in {Module}.Application.Services, a *child* of this file's own
- * {Module}.Application namespace, which a parent namespace does not see
- * implicitly (CS0246).
+ * Models `wireWebhookRegistry`: read, guard, patch, write. Insertion point and
+ * the "prepend any missing using" idiom are `wireDI`'s (lines 73-82).
+ *
+ * The two registrations are guarded **independently**, because they are not
+ * always both-present-or-both-absent. Hrms, OrganizationCore and PartyKernel each
+ * ship an `IEntityExistenceChecker` registration with no catalog at all — those
+ * modules predate the per-module-catalog convention and declare their keys in the
+ * central CoreEntityTypeCatalog instead. A single shared guard would read "nothing
+ * registered yet" for them and append a *duplicate* checker registration to a
+ * hand-maintained file, double-instantiating the checker per request. The mirror
+ * case matters just as much: a module that has the catalog but not the checker
+ * must still get the checker line, or the class exists and never resolves and
+ * every existence check for that module silently returns false.
  */
 export function wireEntityTypeRegistryDI(appDiPath: string, module: NamingContext): void {
   let content = readFile(appDiPath);
-  if (content.includes("IEntityTypeCatalog")) return;
+
+  const needsCatalog = !content.includes("IEntityTypeCatalog");
+  const needsChecker = !content.includes("IEntityExistenceChecker");
+  if (!needsCatalog && !needsChecker) return;
+
+  const registrations: string[] = [];
+  if (needsCatalog) {
+    registrations.push(
+      `        services.AddSingleton<IEntityTypeCatalog, ${module.name}EntityTypeCatalog>();`
+    );
+  }
+  if (needsChecker) {
+    registrations.push(
+      `        services.AddScoped<IEntityExistenceChecker, ${module.name}EntityExistenceChecker>();`
+    );
+  }
 
   // First line carries no indent: the `return services;` insertion point already
   // sits after that line's own leading whitespace.
   const registration =
     `// ── Entity-Type Registry (cross-module entity-type catalog) ────────────\r\n` +
-    `        services.AddSingleton<IEntityTypeCatalog, ${module.name}EntityTypeCatalog>();\r\n` +
-    `        services.AddScoped<IEntityExistenceChecker, ${module.name}EntityExistenceChecker>();`;
+    registrations.join("\r\n");
 
   const returnIdx = content.indexOf("return services;");
   if (returnIdx === -1) {
@@ -546,10 +576,19 @@ export function wireEntityTypeRegistryDI(appDiPath: string, module: NamingContex
   }
   content = content.slice(0, returnIdx) + registration + "\r\n\r\n        " + content.slice(returnIdx);
 
+  // Both interfaces live in Core.Application.Abstractions, so either added line
+  // needs that using...
   const abstractionsUsing = "using Core.Application.Abstractions;";
-  const servicesUsing = `using ${module.name}.Application.Services;`;
   if (!content.includes(abstractionsUsing)) content = abstractionsUsing + "\r\n" + content;
-  if (!content.includes(servicesUsing)) content = servicesUsing + "\r\n" + content;
+
+  // ...but only the checker class lives in {Module}.Application.Services, a
+  // *child* of this file's own {Module}.Application namespace, which a parent
+  // namespace does not see implicitly (CS0246). The catalog class shares this
+  // file's namespace and needs no import.
+  if (needsChecker) {
+    const servicesUsing = `using ${module.name}.Application.Services;`;
+    if (!content.includes(servicesUsing)) content = servicesUsing + "\r\n" + content;
+  }
 
   writeFileSync(appDiPath, content, "utf-8");
 }

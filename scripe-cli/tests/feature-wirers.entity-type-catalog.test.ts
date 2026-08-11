@@ -505,6 +505,135 @@ describe("from-scratch path — module predates Phase 6 (or used --no-custom-fie
   });
 });
 
+describe("wireEntityTypeRegistryDI — the two registrations are guarded independently", () => {
+  /**
+   * Verbatim shape of Hrms.Application/DependencyInjection.cs (and, identically,
+   * OrganizationCore's and PartyKernel's): an IEntityExistenceChecker
+   * registration and both usings already present, but **no** IEntityTypeCatalog
+   * registration and no catalog file — those three modules predate the
+   * per-module-catalog convention and declare their keys in the central
+   * CoreEntityTypeCatalog. A single shared guard reads this as "nothing
+   * registered yet".
+   */
+  function seedCheckerOnlyDi(appDir: string, module: ReturnType<typeof createNamingContext>): string {
+    const diPath = join(appDir, "DependencyInjection.cs");
+    writeFileSync(
+      diPath,
+      normalizeEndings(
+        [
+          "using System.Reflection;",
+          "using Core.Application.Abstractions;",
+          "using Microsoft.Extensions.DependencyInjection;",
+          `using ${module.name}.Application.Services;`,
+          "",
+          `namespace ${module.name}.Application;`,
+          "",
+          "public static class DependencyInjection",
+          "{",
+          `    public static IServiceCollection Add${module.name}Application(`,
+          "        this IServiceCollection services)",
+          "    {",
+          "        // Answers IEntityExistenceRegistry lookups for this module's entity types",
+          "        // (see CoreEntityTypeCatalog for the registered keys).",
+          `        services.AddScoped<IEntityExistenceChecker, ${module.name}EntityExistenceChecker>();`,
+          "",
+          "        return services;",
+          "    }",
+          "}",
+          "",
+        ].join("\n"),
+        true
+      ),
+      "utf-8"
+    );
+    return diPath;
+  }
+
+  const hrms = createNamingContext("Hrms");
+
+  it("checker already registered, catalog not: adds only the catalog line, never a duplicate checker", () => {
+    const appDir = newAppDir();
+    const diPath = seedCheckerOnlyDi(appDir, hrms);
+
+    wireEntityTypeRegistryDI(diPath, hrms);
+    const di = read(diPath);
+
+    expect(di.match(/AddScoped<IEntityExistenceChecker/g)).toHaveLength(1);
+    expect(di.match(/AddSingleton<IEntityTypeCatalog/g)).toHaveLength(1);
+    expect(di).toContain("services.AddSingleton<IEntityTypeCatalog, HrmsEntityTypeCatalog>();");
+    // The pre-existing, hand-maintained registration and its comment survive.
+    expect(di).toContain(
+      "        // (see CoreEntityTypeCatalog for the registered keys).\n" +
+        "        services.AddScoped<IEntityExistenceChecker, HrmsEntityExistenceChecker>();"
+    );
+  });
+
+  it("the same thing through the real entry point: a from-scratch catalog on an Hrms-shaped module", () => {
+    // The reachable path: `scripe new-feature Hrms Foo` finds no
+    // HrmsEntityTypeCatalog.cs, takes the from-scratch branch, and patches DI.
+    const appDir = newAppDir();
+    const diPath = seedCheckerOnlyDi(appDir, hrms);
+    const catalogPath = join(appDir, "HrmsEntityTypeCatalog.cs");
+
+    wireEntityTypeCatalogEntry(catalogPath, hrms, createNamingContext("StaffMember"));
+
+    expect(read(diPath).match(/AddScoped<IEntityExistenceChecker/g)).toHaveLength(1);
+    expect(read(diPath)).toContain("services.AddSingleton<IEntityTypeCatalog, HrmsEntityTypeCatalog>();");
+    expect(read(catalogPath)).toContain('registry.Register("hrms.staff-member"');
+  });
+
+  it("mirror case — catalog registered, checker not: adds only the checker line and its using", () => {
+    const appDir = newAppDir();
+    seedFromTemplates(appDir, workOrder, line, true);
+    const diPath = join(appDir, "DependencyInjection.cs");
+
+    // Strip the checker registration and its using, leaving the catalog's.
+    writeFileSync(
+      diPath,
+      readFileSync(diPath, "utf-8")
+        .replace(/^.*AddScoped<IEntityExistenceChecker.*\r?\n/m, "")
+        .replace(/^using WorkOrder\.Application\.Services;\r?\n/m, ""),
+      "utf-8"
+    );
+    expect(read(diPath)).not.toContain("IEntityExistenceChecker");
+
+    wireEntityTypeRegistryDI(diPath, workOrder);
+    const di = read(diPath);
+
+    expect(di.match(/AddSingleton<IEntityTypeCatalog/g)).toHaveLength(1);
+    expect(di.match(/AddScoped<IEntityExistenceChecker/g)).toHaveLength(1);
+    expect(di).toContain("using WorkOrder.Application.Services;");
+  });
+
+  it("a from-scratch checker gets registered even when the catalog took its append branch", () => {
+    // The catalog exists, so wireEntityTypeCatalogEntry appends and never
+    // touches DI. Without the checker branch patching DI itself, the checker
+    // class would exist and never resolve — every existence check for the
+    // module silently returning false.
+    const appDir = newAppDir();
+    seedFromTemplates(appDir, workOrder, line, true);
+    const diPath = join(appDir, "DependencyInjection.cs");
+    const checkerPath = join(appDir, "Services", "WorkOrderEntityExistenceChecker.cs");
+    rmSync(checkerPath);
+    writeFileSync(
+      diPath,
+      readFileSync(diPath, "utf-8")
+        .replace(/^.*AddScoped<IEntityExistenceChecker.*\r?\n/m, "")
+        .replace(/^using WorkOrder\.Application\.Services;\r?\n/m, ""),
+      "utf-8"
+    );
+
+    wireEntityTypeCatalogEntry(join(appDir, "WorkOrderEntityTypeCatalog.cs"), workOrder, note);
+    wireEntityExistenceCheckerEntry(checkerPath, workOrder, note);
+
+    expect(existsSync(checkerPath)).toBe(true);
+    const di = read(diPath);
+    expect(di).toContain("services.AddScoped<IEntityExistenceChecker, WorkOrderEntityExistenceChecker>();");
+    expect(di).toContain("using WorkOrder.Application.Services;");
+    expect(di.match(/AddSingleton<IEntityTypeCatalog/g)).toHaveLength(1);
+  });
+});
+
 describe("wireEntityTypeRegistryDI", () => {
   it("is idempotent once the registration exists", () => {
     const appDir = newAppDir();
