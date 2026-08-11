@@ -18,6 +18,11 @@ export interface FrontendModuleResult {
       filesModified: string[];
 }
 
+export interface FrontendModuleOptions {
+      /** Whether to set entityTypeKey on the generated CrudConfig (default: true) */
+      withCustomFields?: boolean;
+}
+
 /**
  * Generate the complete frontend module structure.
  */
@@ -25,11 +30,13 @@ export async function generateFrontendModule(
       moduleName: string,
       config: ResolvedConfig,
       dryRun = false,
-      workspaceName?: string
+      workspaceName?: string,
+      moduleOptions: FrontendModuleOptions = {}
 ): Promise<FrontendModuleResult> {
       const moduleNaming = createNamingContext(moduleName);
       const entityNaming = createNamingContext(moduleName); // Initial entity = module name (singular)
       const templatesDir = config.paths.cli.templatesDir;
+      const withCustomFields = moduleOptions.withCustomFields !== false; // default true
 
       const workspaceDir = workspaceName || "shared";
       const moduleDir = join(config.paths.frontend.modulesDir, workspaceDir, moduleNaming.kebabName);
@@ -65,6 +72,20 @@ export async function generateFrontendModule(
             module: moduleNaming,
             entity: entityNaming,
             properties: [], // Empty for stub generation
+            withCustomFields,
+            // Cross-module entity-type key ("workmanagement.work-item"), consumed by the
+            // Custom Fields extension via CrudConfig.entityTypeKey. Computed independently
+            // here -- deliberately NOT imported from generators/backend/module-generator.ts
+            // -- because the backend and frontend generators are separate code paths that
+            // only happen to run from the same CLI command. Must stay byte-identical to the
+            // backend's convention (see entityTypeKeyFor in generators/backend/feature-wirers.ts
+            // and entityTypeModulePrefix in generators/backend/module-generator.ts):
+            // `${module.name.toLowerCase()}.${entity.kebabName}` -- no separator on the
+            // module segment. Omitted entirely (not an empty string) when withCustomFields
+            // is false, so the template's {{#if entityTypeKey}} guard skips the line.
+            ...(withCustomFields
+                  ? { entityTypeKey: `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}` }
+                  : {}),
       };
 
       log.header(`Frontend Module: ${moduleNaming.kebabName}`);

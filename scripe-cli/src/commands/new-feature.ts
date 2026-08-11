@@ -111,7 +111,8 @@ export async function newFeatureCommand(
                         entityName,
                         properties,
                         config,
-                        opts.dryRun
+                        opts.dryRun,
+                        { withCustomFields }
                   );
                   frontendCount = result.filesCreated.length;
                   modifiedCount += result.filesModified.length;

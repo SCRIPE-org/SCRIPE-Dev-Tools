@@ -108,13 +108,17 @@ export async function newModuleCommand(
       let backendCount = 0;
       let frontendCount = 0;
       let modifiedCount = 0;
+      // Shared by both the backend and frontend generator calls below (the frontend
+      // side derives its own entityTypeKey from this same flag; see
+      // generators/frontend/module-generator.ts), so it's hoisted above both
+      // `if` blocks rather than declared inside the backend-only block.
+      const withCustomFields = !options.noCustomFields;
 
       // ── Backend ──
       if (!options.frontendOnly) {
             try {
                   const cacheable = !options.noCache;
                   const cleanerBgService = !options.noCleanerBgService;
-                  const withCustomFields = !options.noCustomFields;
                   const result = await generateBackendModule(moduleName, config, options.dryRun, {
                         cacheable,
                         cleanerBgService,
@@ -141,7 +145,7 @@ export async function newModuleCommand(
       // ── Frontend ──
       if (!options.backendOnly) {
             try {
-                  const result = await generateFrontendModule(moduleName, config, options.dryRun, options.workspace);
+                  const result = await generateFrontendModule(moduleName, config, options.dryRun, options.workspace, { withCustomFields });
                   frontendCount = result.filesCreated.length;
                   modifiedCount += result.filesModified.length;
             } catch (error) {

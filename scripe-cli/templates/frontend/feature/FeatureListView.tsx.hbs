@@ -22,6 +22,9 @@ const config: CrudConfig<{{entity.name}}> = {
       titleKey: "{{entity.camelName}}.title",
       subtitleKey: "{{entity.camelName}}.description",
       resource: "{{entity.kebabNamePlural}}",
+{{#if entityTypeKey}}
+      entityTypeKey: "{{entityTypeKey}}",
+{{/if}}
       columns: [
       {{#each listProperties}}
       {
