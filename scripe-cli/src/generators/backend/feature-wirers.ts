@@ -267,10 +267,35 @@ export function wireWebhookRegistry(infraDiPath: string, module: NamingContext):
  * backend keys use the un-hyphenated form. The wirers receive a NamingContext
  * rather than the generator's precomputed template context, so it is recomputed
  * here from the same source expression.
+ *
+ * Exported so `remove-feature`'s un-wirers key off the *same* expression: if the
+ * two ever derived the key differently, removal would silently match nothing and
+ * leave a phantom entity type registered.
  */
-function entityTypeKeyFor(module: NamingContext, entity: NamingContext): string {
+export function entityTypeKeyFor(module: NamingContext, entity: NamingContext): string {
   return `${module.name.toLowerCase()}.${entity.kebabName}`;
 }
+
+/**
+ * The DisplayNameAr placeholder disclosure, verbatim from
+ * EntityTypeCatalog.cs.hbs — reused by the from-scratch branch below so template
+ * and wirer output stay byte-identical.
+ */
+const ENTITY_TYPE_AR_TODO =
+  `        // TODO: DisplayNameAr below is a placeholder (same text as DisplayNameEn) --\r\n` +
+  `        // the generator cannot translate an arbitrary entity name. Replace with a\r\n` +
+  `        // real Arabic translation before this entity type ships.`;
+
+/**
+ * The same disclosure, worded position-independently, for a line spliced into a
+ * catalog that has no such note of its own. Deliberately still contains the
+ * literal "DisplayNameAr", which is the marker the append branch tests for — so
+ * one note per file is added, never one per appended entity.
+ */
+const ENTITY_TYPE_AR_TODO_APPENDED =
+  `        // TODO: DisplayNameAr repeats DisplayNameEn on generator-appended\r\n` +
+  `        // registrations -- the generator cannot translate an arbitrary entity\r\n` +
+  `        // name. Replace with a real Arabic translation before it ships.`;
 
 /** Leading whitespace of the final line of `text`, or null when single-line. */
 function lastLineIndent(text: string): string | null {
@@ -296,8 +321,8 @@ export function wireEntityTypeCatalogEntry(
   const key = entityTypeKeyFor(module, entity);
   // Arg order matches IEntityTypeRegistry.Register(key, owningModule,
   // displayNameEn, displayNameAr, permissionResource). DisplayNameAr repeats the
-  // English text — the same documented placeholder EntityTypeCatalog.cs.hbs emits,
-  // flagged by the TODO that template writes above this method's first line.
+  // English text — the same documented placeholder EntityTypeCatalog.cs.hbs emits.
+  // Both branches below ensure a TODO explaining it is present in the file.
   const registerLine =
     `        registry.Register("${key}", "${module.name}", "${entity.name}", "${entity.name}", "${entity.kebabNamePlural}");`;
 
@@ -306,18 +331,29 @@ export function wireEntityTypeCatalogEntry(
     // Quoted on both sides, so "widget.widget" never matches "widget.widget-item".
     if (content.includes(`"${key}"`)) return;
 
+    // A CLI-generated catalog already carries EntityTypeCatalog.cs.hbs's TODO
+    // explaining the DisplayNameAr placeholder, so the appended line inherits it.
+    // A *hand-written* catalog (WorkManagementEntityTypeCatalog.cs,
+    // ResourceSchedulingBookingEntityTypeCatalog.cs) has real Arabic display
+    // names and no such note — appending an English placeholder there unmarked
+    // is exactly the silently-untranslated-Ar-field failure Phase 5 had to fix,
+    // so the line carries its own marker instead.
+    const appended = content.includes("DisplayNameAr")
+      ? registerLine
+      : ENTITY_TYPE_AR_TODO_APPENDED + "\r\n" + registerLine;
+
     const lastRegisterIdx = content.lastIndexOf("registry.Register(");
     if (lastRegisterIdx !== -1) {
       const endOfLine = content.indexOf(";", lastRegisterIdx);
       if (endOfLine === -1) return;
-      content = content.slice(0, endOfLine + 1) + "\r\n" + registerLine + content.slice(endOfLine + 1);
+      content = content.slice(0, endOfLine + 1) + "\r\n" + appended + content.slice(endOfLine + 1);
     } else {
       // Catalog exists but registers nothing yet: fall back to the closing brace
       // of the Register method, the same fallback wireWebhookEvents uses.
       const closingBrace = content.lastIndexOf("}");
       const secondLast = content.lastIndexOf("}", closingBrace - 1);
       if (secondLast === -1) return;
-      content = content.slice(0, secondLast) + registerLine + "\r\n    " + content.slice(secondLast);
+      content = content.slice(0, secondLast) + appended + "\r\n    " + content.slice(secondLast);
     }
 
     writeFileSync(catalogPath, content, "utf-8");
@@ -336,9 +372,7 @@ export function wireEntityTypeCatalogEntry(
     `/// </summary>\r\n` +
     `public sealed class ${module.name}EntityTypeCatalog : IEntityTypeCatalog\r\n{\r\n` +
     `    public void Register(IEntityTypeRegistry registry)\r\n    {\r\n` +
-    `        // TODO: DisplayNameAr below is a placeholder (same text as DisplayNameEn) --\r\n` +
-    `        // the generator cannot translate an arbitrary entity name. Replace with a\r\n` +
-    `        // real Arabic translation before this entity type ships.\r\n` +
+    ENTITY_TYPE_AR_TODO + `\r\n` +
     registerLine + `\r\n    }\r\n}\r\n`;
   mkdirSync(dirname(catalogPath), { recursive: true });
   writeFileSync(catalogPath, catalogContent, "utf-8");

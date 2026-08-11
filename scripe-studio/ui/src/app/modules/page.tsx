@@ -404,19 +404,20 @@ export default function ModulesPage() {
                 </label>
               )}
 
-              {/* No Custom Fields toggle — only for backend */}
-              {createOption !== "frontend" && (
-                <label className={cn(
-                  "flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer border text-xs font-medium transition-all select-none",
-                  noCustomFields
-                    ? "bg-fuchsia-500/20 text-fuchsia-400 border-fuchsia-500/30"
-                    : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--surface-hover))]"
-                )}>
-                  <input type="checkbox" className="sr-only" checked={noCustomFields} onChange={e => setNoCustomFields(e.target.checked)} />
-                  <Tag className="w-3.5 h-3.5" />
-                  No Custom Fields
-                </label>
-              )}
+              {/* No Custom Fields toggle — applies to both stacks, unlike the two
+                  above: --no-custom-fields suppresses the backend entity-type
+                  catalog AND the entityTypeKey on the generated frontend
+                  CrudConfig, so a frontend-only module still needs the opt-out. */}
+              <label className={cn(
+                "flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer border text-xs font-medium transition-all select-none",
+                noCustomFields
+                  ? "bg-fuchsia-500/20 text-fuchsia-400 border-fuchsia-500/30"
+                  : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--surface-hover))]"
+              )}>
+                <input type="checkbox" className="sr-only" checked={noCustomFields} onChange={e => setNoCustomFields(e.target.checked)} />
+                <Tag className="w-3.5 h-3.5" />
+                No Custom Fields
+              </label>
             </div>
 
             {/* Summary hint */}
