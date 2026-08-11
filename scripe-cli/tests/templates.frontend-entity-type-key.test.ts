@@ -6,11 +6,7 @@
  * `createNamingContext` path the real generators use (generateFrontendModule /
  * generateFrontendFeature in src/generators/frontend/), following the pattern
  * established by templates.tenant-and-gating.test.ts and
- * templates.custom-fields-catalog.test.ts. This intentionally does NOT invoke
- * generateFrontendModule/generateFrontendFeature (real file writes, full
- * template set, tsconfig/permissions/locale-registry wiring) -- matching every
- * other templates.*.test.ts file in this suite, that end-to-end sweep is a
- * later task's job (Phase 6 Task 8/9).
+ * templates.custom-fields-catalog.test.ts.
  *
  * The frontend generators compute entityTypeKey independently of the backend
  * generators -- deliberately not imported from generators/backend/* -- because
@@ -19,17 +15,50 @@
  * generators/frontend/feature-generator.ts). So the correctness bar here is
  * not "does the template interpolate a string" -- it's "does the frontend
  * side's independent computation come out byte-identical to the backend's".
- * The describe block below titled "cross-check against the real backend
- * template" renders backend/module/EntityTypeCatalog.cs.hbs (already locked
- * down by templates.custom-fields-catalog.test.ts) for the same module/entity
- * pair and diffs the two rendered key strings directly, rather than just
+ * The describe block titled "cross-check against the real backend template"
+ * renders backend/module/EntityTypeCatalog.cs.hbs (already locked down by
+ * templates.custom-fields-catalog.test.ts) for the same module/entity pair
+ * and diffs the two rendered key strings directly, rather than just
  * re-reading the frontend generator's source and trusting it matches.
+ *
+ * FIX ROUND (post-initial-review): a task reviewer correctly identified two
+ * problems with the first version of this file and of the generator it
+ * covers:
+ *
+ * 1. The describe block that used to sit at the bottom of this file, "KNOWN
+ *    PRE-EXISTING GAP", documented -- rather than fixed -- a real bug this
+ *    task itself introduced: generateFrontendModule's default first-entity
+ *    naming (`createNamingContext(moduleName)` verbatim) never agreed with
+ *    generateBackendModule's default first-entity naming (which always
+ *    differs from the module name by construction), so entityTypeKey as
+ *    this task originally shipped it was wrong for essentially every
+ *    `scripe new-module <Name>` invocation with no `--entity` flag -- not a
+ *    narrow, pre-existing edge case. See the "REAL end-to-end" describe
+ *    block below for the fix and its regression coverage.
+ * 2. Every test in this file rendered `.hbs` templates directly with a
+ *    hand-copied formula (`expectedEntityTypeKey`) standing in for the real
+ *    generator's computation, so a regression in the real code (e.g.
+ *    generators/frontend/module-generator.ts reverting to plain
+ *    `createNamingContext(moduleName)` for the key) would have left every
+ *    test in this file green. The "REAL end-to-end" describe block below
+ *    calls the actual exported generateFrontendModule/generateFrontendFeature
+ *    against a scratch temp directory and reads the real written .tsx files
+ *    back off disk, closing that gap. The template-level describe blocks
+ *    above it are kept -- they still validate real, non-redundant behavior
+ *    (the `{{#if entityTypeKey}}` conditional itself, and the template's
+ *    verbatim string placement) that the end-to-end tests don't re-check
+ *    line-by-line.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterAll } from "vitest";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
+import { mkdtempSync, rmSync, readFileSync } from "fs";
+import { tmpdir } from "os";
 import { renderTemplate } from "../src/utils/template-engine.js";
-import { createNamingContext, toSingular, type NamingContext } from "../src/utils/naming.js";
+import { createNamingContext, type NamingContext } from "../src/utils/naming.js";
+import { generateFrontendModule } from "../src/generators/frontend/module-generator.js";
+import { generateFrontendFeature } from "../src/generators/frontend/feature-generator.js";
+import type { ResolvedConfig } from "../src/config/scripe-config.js";
 
 const templatesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "templates");
 
@@ -297,68 +326,180 @@ describe("cross-check against the real backend template -- module WorkOrder / en
   });
 });
 
-describe("KNOWN PRE-EXISTING GAP (out of Task 4 scope): new-module's auto-derived first entity (Phase 6 Task 4)", () => {
-  // Not a Task 4 regression -- generateFrontendModule's stub "first entity"
-  // (src/generators/frontend/module-generator.ts) has always been
-  // `createNamingContext(moduleName)` verbatim (see the comment on that line:
-  // "Initial entity = module name (singular)"), with no --entity passthrough
-  // and no singularization. generateBackendModule's default first entity
-  // (src/generators/backend/module-generator.ts), by contrast, always
-  // resolves to something that provably differs from the module name (either
-  // toSingular(moduleName) when that changes something, or a forced
-  // pluralize/singularize flip when it doesn't -- "SAFETY: Entity name MUST
-  // differ from module name to avoid C# namespace collision"). Those two
-  // invariants are mutually exclusive, so for `scripe new-module <Name>` with
-  // no --entity flag, the backend-resolved entity and the frontend stub
-  // entity can never be equal -- and therefore an entityTypeKey computed
-  // independently from each (correctly, per the shared formula) can never
-  // match for that specific path. This is orthogonal to Task 4's mandate
-  // (add the entityTypeKey line using each generator's own existing entity
-  // naming) and well beyond its authorized files/blast radius to fix (it
-  // would mean either changing backend's entity-resolution invariant --
-  // backend files are off limits for this task -- or adding an --entity
-  // passthrough plus matching singularization to the frontend module
-  // generator, which changes every generated file/class name for the stub
-  // entity, not just entityTypeKey). Pinned here so it stays visible; see the
-  // Task 4 report for the recommended follow-up.
-  it("documents that the two sides' default first-entity naming diverges for a representative module name", () => {
-    // Backend default-entity resolution, mirrored from
-    // generators/backend/module-generator.ts's generateBackendModule verbatim
-    // (toSingular(naming.name), then the collision-flip fallback when that's a
-    // no-op) -- reproduced here rather than importing the backend generator
-    // module, same reasoning as elsewhere in this file. toSingular itself is
-    // imported directly: it's a shared naming primitive both the backend and
-    // frontend generators already import from utils/naming.ts, not something
-    // that belongs to either generator, so reusing it here doesn't compromise
-    // the "computed independently of the backend generator" property this
-    // whole file is about.
-    function backendDefaultEntityNaming(moduleName: string): NamingContext {
-      const naming = createNamingContext(moduleName);
-      let resolvedEntityName = toSingular(naming.name);
-      if (resolvedEntityName === naming.name) {
-        resolvedEntityName = naming.name.endsWith("s") || naming.name.endsWith("S")
-          ? naming.name.slice(0, -1)
-          : `${naming.name}s`;
-      }
-      return createNamingContext(resolvedEntityName);
-    }
+describe("REAL end-to-end (Phase 6 Task 4 fix round): generateFrontendModule/generateFrontendFeature write files whose entityTypeKey matches the backend", () => {
+  // Calls the actual exported generators against a scratch temp directory
+  // (dryRun: false -- dry-run mode renders templates internally but never
+  // returns/exposes the content, see createFrontendFile in both generator
+  // files, so it can't be used to assert on output text) and reads the real
+  // written .tsx files back off disk. This is what makes these tests catch a
+  // regression in the real computation, unlike the describe blocks above,
+  // which hand-supply entityTypeKey via renderTemplate directly.
+  //
+  // Every case below is also exercised through the real command-line flag
+  // shape it corresponds to (moduleOptions mirrors exactly what
+  // commands/new-module.ts now passes generateFrontendModule after this fix).
+  const scratchRoots: string[] = [];
 
-    for (const testModuleName of ["Widget", "Order", "Product", "WorkOrder", "Orders"]) {
-      const frontendStubEntity = createNamingContext(testModuleName); // generateFrontendModule: createNamingContext(moduleName)
-      const backendDefaultEntity = backendDefaultEntityNaming(testModuleName);
+  afterAll(() => {
+    for (const root of scratchRoots) rmSync(root, { recursive: true, force: true });
+  });
 
-      // Backend's own invariant (its comment: "Entity name MUST differ from
-      // module name to avoid C# namespace collision") guarantees this...
-      expect(backendDefaultEntity.name).not.toBe(testModuleName);
-      // ...while the frontend stub entity is always exactly the module name,
-      // so the two can never agree, for any module name, on this path.
-      expect(frontendStubEntity.name).toBe(testModuleName);
-      expect(frontendStubEntity.kebabName).not.toBe(backendDefaultEntity.kebabName);
+  /**
+   * A throwaway ResolvedConfig pointing every frontend/backend output path at
+   * a fresh scratch temp dir, except cli.templatesDir, which points at the
+   * real templates directory so the real .hbs files render. Backend paths are
+   * present (required by the type) but never read by generateFrontendModule/
+   * generateFrontendFeature. tsconfig.json / permissions.ts / module-registry.ts
+   * auto-wiring inside generateFrontendModule are all individually guarded by
+   * existsSync(...) and log a warning + skip when absent, which they always
+   * are in a fresh scratch dir -- confirmed safe, not just assumed.
+   */
+  function makeScratchConfig(): ResolvedConfig {
+    const root = mkdtempSync(join(tmpdir(), "scripe-task4-fix-"));
+    scratchRoots.push(root);
+    const frontendRoot = join(root, "frontend");
+    return {
+      backend: { root: "", solutionFile: "", modulesDir: "", hostDir: "", coreDir: "" },
+      frontend: { root: "", modulesDir: "", appDir: "", coreDir: "", localesDir: "" },
+      defaults: { targetFramework: "net9.0", languages: ["en", "ar"] },
+      rootDir: root,
+      paths: {
+        backend: {
+          root: join(root, "backend"),
+          solutionFile: join(root, "backend", "x.sln"),
+          modulesDir: join(root, "backend", "Modules"),
+          hostDir: join(root, "backend", "Host"),
+          programCs: join(root, "backend", "Host", "Program.cs"),
+          moduleRegistrationCs: join(root, "backend", "Host", "Extensions", "ModuleRegistration.cs"),
+          apiCsproj: join(root, "backend", "Host", "API.csproj"),
+          coreDir: join(root, "backend", "Core"),
+        },
+        frontend: {
+          root: frontendRoot,
+          modulesDir: join(frontendRoot, "src", "modules"),
+          appDir: join(frontendRoot, "src", "app"),
+          coreDir: join(frontendRoot, "src", "core"),
+          localesDir: join(frontendRoot, "src", "locales"),
+        },
+        cli: { templatesDir },
+      },
+    };
+  }
 
-      const testModuleNaming = createNamingContext(testModuleName);
-      const frontendKey = expectedEntityTypeKey(testModuleNaming, frontendStubEntity);
-      const backendKey = expectedEntityTypeKey(testModuleNaming, backendDefaultEntity);
-      expect(frontendKey).not.toBe(backendKey);
-    }
+  function readModuleListView(config: ResolvedConfig, moduleKebab: string, entityPascalName: string): string {
+    return readFileSync(
+      join(
+        config.paths.frontend.modulesDir,
+        "shared",
+        moduleKebab,
+        "core",
+        "src",
+        "presentation",
+        "views",
+        `${entityPascalName}ListView.tsx`
+      ),
+      "utf-8"
+    );
+  }
+
+  it("regression pin -- `scripe new-module Widget` (no flags), the exact reported bug: written key now matches the backend's", async () => {
+    const config = makeScratchConfig();
+    await generateFrontendModule("Widget", config, false);
+
+    const written = readModuleListView(config, "widget", "Widget"); // entityNaming (file/class naming) is untouched by this fix
+    const frontendKey = extractFrontendKey(written);
+
+    // Before this fix: entityTypeKey was built from entityNaming
+    // (createNamingContext("Widget") verbatim) = "widget.widget", against a
+    // backend registration of "widget.widgets" (backend force-flips "Widget"
+    // -> "Widgets" since toSingular("Widget") is a no-op) -- a guaranteed
+    // mismatch on every module generated with default flags, not a narrow
+    // edge case.
+    expect(frontendKey).toBe("widget.widgets");
+
+    const backendKey = extractBackendKey(
+      renderBackendEntityTypeCatalog(createNamingContext("Widget"), createNamingContext("Widgets"))
+    );
+    expect(frontendKey).toBe(backendKey);
+  });
+
+  it("--entity override: the written key now respects it (previously silently ignored by the frontend generator)", async () => {
+    const config = makeScratchConfig();
+    await generateFrontendModule("Products", config, false, undefined, { entityName: "Item" });
+
+    const written = readModuleListView(config, "products", "Products");
+    const frontendKey = extractFrontendKey(written);
+    expect(frontendKey).toBe("products.item");
+
+    const backendKey = extractBackendKey(
+      renderBackendEntityTypeCatalog(createNamingContext("Products"), createNamingContext("Item"))
+    );
+    expect(frontendKey).toBe(backendKey);
+  });
+
+  it("--with-no-entity: entityTypeKey is omitted entirely -- the backend registers no catalog entry for it either", async () => {
+    const config = makeScratchConfig();
+    await generateFrontendModule("Reporting", config, false, undefined, { withNoEntity: true });
+
+    const written = readModuleListView(config, "reporting", "Reporting");
+    expect(written).not.toContain("entityTypeKey");
+  });
+
+  it("withCustomFields: false: entityTypeKey is omitted entirely (unchanged by this fix, re-checked end-to-end)", async () => {
+    const config = makeScratchConfig();
+    await generateFrontendModule("Gadget", config, false, undefined, { withCustomFields: false });
+
+    const written = readModuleListView(config, "gadget", "Gadget");
+    expect(written).not.toContain("entityTypeKey");
+  });
+
+  it("does not disturb entityNaming or any generated file/class name -- the component and entity type are still named Widget, not Widgets", async () => {
+    const config = makeScratchConfig();
+    await generateFrontendModule("Widget", config, false);
+
+    const written = readModuleListView(config, "widget", "Widget");
+    // entityTypeKey's "widgets" only feeds the key string -- proves
+    // resolveEntityTypeKeyNaming is isolated from entityNaming, exactly as
+    // the coordinator's fix instructions required.
+    expect(written).toContain('entityTypeKey: "widget.widgets",');
+    expect(written).toContain("export const WidgetListView");
+    expect(written).toContain('import type { Widget } from "../../domain/entities/Widget"');
+    expect(written).not.toContain("WidgetsListView");
+    expect(written).not.toContain("WidgetsViewModel");
+  });
+
+  it("chained `scripe new-module WorkOrder` + `scripe new-feature WorkOrder WorkOrderLine`: both entities' keys match their backend equivalents", async () => {
+    const config = makeScratchConfig();
+    await generateFrontendModule("WorkOrder", config, false);
+    await generateFrontendFeature("WorkOrder", "WorkOrderLine", [], config, false);
+
+    // The module's own default/stub entity ("WorkOrders" per the backend's
+    // singularize-then-flip rule -- distinct from "WorkOrderLine" below,
+    // correctly so: these are two different entity types in the same module).
+    const moduleWritten = readModuleListView(config, "work-order", "WorkOrder");
+    expect(extractFrontendKey(moduleWritten)).toBe("workorder.work-orders");
+    expect(extractFrontendKey(moduleWritten)).toBe(
+      extractBackendKey(renderBackendEntityTypeCatalog(createNamingContext("WorkOrder"), createNamingContext("WorkOrders")))
+    );
+
+    // The added feature entity -- unaffected by this fix (generateFrontendFeature
+    // already resolved this correctly before and after), re-checked end-to-end here.
+    const featureWritten = readFileSync(
+      join(
+        config.paths.frontend.modulesDir,
+        "shared",
+        "work-order",
+        "work-order-line",
+        "src",
+        "presentation",
+        "views",
+        "WorkOrderLineListView.tsx"
+      ),
+      "utf-8"
+    );
+    expect(extractFrontendKey(featureWritten)).toBe("workorder.work-order-line");
+    expect(extractFrontendKey(featureWritten)).toBe(
+      extractBackendKey(renderBackendEntityTypeCatalog(createNamingContext("WorkOrder"), createNamingContext("WorkOrderLine")))
+    );
   });
 });

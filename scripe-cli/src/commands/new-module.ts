@@ -145,7 +145,15 @@ export async function newModuleCommand(
       // ── Frontend ──
       if (!options.backendOnly) {
             try {
-                  const result = await generateFrontendModule(moduleName, config, options.dryRun, options.workspace, { withCustomFields });
+                  // entityName/withNoEntity: same values passed to the backend call above --
+                  // needed so the frontend's entityTypeKey resolution (see
+                  // resolveEntityTypeKeyNaming in generators/frontend/module-generator.ts)
+                  // agrees with what the backend registers for this exact invocation.
+                  const result = await generateFrontendModule(moduleName, config, options.dryRun, options.workspace, {
+                        withCustomFields,
+                        entityName: options.entity,
+                        withNoEntity: options.withNoEntity,
+                  });
                   frontendCount = result.filesCreated.length;
                   modifiedCount += result.filesModified.length;
             } catch (error) {

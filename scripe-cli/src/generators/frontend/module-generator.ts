@@ -8,7 +8,7 @@ import { join } from "path";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { createFile, ensureDir, normalizeEndings } from "../../utils/file-ops.js";
 import { renderTemplate } from "../../utils/template-engine.js";
-import { createNamingContext, type NamingContext } from "../../utils/naming.js";
+import { createNamingContext, toSingular, toPascalCase, type NamingContext } from "../../utils/naming.js";
 import { log } from "../../utils/logger.js";
 import type { ResolvedConfig } from "../../config/scripe-config.js";
 import { wirePermissionsTs, wireModuleRegistry } from "./module-wirers.js";
@@ -21,6 +21,56 @@ export interface FrontendModuleResult {
 export interface FrontendModuleOptions {
       /** Whether to set entityTypeKey on the generated CrudConfig (default: true) */
       withCustomFields?: boolean;
+      /**
+       * Explicit first entity name, as passed to the backend generator's
+       * `--entity` flag. Used ONLY to resolve entityTypeKey (see
+       * resolveEntityTypeKeyNaming below) so it matches what the backend
+       * registers -- does not affect entityNaming or any generated file/class
+       * name in this file, which stay keyed off the module name as before.
+       */
+      entityName?: string;
+      /**
+       * Whether the module was generated with --with-no-entity. The backend
+       * registers no catalog entry at all in that case (module-generator.ts:165
+       * gates catalog/checker generation on `!withNoEntity`), so entityTypeKey
+       * is omitted here too rather than pointing at an entity type that was
+       * never registered anywhere (default: false).
+       */
+      withNoEntity?: boolean;
+}
+
+/**
+ * Resolves the entity name used ONLY for building entityTypeKey
+ * ("widget.widgets"), mirroring generators/backend/module-generator.ts's
+ * default-entity resolution (generateBackendModule, ~lines 76-94) exactly: an
+ * explicit --entity override wins; otherwise the module name is singularized;
+ * if that's a no-op (the module name already looks singular), the result is
+ * force-flipped -- trailing "s" added or stripped -- so it never collides with
+ * the module name, the same anti-collision rule the backend's own comment
+ * documents ("Entity name MUST differ from module name to avoid C# namespace
+ * collision").
+ *
+ * Deliberately separate from `entityNaming` in generateFrontendModule below,
+ * which still drives every generated file/class name in this module (Entity.ts,
+ * I{Entity}Repository.ts, {Entity}Model.ts, {Entity}ListView.tsx, ...) and stays
+ * exactly `createNamingContext(moduleName)` as before -- unrelated to this fix.
+ * Reproduced here rather than imported from generators/backend/module-generator.ts
+ * because the two generators are separate code paths that only happen to run
+ * from the same CLI command (see entityTypeKeyFor in
+ * generators/backend/feature-wirers.ts for the backend-side twin).
+ */
+function resolveEntityTypeKeyNaming(moduleNaming: NamingContext, explicitEntityName?: string): NamingContext {
+      let resolvedEntityName = explicitEntityName
+            ? toPascalCase(explicitEntityName)
+            : toSingular(moduleNaming.name);
+
+      if (resolvedEntityName === moduleNaming.name) {
+            resolvedEntityName = moduleNaming.name.endsWith("s") || moduleNaming.name.endsWith("S")
+                  ? moduleNaming.name.slice(0, -1)
+                  : `${moduleNaming.name}s`;
+      }
+
+      return createNamingContext(resolvedEntityName);
 }
 
 /**
@@ -37,6 +87,7 @@ export async function generateFrontendModule(
       const entityNaming = createNamingContext(moduleName); // Initial entity = module name (singular)
       const templatesDir = config.paths.cli.templatesDir;
       const withCustomFields = moduleOptions.withCustomFields !== false; // default true
+      const withNoEntity = moduleOptions.withNoEntity === true; // default false, mirrors the backend's idiom
 
       const workspaceDir = workspaceName || "shared";
       const moduleDir = join(config.paths.frontend.modulesDir, workspaceDir, moduleNaming.kebabName);
@@ -80,11 +131,22 @@ export async function generateFrontendModule(
             // only happen to run from the same CLI command. Must stay byte-identical to the
             // backend's convention (see entityTypeKeyFor in generators/backend/feature-wirers.ts
             // and entityTypeModulePrefix in generators/backend/module-generator.ts):
-            // `${module.name.toLowerCase()}.${entity.kebabName}` -- no separator on the
-            // module segment. Omitted entirely (not an empty string) when withCustomFields
-            // is false, so the template's {{#if entityTypeKey}} guard skips the line.
-            ...(withCustomFields
-                  ? { entityTypeKey: `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}` }
+            // `${module.name.toLowerCase()}.${entity.kebabName}` -- no separator on the module
+            // segment. The entity half is NOT `entityNaming` above (that's always exactly the
+            // module name, unrelated to this and unchanged by this fix) -- it's
+            // resolveEntityTypeKeyNaming's result, which mirrors the backend's own default/
+            // --entity-aware entity resolution so the two sides register/emit the same key.
+            // Omitted entirely (not an empty string) when withCustomFields is false, or when
+            // withNoEntity is true (the backend registers no catalog entry at all in that case
+            // -- see backend module-generator.ts:165's `!withNoEntity` gate -- so there is
+            // nothing for this key to match), so the template's {{#if entityTypeKey}} guard
+            // skips the line either way.
+            ...(withCustomFields && !withNoEntity
+                  ? {
+                        entityTypeKey: `${moduleNaming.name.toLowerCase()}.${
+                              resolveEntityTypeKeyNaming(moduleNaming, moduleOptions.entityName).kebabName
+                        }`,
+                  }
                   : {}),
       };
 
