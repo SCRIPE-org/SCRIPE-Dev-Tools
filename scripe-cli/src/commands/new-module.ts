@@ -22,6 +22,7 @@ interface NewModuleOptions {
       frontendOnly?: boolean;
       noCache?: boolean;
       noCleanerBgService?: boolean;
+      noCustomFields?: boolean;
       entity?: string;
       withNoEntity?: boolean;
       withWebhooks?: boolean;
@@ -113,12 +114,14 @@ export async function newModuleCommand(
             try {
                   const cacheable = !options.noCache;
                   const cleanerBgService = !options.noCleanerBgService;
+                  const withCustomFields = !options.noCustomFields;
                   const result = await generateBackendModule(moduleName, config, options.dryRun, {
                         cacheable,
                         cleanerBgService,
                         entityName: options.entity,
                         withNoEntity: options.withNoEntity,
                         withWebhooks: options.withWebhooks,
+                        withCustomFields,
                         workspaceType,
                         contextScope,
                         featureFlag,

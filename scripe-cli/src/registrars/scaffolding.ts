@@ -23,6 +23,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--with-no-entity", "Create module without initial entity (bare skeleton)")
     .option("--no-cache", "Skip cache integration on queries/commands (default: cacheable)")
     .option("--no-cleaner-bg-service", "Skip soft-delete cleanup job generation")
+    .option("--no-custom-fields", "Skip generating an entity-type-catalog registration for this entity")
     .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands")
     .option("--workspace-type <type>", "Workspace type: Admin | Module (default: Module)")
     .option("--context-scope <scope>", "Visibility context scope: Both | PlatformOnly | TenantOnly (default: TenantOnly)")
@@ -39,6 +40,7 @@ export function registerScaffoldingCommands(program: Command): void {
         frontendOnly: opts.frontendOnly as boolean | undefined,
         noCache: opts.cache === false,
         noCleanerBgService: opts.cleanerBgService === false,
+        noCustomFields: opts.customFields === false,
         entity: opts.entity as string | undefined,
         withNoEntity: opts.withNoEntity as boolean | undefined,
         withWebhooks: opts.withWebhooks as boolean | undefined,
@@ -64,6 +66,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--no-controller", "Skip controller generation")
     .option("--no-cache", "Skip cache integration on queries/commands (default: cacheable)")
     .option("--no-cleaner-bg-service", "Skip soft-delete cleanup job check/append")
+    .option("--no-custom-fields", "Skip generating an entity-type-catalog registration for this entity")
     .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands")
     .option("--requires-tenant-context", "Restrict menu item to tenant context")
     .option("--requires-platform-context", "Restrict menu item to platform context")
@@ -74,6 +77,7 @@ export function registerScaffoldingCommands(program: Command): void {
         ...opts,
         noCache: opts.cache === false,
         noCleanerBgService: opts.cleanerBgService === false,
+        noCustomFields: opts.customFields === false,
         withWebhooks: opts.withWebhooks as boolean | undefined,
         requiresTenantContext: opts.requiresTenantContext as boolean | undefined,
         requiresPlatformContext: opts.requiresPlatformContext as boolean | undefined,

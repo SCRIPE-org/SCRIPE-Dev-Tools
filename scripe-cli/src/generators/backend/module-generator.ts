@@ -34,6 +34,8 @@ export interface BackendModuleOptions {
       withNoEntity?: boolean;
       /** Whether to include IWebhookEmitter on generated CRUD commands */
       withWebhooks?: boolean;
+      /** Whether to register this module's entity with the cross-module entity-type catalog (default: true) */
+      withCustomFields?: boolean;
       workspaceType?: string;
       contextScope?: string;
       featureFlag?: string;
@@ -64,6 +66,7 @@ export async function generateBackendModule(
       const cleanerBgService = moduleOptions.cleanerBgService !== false; // default true
       const withNoEntity = moduleOptions.withNoEntity === true;
       const withWebhooks = moduleOptions.withWebhooks === true; // default false
+      const withCustomFields = moduleOptions.withCustomFields !== false; // default true
 
       // Resolve entity naming:
       // 1. Explicit --entity flag wins
@@ -105,6 +108,8 @@ export async function generateBackendModule(
             cacheable,
             withNoEntity,
             withWebhooks,
+            withCustomFields,
+            entityTypeModulePrefix: naming.name.toLowerCase(),
             workspaceType: moduleOptions.workspaceType || "Module",
             contextScope: moduleOptions.contextScope || "TenantOnly",
             featureFlag: moduleOptions.featureFlag || `${naming.name}.Access`,

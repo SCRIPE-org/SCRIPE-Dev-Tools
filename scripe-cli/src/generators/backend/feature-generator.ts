@@ -20,6 +20,8 @@ export interface BackendFeatureOptions {
       cleanerBgService?: boolean;
       /** Whether to include IWebhookEmitter on generated CRUD commands */
       withWebhooks?: boolean;
+      /** Whether to register this module's entity with the cross-module entity-type catalog (default: true) */
+      withCustomFields?: boolean;
       requiresTenantContext?: boolean;
       requiresPlatformContext?: boolean;
       featureFlag?: string;
@@ -43,6 +45,7 @@ export async function generateBackendFeature(
       const cacheable = featureOptions.cacheable !== false; // default true
       const cleanerBgService = featureOptions.cleanerBgService !== false; // default true
       const withWebhooks = featureOptions.withWebhooks === true; // default false
+      const withCustomFields = featureOptions.withCustomFields !== false; // default true
 
       // Validate module exists
       if (!existsSync(moduleDir) && !dryRun) {
@@ -86,6 +89,8 @@ export async function generateBackendFeature(
             firstSearchableProperty,
             cacheable,
             withWebhooks,
+            withCustomFields,
+            entityTypeModulePrefix: moduleNaming.name.toLowerCase(),
       };
 
  log.header(`Feature: ${entityNaming.name} ${moduleNaming.name}`);

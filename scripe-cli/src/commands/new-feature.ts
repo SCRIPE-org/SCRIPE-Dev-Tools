@@ -23,6 +23,7 @@ interface NewFeatureOptions {
       noController?: boolean;
       noCache?: boolean;
       noCleanerBgService?: boolean;
+      noCustomFields?: boolean;
       withWebhooks?: boolean;
       requiresTenantContext?: boolean;
       requiresPlatformContext?: boolean;
@@ -69,6 +70,7 @@ export async function newFeatureCommand(
 
       const cacheable = !opts.noCache;
       const cleanerBgService = !opts.noCleanerBgService;
+      const withCustomFields = !opts.noCustomFields;
 
       let backendCount = 0;
       let frontendCount = 0;
@@ -87,6 +89,7 @@ export async function newFeatureCommand(
                               cacheable,
                               cleanerBgService,
                               withWebhooks: opts.withWebhooks,
+                              withCustomFields,
                               requiresTenantContext: opts.requiresTenantContext,
                               requiresPlatformContext: opts.requiresPlatformContext,
                               featureFlag: opts.featureFlag,
