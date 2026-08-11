@@ -1,6 +1,9 @@
 using System.Reflection;
 using AstraFlow.Mapper;
 using Microsoft.Extensions.DependencyInjection;
+{{#if withCustomFields}}
+using Core.Application.Abstractions;
+{{/if}}
 
 namespace {{module.name}}.Application;
 
@@ -16,6 +19,14 @@ public static class DependencyInjection
         this IServiceCollection services{{#if withWebhooks}},
         Core.Application.Abstractions.IWebhookEventRegistry? webhookRegistry = null{{/if}})
     {
+{{#if withCustomFields}}
+{{#unless withNoEntity}}
+        // ── Entity-Type Registry (cross-module entity-type catalog) ────────────
+        services.AddSingleton<IEntityTypeCatalog, {{module.name}}EntityTypeCatalog>();
+        services.AddScoped<IEntityExistenceChecker, {{module.name}}EntityExistenceChecker>();
+
+{{/unless}}
+{{/if}}
 {{#unless withNoEntity}}
         services.AddScoped<IObjectMappingRule, Mapping.{{entity.name}}MappingRule>();
 {{/unless}}

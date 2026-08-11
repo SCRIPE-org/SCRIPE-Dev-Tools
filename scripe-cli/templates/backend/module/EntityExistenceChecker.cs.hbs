@@ -1,0 +1,26 @@
+using Core.Application.Abstractions;
+using {{module.name}}.Domain.Interfaces;
+
+namespace {{module.name}}.Application.Services;
+
+/// <summary>
+/// Tenant scoping is handled by the repository's underlying DbContext (automatic
+/// EF query filter on {{entity.name}}.TenantId) -- the explicit tenantId parameter
+/// is accepted for interface consistency but the ambient filter already does the
+/// real enforcement, the same pattern every CLI-generated existence checker uses.
+/// </summary>
+public sealed class {{module.name}}EntityExistenceChecker(
+    I{{entity.name}}Repository {{entity.camelNamePlural}}
+) : IEntityExistenceChecker
+{
+    public IReadOnlyList<string> HandledKeys { get; } = ["{{entityTypeModulePrefix}}.{{entity.kebabName}}"];
+
+    public async Task<bool> ExistsAsync(string entityTypeKey, Guid entityId, Guid? tenantId, CancellationToken ct)
+    {
+        return entityTypeKey switch
+        {
+            "{{entityTypeModulePrefix}}.{{entity.kebabName}}" => await {{entity.camelNamePlural}}.GetByIdAsync(entityId, ct) is not null,
+            _ => false,
+        };
+    }
+}

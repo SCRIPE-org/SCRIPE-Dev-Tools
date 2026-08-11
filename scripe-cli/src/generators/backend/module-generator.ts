@@ -161,6 +161,12 @@ export async function generateBackendModule(
             await createProjectFile(appDir, "WebhookEventCatalog.cs", "backend/module/WebhookEventCatalog.cs.hbs", templateContext, templatesDir, result, dryRun);
       }
 
+      // Entity-Type Catalog + Existence Checker (only when custom fields enabled and an initial entity exists)
+      if (withCustomFields && !withNoEntity && entityNaming) {
+            await createProjectFile(appDir, `${naming.name}EntityTypeCatalog.cs`, "backend/module/EntityTypeCatalog.cs.hbs", templateContext, templatesDir, result, dryRun);
+            await createProjectFile(join(appDir, "Services"), `${naming.name}EntityExistenceChecker.cs`, "backend/module/EntityExistenceChecker.cs.hbs", templateContext, templatesDir, result, dryRun);
+      }
+
       // Module-Specific Unit of Work Interface (Abstractions)
       await createProjectFile(
             join(appDir, "Abstractions"),
