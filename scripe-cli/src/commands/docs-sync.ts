@@ -1,13 +1,14 @@
 /**
  * scripe docs CLI command group for documentation management
- * Spawns npx tsx to run the docs-sync generator script from the SCRIPE root.
+ * Runs the docs-sync generator script from the SCRIPE root via tsx (through node, no shell).
  */
 
 import { Command } from 'commander';
 import { spawn } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
+import { createRequire } from 'module';
 import { cleanEnv } from '../utils/runner.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -19,15 +20,35 @@ const SCRIPE_ROOT = path.resolve(CLI_ROOT, '../..');      // SCRIPE root
 const FRONTEND_DIR = path.resolve(SCRIPE_ROOT, 'SCRIPE-Frontend');
 const SCRIPT = path.resolve(CLI_ROOT, 'src/generators/docs-sync.ts');
 
+/**
+ * Resolve tsx's real CLI entry file so it can be run via `node` directly.
+ * Every docs subcommand below forwards free-form CLI input (search queries,
+ * slugs, category names...) as spawn args; `npx`/`tsx` are Windows .cmd
+ * shims that Node can only launch through a shell, and a shell join does
+ * not escape metacharacters in those args (Node DEP0190). Invoking tsx's
+ * own .mjs entry with `node` sidesteps the shim -- and the shell -- entirely.
+ *
+ * Lazy + memoized: `registerDocsCommands` runs at CLI startup for every
+ * `scripe` invocation (see bin/scripe.ts), not just `scripe docs ...`, so
+ * resolving this eagerly at module load would take down the whole CLI if
+ * tsx were ever unresolvable, instead of just the docs command group.
+ */
+let tsxCliPath: string | undefined;
+function resolveTsxCli(): string {
+  if (tsxCliPath) return tsxCliPath;
+  const require = createRequire(pathToFileURL(path.join(CLI_ROOT, 'package.json')).href);
+  const tsxPkgPath = require.resolve('tsx/package.json');
+  const tsxPkg = require('tsx/package.json') as { bin: string };
+  tsxCliPath = path.join(path.dirname(tsxPkgPath), tsxPkg.bin);
+  return tsxCliPath;
+}
 
-/** Spawn npx tsx with the given script + args, streaming output */
+/** Spawn tsx (via node, no shell) with the given script + args, streaming output */
 function runScript(extraArgs: string[]): Promise<number> {
   return new Promise((resolve) => {
-    const cmd = ['npx', 'tsx', SCRIPT, ...extraArgs].join(' ');
-    const proc = spawn(cmd, [], {
+    const proc = spawn(process.execPath, [resolveTsxCli(), SCRIPT, ...extraArgs], {
       cwd: SCRIPE_ROOT,
       stdio: 'inherit',
-      shell: true,
       env: cleanEnv(),
     });
     proc.on('close', (code) => resolve(code ?? 0));
@@ -323,9 +344,8 @@ export function registerDocsCommands(program: Command) {
       if (opts.noHeader) args.push('--no-header');
       if (opts.selfContained) args.push('--self-contained');
       if (opts.flat) args.push('--flat');
-      const exportCmd = ['npx', 'tsx', exportScript, ...args].join(' ');
-      const proc = spawn(exportCmd, [], {
-        cwd: SCRIPE_ROOT, stdio: 'inherit', shell: true, env: cleanEnv(),
+      const proc = spawn(process.execPath, [resolveTsxCli(), exportScript, ...args], {
+        cwd: SCRIPE_ROOT, stdio: 'inherit', env: cleanEnv(),
       });
       proc.on('close', (code) => process.exit(code ?? 0));
       proc.on('error', (err) => { console.error(err.message); process.exit(1); });

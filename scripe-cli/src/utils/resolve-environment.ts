@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { stripJsonComments } from "./file-ops.js";
 import { loadConfig } from "../config/scripe-config.js";
 
@@ -159,9 +159,11 @@ export function ensureRestore(): void {
   if (!existsSync(assetsFile)) {
     console.log("\n  [Restore] Missing project assets. Automatically running dotnet restore on the backend solution...");
     try {
-      const cmd = `dotnet restore "${config.paths.backend.solutionFile}"`;
-      console.log(`    > ${cmd}`);
-      execSync(cmd, { cwd: config.paths.backend.root, stdio: "inherit" });
+      // Argument-array invocation (no shell): the solution path is a config
+      // value, not a hardcoded literal, so it can't be interpreted as extra
+      // shell commands this way.
+      console.log(`    > dotnet restore "${config.paths.backend.solutionFile}"`);
+      execFileSync("dotnet", ["restore", config.paths.backend.solutionFile], { cwd: config.paths.backend.root, stdio: "inherit" });
       console.log("  [Restore] NuGet packages restored successfully.\n");
     } catch (err) {
       console.error(`  [Restore] Failed to automatically restore NuGet packages: ${(err as Error).message}\n`);

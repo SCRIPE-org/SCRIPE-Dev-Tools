@@ -6,7 +6,7 @@
 import chalk from "chalk";
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "fs";
 import { join, relative } from "path";
-import { execSync } from "child_process";
+import { execSync, execFileSync } from "child_process";
 import * as print from "../utils/printer.js";
 import { loadConfig } from "../config/scripe-config.js";
 
@@ -67,11 +67,13 @@ export async function secretScanCommand(): Promise<void> {
 
 export async function corsCheckCommand(opts: { url?: string }): Promise<void> {
   const config = loadConfig();
-  const url = opts.url || `http://localhost:${(config as any).backendPort || 5001}`;
+  const url = opts.url || `http://localhost:${(config as any).backendPort || 5035}`;
  console.log(chalk.bold("\n CORS Configuration Check\n"));
   console.log(`  Target: ${chalk.cyan(url)}`);
   try {
-    const result = execSync(`curl -sI -H "Origin: http://localhost:3000" ${url}/health`, { encoding: "utf-8" });
+    // Argument-array invocation (no shell): `url` (from --url) can never be
+    // interpreted as extra shell commands, regardless of its contents.
+    const result = execFileSync("curl", ["-sI", "-H", "Origin: http://localhost:3000", `${url}/health`], { encoding: "utf-8" });
     const corsHeaders = result.split("\n").filter(h => h.toLowerCase().includes("access-control"));
     if (corsHeaders.length > 0) {
       console.log(chalk.green("\n  CORS headers found:"));
@@ -133,7 +135,7 @@ export async function licenseCheckCommand(): Promise<void> {
  } catch { print.warn("pnpm licenses not available install pnpm globally"); }
   try {
     console.log(chalk.yellow("\n  Backend dependencies:"));
-    execSync(`dotnet list "${config.paths.backend.root}" package`, { encoding: "utf-8", stdio: "inherit" });
+    execFileSync("dotnet", ["list", config.paths.backend.root, "package"], { encoding: "utf-8", stdio: "inherit" });
  } catch { print.warn("dotnet list package failed ensure .NET SDK is installed"); }
   console.log();
 }

@@ -73,36 +73,64 @@ export function calculateScore(violations: Violation[]): number {
 
 // ── Frontend Scanner ──────────────────────────────────────────────
 
-export function discoverFrontendModules(frontendRoot: string): Array<{ module: string; features: Array<{ name: string; srcPath: string }> }> {
-  const results: Array<{ module: string; features: Array<{ name: string; srcPath: string }> }> = [];
+export function discoverFrontendModules(frontendRoot: string): Array<{ module: string; features: Array<{ name: string; srcPath: string; moduleRoot: string }> }> {
+  const results: Array<{ module: string; features: Array<{ name: string; srcPath: string; moduleRoot: string }> }> = [];
   const modulesDir = join(frontendRoot, "src", "modules");
   if (!existsSync(modulesDir)) return results;
 
   for (const category of readdirSync(modulesDir).filter(d => statSync(join(modulesDir, d)).isDirectory())) {
+    // "_template" can appear either as a top-level category (modules/_template)
+    // or nested one level in (modules/shared/_template) - skip both. Checking
+    // only the outer loop variable here missed the nested case entirely, which
+    // let the scaffold module fall through to full scanning and produce false
+    // FE-002/FE-003/FE-006/FE-016 criticals against placeholder .gitkeep dirs.
     if (category === "_template") continue;
     const catDir = join(modulesDir, category);
     const directSrcDir = join(catDir, "src");
 
     if (existsSync(directSrcDir) && statSync(directSrcDir).isDirectory()) {
       // Standalone module (e.g. profile, docs)
-      results.push({ module: category, features: [{ name: category, srcPath: directSrcDir }] });
+      results.push({ module: category, features: [{ name: category, srcPath: directSrcDir, moduleRoot: catDir }] });
     } else {
       // Category folder or modular setup (e.g. identity, monitoring, catalog)
       for (const mod of readdirSync(catDir).filter(d => statSync(join(catDir, d)).isDirectory())) {
-        let srcDir = join(catDir, mod, "src");
-        // Also support sub-modules nested under core directory (SCRIPE pattern)
-        if (!existsSync(srcDir) && existsSync(join(catDir, mod, "core", "src"))) {
-          srcDir = join(catDir, mod, "core", "src");
+        if (mod === "_template") continue;
+        const modDir = join(catDir, mod);
+        const directModSrc = join(modDir, "src");
+
+        if (existsSync(directModSrc) && statSync(directModSrc).isDirectory()) {
+          // Flat module (e.g. venue/facility -> venue/facility/src)
+          results.push({ module: `${category}/${mod}`, features: [{ name: mod, srcPath: directModSrc, moduleRoot: modDir }] });
+          continue;
         }
-        if (!existsSync(srcDir)) continue;
-        results.push({ module: `${category}/${mod}`, features: [{ name: mod, srcPath: srcDir }] });
+
+        // Multi-feature module: mod/ holds only shared files (di.ts, index.ts,
+        // permission-constants.ts) and every real feature lives one level
+        // deeper, e.g. hrms/hrms/staff-member/src, shared/auth/signin/src.
+        // Each immediate subdirectory of mod/ that owns its own src/ is a
+        // distinct feature; di.ts/index.ts at mod/ (moduleRoot) are shared
+        // across all of them. This also subsumes the older single "core/src"
+        // convention - "core" is just one subdirectory name among many here,
+        // not a special case, so a mod with both a core/ and real sibling
+        // features (e.g. shared/auth) no longer hides the siblings.
+        const subFeatures = readdirSync(modDir)
+          .filter(d => d !== "_template" && statSync(join(modDir, d)).isDirectory())
+          .map(name => ({ name, srcPath: join(modDir, name, "src") }))
+          .filter(f => existsSync(f.srcPath) && statSync(f.srcPath).isDirectory());
+
+        if (subFeatures.length > 0) {
+          results.push({
+            module: `${category}/${mod}`,
+            features: subFeatures.map(f => ({ name: f.name, srcPath: f.srcPath, moduleRoot: modDir })),
+          });
+        }
       }
     }
   }
   return results;
 }
 
-export function scanFrontendFeature(srcPath: string, featureName: string, moduleName: string, depth: string): Violation[] {
+export function scanFrontendFeature(srcPath: string, featureName: string, moduleName: string, depth: string, moduleRootDir: string = resolve(srcPath, "..")): Violation[] {
   const violations: Violation[] = [];
   let idCounter = 0;
   const vid = () => `FE-V${String(++idCounter).padStart(3, "0")}`;
@@ -282,16 +310,18 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
     });
   }
 
-  const modRoot = resolve(srcPath, "..");
-  if (!existsSync(join(modRoot, "index.ts"))) {
+  if (!existsSync(join(moduleRootDir, "index.ts"))) {
     violations.push({ id: vid(), severity: "info", module: moduleName, feature: featureName, rule: "FE-015: Barrel Export", message: "No index.ts barrel export at module root", fix: "Create index.ts re-exporting public API" });
   }
 
-  const parts = moduleName.split("/");
-  const isNested = parts.length === 2;
-  const moduleRootFolder = isNested ? resolve(srcPath, "..", "..") : resolve(srcPath, "..");
-  if (!existsSync(join(moduleRootFolder, "di.ts")) && !isUtility) {
-    violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-016: DI Container", message: "No di.ts dependency injection container at module root", file: join(moduleRootFolder, "di.ts"), fix: "Create di.ts to register module services and repositories" });
+  // moduleRootDir is resolved explicitly by discoverFrontendModules, which
+  // knows the real category/mod boundary at discovery time - not re-derived
+  // here by counting ".." hops off srcPath. That guesswork broke as soon as a
+  // module had more than one possible nesting shape (flat mod/src vs
+  // mod/core/src vs the multi-feature mod/<feature>/src layout), since those
+  // can't be told apart from srcPath alone.
+  if (!existsSync(join(moduleRootDir, "di.ts")) && !isUtility) {
+    violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-016: DI Container", message: "No di.ts dependency injection container at module root", file: join(moduleRootDir, "di.ts"), fix: "Create di.ts to register module services and repositories" });
   }
 
   // ── Next.js Page Route Audit (Page -> View split) ──

@@ -15,6 +15,7 @@ import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readFileSync, copyFileSync, writeFileSync } from "fs";
 import { join, basename } from "path";
 import * as print from "../utils/printer.js";
+import { redactForDisplay } from "../utils/secrets.js";
 
 // ── Env mappings ────────────────────────────────────────────────────────
 interface EnvMapping {
@@ -78,7 +79,7 @@ export async function envValidateCommand(opts?: { backend?: boolean; json?: bool
                         section: ".env (Frontend)",
                         key,
                         ok: !!actual,
-                        value: actual ? truncateValue(actual) : "[MISSING]",
+                        value: redactForDisplay(key, actual),
                   });
             }
       }
@@ -111,7 +112,7 @@ export async function envValidateCommand(opts?: { backend?: boolean; json?: bool
                                     section: "appsettings.json (Backend)",
                                     key: label,
                                     ok: val && !isDefault ? true : val ? "warn" as any : false,
-                                    value: val ? "[SET]" : "[MISSING]",
+                                    value: redactForDisplay(label, val),
                                     detail: isDefault ? "using default! Change for production" : undefined,
                               });
                         }
@@ -465,9 +466,4 @@ function getNestedValue(obj: any, path: string[]): any {
             current = current[key];
       }
       return current;
-}
-
-function truncateValue(val: string): string {
-      if (val.length <= 40) return val;
-      return val.substring(0, 37) + "...";
 }

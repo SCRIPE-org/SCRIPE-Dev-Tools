@@ -8,6 +8,7 @@ import { existsSync, readdirSync } from "fs";
 import { join } from "path";
 import { run, tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
+import { assertSafePackageSpec, assertSafeName } from "../utils/naming.js";
 
 export async function addPackageCommand(
       target: "frontend" | "backend" | "cli",
@@ -20,6 +21,11 @@ export async function addPackageCommand(
             print.error("No packages specified");
             process.exit(1);
       }
+
+      // pnpm/npm resolve to Windows .cmd shims and can only run through a
+      // shell (see runner.ts); validate every package spec up front so none
+      // of them can be interpreted as extra shell commands below.
+      for (const pkg of packages) assertSafePackageSpec(pkg, "package name");
 
       if (opts?.dryRun) {
             print.dryRunBanner();
@@ -53,7 +59,7 @@ export async function addPackageCommand(
             }
             case "cli": {
                   run(`npm install ${packages.join(" ")}`, {
-                        cwd: join(config.rootDir, "tools", "scripe-cli"),
+                        cwd: join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli"),
                         stdio: "inherit",
                         label: "CLI",
                   });
@@ -75,6 +81,11 @@ export async function removePackageCommand(
             print.error("No packages specified");
             process.exit(1);
       }
+
+      // pnpm/npm resolve to Windows .cmd shims and can only run through a
+      // shell (see runner.ts); validate every package spec up front so none
+      // of them can be interpreted as extra shell commands below.
+      for (const pkg of packages) assertSafePackageSpec(pkg, "package name");
 
       if (opts?.dryRun) {
             print.dryRunBanner();
@@ -103,7 +114,7 @@ export async function removePackageCommand(
             }
             case "cli": {
                   run(`npm uninstall ${packages.join(" ")}`, {
-                        cwd: join(config.rootDir, "tools", "scripe-cli"),
+                        cwd: join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli"),
                         stdio: "inherit",
                   });
                   break;
@@ -148,7 +159,7 @@ export async function outdatedCommand(
       // CLI
       if (!target || target === "cli") {
             console.log(chalk.magenta("  [CLI]"));
-            const result = tryRun("npm outdated", { cwd: join(config.rootDir, "tools", "scripe-cli") });
+            const result = tryRun("npm outdated", { cwd: join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli") });
             console.log(result.output || chalk.dim("  All packages up to date"));
       }
 }
@@ -160,6 +171,8 @@ function resolveCsproj(config: any, module?: string, layer?: string): string {
             console.error(chalk.red("Backend target requires -m <module>. Example: scripe add backend Serilog -m Identity"));
             process.exit(1);
       }
+      assertSafeName(module, "module name");
+      if (layer) assertSafeName(layer, "layer name");
 
       const layerSuffix = layer ?? "Application";
       const csproj = join(

@@ -8,7 +8,7 @@ namespace {{module.name}}.Domain.Entities;
 public class {{entity.name}} : AuditableEntity<Guid>
       {
       {{#each properties}}
-      public {{csharpType}} {{name}} { get; set; }{{#if (and isRequired (eq csharpType "string"))}} =
+      public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
       null!;{{/if}}
       {{#if isForeignKey}}
       public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;

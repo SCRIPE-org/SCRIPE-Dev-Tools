@@ -6,7 +6,7 @@ export const modulesClient = {
   getModules: () => request<ModuleInfo[]>("/modules"),
   createModule: (name: string, options?: {
     backendOnly?: boolean; frontendOnly?: boolean; withNoEntity?: boolean; withWebhooks?: boolean;
-    entity?: string; dryRun?: boolean; noCache?: boolean; noCleanerBgService?: boolean;
+    entity?: string; dryRun?: boolean; noCache?: boolean; noCleanerBgService?: boolean; noCustomFields?: boolean;
     workspaceType?: string; contextScope?: string; featureFlag?: string; colorHue?: number | string;
     homeRoute?: string; platformHomeRoute?: string; requiredPermission?: string;
   }) =>
@@ -18,7 +18,7 @@ export const modulesClient = {
     request<{ id: string }>(`/modules/${name}`, { method: "DELETE" }),
   addFeature: (moduleName: string, entity: string, properties: string, options?: {
     backendOnly?: boolean; frontendOnly?: boolean; noController?: boolean;
-    noCache?: boolean; noCleanerBgService?: boolean; withWebhooks?: boolean; dryRun?: boolean;
+    noCache?: boolean; noCleanerBgService?: boolean; noCustomFields?: boolean; withWebhooks?: boolean; dryRun?: boolean;
     requiresTenantContext?: boolean; requiresPlatformContext?: boolean; featureFlag?: string;
   }) =>
     request<{ id: string }>(`/modules/${moduleName}/add-feature`, {

@@ -108,7 +108,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         const featureScores: ArchReport["modules"][0]["featureScores"] = [];
 
         for (const feat of mod.features) {
-          let fv = scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth);
+          let fv = scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth, feat.moduleRoot);
           if (opts.rules?.length) {
             const rulesFilter = opts.rules.flatMap(r => r.split(","));
             fv = fv.filter(v => rulesFilter.includes(v.rule.split(":")[0]));

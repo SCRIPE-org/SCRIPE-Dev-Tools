@@ -58,10 +58,24 @@ export interface ResolvedConfig extends ScripeConfig {
 }
 
 /**
+ * Resolve dev tool directory supporting SCRIPE-Dev-Tools structure
+ */
+export function resolveDevToolDir(rootDir: string, subfolder: string): string {
+      const candidates = [
+            join(rootDir, "SCRIPE-Dev-Tools", subfolder),
+            join(rootDir, subfolder),
+      ];
+      for (const cand of candidates) {
+            if (existsSync(cand)) return cand;
+      }
+      return join(rootDir, "SCRIPE-Dev-Tools", subfolder);
+}
+
+/**
  * Find the project root by walking up from CWD looking for a platform config file.
  * Supports both the original scripe.config.json and any rebranded variant (e.g., sofa.config.json).
  */
-function findProjectRoot(): { rootDir: string; configName: string } {
+export function findProjectRoot(): { rootDir: string; configName: string } {
       let dir = process.cwd();
       const root = resolve("/");
 
@@ -98,13 +112,15 @@ export function loadConfig(): ResolvedConfig {
       const backendRoot = resolve(rootDir, config.backend.root);
       const frontendRoot = resolve(rootDir, config.frontend.root);
 
-      // Find the CLI tools dir dynamically (supports rebranded names)
-      const toolsDir = join(rootDir, "tools");
-      let cliDir = resolve(rootDir, "tools", "scripe-cli");
+      // Find the CLI tools dir dynamically
+      let cliDir = resolveDevToolDir(rootDir, "scripe-cli");
       try {
-            const toolEntries = readdirSync(toolsDir);
-            const cliFolder = toolEntries.find((e: string) => e.endsWith("-cli"));
-            if (cliFolder) cliDir = join(toolsDir, cliFolder);
+            const devToolsDir = join(rootDir, "SCRIPE-Dev-Tools");
+            if (existsSync(devToolsDir)) {
+                  const toolEntries = readdirSync(devToolsDir);
+                  const cliFolder = toolEntries.find((e: string) => e.endsWith("-cli"));
+                  if (cliFolder) cliDir = join(devToolsDir, cliFolder);
+            }
       } catch {
             // fallback to default
       }

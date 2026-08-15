@@ -26,6 +26,7 @@ import {
   Building2,
   BookOpen,
 } from "lucide-react";
+import Image from "next/image";
 
 interface NavItem {
   href: string;
@@ -111,11 +112,12 @@ export function Sidebar() {
     >
       {/* Logo */}
       <div className="flex items-center gap-3 px-4 h-14 border-b border-[rgb(var(--border-subtle))]">
-        <div className="flex items-center justify-center w-9 h-9 rounded-lg overflow-hidden shrink-0">
-          <img
+        <div className="relative flex items-center justify-center w-9 h-9 rounded-lg overflow-hidden shrink-0">
+          <Image
             src="/app-logo.png"
             alt="Logo"
-            className="w-full h-full object-contain"
+            fill
+            className="object-contain"
           />
         </div>
         <AnimatePresence>

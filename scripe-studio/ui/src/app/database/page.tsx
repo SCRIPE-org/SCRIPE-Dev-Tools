@@ -430,7 +430,10 @@ export default function DatabasePage() {
         onClose={() => setResetConfirmModule(null)}
         onConfirm={() => {
           if (resetConfirmModule) {
-            exec(() => engineApi.databaseReset(resetConfirmModule, selectedEnv || undefined), `Reset (${resetConfirmModule}) ${selectedEnv ? `[${selectedEnv}]` : ""}`);
+            // The dialog only calls onConfirm once the user has typed the
+            // module name exactly (its own "type to confirm" gate). Forward
+            // that same text as `confirm` so the engine can verify it too.
+            exec(() => engineApi.databaseReset(resetConfirmModule, resetConfirmModule, selectedEnv || undefined), `Reset (${resetConfirmModule}) ${selectedEnv ? `[${selectedEnv}]` : ""}`);
             setResetConfirmModule(null);
           }
         }}

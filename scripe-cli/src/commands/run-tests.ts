@@ -1,6 +1,6 @@
 
 import chalk from "chalk";
-import { execSync } from "child_process";
+import { execSync, execFileSync } from "child_process";
 import { loadConfig } from "../config/scripe-config.js";
 import { isDockerRunning } from "../utils/coverage-checker.js";
 
@@ -17,24 +17,24 @@ export async function runTestsCommand(
             try {
                   // dotnet test doesn't support watch in the same way, but 'dotnet watch test' does.
                   // For now we stick to standard test.
-                  let cmd = "";
-                  if (options.watch) {
-                        cmd = `dotnet watch test --project "${config.paths.backend.solutionFile}"`;
-                  } else {
-                        cmd = `dotnet test "${config.paths.backend.solutionFile}" --verbosity normal`;
-                  }
+                  // Argument-array invocation (no shell): the solution path is a config
+                  // value, not a hardcoded literal, so it can't be interpreted as extra
+                  // shell commands this way.
+                  const args = options.watch
+                        ? ["watch", "test", "--project", config.paths.backend.solutionFile]
+                        : ["test", config.paths.backend.solutionFile, "--verbosity", "normal"];
 
                   if (options.coverage) {
-                        cmd += ` --collect:"XPlat Code Coverage" --results-directory "TestResults"`;
+                        args.push("--collect:XPlat Code Coverage", "--results-directory", "TestResults");
                   }
 
                   if (!isDockerRunning()) {
                         console.log(chalk.yellow("  ⚠ Docker daemon not detected. Skipping integration tests to avoid failures."));
-                        cmd += ` --filter "FullyQualifiedName!~API.IntegrationTests"`;
+                        args.push("--filter", "FullyQualifiedName!~API.IntegrationTests");
                   }
 
-                  execSync(cmd, {
-                        cwd: config.paths.backend.root, // Run from backend root where SLN usually is? 
+                  execFileSync("dotnet", args, {
+                        cwd: config.paths.backend.root, // Run from backend root where SLN usually is?
                         // Wait, backend.root is src/backend? No, backend.root is resolved from config.
                         // config.backend.root is "SCRIPE-Backend".
                         // Solution is in config.paths.backend.solutionFile ?

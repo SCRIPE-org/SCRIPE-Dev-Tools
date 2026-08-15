@@ -57,8 +57,9 @@ export default function GeneratorsPage() {
         { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
         { name: "entity", label: "Entity Name", type: "text", required: true, placeholder: "e.g. Invoice" },
         { name: "properties", label: "Properties", type: "textarea", required: true, placeholder: "Title:string:required:max(200),Amount:decimal:required:min(0),Status:enum(Draft|Sent|Paid)" },
+        { name: "withWebhooks", label: "Enable Webhook Events", type: "checkbox", help: "IWebhookEmitter on generated CRUD commands" },
       ],
-      action: (v) => engineApi.addFeature(v.module, v.entity, v.properties),
+      action: (v) => engineApi.addFeature(v.module, v.entity, v.properties, { withWebhooks: v.withWebhooks === "true" }),
     },
     {
       id: "event",
@@ -139,13 +140,13 @@ export default function GeneratorsPage() {
     {
       id: "component",
       title: "React Component",
-      description: "Typed component scaffolding (view, form, or card)",
+      description: "Typed component scaffolding (ui, view, form, card, list, or dialog)",
       icon: FileCode,
       color: "from-orange-500 to-red-500",
       fields: [
         { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
         { name: "name", label: "Component Name", type: "text", required: true, placeholder: "e.g. InvoiceCard" },
-        { name: "type", label: "Type", type: "select", options: ["view", "form", "card", "list", "dialog"] },
+        { name: "type", label: "Type", type: "select", options: ["ui", "view", "form", "card", "list", "dialog"] },
       ],
       action: (v) => engineApi.generateComponent(v.module, v.name, v.type),
     },

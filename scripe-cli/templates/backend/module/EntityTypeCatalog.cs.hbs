@@ -1,0 +1,19 @@
+using Core.Application.Abstractions;
+
+namespace {{module.name}}.Application;
+
+/// <summary>
+/// Registers {{module.name}}'s entity type(s) with the cross-module entity-type
+/// registry (see Core.Application.Abstractions.IEntityTypeRegistry). Consumed by
+/// Custom Fields and other cross-module features that resolve entity types by key.
+/// </summary>
+public sealed class {{module.name}}EntityTypeCatalog : IEntityTypeCatalog
+{
+    public void Register(IEntityTypeRegistry registry)
+    {
+        // TODO: DisplayNameAr below is a placeholder (same text as DisplayNameEn) --
+        // the generator cannot translate an arbitrary entity name. Replace with a
+        // real Arabic translation before this entity type ships.
+        registry.Register("{{entityTypeModulePrefix}}.{{entity.kebabName}}", "{{module.name}}", "{{entity.name}}", "{{entity.name}}", "{{entity.kebabNamePlural}}");
+    }
+}

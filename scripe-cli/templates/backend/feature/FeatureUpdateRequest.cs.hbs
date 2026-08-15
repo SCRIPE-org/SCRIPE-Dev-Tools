@@ -14,7 +14,7 @@ public sealed class Update{{entity.name}}Request
 {{#each constraints}}{{#if (eq type "max")}}
 [MaxLength({{value}})]
 {{/if}}{{/each}}
-public {{csharpType}} {{name}} { get; set; }{{#if (and isRequired (eq csharpType "string"))}} = null!;{{/if}}
+public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} = null!;{{/if}}
 
 {{/each}}
 }

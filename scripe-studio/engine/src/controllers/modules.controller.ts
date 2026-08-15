@@ -129,7 +129,7 @@ export class ModulesController implements IController {
     // Create module
     router.post("/modules/create", (req: Request, res: Response) => {
       const {
-        name, backendOnly, frontendOnly, withNoEntity, withWebhooks, entity, dryRun, noCache, noCleanerBgService,
+        name, backendOnly, frontendOnly, withNoEntity, withWebhooks, entity, dryRun, noCache, noCleanerBgService, noCustomFields,
         workspaceType, contextScope, featureFlag, colorHue, homeRoute, platformHomeRoute, requiredPermission
       } = req.body;
       if (!name || typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9]*$/.test(name)) {
@@ -145,6 +145,7 @@ export class ModulesController implements IController {
       if (dryRun) args.push("--dry-run");
       if (noCache) args.push("--no-cache");
       if (noCleanerBgService) args.push("--no-cleaner-bg-service");
+      if (noCustomFields) args.push("--no-custom-fields");
 
       const wt = sanitizeOptional(workspaceType, "workspace type");
       if (wt) args.push("--workspace-type", wt);
@@ -175,7 +176,7 @@ export class ModulesController implements IController {
     router.post("/modules/:name/add-feature", (req: Request, res: Response) => {
       try {
         const {
-          entity, properties, withWebhooks, backendOnly, frontendOnly, noController, noCache, noCleanerBgService, dryRun,
+          entity, properties, withWebhooks, backendOnly, frontendOnly, noController, noCache, noCleanerBgService, noCustomFields, dryRun,
           requiresTenantContext, requiresPlatformContext, featureFlag
         } = req.body;
         const moduleName = validateIdentifier(String(req.params.name), "module name");
@@ -187,6 +188,7 @@ export class ModulesController implements IController {
         if (noController) args.push("--no-controller");
         if (noCache) args.push("--no-cache");
         if (noCleanerBgService) args.push("--no-cleaner-bg-service");
+        if (noCustomFields) args.push("--no-custom-fields");
         if (withWebhooks) args.push("--with-webhooks");
         if (dryRun) args.push("--dry-run");
         if (requiresTenantContext) args.push("--requires-tenant-context");

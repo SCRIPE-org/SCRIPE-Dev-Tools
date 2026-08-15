@@ -14,6 +14,7 @@ import { createRoutes } from "./controllers/index.js";
 import { initializeContainer } from "./container.js";
 import { executeCommand, getRunningCommands } from "./services/cli-executor.js";
 import { logger, requestLogger, errorHandler } from "./middleware/index.js";
+import { sanitizeArgs } from "./utils/sanitize.js";
 import type { ClientToServerEvents, ServerToClientEvents } from "./types/index.js";
 
 const ENGINE_PORT = parseInt(process.env.STUDIO_ENGINE_PORT ?? "4201");
@@ -135,9 +136,19 @@ app.use("/api", errorHandler);
 io.on("connection", (socket) => {
   logger.info("WebSocket", `Client connected: ${socket.id}`);
 
-  // Handle command execution via WebSocket (with whitelist validation)
+  // Handle command execution via WebSocket (whitelist + shell-metacharacter validation)
   socket.on("command:execute", (data, callback) => {
-    const args = Array.isArray(data.args) ? data.args.map(String) : [];
+    // Same generic passthrough shape as POST /api/commands/execute, spawned
+    // through the same shell:true-on-Windows executeCommand() -- needs the
+    // same sanitizeArgs() pass the REST endpoint applies, not just the
+    // narrower SecurityPolicyService pattern check.
+    let args: string[];
+    try {
+      args = sanitizeArgs(Array.isArray(data.args) ? data.args.map(String) : [], "argument");
+    } catch (err: any) {
+      callback({ error: err.message });
+      return;
+    }
     const check = container.securityPolicy.checkCommand(data.command, args);
     if (!check.allowed) {
       callback({ error: check.reason ?? "Command not allowed" });

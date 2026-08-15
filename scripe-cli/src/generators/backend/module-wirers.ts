@@ -60,10 +60,20 @@ export function wireProgramCs(moduleRegPath: string, moduleName: string): void {
 
   const usingLine = `using ${moduleName}.Infrastructure;\r\n`;
   if (!content.includes(usingLine.trim())) {
-    const lastUsing = content.lastIndexOf("using ");
-    const endOfLine = content.indexOf("\r\n", lastUsing);
-    if (endOfLine !== -1) {
-      content = content.slice(0, endOfLine + 2) + usingLine + content.slice(endOfLine + 2);
+    // Anchor on real top-level "using X;" directives only (line-start match), not
+    // on any occurrence of the substring "using " — this file's own XML doc comment
+    // describes the CLI's anchor patterns using literal example text like
+    // `"using {Module}.Infrastructure;"`, which would otherwise false-positive-match
+    // and splice the new using statement into the middle of that comment.
+    const namespaceIdx = content.indexOf("\nnamespace ");
+    const usingBlock = namespaceIdx !== -1 ? content.slice(0, namespaceIdx) : content;
+    const usingDirectives = [...usingBlock.matchAll(/^using [^\r\n]*;[ \t]*$/gm)];
+    const lastMatch = usingDirectives[usingDirectives.length - 1];
+    if (lastMatch) {
+      const matchEnd = lastMatch.index! + lastMatch[0].length;
+      const endOfLine = content.indexOf("\r\n", matchEnd);
+      const insertPoint = endOfLine !== -1 ? endOfLine + 2 : matchEnd;
+      content = content.slice(0, insertPoint) + usingLine + content.slice(insertPoint);
     }
   }
 
@@ -368,7 +378,7 @@ export function wireFrontendEnv(frontendRoot: string, naming: NamingContext, por
     "# ============================================",
     "",
     "# Base API URL (monolith mode - all modules use this)",
-    "NEXT_PUBLIC_API_URL=https://localhost:5001/api",
+    "NEXT_PUBLIC_API_URL=https://localhost:5035/api",
     "",
     "# ── Module-Specific API URLs (microservice mode) ──",
     "# Leave empty to use NEXT_PUBLIC_API_URL as fallback",

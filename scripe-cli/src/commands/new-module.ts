@@ -22,6 +22,7 @@ interface NewModuleOptions {
       frontendOnly?: boolean;
       noCache?: boolean;
       noCleanerBgService?: boolean;
+      noCustomFields?: boolean;
       entity?: string;
       withNoEntity?: boolean;
       withWebhooks?: boolean;
@@ -84,7 +85,7 @@ export async function newModuleCommand(
                         name: "colorHue",
                         message: "Color hue (0-360, hit Enter for random):",
                         default: () => Math.floor(Math.random() * 360).toString(),
-                        validate: (input) => {
+                        validate: (input: string) => {
                               const num = parseInt(input, 10);
                               return (!isNaN(num) && num >= 0 && num <= 360) || "Must be 0-360";
                         },
@@ -107,6 +108,11 @@ export async function newModuleCommand(
       let backendCount = 0;
       let frontendCount = 0;
       let modifiedCount = 0;
+      // Shared by both the backend and frontend generator calls below (the frontend
+      // side derives its own entityTypeKey from this same flag; see
+      // generators/frontend/module-generator.ts), so it's hoisted above both
+      // `if` blocks rather than declared inside the backend-only block.
+      const withCustomFields = !options.noCustomFields;
 
       // ── Backend ──
       if (!options.frontendOnly) {
@@ -119,6 +125,7 @@ export async function newModuleCommand(
                         entityName: options.entity,
                         withNoEntity: options.withNoEntity,
                         withWebhooks: options.withWebhooks,
+                        withCustomFields,
                         workspaceType,
                         contextScope,
                         featureFlag,
@@ -138,7 +145,15 @@ export async function newModuleCommand(
       // ── Frontend ──
       if (!options.backendOnly) {
             try {
-                  const result = await generateFrontendModule(moduleName, config, options.dryRun, options.workspace);
+                  // entityName/withNoEntity: same values passed to the backend call above --
+                  // needed so the frontend's entityTypeKey resolution (see
+                  // resolveEntityTypeKeyNaming in generators/frontend/module-generator.ts)
+                  // agrees with what the backend registers for this exact invocation.
+                  const result = await generateFrontendModule(moduleName, config, options.dryRun, options.workspace, {
+                        withCustomFields,
+                        entityName: options.entity,
+                        withNoEntity: options.withNoEntity,
+                  });
                   frontendCount = result.filesCreated.length;
                   modifiedCount += result.filesModified.length;
             } catch (error) {

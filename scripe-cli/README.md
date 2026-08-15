@@ -453,7 +453,7 @@ scripe sync-api <url> -m <module> [options]
 
 | Argument | Description |
 |---|---|
-| `<url>` | Swagger JSON URL (e.g., `https://localhost:5001/swagger/v1/swagger.json`) |
+| `<url>` | Swagger JSON URL (e.g., `https://localhost:5035/swagger/v1/swagger.json`) |
 
 | Option | Description |
 |---|---|
@@ -463,7 +463,7 @@ scripe sync-api <url> -m <module> [options]
 **Example:**
 
 ```bash
-scripe sync-api https://localhost:5001/swagger/v1/swagger.json -m products
+scripe sync-api https://localhost:5035/swagger/v1/swagger.json -m products
 ```
 
 **What gets generated:**
@@ -1342,7 +1342,7 @@ scripe open <target>
 | Target | Opens |
 |---|---|
 | `studio` | Studio UI at `http://localhost:4200` |
-| `swagger` | Swagger UI at `https://localhost:5001/swagger` |
+| `swagger` | Swagger UI at `https://localhost:5035/swagger` |
 | `frontend` | Frontend at `http://localhost:3000` |
 | `dashboard` | Studio dashboard |
 | `<module>` | Module directory in file explorer |
@@ -1462,7 +1462,9 @@ Score = max(0, 100 - (critical × 10) - (warning × 3) - (info × 1))
 
 ### `db compare`
 
-Compare schemas between two database connections to detect drift.
+**Not yet implemented as a real schema diff.** `<source>`/`<target>` are accepted but not
+connected to -- the command only lists local migration-file counts per module/provider from
+the current checkout, the same regardless of what you pass for `<source>`/`<target>`.
 
 ```bash
 scripe db compare <source> <target> [-m <module>]
@@ -1470,10 +1472,10 @@ scripe db compare <source> <target> [-m <module>]
 
 | Argument | Description |
 |---|---|
-| `<source>` | Source connection (e.g., `dev`, connection string, or file path) |
-| `<target>` | Target connection (e.g., `staging`, connection string, or file path) |
+| `<source>` | Accepted, echoed to output, not otherwise used yet |
+| `<target>` | Accepted, echoed to output, not otherwise used yet |
 
-**Output:** Table of differences (added/removed/modified tables, columns, indexes, constraints).
+**Output:** Migration file counts per module/provider (not an actual diff of two databases).
 
 ---
 
@@ -1511,23 +1513,27 @@ scripe db history [-m <module>]
 
 ### `db generate-seed`
 
-Auto-generate a seeder class from current database rows.
+Scaffolds a C# seeder class file for the given module/entity. **Does not query the database
+or read current rows** -- the generated class is an empty template (`SeedAsync()` with a
+`// TODO: Add seed data from current DB state` placeholder) for you to fill in by hand.
 
 ```bash
-scripe db generate-seed <module> <entity> [--max-rows <n>]
+scripe db generate-seed <module> <entity>
 ```
-
-Queries the database for existing rows and generates a C# seeder class that reproduces them. Useful for creating realistic test data from production.
 
 ---
 
 ### `db anonymize`
 
-Scramble PII columns (names, emails, phones) in the local database for GDPR-safe development.
+**Not yet implemented.** Currently prints the anonymization strategy below and points you at
+`scripe db export --format sql` to generate your own scrubbing script by hand -- it does not
+connect to or modify the database, with or without `--dry-run`.
 
 ```bash
 scripe db anonymize [-m <module>] [--dry-run]
 ```
+
+Planned column-pattern mapping (not yet applied):
 
 | Column Pattern | Anonymization |
 |---|---|
@@ -1536,13 +1542,9 @@ scripe db anonymize [-m <module>] [--dry-run]
 | `*Phone*` | `+1-555-{random}` |
 | `*Address*` | `{n} Example Street` |
 
-`--dry-run` shows which columns would be affected without modifying data.
-
 ---
 
 ### `db export`
-
-Export module-scoped data as SQL or JSON dump.
 
 ```bash
 scripe db export [-m <module>] [--format <type>] [--output <file>]
@@ -1550,21 +1552,25 @@ scripe db export [-m <module>] [--format <type>] [--output <file>]
 
 | Option | Default | Description |
 |---|---|---|
-| `--format` | `sql` | Export format: `sql` or `json` |
+| `--format` | `json` | Export format: `sql` or `json` |
 | `--output` | `./exports/` | Output directory |
-| `-m` | all | Scope to specific module |
+| `-m` | `Identity` | Scope to specific module |
+
+- `--format sql`: generates a **schema** script via `dotnet ef dbcontext script` (CREATE TABLE
+  DDL) -- not a data dump of table rows.
+- `--format json` (the default): **not yet implemented.** Only prints the target output
+  directory and a message pointing at the application's own export endpoint; no file is written.
 
 ---
 
 ### `db import`
 
-Import data from a SQL or JSON dump file.
+**Not yet implemented.** Currently only checks that `<file>` exists on disk, then tells you to
+import it with your own database tool -- it does not parse or execute the file's contents.
 
 ```bash
 scripe db import <file> [-m <module>]
 ```
-
-Auto-detects format from file extension (`.sql` or `.json`). Validates schema compatibility before import.
 
 ---
 
@@ -1834,7 +1840,7 @@ scripe cors check [--url <url>]
 
 | Option | Default | Description |
 |---|---|---|
-| `--url` | `https://localhost:5001` | Backend URL to test |
+| `--url` | `https://localhost:5035` | Backend URL to test |
 
 Sends preflight requests and validates: allowed origins, methods, headers, credentials policy, and max-age configuration.
 
@@ -1920,13 +1926,13 @@ scripe db update --all                            # All modules
 scripe db remove-migration -m <Module>
 
 # Extended (v3.5)
-scripe db compare <source> <target> [-m <Module>] # Schema diff
+scripe db compare <source> <target> [-m <Module>] # NOT YET IMPLEMENTED -- lists local migration counts only
 scripe db snapshot [-m <Module>]                  # Backup snapshot
 scripe db history [-m <Module>]                   # Migration timeline
-scripe db generate-seed <Module> <Entity>         # Auto-generate seeder
-scripe db anonymize [-m <Module>] [--dry-run]     # PII scrubbing
-scripe db export [--format sql|json] [-m <Module>]
-scripe db import <file> [-m <Module>]
+scripe db generate-seed <Module> <Entity>         # Scaffolds an empty seeder template (no DB read)
+scripe db anonymize [-m <Module>] [--dry-run]     # NOT YET IMPLEMENTED -- prints guidance only
+scripe db export [--format sql|json] [-m <Module>] # sql = schema script; json (default) NOT YET IMPLEMENTED
+scripe db import <file> [-m <Module>]             # NOT YET IMPLEMENTED -- validates file exists only
 
 scripe db seed                                    # Production seeders
 scripe db seed --dev -m Identity                  # Dev seeders

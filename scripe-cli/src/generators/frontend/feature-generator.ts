@@ -22,6 +22,11 @@ export interface FrontendFeatureResult {
       filesModified: string[];
 }
 
+export interface FrontendFeatureOptions {
+      /** Whether to set entityTypeKey on the generated CrudConfig (default: true) */
+      withCustomFields?: boolean;
+}
+
 /**
  * Generate frontend CRUD files for a feature entity within an existing module.
  *
@@ -44,12 +49,14 @@ export async function generateFrontendFeature(
       entityName: string,
       properties: ParsedProperty[],
       config: ResolvedConfig,
-      dryRun = false
+      dryRun = false,
+      featureOptions: FrontendFeatureOptions = {}
 ): Promise<FrontendFeatureResult> {
       const moduleNaming = createNamingContext(moduleName);
       const entityNaming = createNamingContext(entityName);
       const templatesDir = config.paths.cli.templatesDir;
       const moduleDir = resolveFrontendModulePath(config.paths.frontend.modulesDir, moduleNaming.kebabName);
+      const withCustomFields = featureOptions.withCustomFields !== false; // default true
 
       // Validate module exists
       if (!existsSync(moduleDir) && !dryRun) {
@@ -83,6 +90,14 @@ export async function generateFrontendFeature(
             properties: enrichedProperties,
             listProperties,
             firstDisplayProperty,
+            withCustomFields,
+            // See the matching comment in generators/frontend/module-generator.ts: computed
+            // independently (not imported from the backend generator), must stay
+            // byte-identical to the backend's `${module.name.toLowerCase()}.${entity.kebabName}`
+            // convention. Omitted entirely (not an empty string) when withCustomFields is false.
+            ...(withCustomFields
+                  ? { entityTypeKey: `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}` }
+                  : {}),
       };
 
  log.header(`Frontend Feature: ${entityNaming.name} ${moduleNaming.kebabName}/${entityNaming.kebabName}`);
@@ -195,9 +210,14 @@ export async function generateFrontendFeature(
                         "common", "types", "permissions.ts"
                   );
                   if (existsSync(permissionsPath)) {
-                        wireEntityPermissions(permissionsPath, moduleNaming, entityNaming);
-                        log.modified("permissions.ts (added entity permissions)");
-                        result.filesModified.push(permissionsPath);
+                        const { moduleConstantsUpdated } = wireEntityPermissions(moduleDir, permissionsPath, moduleNaming, entityNaming);
+                        if (moduleConstantsUpdated) {
+                              log.modified("permissions.ts (added entity permissions)");
+                              result.filesModified.push(permissionsPath);
+                              result.filesModified.push(join(moduleDir, "permission-constants.ts"));
+                        } else {
+                              log.warn(`permission-constants.ts not found under ${moduleDir} skipping entity permission wiring`);
+                        }
                   } else {
  log.warn("permissions.ts not found skipping permission wiring");
                   }

@@ -1,0 +1,57 @@
+# ─── SCRIPE Dev Tools .gitignore ─────────────────────────────────────
+
+# Node Dependencies
+node_modules/
+**/node_modules/
+
+# Build & Compilation Outputs
+dist/
+**/dist/
+.next/
+**/.next/
+out/
+**/out/
+*.tsbuildinfo
+**/*.tsbuildinfo
+.turbo/
+
+# Database & Local Runtime Data
+*.db
+*.db-journal
+*.sqlite
+*.sqlite-journal
+
+# Environment & Secret Files
+.env
+.env.local
+.env.*.local
+.env.development
+.env.production
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Test & Coverage
+coverage/
+.nyc_output/
+
+# IDE & Editor Files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*~
+
+# Operating System Files
+.DS_Store
+.DS_Store?
+Thumbs.db
+ehthumbs.db
+Desktop.ini
