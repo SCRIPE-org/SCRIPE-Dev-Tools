@@ -109,7 +109,7 @@ export async function analyzeCommand(target?: "frontend" | "backend", opts?: { s
 export async function releaseCommand(type: "patch" | "minor" | "major", opts?: { tag?: boolean; changelogOnly?: boolean; dryRun?: boolean }): Promise<void> {
       const config = loadConfig();
       const configPath = join(config.rootDir, "scripe.config.json");
-      const cliPkgPath = join(config.rootDir, "tools", "scripe-cli", "package.json");
+      const cliPkgPath = join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli", "package.json");
       const fePkgPath = join(config.paths.frontend.root, "package.json");
 
       // Read current versions

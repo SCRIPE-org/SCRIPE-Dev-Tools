@@ -72,6 +72,20 @@ export class DatabaseController implements IController {
     router.post("/database/reset", (req: Request, res: Response) => {
       try {
         const safeModule = validateIdentifier(String(req.body.module), "module");
+
+        // Server-side confirmation gate: the CLI's own `db reset` requires
+        // --confirm precisely because this is a destructive drop+recreate.
+        // Silently forwarding --confirm here would delete that safety rail
+        // and let ANY caller of this HTTP endpoint trigger a full reset with
+        // no confirmation at all (the Studio UI's dialog is client-side only
+        // and proves nothing to the server). Require the caller to echo the
+        // exact module name back as `confirm`, mirroring the "type to confirm"
+        // text the Studio frontend already prompts for.
+        const confirmation = typeof req.body.confirm === "string" ? req.body.confirm.trim() : "";
+        if (confirmation !== safeModule) {
+          throw new Error(`Destructive reset requires "confirm" to exactly match the module name ("${safeModule}").`);
+        }
+
         const args = ["db", "reset", "-m", safeModule, "--confirm"];
         if (req.body.env) args.push("-e", validateTarget(String(req.body.env), ["production", "development", "local"], "env"));
         const id = executeCommand("scripe", args, io, { cwd: scripeRoot, module: safeModule });

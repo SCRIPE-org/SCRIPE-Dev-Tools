@@ -79,7 +79,7 @@ export class ConfigController implements IController {
       insertHealthSnapshot(score, details);
 
       // Dynamic Live Port Checks
-      const backendPort = config.backendPort || 5001;
+      const backendPort = config.backendPort || 5035;
       const frontendPort = config.frontendPort || 3000;
       const isBackendAlive = await checkPort(backendPort);
       const isFrontendAlive = await checkPort(frontendPort);

@@ -7,10 +7,11 @@ import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "fs";
 import { join, relative } from "path";
-import { execSync } from "child_process";
+import { execSync, execFileSync } from "child_process";
 import * as print from "../utils/printer.js";
 import { resolveEnvironment, ensureRestore } from "../utils/resolve-environment.js";
 import { cleanEnv } from "../utils/runner.js";
+import { assertSafeName } from "../utils/naming.js";
 
 // ── DB Compare ──
 
@@ -22,6 +23,7 @@ export async function dbCompareCommand(
   console.log(`  Source: ${chalk.cyan(source)}`);
   console.log(`  Target: ${chalk.cyan(target)}`);
   if (opts.module) console.log(`  Module: ${chalk.cyan(opts.module)}`);
+  print.warn("Not yet implemented as a real diff: listing local migration-file counts only; <source>/<target> aren't connected to.");
 
   // Compare migration files to detect drift
   const config = loadConfig();
@@ -63,8 +65,13 @@ export async function dbSnapshotCommand(
   try {
     const provider = (config as any).database?.provider || "SqlServer";
     if (opts.module) {
+      assertSafeName(opts.module, "module name");
       console.log(`  Module: ${chalk.cyan(opts.module)}`);
     }
+    // `scripe` resolves to a .cmd/.ps1 shim on Windows, which Node can only
+    // launch through a shell (execFileSync would fail with ENOENT/EINVAL) --
+    // assertSafeName above is what keeps `opts.module` from being interpreted
+    // as extra shell commands here, since the shell itself can't be avoided.
     execSync(`scripe db backup ${opts.module ? `-m ${opts.module}` : "--all"} -o "${snapshotDir}"`, {
       cwd: config.rootDir,
       encoding: "utf-8",
@@ -241,14 +248,18 @@ export async function dbExportCommand(
     // Use dotnet ef dbcontext script for SQL export
     if (format === "sql") {
       const mod = opts.module || "Identity";
+      assertSafeName(mod, "module name");
       const infraDir = join(config.paths.backend.modulesDir, mod, `${mod}.Infrastructure`);
       const outFile = join(outputDir, `${mod}-schema.sql`);
       console.log(`  Generating SQL schema for ${mod}...`);
-      execSync(
-        `dotnet ef dbcontext script -p "${infraDir}" -o "${outFile}"`,
-        { 
-          cwd: config.paths.backend.root, 
-          encoding: "utf-8", 
+      // Argument-array invocation (no shell): `infraDir`/`outFile` can never be
+      // interpreted as extra shell commands this way.
+      execFileSync(
+        "dotnet",
+        ["ef", "dbcontext", "script", "-p", infraDir, "-o", outFile],
+        {
+          cwd: config.paths.backend.root,
+          encoding: "utf-8",
           stdio: "pipe",
           env: { ...cleanEnv(), ...resolved.envVars }
         }

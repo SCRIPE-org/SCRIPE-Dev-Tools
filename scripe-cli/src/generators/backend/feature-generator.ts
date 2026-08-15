@@ -6,7 +6,7 @@ import { createNamingContext } from "../../utils/naming.js";
 import { log } from "../../utils/logger.js";
 import type { ResolvedConfig } from "../../config/scripe-config.js";
 import type { ParsedProperty } from "../../parsers/property-parser.js";
-import { wireApplicationMappingRule, wireDbContext, wireDI, wirePermissionSeeder, wireWebhookEvents, wireWebhookRegistry, wireMenuProviderItem } from "./feature-wirers.js";
+import { wireApplicationMappingRule, wireDbContext, wireDI, wirePermissionSeeder, wireWebhookEvents, wireWebhookRegistry, wireMenuProviderItem, wireEntityTypeCatalogEntry, wireEntityExistenceCheckerEntry } from "./feature-wirers.js";
 
 export interface BackendFeatureResult {
       filesCreated: string[];
@@ -20,6 +20,8 @@ export interface BackendFeatureOptions {
       cleanerBgService?: boolean;
       /** Whether to include IWebhookEmitter on generated CRUD commands */
       withWebhooks?: boolean;
+      /** Whether to register this module's entity with the cross-module entity-type catalog (default: true) */
+      withCustomFields?: boolean;
       requiresTenantContext?: boolean;
       requiresPlatformContext?: boolean;
       featureFlag?: string;
@@ -43,6 +45,7 @@ export async function generateBackendFeature(
       const cacheable = featureOptions.cacheable !== false; // default true
       const cleanerBgService = featureOptions.cleanerBgService !== false; // default true
       const withWebhooks = featureOptions.withWebhooks === true; // default false
+      const withCustomFields = featureOptions.withCustomFields !== false; // default true
 
       // Validate module exists
       if (!existsSync(moduleDir) && !dryRun) {
@@ -86,6 +89,8 @@ export async function generateBackendFeature(
             firstSearchableProperty,
             cacheable,
             withWebhooks,
+            withCustomFields,
+            entityTypeModulePrefix: moduleNaming.name.toLowerCase(),
       };
 
  log.header(`Feature: ${entityNaming.name} ${moduleNaming.name}`);
@@ -178,13 +183,13 @@ export async function generateBackendFeature(
       await createFeatureFile(
             join(testsProjectDir, "Commands"),
             `Create${entityNaming.name}CommandHandlerTests.cs`,
-            "backend/module/CreateEntityCommandHandlerTests.cs.hbs",
+            "backend/feature/FeatureCreateHandlerTests.cs.hbs",
             context, templatesDir, result, dryRun
       );
       await createFeatureFile(
             join(testsProjectDir, "Commands"),
             `Update${entityNaming.name}CommandHandlerTests.cs`,
-            "backend/module/UpdateEntityCommandHandlerTests.cs.hbs",
+            "backend/feature/FeatureUpdateHandlerTests.cs.hbs",
             context, templatesDir, result, dryRun
       );
       await createFeatureFile(
@@ -309,6 +314,31 @@ export async function generateBackendFeature(
                   }
             } catch (e) {
                   log.warn(`Could not modify MenuProvider: ${(e as Error).message}`);
+            }
+
+            // ── 7. Wire entity-type catalog + existence checker entry (when custom fields enabled) ──
+            // Guarded on withCustomFields alone: unlike step 5's webhook wirers,
+            // these two handle the file-does-not-exist case themselves (a module
+            // generated before Phase 6, or with --no-custom-fields, has neither
+            // file yet), so an existsSync pre-check here would skip exactly the
+            // case they exist to cover.
+            if (withCustomFields) {
+                  try {
+                        const catalogPath = join(appDir, `${moduleNaming.name}EntityTypeCatalog.cs`);
+                        wireEntityTypeCatalogEntry(catalogPath, moduleNaming, entityNaming);
+                        log.modified(`${moduleNaming.name}EntityTypeCatalog.cs (registered ${entityNaming.name})`);
+                        result.filesModified.push(catalogPath);
+                  } catch (e) {
+                        log.warn(`Could not wire entity-type catalog: ${(e as Error).message}`);
+                  }
+                  try {
+                        const checkerPath = join(appDir, "Services", `${moduleNaming.name}EntityExistenceChecker.cs`);
+                        wireEntityExistenceCheckerEntry(checkerPath, moduleNaming, entityNaming);
+                        log.modified(`${moduleNaming.name}EntityExistenceChecker.cs (added ${entityNaming.name} case)`);
+                        result.filesModified.push(checkerPath);
+                  } catch (e) {
+                        log.warn(`Could not wire entity existence checker: ${(e as Error).message}`);
+                  }
             }
       }
 

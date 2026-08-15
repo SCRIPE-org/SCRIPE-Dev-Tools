@@ -16,7 +16,7 @@ function findToken(): string {
     resolve(process.cwd(), "..", "engine", ".studio", "token"),
     // 3. If SCRIPE_ROOT is set
     ...(process.env.SCRIPE_ROOT
-      ? [join(process.env.SCRIPE_ROOT, "tools", "scripe-studio", "engine", ".studio", "token")]
+      ? [join(process.env.SCRIPE_ROOT, "SCRIPE-Dev-Tools", "scripe-studio", "engine", ".studio", "token")]
       : []),
     // 4. Fallback: scripe-studio/.studio/token (legacy)
     resolve(process.cwd(), "..", ".studio", "token"),

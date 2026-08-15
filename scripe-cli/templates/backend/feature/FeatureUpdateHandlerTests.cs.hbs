@@ -1,0 +1,88 @@
+using Core.Application.Abstractions;
+using Core.Application.Common;
+using Core.Application.Localization;
+using FluentAssertions;
+using NSubstitute;
+using {{module.name}}.Application.Commands;
+using {{module.name}}.Domain.Entities;
+using {{module.name}}.Domain.Interfaces;
+using {{module.name}}.Application.Abstractions;
+
+namespace {{module.name}}.Application.Tests.Commands;
+
+using Entity = {{module.name}}.Domain.Entities.{{entity.name}};
+
+public sealed class Update{{entity.name}}CommandHandlerTests
+{
+    private readonly I{{entity.name}}Repository _repository = Substitute.For<I{{entity.name}}Repository>();
+    private readonly IIdEncryptionService _idEncryption = Substitute.For<IIdEncryptionService>();
+    private readonly I{{module.name}}UnitOfWork _unitOfWork = Substitute.For<I{{module.name}}UnitOfWork>();
+    private readonly ILocalizer _l = Substitute.For<ILocalizer>();
+    private readonly Update{{entity.name}}CommandHandler _handler;
+
+    public Update{{entity.name}}CommandHandlerTests()
+    {
+        _handler = new Update{{entity.name}}CommandHandler(_repository, _idEncryption, _unitOfWork, _l);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnSuccess_WhenEntityIsUpdatedSuccessfully()
+    {
+        // Arrange
+        var command = new Update{{entity.name}}Command("encrypted-id"{{#each properties}}, default!{{/each}});
+        var decryptedGuid = Guid.NewGuid();
+        var existingEntity = new Entity { Id = decryptedGuid };
+
+        _idEncryption.TryDecrypt(command.Id).Returns(decryptedGuid);
+        _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns(existingEntity);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        {{#each properties}}
+        existingEntity.{{name}}.Should().Be(command.{{name}});
+        {{/each}}
+
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnNotFound_WhenIdIsInvalid()
+    {
+        // Arrange
+        var command = new Update{{entity.name}}Command("invalid-id"{{#each properties}}, default!{{/each}});
+        _idEncryption.TryDecrypt(command.Id).Returns((Guid?)null);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Code.Should().Be(ErrorCodes.InvalidId);
+
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnNotFound_WhenEntityDoesNotExist()
+    {
+        // Arrange
+        var command = new Update{{entity.name}}Command("encrypted-id"{{#each properties}}, default!{{/each}});
+        var decryptedGuid = Guid.NewGuid();
+
+        _idEncryption.TryDecrypt(command.Id).Returns(decryptedGuid);
+        _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns((Entity?)null);
+        _l.NotFound(Arg.Any<string>()).Returns("Not found");
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Code.Should().Be(ErrorCodes.NotFound);
+
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+}

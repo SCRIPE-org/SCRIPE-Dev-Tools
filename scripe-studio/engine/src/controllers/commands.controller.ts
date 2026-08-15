@@ -11,6 +11,7 @@ import type { IController, ControllerContext } from "../interfaces/index.js";
 import { executeCommand, killCommand, getRunningCommands } from "../services/cli-executor.js";
 import { getRecentCommands, getRecentActivity } from "../services/database.js";
 import { SecurityPolicyService } from "../services/security-policy.service.js";
+import { sanitizeArgs } from "../utils/sanitize.js";
 
 export class CommandsController implements IController {
   readonly name = "Commands";
@@ -18,7 +19,7 @@ export class CommandsController implements IController {
 
   register({ router, io, scripeRoot }: ControllerContext): void {
 
-    // Execute a CLI command (with whitelist validation)
+    // Execute a CLI command (whitelist + shell-metacharacter validation)
     router.post("/commands/execute", (req: Request, res: Response) => {
       const { command, args = [], module } = req.body;
       if (!command || typeof command !== "string") {
@@ -26,7 +27,19 @@ export class CommandsController implements IController {
         return;
       }
 
-      const sanitizedArgs = (Array.isArray(args) ? args : []).map(String);
+      // This is a generic passthrough endpoint (any whitelisted command + any
+      // args), and cli-executor.ts spawns with shell:true on Windows, so it
+      // needs the same metacharacter/traversal validation every other
+      // controller applies via sanitize.ts -- SecurityPolicyService's own
+      // BLOCKED_ARG_PATTERNS is narrower (e.g. it doesn't block "<", ">", "(",
+      // ")", backslash, or newlines) and isn't a substitute for it.
+      let sanitizedArgs: string[];
+      try {
+        sanitizedArgs = sanitizeArgs((Array.isArray(args) ? args : []).map(String), "argument");
+      } catch (err: any) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
 
       const check = this.securityPolicy.checkCommand(command, sanitizedArgs);
       if (!check.allowed) {

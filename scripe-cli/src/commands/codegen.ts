@@ -310,9 +310,11 @@ export function ${hookName}() {
 
 // ── React Component Generator ──
 
+type ComponentType = "ui" | "view" | "form" | "card" | "list" | "dialog";
+
 export async function newComponentCommand(
       module: string, componentName: string,
-      opts: { type?: "ui" | "view"; dryRun?: boolean }
+      opts: { type?: ComponentType; dryRun?: boolean }
 ): Promise<void> {
       const config = loadConfig();
       const type = opts.type ?? "ui";
@@ -322,8 +324,111 @@ export async function newComponentCommand(
             : join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "components");
 
       const compFile = join(compDir, `${componentName}.tsx`);
+      const content = componentTemplate(type, componentName);
 
-      const content = `"use client";
+      if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", compFile); return; }
+
+      ensureDir(compFile);
+      writeFileSync(compFile, content, "utf-8");
+      print.done(`Created ${componentName} (${type})`);
+      print.fileAction("CREATE", compFile);
+}
+
+function componentTemplate(type: ComponentType, componentName: string): string {
+      switch (type) {
+            case "form":
+                  return `"use client";
+
+import { useState, type FormEvent } from "react";
+
+interface ${componentName}Values {
+  // TODO: Define form fields
+}
+
+interface ${componentName}Props {
+  onSubmit?: (values: ${componentName}Values) => void;
+}
+
+export function ${componentName}({ onSubmit }: ${componentName}Props) {
+  const [values, setValues] = useState<${componentName}Values>({});
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    onSubmit?.(values);
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      {/* TODO: Add form fields */}
+      <button type="submit" className="px-4 py-2 rounded-lg bg-violet-500 text-white text-sm font-medium hover:bg-violet-600 transition-all">
+        Submit
+      </button>
+    </form>
+  );
+}
+`;
+            case "card":
+                  return `"use client";
+
+interface ${componentName}Props {
+  // TODO: Define props
+}
+
+export function ${componentName}({}: ${componentName}Props) {
+  return (
+    <div className="glass-card p-4">
+      <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">${componentName}</h3>
+      {/* TODO: Implement card content */}
+    </div>
+  );
+}
+`;
+            case "list":
+                  return `"use client";
+
+interface ${componentName}Props {
+  items: unknown[]; // TODO: type items
+}
+
+export function ${componentName}({ items }: ${componentName}Props) {
+  return (
+    <div className="space-y-2">
+      {items.map((item, i) => (
+        <div key={i} className="glass-card p-3">
+          {/* TODO: Render item */}
+        </div>
+      ))}
+    </div>
+  );
+}
+`;
+            case "dialog":
+                  return `"use client";
+
+interface ${componentName}Props {
+  open: boolean;
+  onClose: () => void;
+}
+
+export function ${componentName}({ open, onClose }: ${componentName}Props) {
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+      <div className="glass-card p-6 max-w-md w-full">
+        {/* TODO: Implement dialog content */}
+        <button onClick={onClose} className="mt-4 px-4 py-2 rounded-lg bg-[rgb(var(--surface-hover))] text-sm">
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+`;
+            case "ui":
+            case "view":
+            default:
+                  return `"use client";
 
 interface ${componentName}Props {
   // TODO: Define props
@@ -338,13 +443,7 @@ export function ${componentName}({}: ${componentName}Props) {
   );
 }
 `;
-
-      if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", compFile); return; }
-
-      ensureDir(compFile);
-      writeFileSync(compFile, content, "utf-8");
-      print.done(`Created ${componentName} (${type})`);
-      print.fileAction("CREATE", compFile);
+      }
 }
 
 // ── Next.js Page Generator ──

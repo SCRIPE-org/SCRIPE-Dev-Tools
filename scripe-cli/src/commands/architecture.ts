@@ -7,7 +7,7 @@ import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join, relative } from "path";
-import { execSync } from "child_process";
+import { execSync, execFileSync } from "child_process";
 import * as print from "../utils/printer.js";
 import { countFiles, countDirFiles, scanComplexity, type ComplexityResult } from "./architecture-scanners.js";
 
@@ -134,7 +134,9 @@ export async function diffCommand(
 
   try {
     const relPath = relative(config.rootDir, modulePath).replace(/\\/g, "/");
-    const result = execSync(`git diff --stat ${ref} -- "${relPath}"`, { cwd: config.rootDir, encoding: "utf-8" });
+    // Argument-array invocation (no shell): `ref` (from --since) can never be
+    // interpreted as extra shell commands, regardless of its contents.
+    const result = execFileSync("git", ["diff", "--stat", ref, "--", relPath], { cwd: config.rootDir, encoding: "utf-8" });
  console.log(chalk.bold(`\n Changes in ${module} since ${ref}\n`));
     console.log(result || chalk.dim("  No changes detected"));
     console.log();
@@ -217,8 +219,11 @@ export async function unusedCommand(
   if (type === "permissions") {
     // Scan seeded permissions vs [PermissionRequired] attributes
     try {
-      const result = execSync(
-        `grep -rn "PermissionRequired" --include="*.cs" "${relative(process.cwd(), config.paths.backend.root)}"`,
+      // Argument-array invocation (no shell): the backend path is a config value,
+      // not a hardcoded literal, so it goes through execFileSync like everything else here.
+      const result = execFileSync(
+        "grep",
+        ["-rn", "PermissionRequired", "--include=*.cs", relative(process.cwd(), config.paths.backend.root)],
         { encoding: "utf-8", cwd: config.rootDir }
       ).trim();
       const usedPerms = result.split("\n").map(line => {
@@ -334,9 +339,12 @@ export async function searchCommand(
  console.log(chalk.bold(`\n Searching for "${query}" in ${opts.scope || "all"}...\n`));
 
   try {
-    const exts = opts.scope === "backend" ? "--include=*.cs" : opts.scope === "frontend" ? "--include=*.ts --include=*.tsx" : "--include=*.cs --include=*.ts --include=*.tsx";
-    const result = execSync(
-      `grep -rnI ${exts} --exclude-dir=node_modules --exclude-dir=bin --exclude-dir=obj --exclude-dir=.next --exclude-dir=.git "${query}" .`,
+    const exts = opts.scope === "backend" ? ["--include=*.cs"] : opts.scope === "frontend" ? ["--include=*.ts", "--include=*.tsx"] : ["--include=*.cs", "--include=*.ts", "--include=*.tsx"];
+    // Argument-array invocation (no shell): `query` is free-text user input
+    // and can never be interpreted as extra shell commands this way.
+    const result = execFileSync(
+      "grep",
+      ["-rnI", ...exts, "--exclude-dir=node_modules", "--exclude-dir=bin", "--exclude-dir=obj", "--exclude-dir=.next", "--exclude-dir=.git", query, "."],
       { encoding: "utf-8", cwd: searchDir, maxBuffer: 10 * 1024 * 1024 }
     ).trim();
     const lines = result.split("\n").slice(0, maxResults);
@@ -364,7 +372,7 @@ export async function openCommand(
   const config = loadConfig();
   const targets: Record<string, string> = {
     "studio": `http://localhost:4200`,
-    "swagger": `http://localhost:${(config as any).backendPort || 5001}/swagger`,
+    "swagger": `http://localhost:${(config as any).backendPort || 5035}/swagger`,
     "frontend": `http://localhost:${(config as any).frontendPort || 3000}`,
     "dashboard": `http://localhost:${(config as any).frontendPort || 3000}/dashboard`,
   };
@@ -373,6 +381,10 @@ export async function openCommand(
   if (url) {
     console.log(chalk.cyan(`Opening ${target}: ${url}`));
     try {
+      // `url` is always one of the 4 fixed templates above (with a numeric config
+      // port spliced in) -- never raw user input -- so shell interpolation here
+      // is not a real injection vector; "start" is a cmd.exe builtin, not a
+      // standalone executable, so it still needs to go through a shell.
       execSync(`start ${url}`, { cwd: config.rootDir });
     } catch {
       console.log(chalk.dim(`Open manually: ${url}`));
@@ -382,7 +394,9 @@ export async function openCommand(
     const modPath = join(config.paths.backend.modulesDir, target);
     if (existsSync(modPath)) {
       console.log(chalk.cyan(`Opening module: ${modPath}`));
-      try { execSync(`explorer "${modPath}"`); } catch {}
+      // Argument-array invocation (no shell): `target` (raw CLI arg) can never
+      // be interpreted as extra shell commands this way.
+      try { execFileSync("explorer", [modPath]); } catch {}
     } else {
       print.error(`Unknown target: ${target}. Available: ${Object.keys(targets).join(", ")}, or any module name`);
     }

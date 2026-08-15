@@ -9,7 +9,7 @@ import { join } from "path";
 import { existsSync, writeFileSync, readFileSync } from "fs";
 import { createFile, ensureDir, readFile, insertBefore, insertAfter, normalizeEndings, stripJsonComments } from "../../utils/file-ops.js";
 import { renderTemplate } from "../../utils/template-engine.js";
-import { createNamingContext, toSingular, toPascalCase, type NamingContext } from "../../utils/naming.js";
+import { createNamingContext, toSingular, toPascalCase, assertSafeName, type NamingContext } from "../../utils/naming.js";
 import { addModuleToSln } from "./sln-modifier.js";
 import { log } from "../../utils/logger.js";
 import type { ResolvedConfig } from "../../config/scripe-config.js";
@@ -34,6 +34,8 @@ export interface BackendModuleOptions {
       withNoEntity?: boolean;
       /** Whether to include IWebhookEmitter on generated CRUD commands */
       withWebhooks?: boolean;
+      /** Whether to register this module's entity with the cross-module entity-type catalog (default: true) */
+      withCustomFields?: boolean;
       workspaceType?: string;
       contextScope?: string;
       featureFlag?: string;
@@ -52,6 +54,11 @@ export async function generateBackendModule(
       dryRun = false,
       moduleOptions: BackendModuleOptions = {}
 ): Promise<BackendModuleResult> {
+      // Validate BEFORE any path is built from this name: naming.ts derives every
+      // path/file-name variant (name, kebabName, ...) from the same raw string, so
+      // a single check here closes traversal/absolute-path injection for all of them.
+      assertSafeName(moduleName, "module name");
+      if (moduleOptions.entityName) assertSafeName(moduleOptions.entityName, "entity name");
       const naming = createNamingContext(moduleName);
       const moduleDir = join(config.paths.backend.modulesDir, naming.name);
       const templatesDir = config.paths.cli.templatesDir;
@@ -59,6 +66,7 @@ export async function generateBackendModule(
       const cleanerBgService = moduleOptions.cleanerBgService !== false; // default true
       const withNoEntity = moduleOptions.withNoEntity === true;
       const withWebhooks = moduleOptions.withWebhooks === true; // default false
+      const withCustomFields = moduleOptions.withCustomFields !== false; // default true
 
       // Resolve entity naming:
       // 1. Explicit --entity flag wins
@@ -100,6 +108,8 @@ export async function generateBackendModule(
             cacheable,
             withNoEntity,
             withWebhooks,
+            withCustomFields,
+            entityTypeModulePrefix: naming.name.toLowerCase(),
             workspaceType: moduleOptions.workspaceType || "Module",
             contextScope: moduleOptions.contextScope || "TenantOnly",
             featureFlag: moduleOptions.featureFlag || `${naming.name}.Access`,
@@ -149,6 +159,12 @@ export async function generateBackendModule(
       // Webhook Event Catalog (only when --with-webhooks is specified)
       if (withWebhooks) {
             await createProjectFile(appDir, "WebhookEventCatalog.cs", "backend/module/WebhookEventCatalog.cs.hbs", templateContext, templatesDir, result, dryRun);
+      }
+
+      // Entity-Type Catalog + Existence Checker (only when custom fields enabled and an initial entity exists)
+      if (withCustomFields && !withNoEntity && entityNaming) {
+            await createProjectFile(appDir, `${naming.name}EntityTypeCatalog.cs`, "backend/module/EntityTypeCatalog.cs.hbs", templateContext, templatesDir, result, dryRun);
+            await createProjectFile(join(appDir, "Services"), `${naming.name}EntityExistenceChecker.cs`, "backend/module/EntityExistenceChecker.cs.hbs", templateContext, templatesDir, result, dryRun);
       }
 
       // Module-Specific Unit of Work Interface (Abstractions)

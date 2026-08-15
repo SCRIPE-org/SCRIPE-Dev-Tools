@@ -45,7 +45,7 @@ export function registerCodegenCommands(program: Command): void {
 
   program.command("new-component").description("Generate React component")
     .argument("<module>", "Module name").argument("<name>", "Component name (e.g., StatsCard)")
-    .option("-t, --type <type>", "ui | view (default: ui)")
+    .option("-t, --type <type>", "ui | view | form | card | list | dialog (default: ui)")
     .option("--dry-run", "Preview files")
     .action((m, n, o) => newComponentCommand(m, n, o));
 

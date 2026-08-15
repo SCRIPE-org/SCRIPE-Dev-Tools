@@ -1,0 +1,49 @@
+using Core.Application.Abstractions;
+using Core.Application.Common;
+using Core.Application.Localization;
+using FluentAssertions;
+using NSubstitute;
+using {{module.name}}.Application.Commands;
+using {{module.name}}.Domain.Entities;
+using {{module.name}}.Domain.Interfaces;
+using {{module.name}}.Application.Abstractions;
+
+namespace {{module.name}}.Application.Tests.Commands;
+
+using Entity = {{module.name}}.Domain.Entities.{{entity.name}};
+
+public sealed class Create{{entity.name}}CommandHandlerTests
+{
+    private readonly I{{entity.name}}Repository _repository = Substitute.For<I{{entity.name}}Repository>();
+    private readonly IIdEncryptionService _idEncryption = Substitute.For<IIdEncryptionService>();
+    private readonly I{{module.name}}UnitOfWork _unitOfWork = Substitute.For<I{{module.name}}UnitOfWork>();
+    private readonly ILocalizer _l = Substitute.For<ILocalizer>();
+    private readonly Create{{entity.name}}CommandHandler _handler;
+
+    public Create{{entity.name}}CommandHandlerTests()
+    {
+        _handler = new Create{{entity.name}}CommandHandler(_repository, _idEncryption, _unitOfWork, _l);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnEncryptedId_WhenEntityIsCreatedSuccessfully()
+    {
+        // Arrange
+        var command = new Create{{entity.name}}Command(
+            {{#each properties}}
+            default!{{#unless @last}},{{/unless}}
+            {{/each}}
+        );
+        _idEncryption.Encrypt(Arg.Any<Guid>()).Returns("encrypted-id");
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Should().Be("encrypted-id");
+
+        await _repository.Received(1).AddAsync(Arg.Any<Entity>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+}

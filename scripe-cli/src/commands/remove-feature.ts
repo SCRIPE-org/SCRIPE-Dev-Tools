@@ -20,6 +20,8 @@ import { log } from "../utils/logger.js";
 import {
   findLastEntity, findLastFrontendEntity, askConfirmation,
   unwireDbSet, unwireDI, unwirePermissions, unwireFrontendPermissions,
+  unwireEntityTypeCatalogEntry, unwireEntityExistenceCheckerEntry, unwireEntityTypeRegistryDI,
+  unwireApplicationMappingRule,
 } from "./remove-feature-helpers.js";
 import { resolveFrontendModulePath } from "../utils/scanner.js";
 
@@ -92,6 +94,14 @@ export async function removeFeatureCommand(
       const appDir = join(backendModuleDir, `${module.name}.Application`);
       const infraDir = join(backendModuleDir, `${module.name}.Infrastructure`);
       const controllersDir = join(config.paths.backend.hostDir, "Controllers", module.name);
+
+      // Cross-module entity-type registration (Custom Fields). Both files are
+      // absent on a module generated with --no-custom-fields, so every use below
+      // is existsSync-guarded.
+      const appServicesDir = join(appDir, "Services");
+      const catalogPath = join(appDir, `${module.name}EntityTypeCatalog.cs`);
+      const checkerPath = join(appServicesDir, `${module.name}EntityExistenceChecker.cs`);
+      const appDiPath = join(appDir, "DependencyInjection.cs");
 
       // ── Gather files to delete ──
       const filesToDelete: string[] = [];
@@ -173,6 +183,12 @@ export async function removeFeatureCommand(
                   "Identity", "Identity.Infrastructure", "Persistence", "Seeding", "PermissionSeeder.cs"
             );
             if (existsSync(seederPath)) modsToMake.push(seederPath);
+
+            if (existsSync(catalogPath)) modsToMake.push(catalogPath);
+            if (existsSync(checkerPath)) modsToMake.push(checkerPath);
+            // Application DI also carries the entity's mapping-rule registration,
+            // which is wired independently of custom fields being enabled.
+            if (existsSync(appDiPath)) modsToMake.push(appDiPath);
       }
 
       if (doFrontend) {
@@ -246,6 +262,18 @@ export async function removeFeatureCommand(
                   }
             }
 
+            // Remove Application mapping-rule DI registration
+            if (existsSync(appDiPath)) {
+                  try {
+                        if (unwireApplicationMappingRule(appDiPath, entity)) {
+                              log.modified("DependencyInjection.cs (removed mapping rule registration)");
+                              modifiedCount++;
+                        }
+                  } catch (e) {
+                        log.warn(`Could not modify Application DI: ${(e as Error).message}`);
+                  }
+            }
+
             // Remove permissions from seeder
             const seederPath = join(
                   config.paths.backend.modulesDir,
@@ -259,6 +287,46 @@ export async function removeFeatureCommand(
                   } catch (e) {
                         log.warn(`Could not modify PermissionSeeder.cs: ${(e as Error).message}`);
                   }
+            }
+
+            // Remove the cross-module entity-type registration. The checker is the
+            // urgent half: it declares I{Entity}Repository as a primary-constructor
+            // parameter, and that interface was deleted a few lines above — left
+            // wired, {Module}.Application no longer compiles (CS0246).
+            try {
+                  const catalog = unwireEntityTypeCatalogEntry(catalogPath, module, entity);
+                  if (catalog.changed) {
+                        log.modified(
+                              catalog.deleted
+                                    ? `${module.name}EntityTypeCatalog.cs (deleted last entity type)`
+                                    : `${module.name}EntityTypeCatalog.cs (removed entity type)`
+                        );
+                        modifiedCount++;
+                  }
+
+                  const checker = unwireEntityExistenceCheckerEntry(checkerPath, module, entity);
+                  if (checker.changed) {
+                        log.modified(
+                              checker.deleted
+                                    ? `${module.name}EntityExistenceChecker.cs (deleted last handled key)`
+                                    : `${module.name}EntityExistenceChecker.cs (removed entity case)`
+                        );
+                        modifiedCount++;
+                  }
+
+                  // Only once a class is actually gone does its registration have to
+                  // go — the surviving-entity case leaves DI untouched.
+                  const diChanged = unwireEntityTypeRegistryDI(
+                        appDiPath, module,
+                        { catalog: catalog.deleted, checker: checker.deleted },
+                        appServicesDir
+                  );
+                  if (diChanged) {
+                        log.modified("DependencyInjection.cs (removed entity-type registry registration)");
+                        modifiedCount++;
+                  }
+            } catch (e) {
+                  log.warn(`Could not modify entity-type catalog/checker: ${(e as Error).message}`);
             }
       }
 
