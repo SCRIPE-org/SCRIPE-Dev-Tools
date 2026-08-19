@@ -20,9 +20,22 @@ export async function runTestsCommand(
                   // Argument-array invocation (no shell): the solution path is a config
                   // value, not a hardcoded literal, so it can't be interpreted as extra
                   // shell commands this way.
+                  if (!options.watch) {
+                        // Build as its own step, checked on its own exit code. `dotnet test
+                        // <sln>` on a multi-project solution can exit 0 even when one test
+                        // project fails to build -- the aggregate exit code only reflects the
+                        // projects that did build and run, so a compile error (e.g. CS2012)
+                        // can go unreported. Building first means a build failure fails this
+                        // command by itself, independent of that aggregate.
+                        execFileSync("dotnet", ["build", config.paths.backend.solutionFile, "--verbosity", "normal"], {
+                              cwd: config.paths.backend.root,
+                              stdio: "inherit"
+                        });
+                  }
+
                   const args = options.watch
                         ? ["watch", "test", "--project", config.paths.backend.solutionFile]
-                        : ["test", config.paths.backend.solutionFile, "--verbosity", "normal"];
+                        : ["test", config.paths.backend.solutionFile, "--no-build", "--verbosity", "normal"];
 
                   if (options.coverage) {
                         args.push("--collect:XPlat Code Coverage", "--results-directory", "TestResults");
@@ -34,11 +47,7 @@ export async function runTestsCommand(
                   }
 
                   execFileSync("dotnet", args, {
-                        cwd: config.paths.backend.root, // Run from backend root where SLN usually is?
-                        // Wait, backend.root is src/backend? No, backend.root is resolved from config.
-                        // config.backend.root is "SCRIPE-Backend".
-                        // Solution is in config.paths.backend.solutionFile ?
-                        // execSync("dotnet test", { cwd: config.paths.backend.root })
+                        cwd: config.paths.backend.root,
                         stdio: "inherit"
                   });
  console.log(chalk.green(" Backend tests passed"));
