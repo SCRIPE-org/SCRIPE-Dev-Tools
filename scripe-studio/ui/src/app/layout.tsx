@@ -20,12 +20,29 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:4200"),
   title: "SCRIPE Studio",
   description: "Your platform. One screen. Total control.",
   icons: {
-    icon: "/favicon.ico",
-    shortcut: "/favicon.ico",
-    apple: "/app-logo.png",
+    icon: [
+      { url: "/brand/favicon.ico" },
+      { url: "/brand/favicon.svg", type: "image/svg+xml" },
+      { url: "/brand/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+    ],
+    shortcut: "/brand/favicon.ico",
+    apple: [{ url: "/brand/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+  openGraph: {
+    title: "SCRIPE Studio",
+    description: "Your platform. One screen. Total control.",
+    images: [
+      {
+        url: "/brand/app-logo-1024.png",
+        width: 1024,
+        height: 1024,
+        alt: "SCRIPE Logo",
+      },
+    ],
   },
 };
 

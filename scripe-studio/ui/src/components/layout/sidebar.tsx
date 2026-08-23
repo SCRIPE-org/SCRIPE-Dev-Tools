@@ -114,10 +114,11 @@ export function Sidebar() {
       <div className="flex items-center gap-3 px-4 h-14 border-b border-[rgb(var(--border-subtle))]">
         <div className="relative flex items-center justify-center w-9 h-9 rounded-lg overflow-hidden shrink-0">
           <Image
-            src="/app-logo.png"
-            alt="Logo"
+            src="/brand/app-logo.svg"
+            alt="SCRIPE Logo"
             fill
             className="object-contain"
+            priority
           />
         </div>
         <AnimatePresence>
