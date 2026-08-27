@@ -41,9 +41,10 @@ export function registerBuildDevCommands(program: Command): void {
   build.command("cli").description("Rebuild CLI from source")
     .action(async () => {
       const { execSync } = await import("child_process");
-      const { join } = await import("path");
+      const { resolveDevToolDir } = await import("../config/scripe-config.js");
       console.log(chalk.cyan("⚡ Building CLI..."));
-      execSync("npm run build", { stdio: "inherit", cwd: join(loadConfig().rootDir, "tools/scripe-cli") });
+      const cliDir = resolveDevToolDir(loadConfig().rootDir, "scripe-cli");
+      execSync("npm run build", { stdio: "inherit", cwd: cliDir });
     });
 
   // ── Install ──
