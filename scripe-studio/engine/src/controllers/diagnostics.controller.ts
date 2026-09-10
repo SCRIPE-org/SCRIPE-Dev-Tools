@@ -84,7 +84,7 @@ export class DiagnosticsController implements IController {
       res.json({ id });
     });
 
-    // Architecture compliance auditor (in-process, not CLI)
+    // Architecture compliance auditor (delegates to CLI arch-check for 100% parity)
     router.post("/diagnostics/arch-check", async (req: Request, res: Response) => {
       try {
         const options = {
