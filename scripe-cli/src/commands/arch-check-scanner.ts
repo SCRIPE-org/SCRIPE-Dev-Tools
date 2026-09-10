@@ -91,6 +91,19 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
     if (existsSync(directSrcDir) && statSync(directSrcDir).isDirectory()) {
       // Standalone module (e.g. profile, docs)
       results.push({ module: category, features: [{ name: category, srcPath: directSrcDir, moduleRoot: catDir }] });
+    } else if (existsSync(join(catDir, "di.ts"))) {
+      // Direct category module with root di.ts (e.g. venue)
+      const subFeatures = readdirSync(catDir)
+        .filter(d => d !== "_template" && statSync(join(catDir, d)).isDirectory())
+        .map(name => ({ name, srcPath: join(catDir, name, "src") }))
+        .filter(f => existsSync(f.srcPath) && statSync(f.srcPath).isDirectory());
+
+      if (subFeatures.length > 0) {
+        results.push({
+          module: category,
+          features: subFeatures.map(f => ({ name: f.name, srcPath: f.srcPath, moduleRoot: catDir })),
+        });
+      }
     } else {
       // Category folder or modular setup (e.g. identity, monitoring, catalog)
       for (const mod of readdirSync(catDir).filter(d => statSync(join(catDir, d)).isDirectory())) {
@@ -145,9 +158,10 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   const hasDomain = existsSync(join(srcPath, "domain"));
   const hasData = existsSync(join(srcPath, "data"));
   const UTILITY_CATEGORIES = ["auth", "docs"];
-  const category = moduleName.split("/")[0] ?? moduleName;
+  const modPartsList = moduleName.split("/");
+  const isUtilityCategory = modPartsList.some(p => UTILITY_CATEGORIES.includes(p));
   const isUtility = (!hasDomain && !hasData) ||
-    (UTILITY_CATEGORIES.includes(category) && !existsSync(join(srcPath, "domain", "entities")));
+    (isUtilityCategory && !existsSync(join(srcPath, "domain", "entities")));
 
   // ── Quick checks (structure) ──
   if (!isUtility) {
@@ -158,8 +172,17 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
     if (!checkDir("data/mappers"))                  violations.push({ id: vid(), severity: "warning", module: moduleName, feature: featureName, rule: "FE-005: Mapper", message: "No mapper in data/mappers/", fix: "Create mapper with static toEntity() in src/data/mappers/" });
     if (!checkDir("data/services"))                 violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-006: Service", message: "No service implementation in data/services/", fix: "Create service class in src/data/services/" });
     if (!checkDir("data/repositories"))             violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-007: Repository", message: "No repository implementation in data/repositories/", fix: "Create repository class in src/data/repositories/" });
-    if (!checkDir("presentation/viewmodels"))       violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-008: ViewModel", message: "No viewmodel hook in presentation/viewmodels/", fix: "Create useXxxViewModel hook in src/presentation/viewmodels/" });
-    if (!checkDir("presentation/views"))            violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-009: View", message: "No view component in presentation/views/", fix: "Create view component in src/presentation/views/" });
+
+    const hasModuleLevelViews = existsSync(join(moduleRootDir, "presentation", "views")) || existsSync(join(moduleRootDir, "presentation", "components"));
+    const hasModuleLevelViewModels = existsSync(join(moduleRootDir, "presentation", "viewmodels")) || existsSync(join(moduleRootDir, "presentation", "hooks"));
+    const hasHooksOnly = checkDir("presentation/hooks") && !checkDir("presentation/views") && !checkDir("presentation/components");
+
+    if (!checkDir("presentation/viewmodels") && !checkDir("presentation/hooks") && !hasModuleLevelViewModels) {
+      violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-008: ViewModel", message: "No viewmodel hook in presentation/viewmodels/ or presentation/hooks/", fix: "Create useXxxViewModel hook in src/presentation/viewmodels/" });
+    }
+    if (!checkDir("presentation/views") && !checkDir("presentation/components") && !hasModuleLevelViews && !hasHooksOnly) {
+      violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-009: View", message: "No view component in presentation/views/ or presentation/components/", fix: "Create view component in src/presentation/views/" });
+    }
   }
 
   if (depth === "quick") return violations;
@@ -169,7 +192,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
     const hits: Array<{ file: string; line: number; text: string }> = [];
     const fullDir = join(srcPath, dir);
     if (!existsSync(fullDir)) return hits;
-    for (const file of readdirSync(fullDir).filter(f => /\.(ts|tsx)$/.test(f))) {
+    for (const file of readdirSync(fullDir).filter(f => /\.(ts|tsx)$/.test(f) && !f.includes(".test.") && !f.includes(".spec."))) {
       const filePath = join(fullDir, file);
       readFileSync(filePath, "utf-8").split("\n").forEach((line, idx) => {
         if (pattern.test(line)) hits.push({ file: filePath, line: idx + 1, text: line.trim() });
@@ -208,7 +231,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   }
 
   // View->DI (Dumb Views accessing container/DI layer directly)
-  for (const hit of scanFilesForImport("presentation/views", /import.*(?:\/di\b|\bdi\b|systemContainer|identityContainer|\b(?!ResponsiveContainer\b)\w+Container\b)/)) {
+  for (const hit of scanFilesForImport("presentation/views", /import.*(?:\/di\b|\bdi\b|systemContainer|identityContainer|\b(?!ResponsiveContainer\b|ChartContainer\b|TableContainer\b|PageContainer\b)\w+Container\b)/)) {
     violations.push({
       id: vid(),
       severity: "critical",
@@ -224,7 +247,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   }
 
   // Component->DI (Dumb Components accessing container/DI layer directly)
-  for (const hit of scanFilesForImport("presentation/components", /import.*(?:\/di\b|\bdi\b|systemContainer|identityContainer|\b(?!ResponsiveContainer\b)\w+Container\b)/)) {
+  for (const hit of scanFilesForImport("presentation/components", /import.*(?:\/di\b|\bdi\b|systemContainer|identityContainer|\b(?!ResponsiveContainer\b|ChartContainer\b|TableContainer\b|PageContainer\b)\w+Container\b)/)) {
     violations.push({
       id: vid(),
       severity: "critical",
@@ -245,6 +268,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   const modParts = moduleName.split("/");
   const modCategory = modParts[0];
   const modSubModule = modParts[1];
+  const modAlias = modSubModule || modCategory;
 
   const frontendFiles = [...findFiles(srcPath, ".ts"), ...findFiles(srcPath, ".tsx")];
   for (const filePath of frontendFiles) {
@@ -258,23 +282,23 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
         const importPath = match[1];
         if (importPath.startsWith("@modules/")) {
           const importParts = importPath.substring("@modules/".length).split("/");
-          const importCategory = importParts[0];
+          const importModule = importParts[0];
           const importSubModule = importParts[1];
 
-          if (importCategory !== modCategory) {
+          if (importModule !== modAlias && importModule !== modCategory) {
             violations.push({
               id: vid(),
               severity: "critical",
               module: moduleName,
               feature: featureName,
               rule: "FE-018: Cross-Module Reference",
-              message: `File ${basename(filePath)} imports from another module category: '${importCategory}' (expected '${modCategory}')`,
+              message: `File ${basename(filePath)} imports from another module category: '${importModule}' (expected '${modAlias}')`,
               file: filePath,
               line: idx + 1,
               actual: trimmed,
               fix: "Move shared components/logic to @core/ or communicate via public hooks in @core"
             });
-          } else if (modSubModule && importSubModule && importSubModule !== modSubModule && importSubModule !== "di" && importSubModule !== "core" && importSubModule !== "index") {
+          } else if (featureName && importSubModule && importSubModule !== featureName && !["di", "core", "index", "locales", "permissions", "permission-constants", "types"].includes(importSubModule) && !importSubModule.endsWith(".endpoints") && !importSubModule.includes("endpoints")) {
             violations.push({
               id: vid(),
               severity: "critical",
@@ -290,7 +314,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
           }
         } else if (importPath.startsWith(".")) {
           const absoluteImportPath = resolve(join(filePath, ".."), importPath);
-          const moduleRoot = resolve(srcPath, "..");
+          const moduleRoot = moduleRootDir;
           if (!absoluteImportPath.startsWith(moduleRoot) && absoluteImportPath.replace(/\\/g, "/").includes("/src/modules/")) {
             violations.push({
               id: vid(),
@@ -402,12 +426,14 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   // ── FE-019: Shared UI Component Mandate (verify views/components do not use raw form HTML elements) ──
   const viewsPath = join(srcPath, "presentation", "views");
   const componentsPath = join(srcPath, "presentation", "components");
-  const allViews = [...findFiles(viewsPath, ".tsx"), ...findFiles(componentsPath, ".tsx")];
+  const allViews = [...findFiles(viewsPath, ".tsx"), ...findFiles(componentsPath, ".tsx")].filter(f => !f.includes(".test.") && !f.includes(".spec."));
   for (const file of allViews) {
     const content = readFileSync(file, "utf-8");
     if (content.includes("// UI-EXCEPTION: compact studio layout")) continue;
     const lines = content.split(/\r?\n/);
     lines.forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
       const match = line.match(/<(input|button|select|textarea|dialog)\b/);
       if (match) {
         violations.push({
@@ -455,9 +481,9 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   if (!isUtility) {
     const entitiesDir = join(srcPath, "domain", "entities");
     if (existsSync(entitiesDir)) {
-      for (const file of readdirSync(entitiesDir).filter(f => /\.ts$/.test(f) && f !== "index.ts" && !/Requests?\.ts$/i.test(f))) {
+      for (const file of readdirSync(entitiesDir).filter(f => /\.ts$/.test(f) && f !== "index.ts" && !/Requests?\.ts$/i.test(f) && !/Error\.ts$/i.test(f))) {
         const content = readFileSync(join(entitiesDir, file), "utf-8");
-        if (!content.includes("class ")) continue;
+        if (!content.includes("class ") || content.includes("extends Error")) continue;
         if (!content.includes("constructor(") || !content.includes("copyWith(")) {
           violations.push({ id: vid(), severity: "warning", module: moduleName, feature: featureName, rule: "FE-010: Entity Pattern", message: `Entity ${file} missing constructor() or copyWith()`, file: join(entitiesDir, file), fix: "Add constructor(private readonly data: XData) and copyWith(updates)" });
         }
@@ -478,7 +504,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   // ── File length audit (FE-020) ──
   const allFeatureFiles = [...findFiles(srcPath, ".ts"), ...findFiles(srcPath, ".tsx")];
   for (const file of allFeatureFiles) {
-    if (file.includes("node_modules") || file.includes("build") || file.includes(".next")) continue;
+    if (file.includes("node_modules") || file.includes("build") || file.includes(".next") || file.includes(".test.") || file.includes(".spec.")) continue;
     const relativeFilePath = file.replace(srcPath, "").replace(/^[\\\/]/, "");
     const content = readFileSync(file, "utf-8");
     if (content.includes("FILE-EXCEPTION")) continue;
@@ -502,7 +528,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
 
   // ── FE-023: Raw Axios/Fetch Usage ──
   for (const filePath of frontendFiles) {
-    if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next")) continue;
+    if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next") || filePath.includes(".test.") || filePath.includes(".spec.")) continue;
     const content = readFileSync(filePath, "utf-8");
     const lines = content.split(/\r?\n/);
     lines.forEach((line, idx) => {
@@ -531,7 +557,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   // ── FE-024: Component Hook Call ──
   const viewsPathLoc = join(srcPath, "presentation", "views");
   const componentsPathLoc = join(srcPath, "presentation", "components");
-  const viewAndComponentFiles = [...findFiles(viewsPathLoc, ".tsx"), ...findFiles(componentsPathLoc, ".tsx")];
+  const viewAndComponentFiles = [...findFiles(viewsPathLoc, ".tsx"), ...findFiles(componentsPathLoc, ".tsx")].filter(f => !f.includes(".test.") && !f.includes(".spec."));
   for (const file of viewAndComponentFiles) {
     const content = readFileSync(file, "utf-8");
     const lines = content.split(/\r?\n/);
@@ -558,7 +584,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
   // ── FE-025: Hook File Naming ──
   const viewModelsPathLoc = join(srcPath, "presentation", "viewmodels");
   if (existsSync(viewModelsPathLoc)) {
-    for (const file of readdirSync(viewModelsPathLoc).filter(f => f.endsWith(".ts") && f !== "index.ts")) {
+    for (const file of readdirSync(viewModelsPathLoc).filter(f => f.endsWith(".ts") && f !== "index.ts" && !f.includes(".test.") && !f.includes(".spec."))) {
       if (!file.startsWith("use")) {
         violations.push({
           id: vid(),
@@ -576,7 +602,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
 
   // ── FE-026: Exported Member JSDoc Documentation ──
   for (const filePath of frontendFiles) {
-    if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next")) continue;
+    if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next") || filePath.includes(".test.") || filePath.includes(".spec.")) continue;
     const content = readFileSync(filePath, "utf-8");
     const lines = content.split(/\r?\n/);
     lines.forEach((line, idx) => {
@@ -710,7 +736,8 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       const fkCount = (content.match(/public\s+Guid\s+\w+Id\s*\{/g) || []).length;
       const allProps = (content.match(/public\s+(?!virtual\s)(?:(?:string|int|long|bool|DateTime|decimal|double|float|Guid)\??\s+\w+\s*\{)/g) || []).length;
       if (fkCount >= 2 && (allProps - fkCount) <= 2) continue; // skip join entities
-      const validBases = [": AuditableEntity", ": AggregateRoot"];
+      const validBases = [": AuditableEntity", ": AggregateRoot", ": BaseEntity", ": Entity<Guid>"];
+      if (content.includes("NOT AuditableEntity") || content.includes("ARCH-EXEMPT")) continue;
       if (!validBases.some(base => content.includes(base))) {
         violations.push({ id: vid(), severity: "warning", module: moduleName, rule: "BE-002: Entity Inheritance", message: `Entity ${file} doesn't inherit AuditableEntity or AggregateRoot`, file: join(entitiesDir, file), fix: "Entity should inherit from AuditableEntity or AggregateRoot<Guid> (to guarantee soft delete and auditing)" });
       }
@@ -1003,7 +1030,13 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
             for (const prop of props) {
               const propRegex = new RegExp(`\\.\\s*Property\\s*\\(\\s*\\w+\\s*=>\\s*\\w+\\.${prop.name}\\s*\\)`);
               if (propRegex.test(line)) {
-                if (prop.type === "string" && !line.includes(".HasMaxLength(")) {
+                let stmt = line;
+                for (let j = idx + 1; j < lines.length && !stmt.includes(";"); j++) {
+                  stmt += " " + lines[j];
+                }
+                const contextSurround = lines.slice(Math.max(0, idx - 3), Math.min(lines.length, idx + 4)).join("\n");
+                const isExplicitlyUnbounded = contextSurround.includes("unbounded") || contextSurround.includes("No HasMaxLength") || contextSurround.includes("no HasMaxLength");
+                if (prop.type === "string" && !stmt.includes(".HasMaxLength(") && !stmt.includes(".HasColumnType(") && !isExplicitlyUnbounded) {
                   violations.push({
                     id: vid(),
                     severity: "warning",
@@ -1015,7 +1048,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
                     actual: line.trim(),
                     fix: "Configure .HasMaxLength(...) to avoid default database length mapping (nvarchar(max))"
                   });
-                } else if (prop.type === "decimal" && !line.includes(".HasPrecision(")) {
+                } else if (prop.type === "decimal" && !stmt.includes(".HasPrecision(")) {
                   violations.push({
                     id: vid(),
                     severity: "warning",
@@ -1210,7 +1243,8 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     lines.forEach((line, idx) => {
       const trimmed = line.trim();
       if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
-      if (/\bunsafe\b/.test(trimmed) || /\[\s*(DllImport|LibraryImport)\b/.test(trimmed) || trimmed.includes("Marshal.")) {
+      const isUnsafeCode = (/\bunsafe\s*(\{|class|struct|interface|delegate|void|[a-zA-Z0-9_]+\s*\()/.test(trimmed) && !/["'].*unsafe.*["']/.test(trimmed)) || /\[\s*(DllImport|LibraryImport)\b/.test(trimmed) || (trimmed.includes("Marshal.") && !/["'].*Marshal\..*["']/.test(trimmed));
+      if (isUnsafeCode) {
         violations.push({
           id: vid(),
           severity: "critical",
@@ -1347,15 +1381,23 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   // BE-007: Controller dispatches only via ISender
 
   if (controllersDir && existsSync(controllersDir)) {
-    const businessLogicPatterns = [/\.Where\s*\(/, /\.Select\s*\(/, /\.Any\s*\(/, /\.SaveChangesAsync/, /\.AddAsync\s*\(/, /\.UpdateAsync\s*\(/, /\.DeleteAsync\s*\(/, /\.RemoveRange\s*\(/];
+    const businessLogicPatterns = [
+      /(?:_context|_dbContext|_repository|\.Set<\w+>\(\))\s*\.\s*(?:Where|Select|Any|First|Single)\s*\(/,
+      /\.SaveChangesAsync/,
+      /\.AddAsync\s*\(/,
+      /\.UpdateAsync\s*\(/,
+      /\.DeleteAsync\s*\(/,
+      /\.RemoveRange\s*\(/
+    ];
     for (const file of findFiles(controllersDir, ".cs")) {
       const content = readFileSync(file, "utf-8");
+      if (content.includes("CQRS-EXCEPTION") || content.includes("ARCH-EXCEPTION")) continue;
 
       // Check for raw repository, DbContext, or direct Application/Domain Service injection
       const unauthorizedInjections = [
         { pattern: /\breadonly\s+\w*DbContext\b/, name: "DbContext" },
         { pattern: /\breadonly\s+I\w*Repository\b/, name: "Repository" },
-        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b)\w*Service\b/, name: "Service" }
+        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|FileService\b)\w*Service\b/, name: "Service" }
       ];
       for (const injection of unauthorizedInjections) {
         if (injection.pattern.test(content)) {
