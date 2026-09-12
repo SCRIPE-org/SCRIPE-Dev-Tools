@@ -254,13 +254,25 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
       log.info(`Discovered ${modules.length} module(s): ${modules.join(", ")}`);
       log.info("");
 
+      log.info("Building startup project before applying migrations...");
+      try {
+            execFileSync("dotnet", ["build", apiProjectDir], {
+                  stdio: "inherit",
+                  env: { ...cleanEnv(), ...resolved.envVars }
+            });
+            log.success("Startup project built successfully.\n");
+      } catch (error) {
+            log.error(`Failed to build startup project: ${(error as Error).message}`);
+            process.exit(1);
+      }
+
       const results: { module: string; success: boolean; error?: string }[] = [];
 
       for (const moduleName of modules) {
             const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
             const contextName = `${provider}${moduleName}DbContext`;
 
-            const args = ["ef", "database", "update", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
+            const args = ["ef", "database", "update", "--no-build", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
 
             try {
                   log.info(`[${moduleName}] Updating database...`);
