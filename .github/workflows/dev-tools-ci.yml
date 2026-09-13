@@ -21,7 +21,7 @@ jobs:
       run:
         working-directory: scripe-cli
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -49,7 +49,7 @@ jobs:
       run:
         working-directory: scripe-studio
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
