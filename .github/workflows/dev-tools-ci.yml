@@ -1,0 +1,64 @@
+name: Dev Tools CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: dev-tools-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test-cli:
+    name: Build & Test SCRIPE CLI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripe-cli
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Enable Corepack & Setup pnpm
+        run: corepack enable && corepack prepare pnpm@latest --activate
+
+      - name: Install CLI Dependencies
+        run: pnpm install
+
+      - name: Compile CLI (TypeScript)
+        run: pnpm run build
+
+      - name: Run CLI Tests
+        run: pnpm test
+
+  build-studio:
+    name: Build SCRIPE Studio Dashboard
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripe-studio
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Enable Corepack & Setup pnpm
+        run: corepack enable && corepack prepare pnpm@latest --activate
+
+      - name: Install Studio Dependencies
+        run: pnpm install
+
+      - name: Compile Studio Engine & UI
+        run: pnpm run build

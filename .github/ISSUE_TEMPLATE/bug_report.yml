@@ -1,0 +1,26 @@
+name: "🐛 Dev Tools / CLI Bug Report"
+description: Report a bug in scripe CLI or SCRIPE Studio.
+title: "[CLI Bug]: "
+labels: ["cli", "devtools", "bug"]
+body:
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Affected Tool
+      options:
+        - scripe-cli (Code Generator / Migrations)
+        - scripe-studio (Visual Dashboard)
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command Run
+      placeholder: scripe new-module ...
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error Output / Logs
+      render: shell
