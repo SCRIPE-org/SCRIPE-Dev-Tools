@@ -23,13 +23,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22 with Cache
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      - name: Enable Corepack & Setup pnpm
-        run: corepack enable && corepack prepare pnpm@latest --activate
+          cache: "pnpm"
+          cache-dependency-path: "scripe-cli/pnpm-lock.yaml"
 
       - name: Install CLI Dependencies
         run: pnpm install
@@ -49,13 +51,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22 with Cache
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      - name: Enable Corepack & Setup pnpm
-        run: corepack enable && corepack prepare pnpm@latest --activate
+          cache: "pnpm"
+          cache-dependency-path: "scripe-studio/pnpm-lock.yaml"
 
       - name: Install Studio Dependencies
         run: pnpm install
