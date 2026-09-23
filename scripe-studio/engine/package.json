@@ -1,6 +1,6 @@
 {
   "name": "@scripe/studio-engine",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "private": true,
   "description": "SCRIPE Studio Engine — CLI executor, WebSocket server, process manager",
   "type": "module",

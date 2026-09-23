@@ -51,31 +51,28 @@ export async function dbCompareCommand(
 
 // ── DB Snapshot ──
 
+import { dbBackupCommand } from "./db-backup-restore.js";
+
 export async function dbSnapshotCommand(
-  opts: { module?: string }
+  opts: { module?: string; env?: string }
 ): Promise<void> {
   const config = loadConfig();
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").substring(0, 19);
   const snapshotDir = join(config.rootDir, "backups", `snapshot-${timestamp}`);
 
- console.log(chalk.bold("\n Creating Database Snapshot\n"));
-
+  console.log(chalk.bold("\n Creating Database Snapshot\n"));
   mkdirSync(snapshotDir, { recursive: true });
 
   try {
-    const provider = (config as any).database?.provider || "SqlServer";
     if (opts.module) {
       assertSafeName(opts.module, "module name");
       console.log(`  Module: ${chalk.cyan(opts.module)}`);
     }
-    // `scripe` resolves to a .cmd/.ps1 shim on Windows, which Node can only
-    // launch through a shell (execFileSync would fail with ENOENT/EINVAL) --
-    // assertSafeName above is what keeps `opts.module` from being interpreted
-    // as extra shell commands here, since the shell itself can't be avoided.
-    execSync(`scripe db backup ${opts.module ? `-m ${opts.module}` : "--all"} -o "${snapshotDir}"`, {
-      cwd: config.rootDir,
-      encoding: "utf-8",
-      stdio: "inherit"
+    await dbBackupCommand({
+      module: opts.module,
+      all: !opts.module,
+      output: snapshotDir,
+      env: opts.env,
     });
     print.done(`Snapshot saved to: ${snapshotDir}`);
   } catch (err: any) {

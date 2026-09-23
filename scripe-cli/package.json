@@ -1,6 +1,6 @@
 {
   "name": "scripe-cli",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "description": "SCRIPE Code Generation CLI — Production-quality scaffolding for backend + frontend modules and features",
   "type": "module",
   "bin": {

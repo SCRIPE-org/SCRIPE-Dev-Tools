@@ -62,6 +62,7 @@ const navGroups: NavGroup[] = [
       { href: "/database", label: "Database", icon: Database },
       { href: "/docker", label: "Docker", icon: Container },
       { href: "/environment", label: "Environment", icon: KeyRound },
+      { href: "/crypto", label: "Cryptography", icon: ShieldCheck },
       { href: "/packages", label: "Packages", icon: Package },
     ],
   },

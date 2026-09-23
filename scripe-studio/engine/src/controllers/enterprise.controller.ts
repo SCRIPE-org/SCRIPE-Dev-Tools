@@ -73,5 +73,22 @@ export class EnterpriseController implements IController {
         res.json({ id });
       } catch (err: any) { res.status(400).json({ error: err.message }); }
     });
+
+    // Cryptography & Key Management Status
+    router.get("/crypto/status", async (_req: Request, res: Response) => {
+      try {
+        const { execFileSync } = await import("child_process");
+        const { join } = await import("path");
+        const cliPath = join(scripeRoot, "SCRIPE-Dev-Tools", "scripe-cli", "dist", "bin", "scripe.js");
+        const raw = execFileSync("node", [cliPath, "crypto", "status", "--json"], {
+          cwd: scripeRoot,
+          encoding: "utf-8",
+          timeout: 10000,
+        });
+        res.json(JSON.parse(raw));
+      } catch (err: any) {
+        res.status(500).json({ error: err.message });
+      }
+    });
   }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * SCRIPE CLI v4.0 — Enterprise Platform Management
+ * SCRIPE CLI v5.0 — Enterprise Platform Management
  *
  * 123 commands across 14 categories.
  * Architecture: Each category has its own registrar in src/registrars/.
@@ -27,10 +27,10 @@ const program = new Command();
 program
   .name("scripe")
   .description(
-    chalk.bold("🚀 SCRIPE CLI v4.0") +
+    chalk.bold("🚀 SCRIPE CLI v5.0") +
     " — Enterprise platform management (123 commands)"
   )
-  .version("4.0.0");
+  .version("5.0.0");
 
 // ── Docs (custom registrar pattern — uses program subcommand directly) ──
 registerDocsCommands(program);

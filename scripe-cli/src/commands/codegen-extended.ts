@@ -340,7 +340,7 @@ export async function newTestCommand(
 
   const content = `using Xunit;
 using Moq;
-using FluentAssertions;
+using AwesomeAssertions;
 using ${module}.Application.Commands;
 using ${module}.Domain.Entities;
 using ${module}.Domain.Interfaces;
@@ -595,7 +595,7 @@ export async function newIntegrationTestCommand(
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
     <PackageReference Include="xunit" Version="2.*" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.*" />
-    <PackageReference Include="FluentAssertions" Version="7.*" />
+    <PackageReference Include="AwesomeAssertions" Version="7.*" />
   </ItemGroup>
 
   <ItemGroup>

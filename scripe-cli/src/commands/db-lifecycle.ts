@@ -194,78 +194,9 @@ export async function dbStatusCommand(opts: {
       }
 }
 
-// ── DB Backup ──
+// ── DB Backup (delegated) ──
 
-export async function dbBackupCommand(opts: {
-      module?: string;
-      all?: boolean;
-      output?: string;
-      dryRun?: boolean;
-      env?: string;
-}): Promise<void> {
-      const config = loadConfig();
-      const resolved = resolveEnvironment(opts.env);
-
-      let appSettings: any;
-      try {
-            appSettings = readMergedConfig(config.paths.backend.hostDir, opts.env);
-      } catch (err) {
-            print.error(`Cannot read configuration: ${(err as Error).message}`);
-            process.exit(1);
-      }
-
-      const provider = appSettings?.Database?.Provider ?? "SqlServer";
-      const connString = appSettings?.Database?.ConnectionString ?? "";
-      const outputDir = opts.output ?? join(config.rootDir, "backups");
-      const timestamp = new Date().toISOString().replace(/[:.]/g, "-").substring(0, 19);
-      const modules = getTargetModules(config, opts.module, opts.all);
-
-      if (opts.dryRun) {
-            print.dryRunBanner();
-            for (const mod of modules) {
-                  const backupFile = join(outputDir, `${mod}_${timestamp}.bak`);
-                  print.fileAction("CREATE", backupFile, `${provider} backup (${resolved.label})`);
-            }
-            return;
-      }
-
-      print.header("Database Backup", `[${resolved.label}]`);
-
-      if (!existsSync(outputDir)) {
-            mkdirSync(outputDir, { recursive: true });
-      }
-
-      for (const mod of modules) {
-            const backupFile = join(outputDir, `${mod}_${timestamp}.bak`);
-            console.log(` Backing up ${chalk.bold(mod)} ${chalk.dim(backupFile)}`);
-
-            switch (provider.toLowerCase()) {
-                  case "sqlserver": {
-                        const dbName = extractDbName(connString, "sqlserver");
-                        if (dbName) {
-                              const result = tryRun(
-                                    `sqlcmd -S localhost -Q "BACKUP DATABASE [${dbName}] TO DISK='${backupFile}'"`,
-                                    { cwd: config.rootDir }
-                              );
-                              print.statusLine(result.ok, mod, result.ok ? "backed up" : "failed");
-                        } else {
-                              print.statusLine(false, mod, "cannot extract database name from connection string");
-                        }
-                        break;
-                  }
-                  case "postgresql": {
-                        const dbName = extractDbName(connString, "postgresql");
-                        const result = tryRun(`pg_dump ${dbName} > "${backupFile}"`, { cwd: config.rootDir });
-                        print.statusLine(result.ok, mod, result.ok ? "backed up" : "failed");
-                        break;
-                  }
-                  default:
-                        print.warn(`Backup not supported for provider: ${provider}`);
-            }
-      }
-
-      print.done("Backup complete");
-}
+export { dbBackupCommand } from "./db-backup-restore.js";
 
 // ── Helpers ──
 

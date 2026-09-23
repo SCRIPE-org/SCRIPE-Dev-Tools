@@ -5,7 +5,9 @@
 
 import type { Command } from "commander";
 import { dbAddMigrationCommand, dbUpdateCommand, dbRemoveMigrationCommand, dbUpdateAllCommand } from "../commands/db.js";
-import { dbSeedCommand, dbResetCommand, dbStatusCommand, dbBackupCommand } from "../commands/db-lifecycle.js";
+import { dbSeedCommand, dbResetCommand, dbStatusCommand } from "../commands/db-lifecycle.js";
+import { dbBackupCommand, dbRestoreCommand } from "../commands/db-backup-restore.js";
+import { dbListBackupsCommand, dbPruneBackupsCommand } from "../commands/db-backup-manage.js";
 import { dbCompareCommand, dbSnapshotCommand, dbHistoryCommand, dbGenerateSeedCommand, dbAnonymizeCommand, dbExportCommand, dbImportCommand } from "../commands/db-extended.js";
 
 export function registerDatabaseCommands(program: Command): void {
@@ -75,22 +77,40 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action((opts) => dbStatusCommand(opts));
 
-  db.command("backup").description("Backup database")
+  db.command("backup").description("Backup database (real physical dump via pg_dump / sqlcmd)")
     .option("-m, --module <name>", "Single module")
-    .option("--all", "All modules")
+    .option("--all", "All modules (or shared DB in Single Mode)")
     .option("-o, --output <dir>", "Output directory")
+    .option("--format <format>", "Backup format (sql, bak, custom)")
+    .option("--tables <tables>", "Comma-separated list of tables to backup")
     .option("--dry-run", "Preview backup command")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action((opts) => dbBackupCommand(opts));
 
-  db.command("compare").description("[NOT YET IMPLEMENTED] Lists local migration-file counts per module/provider -- does not connect to <source>/<target> or diff schemas")
-    .argument("<source>", "Accepted, echoed to output, not otherwise used yet")
-    .argument("<target>", "Accepted, echoed to output, not otherwise used yet")
-    .option("-m, --module <name>", "Specific module")
-    .action((src, tgt, opts) => dbCompareCommand(src, tgt, opts));
+  db.command("restore").description("Restore database from a physical backup file (.sql, .bak, .dump)")
+    .argument("<file>", "Backup file to restore")
+    .option("-m, --module <name>", "Target module (for multi-db mode)")
+    .option("-e, --env <environment>", "Target environment (production, development, local)")
+    .option("--confirm", "Skip safety prompt (required for Production)")
+    .option("--dry-run", "Preview restore command")
+    .action((file, opts) => dbRestoreCommand(file, opts));
 
-  db.command("snapshot").description("Point-in-time database backup")
+  db.command("list-backups").description("List all available database backups and disk usage")
+    .option("-o, --output <dir>", "Backups directory")
+    .option("--json", "Output as JSON")
+    .action((opts) => dbListBackupsCommand(opts));
+
+  db.command("prune-backups").description("Prune old database backups based on retention policy")
+    .option("-o, --output <dir>", "Backups directory")
+    .option("--older-than <days>", "Delete backups older than N days")
+    .option("--keep <count>", "Keep latest N backups and delete older ones")
+    .option("--confirm", "Confirm deletion")
+    .option("--dry-run", "Preview files to be deleted")
+    .action((opts) => dbPruneBackupsCommand(opts));
+
+  db.command("snapshot").description("Point-in-time database backup snapshot")
     .option("-m, --module <name>", "Specific module")
+    .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action((opts) => dbSnapshotCommand(opts));
 
   db.command("history").description("Migration history timeline")
