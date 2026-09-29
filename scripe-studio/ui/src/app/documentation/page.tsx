@@ -67,7 +67,31 @@ export default function DocumentationPage() {
     } catch { /* engine not ready */ }
   }, [connected, selectedLang, scope]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    if (!connected) return;
+    let ignore = false;
+    const lang = selectedLang === "all" ? undefined : selectedLang;
+    Promise.all([
+      engineApi.getDocsStats({ lang, scope }),
+      engineApi.getDocsHealth({ lang, scope }),
+      engineApi.getDocsLanguages(),
+      engineApi.getDocsTree(lang),
+      engineApi.getDocsStale({ lang }),
+    ])
+      .then(([s, h, l, t, st]) => {
+        if (ignore) return;
+        setStats(s);
+        setHealth(h);
+        setLangs(l);
+        setTree(t);
+        setStale(st);
+      })
+      .catch(() => {});
+
+    return () => {
+      ignore = true;
+    };
+  }, [connected, selectedLang, scope]);
 
   // ── Search ──────────────────────────────────────────────────
   const handleSearch = async (query: string) => {

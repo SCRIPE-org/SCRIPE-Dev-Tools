@@ -56,17 +56,31 @@ export function useEngine(options: UseEngineOptions = {}): UseEngineResult {
   // Connection check + polling
   useEffect(() => {
     mountedRef.current = true;
-    checkConnection();
+    let ignore = false;
+
+    const check = () => {
+      engineApi
+        .health()
+        .then(() => {
+          if (mountedRef.current && !ignore) setConnected(true);
+        })
+        .catch(() => {
+          if (mountedRef.current && !ignore) setConnected(false);
+        });
+    };
+
+    check();
 
     const interval = pollInterval > 0
-      ? setInterval(checkConnection, pollInterval)
+      ? setInterval(check, pollInterval)
       : null;
 
     return () => {
+      ignore = true;
       mountedRef.current = false;
       if (interval) clearInterval(interval);
     };
-  }, [checkConnection, pollInterval]);
+  }, [pollInterval]);
 
   // WebSocket connection
   useEffect(() => {

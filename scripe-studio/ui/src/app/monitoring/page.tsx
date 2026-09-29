@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Activity, Filter, Pause, Play, Trash2, CheckCircle2, XCircle, AlertTriangle, Zap, WifiOff, RefreshCcw,
@@ -23,35 +23,45 @@ export default function MonitoringPage() {
   const [healthScore, setHealthScore] = useState<HealthScore | null>(null);
   const [cacheStats, setCacheStats] = useState<Record<string, unknown> | null>(null);
 
-  // Fetch activity with polling
-  const fetchActivity = useCallback(async () => {
-    if (!connected || paused) return;
-    try {
-      const data = await engineApi.getActivity(100);
-      setActivity(data);
-    } catch {}
-  }, [connected, paused]);
-
-  // Fetch health score & cache stats
-  const fetchExtras = useCallback(async () => {
+  const fetchExtras = useCallback(() => {
     if (!connected) return;
-    try {
-      const [hs, cs] = await Promise.allSettled([
-        engineApi.getHealthScore(),
-        engineApi.getCacheStats(),
-      ]);
-      if (hs.status === "fulfilled") setHealthScore(hs.value as HealthScore);
-      if (cs.status === "fulfilled") setCacheStats(cs.value as Record<string, unknown>);
-    } catch {}
+    Promise.allSettled([
+      engineApi.getHealthScore(),
+      engineApi.getCacheStats(),
+    ])
+      .then(([hs, cs]) => {
+        if (hs.status === "fulfilled") setHealthScore(hs.value as HealthScore);
+        if (cs.status === "fulfilled") setCacheStats(cs.value as Record<string, unknown>);
+      })
+      .catch(() => {});
   }, [connected]);
 
   useEffect(() => {
-    fetchActivity();
+    if (!connected) return;
+    let ignore = false;
+
+    const loadActivity = () => {
+      if (paused) return;
+      engineApi
+        .getActivity(100)
+        .then((data) => {
+          if (!ignore) setActivity(data);
+        })
+        .catch(() => {});
+    };
+
+    loadActivity();
     fetchExtras();
-    const id = setInterval(fetchActivity, 5_000);
+
+    const id = setInterval(loadActivity, 5_000);
     const id2 = setInterval(fetchExtras, 15_000);
-    return () => { clearInterval(id); clearInterval(id2); };
-  }, [fetchActivity, fetchExtras]);
+
+    return () => {
+      ignore = true;
+      clearInterval(id);
+      clearInterval(id2);
+    };
+  }, [connected, fetchExtras, paused]);
 
   // Subscribe to WebSocket for instant updates
   useEffect(() => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ShieldCheck, Wand2, FileCode, Stethoscope, CheckSquare, WifiOff,
@@ -316,17 +316,23 @@ export default function QualityPage() {
   const [diagModule, setDiagModule] = useState("");
   const [diffSince, setDiffSince] = useState("7d");
 
-  const fetchModules = useCallback(async () => {
-    try {
-      const mods = await engineApi.getModules();
-      setModules(mods);
-      if (mods.length > 0 && !diagModule) setDiagModule(mods[0].name);
-    } catch {}
-  }, [diagModule]);
-
   useEffect(() => {
-    if (connected) fetchModules();
-  }, [connected, fetchModules]);
+    if (!connected) return;
+    let ignore = false;
+    engineApi
+      .getModules()
+      .then((mods) => {
+        if (ignore) return;
+        setModules(mods);
+        if (mods.length > 0) {
+          setDiagModule((prev) => prev || mods[0].name);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      ignore = true;
+    };
+  }, [connected]);
 
   return (
     <div className="page-container">

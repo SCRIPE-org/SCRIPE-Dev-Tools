@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Server, Globe, PlayCircle, StopCircle, RotateCcw, Hammer, Terminal,
@@ -87,7 +87,6 @@ export default function DevServerPage() {
   const [usePublished, setUsePublished] = useState(false);
   const [selectedEnv, setSelectedEnv] = useState("");
 
-  // Poll running commands to derive real status (H2)
   const fetchStatus = useCallback(async () => {
     if (!connected) return;
     try {
@@ -101,10 +100,30 @@ export default function DevServerPage() {
   }, [connected]);
 
   useEffect(() => {
-    fetchStatus();
-    const id = setInterval(fetchStatus, 5_000);
-    return () => clearInterval(id);
-  }, [fetchStatus]);
+    let ignore = false;
+    if (connected) {
+      Promise.all([
+        engineApi.getConfig(),
+        engineApi.getRunningCommands(),
+      ])
+        .then(([cfg, cmds]) => {
+          if (!ignore) {
+            setConfig(cfg);
+            setRunningCmds(cmds);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const id = setInterval(() => {
+      void fetchStatus();
+    }, 5_000);
+
+    return () => {
+      ignore = true;
+      clearInterval(id);
+    };
+  }, [connected, fetchStatus]);
 
   // Derive real running state from running commands
   const backendRunning = runningCmds.some(c => c.command.includes("dev backend") || c.command.includes("dev all"));

@@ -62,8 +62,24 @@ export default function DatabasePage() {
   }, []);
 
   useEffect(() => {
-    if (connected) fetchData();
-  }, [connected, fetchData]);
+    if (!connected) return;
+    let ignore = false;
+    Promise.all([engineApi.getConfig(), engineApi.getModules()])
+      .then(([cfg, mods]) => {
+        if (ignore) return;
+        setConfig(cfg);
+        setModules(mods);
+        if (mods.length > 0 && !initializedRef.current) {
+          setSelectedModule(mods[0].name);
+          initializedRef.current = true;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      ignore = true;
+    };
+  }, [connected]);
 
   const exec = async (fn: () => Promise<unknown>, name: string) => {
     if (!connected) { toast.error("Engine not connected"); return; }

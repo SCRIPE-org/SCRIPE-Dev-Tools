@@ -1,32 +1,49 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Sun, Moon, Search, Wifi, WifiOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { engineApi } from "@/lib/engine-client";
 
+const emptySubscribe = () => () => {};
+
 export function Header() {
   const { theme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
+    let ignore = false;
     // Check engine connection
     engineApi
       .health()
-      .then(() => setConnected(true))
-      .catch(() => setConnected(false));
+      .then(() => {
+        if (!ignore) setConnected(true);
+      })
+      .catch(() => {
+        if (!ignore) setConnected(false);
+      });
 
     const interval = setInterval(() => {
       engineApi
         .health()
-        .then(() => setConnected(true))
-        .catch(() => setConnected(false));
+        .then(() => {
+          if (!ignore) setConnected(true);
+        })
+        .catch(() => {
+          if (!ignore) setConnected(false);
+        });
     }, 5000);
 
-    return () => clearInterval(interval);
+    return () => {
+      ignore = true;
+      clearInterval(interval);
+    };
   }, []);
 
   return (
