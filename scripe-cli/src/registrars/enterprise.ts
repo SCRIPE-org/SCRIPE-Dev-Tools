@@ -10,7 +10,11 @@ import { envInitCommand, envValidateCommand, envGenerateCommand } from "../comma
 import { secretsGenerateCommand, auditCommand } from "../commands/security.js";
 import { tenantListCommand, tenantCloneCommand, tenantExportCommand, cacheFlushCommand, cacheStatsCommand, webhookTestCommand, featureToggleCommand, featureListCommand, licenseCheckCommand, secretScanCommand, corsCheckCommand, permissionsAuditCommand } from "../commands/enterprise.js";
 
+import { registerThemeCommands } from "../commands/theme.js";
+
 export function registerEnterpriseCommands(program: Command): void {
+  // ── Visual UI Themes (5 Directions) ──
+  registerThemeCommands(program);
   // ── Localization ──
   program.command("validate-locales").description("Deep locale health audit: parity, usage, and dead key detection")
     .option("--docs", "Also check docs 7-language parity")

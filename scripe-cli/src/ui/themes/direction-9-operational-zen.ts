@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const operationalZenTheme: CliTheme = {
+  id: "operational-zen",
+  directionNumber: 9,
+  name: "Operational Zen & Enso Harmony",
+  tagline: "Disciplined Japanese Engineering, Calm Authority & Enso Balance",
+  philosophy:
+    "Calm, zero-friction operational harmony. Clean bamboo architecture, Torii gate symmetry, Enso balance mark (〇), seal verification stamps (〚 ✔ 〛), and serene Operational Emerald #61D49A paired with Signal Lime #C6FF00 on Deep Ink #0D0D0E.",
+  colors: {
+    primary: (text: string) => chalk.hex("#61D49A").bold(text),
+    secondary: (text: string) => chalk.hex("#C6FF00")(text),
+    accent: (text: string) => chalk.hex("#F1F5F9").bold(text),
+    muted: (text: string) => chalk.hex("#4B5563")(text),
+    success: (text: string) => chalk.hex("#61D49A").bold(text),
+    warning: (text: string) => chalk.hex("#FBBF24").bold(text),
+    error: (text: string) => chalk.hex("#F87171").bold(text),
+    border: (text: string) => chalk.hex("#374151")(text),
+    text: (text: string) => chalk.hex("#E5E7EB")(text),
+    highlight: (text: string) => chalk.hex("#61D49A").bold(text),
+    badge: (text: string) => chalk.bgHex("#064E3B").hex("#61D49A").bold(` ${text} `),
+  },
+  glyphs: {
+    bullet: "〇",
+    bulletSub: "┆",
+    success: "〚 ✔ 〛",
+    warning: "〚 ⚠ 〛",
+    error: "〚 ✗ 〛",
+    info: "〇",
+    pending: "〚 … 〛",
+    progressFill: "━",
+    progressEmpty: "─",
+    diamond: "〇",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "┆ ",
+  },
+  box: {
+    topLeft: "╭",
+    topRight: "╮",
+    bottomLeft: "╰",
+    bottomRight: "╯",
+    horizontal: "─",
+    vertical: "┆",
+    ruleCappedLeft: "⛩ ",
+    ruleCappedRight: " ⛩",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "⛩  S C R I P E   O P E R A T I O N A L   Z E N  ⛩",
+    "Zero-Friction Harmony • Enso Stability • Venue Engine 100%",
+  ],
+};

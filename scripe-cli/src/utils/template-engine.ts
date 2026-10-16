@@ -36,6 +36,18 @@ Handlebars.registerHelper("indent", function (this: unknown, count: number, opti
             .join("\n");
 });
 
+/** Lowercase entire string */
+Handlebars.registerHelper("lower", (str: unknown) => {
+      if (str === null || str === undefined) return "";
+      return String(str).toLowerCase();
+});
+
+/** Uppercase entire string */
+Handlebars.registerHelper("upper", (str: unknown) => {
+      if (str === null || str === undefined) return "";
+      return String(str).toUpperCase();
+});
+
 /** Lowercase first letter */
 Handlebars.registerHelper("lowerFirst", (str: string) => {
       if (!str) return "";
@@ -86,7 +98,7 @@ export function loadTemplate(
             throw new Error(`Template not found: ${fullPath}`);
       }
 
-      const source = readFileSync(fullPath, "utf-8");
+      const source = readFileSync(fullPath, "utf-8").replace(/\r\n/g, "\n");
       const compiled = Handlebars.compile(source, { noEscape: true });
       templateCache.set(cacheKey, compiled);
 

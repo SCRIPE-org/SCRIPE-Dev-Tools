@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Backend Module Auto-Wirers
  * Extracted from module-generator.ts.
  *
@@ -244,9 +244,9 @@ export function wireAppsettingsDatabase(appsettingsPath: string, moduleName: str
   if (!json.Database.Modules) json.Database.Modules = {};
   if (json.Database.Modules[moduleName]) return;
   json.Database.Modules[moduleName] = {
-    Provider: "SqlServer",
-    ConnectionString: `Server=.\\Seif;Database=${moduleName};Trusted_Connection=True;TrustServerCertificate=True;`,
-    Schema: null,
+    Provider: json.Database.Provider || "PostgreSql",
+    ConnectionString: json.Database.ConnectionString || `Host=localhost;Port=5432;Database=SCRIPE_SHARED;Username=postgres;Password=1598741258;`,
+    Schema: moduleName.toLowerCase(),
   };
   writeFileSync(appsettingsPath, JSON.stringify(json, null, 2) + "\n", "utf-8");
 }

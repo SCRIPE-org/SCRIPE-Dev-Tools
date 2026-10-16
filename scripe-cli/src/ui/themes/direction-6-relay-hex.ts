@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const relayHexTheme: CliTheme = {
+  id: "relay-hex",
+  directionNumber: 6,
+  name: "Quantum Hex & Relay Mesh",
+  tagline: "Hyper-Throughput Distributed System Relay & Hexagonal Topology",
+  philosophy:
+    "Engineered around hexagonal mesh cells, angled joint precision, and high-frequency telemetry. Signal Lime meets Laser Cyan grounded by Graphite Slate.",
+  colors: {
+    primary: (text: string) => chalk.hex("#C6FF00").bold(text),
+    secondary: (text: string) => chalk.hex("#06B6D4")(text),
+    accent: (text: string) => chalk.hex("#00F0FF").bold(text),
+    muted: (text: string) => chalk.hex("#64748B")(text),
+    success: (text: string) => chalk.hex("#C6FF00").bold(text),
+    warning: (text: string) => chalk.hex("#FBBF24").bold(text),
+    error: (text: string) => chalk.hex("#EF4444").bold(text),
+    border: (text: string) => chalk.hex("#06B6D4")(text),
+    text: (text: string) => chalk.hex("#E2E8F0")(text),
+    highlight: (text: string) => chalk.hex("#00F0FF").bold(text),
+    badge: (text: string) => chalk.bgHex("#0E7490").hex("#C6FF00").bold(` ${text} `),
+  },
+  glyphs: {
+    bullet: "⬡",
+    bulletSub: "╱",
+    success: "⬢ ✓",
+    warning: "⬡ ⚠",
+    error: "⬡ ✗",
+    info: "⬡",
+    pending: "⬡",
+    progressFill: "⬢",
+    progressEmpty: "⬡",
+    diamond: "⬡",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "╱",
+    topRight: "╲",
+    bottomLeft: "╲",
+    bottomRight: "╱",
+    horizontal: "─",
+    vertical: "│",
+    ruleCappedLeft: "⬡ ",
+    ruleCappedRight: " ⬡",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "⬡  S C R I P E   R E L A Y   H E X   M E S H  ⬡",
+    "High-Throughput Concurrency • Telemetry Protocol • Distributed Runtime",
+  ],
+};

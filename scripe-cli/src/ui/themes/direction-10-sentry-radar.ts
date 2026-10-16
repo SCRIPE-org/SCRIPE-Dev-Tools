@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const sentryRadarTheme: CliTheme = {
+  id: "sentry-radar",
+  directionNumber: 10,
+  name: "Sentry Radar & Tactical Horizon",
+  tagline: "Mission Control CRT Horizon, Audio EQ & High-Alert Telemetry",
+  philosophy:
+    "Real-time telemetry, defensive shields, zero-latency situational awareness. Signal Rose #FF6B6B, Volt Lime #C6FF00, and Laser Cyan #06B6D4 with twin-rail CRT horizon frames (╔╦╗ ╠╬╣) and audio EQ frequency meters ( ▃▅▇█).",
+  colors: {
+    primary: (text: string) => chalk.hex("#FF6B6B").bold(text),
+    secondary: (text: string) => chalk.hex("#06B6D4")(text),
+    accent: (text: string) => chalk.hex("#C6FF00").bold(text),
+    muted: (text: string) => chalk.hex("#64748B")(text),
+    success: (text: string) => chalk.hex("#C6FF00").bold(text),
+    warning: (text: string) => chalk.hex("#FBBF24").bold(text),
+    error: (text: string) => chalk.hex("#FF4444").bold(text),
+    border: (text: string) => chalk.hex("#EF4444")(text),
+    text: (text: string) => chalk.hex("#F8FAFC")(text),
+    highlight: (text: string) => chalk.hex("#FF6B6B").bold(text),
+    badge: (text: string) => chalk.bgHex("#991B1B").hex("#FFFFFF").bold(` ${text} `),
+  },
+  glyphs: {
+    bullet: "▲",
+    bulletSub: "╠═",
+    success: "▲ OK",
+    warning: "▲ WRN",
+    error: "▲ ERR",
+    info: "▲",
+    pending: "△",
+    progressFill: "█",
+    progressEmpty: "░",
+    diamond: "▲",
+    treeBranch: "╠═",
+    treeLast: "╚═",
+    treeVertical: "║ ",
+  },
+  box: {
+    topLeft: "╔",
+    topRight: "╗",
+    bottomLeft: "╚",
+    bottomRight: "╝",
+    horizontal: "═",
+    vertical: "║",
+    ruleCappedLeft: "╔═ ",
+    ruleCappedRight: " ═╗",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "╔═  S C R I P E   S E N T R Y   R A D A R  ═╗",
+    "Defense Shield Active • Real-Time Telemetry • 0ms Anomaly Response",
+  ],
+};

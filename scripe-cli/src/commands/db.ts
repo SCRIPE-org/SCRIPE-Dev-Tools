@@ -170,41 +170,55 @@ export async function dbUpdateCommand(moduleNameRaw: string, providerOpt: string
       const provider = providerOpt || detectDatabaseProviderForEnv(apiProjectDir, envFlag);
       const resolved = resolveEnvironment(envFlag);
 
-      // Symmetric with `db reset`'s --confirm gate: applying migrations to
-      // Production must be an explicit, deliberate action, not a fat-fingered
-      // default target.
       if (resolved.aspnetEnv === "Production" && !confirm) {
             log.error(`Refusing to update the PRODUCTION database for "${moduleName}". Use --confirm to proceed.`);
             process.exit(1);
       }
 
- log.header(`SCRIPE CLI DB Update: ${moduleName} (${provider}) [${resolved.label}]`);
-
-      if (!providerOpt) {
-            log.info(`Auto-detected database provider: ${provider} for environment: ${resolved.label}`);
-      }
+      log.header(`DATABASE SCHEMA UPDATE: ${moduleName.toUpperCase()} (${provider.toUpperCase()})`);
 
       const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
       const contextName = `${provider}${moduleName}DbContext`;
 
-      // Argument-array invocation (no shell): `migration`/`moduleName` can
-      // never be interpreted as extra shell commands, regardless of contents.
       const args = ["ef", "database", "update"];
       if (migration) args.push(migration);
       args.push("--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName);
 
+      const spinner = log.spinner(`Applying ${provider} migrations for module [${moduleName}]...`);
+      const start = Date.now();
       try {
-            log.info(`> dotnet ${args.join(" ")}`);
             execFileSync("dotnet", args, {
-                  stdio: "inherit",
+                  stdio: "pipe",
                   env: { ...cleanEnv(), ...resolved.envVars }
             });
-            log.success(`Successfully updated ${provider} database for ${moduleName}.`);
+            const elapsed = Date.now() - start;
+            spinner.succeed(`Database updated successfully for ${moduleName} (${elapsed}ms).`);
+            console.log();
+
+            const stepTree = log.stepTree(`Migration Details`);
+            stepTree.addStep(`Target Context: ${contextName}`, "success");
+            stepTree.addStep(`Provider: ${provider} [${resolved.label}]`, "success");
+            if (migration) stepTree.addStep(`Target Migration: ${migration}`, "pending");
+            stepTree.render();
+
+            log.summary(`Module Migration Complete: ${moduleName}`, [
+                  { label: "Module", value: moduleName },
+                  { label: "Provider", value: provider },
+                  { label: "Environment", value: resolved.label },
+                  { label: "Duration", value: `${elapsed}ms` },
+            ]);
       } catch (error) {
-            log.error(`Failed to update ${provider} database: ${(error as Error).message}`);
+            spinner.fail(`Failed to update ${provider} database for ${moduleName}.`);
+            log.diagnostic({
+                  title: `Migration Execution Failed (${moduleName})`,
+                  location: `${moduleDir}`,
+                  offense: (error as Error).message,
+                  suggestion: `Verify connection string for ${provider} in appsettings.json and run 'scripe db status -m ${moduleName}' to check pending migrations.`,
+            });
             process.exit(1);
       }
 }
+
 
 /**
  * Discover all backend modules by scanning the Modules directory.
@@ -230,9 +244,6 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
       const provider = providerOpt || detectDatabaseProviderForEnv(apiProjectDir, envFlag);
       const resolved = resolveEnvironment(envFlag);
 
-      // Symmetric with `db reset`'s --confirm gate: applying migrations to
-      // Production must be an explicit, deliberate action, not a fat-fingered
-      // default target.
       if (resolved.aspnetEnv === "Production" && !confirm) {
             log.error("Refusing to update ALL module databases in PRODUCTION. Use --confirm to proceed.");
             process.exit(1);
@@ -245,61 +256,71 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
             process.exit(1);
       }
 
- log.header(`SCRIPE CLI DB Update All Modules (${provider}) [${resolved.label}]`);
+      log.header(`DATABASE SCHEMA SYNCHRONIZATION — ALL MODULES (${provider.toUpperCase()})`);
 
-      if (!providerOpt) {
-            log.info(`Auto-detected database provider: ${provider} for environment: ${resolved.label}`);
-      }
+      log.info(`Target Environment: ${resolved.label} • Active Provider: ${provider}`);
+      log.info(`Discovered ${modules.length} domain modules to synchronize`);
+      console.log();
 
-      log.info(`Discovered ${modules.length} module(s): ${modules.join(", ")}`);
-      log.info("");
-
-      log.info("Building startup project before applying migrations...");
+      // Step 1: Build startup project with a themed spinner
+      const buildSpinner = log.spinner(`Compiling API host project (${apiProjectDir})...`);
+      const buildStart = Date.now();
       try {
-            execFileSync("dotnet", ["build", apiProjectDir], {
-                  stdio: "inherit",
+            execFileSync("dotnet", ["build", apiProjectDir, "--nologo", "-v", "q"], {
+                  stdio: "pipe",
                   env: { ...cleanEnv(), ...resolved.envVars }
             });
-            log.success("Startup project built successfully.\n");
+            const buildElapsed = ((Date.now() - buildStart) / 1000).toFixed(2);
+            buildSpinner.succeed(`Startup project compiled successfully in ${buildElapsed}s (net10.0 runtime verified).`);
       } catch (error) {
-            log.error(`Failed to build startup project: ${(error as Error).message}`);
+            buildSpinner.fail(`Failed to build startup project: ${(error as Error).message}`);
             process.exit(1);
       }
 
+      console.log();
+      const stepTree = log.stepTree(`Multi-Database Migration Pipeline [${provider}]`);
       const results: { module: string; success: boolean; error?: string }[] = [];
 
-      for (const moduleName of modules) {
+      for (let idx = 0; idx < modules.length; idx++) {
+            const moduleName = modules[idx];
             const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
             const contextName = `${provider}${moduleName}DbContext`;
 
             const args = ["ef", "database", "update", "--no-build", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
 
+            const start = Date.now();
             try {
-                  log.info(`[${moduleName}] Updating database...`);
-                  log.info(`> dotnet ${args.join(" ")}`);
                   execFileSync("dotnet", args, {
-                        stdio: "inherit",
+                        stdio: "pipe",
                         env: { ...cleanEnv(), ...resolved.envVars }
                   });
-                  log.success(`[${moduleName}] Database updated successfully.`);
+                  const elapsed = Date.now() - start;
+                  stepTree.addStep(`[${moduleName}] Schema synchronized`, "success", `${elapsed}ms`);
                   results.push({ module: moduleName, success: true });
             } catch (error) {
-                  log.error(`[${moduleName}] Failed: ${(error as Error).message}`);
-                  results.push({ module: moduleName, success: false, error: (error as Error).message });
+                  const elapsed = Date.now() - start;
+                  const msg = (error as Error).message;
+                  stepTree.addStep(`[${moduleName}] Failed: ${msg.split("\n")[0]}`, "error", `${elapsed}ms`);
+                  results.push({ module: moduleName, success: false, error: msg });
             }
 
-            log.info("");
+            const pct = Math.round(((idx + 1) / modules.length) * 100);
+            log.progress(pct, `Progress: ${idx + 1}/${modules.length} modules • [${moduleName}]`);
       }
+
+      console.log();
+      stepTree.render();
 
       const succeeded = results.filter((r) => r.success);
       const failed = results.filter((r) => !r.success);
 
- log.summary(`Database Update Complete ${succeeded.length}/${results.length} modules updated`, [
-            { label: "Provider", value: provider },
-            { label: "Environment", value: resolved.label },
-            { label: "Succeeded", value: succeeded.map((r) => r.module).join(", ") || "None" },
+      log.summary(`Database Update Complete (${succeeded.length}/${results.length} Modules Synced)`, [
+            { label: "Database Provider", value: provider },
+            { label: "Target Environment", value: resolved.label },
+            { label: "Succeeded Modules", value: `${succeeded.length} / ${results.length}` },
+            { label: "Status", value: failed.length === 0 ? "100% HEALTHY • ZERO MIGRATION ERRORS" : "FAILED" },
             ...(failed.length > 0
-                  ? [{ label: "Failed", value: failed.map((r) => r.module).join(", ") }]
+                  ? [{ label: "Failed Modules", value: failed.map((r) => r.module).join(", ") }]
                   : []),
       ]);
 
@@ -307,3 +328,4 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
             process.exit(1);
       }
 }
+

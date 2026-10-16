@@ -22,6 +22,13 @@ import { infoCommand } from "../src/commands/info.js";
 import { doctorCommand } from "../src/commands/doctor.js";
 import { listCommand } from "../src/commands/list.js";
 
+import {
+  getActiveTheme,
+  renderHeroBanner,
+  buildHeroBannerString,
+  buildExecutionCardString,
+} from "../src/ui/index.js";
+
 const program = new Command();
 
 program
@@ -31,6 +38,49 @@ program
     " — Enterprise platform management (123 commands)"
   )
   .version("5.0.0");
+
+// ── Universal Pre-Action Hook: Centered Hero Banner & Execution Context Card ──
+program.hook("preAction", (_thisCommand, actionCommand) => {
+  const opts = actionCommand.optsWithGlobals ? actionCommand.optsWithGlobals() : actionCommand.opts();
+  if (opts && opts.json) return;
+
+  const cmdName = actionCommand.name();
+  if (cmdName === "preview" || cmdName === "help") return;
+
+  // 1. Render centered large capital SCRIPE hero branding banner
+  renderHeroBanner();
+
+  // 2. Reconstruct full command chain (e.g., "scripe db update")
+  const cmdChain: string[] = [];
+  let cur: Command | null = actionCommand;
+  while (cur && cur.name() && cur.name() !== "scripe") {
+    cmdChain.unshift(cur.name());
+    cur = cur.parent;
+  }
+  const fullCmd = "scripe " + cmdChain.join(" ");
+
+  // 3. Assemble execution details
+  const details: [string, string][] = [];
+  if (actionCommand.description()) {
+    details.push(["Description", actionCommand.description()]);
+  }
+  if (actionCommand.args && actionCommand.args.length > 0) {
+    details.push(["Arguments", actionCommand.args.join(" ")]);
+  }
+  const relevantOpts = Object.entries(opts || {}).filter(
+    ([k]) => k !== "json" && k !== "help" && k !== "version"
+  );
+  if (relevantOpts.length > 0) {
+    const optStr = relevantOpts
+      .map(([k, v]) => `--${k}${v === true ? "" : `=${v}`}`)
+      .join(" ");
+    details.push(["Options", optStr]);
+  }
+
+  // 4. Render high-impact execution card
+  console.log(buildExecutionCardString(fullCmd, details));
+  console.log();
+});
 
 // ── Docs (custom registrar pattern — uses program subcommand directly) ──
 registerDocsCommands(program);
@@ -57,4 +107,24 @@ program.command("list").description("Discover resources (modules, routes, permis
 // ── Register all domain commands from registrars ──
 registerAllCommands(program);
 
+// ── World-Class Centered Hero Banner on --help ──
+program.addHelpText("before", () => {
+  return buildHeroBannerString();
+});
+
+// ── If invoked with no arguments, display centered hero banner & quick hints ──
+if (process.argv.slice(2).length === 0) {
+  renderHeroBanner();
+  const theme = getActiveTheme();
+  console.log(
+    `  ${theme.colors.primary(theme.glyphs.diamond)} ${theme.colors.highlight("SCRIPE GLOBAL PLATFORM TOOLCHAIN")} ${theme.colors.muted("•")} ${theme.colors.accent(`Active Theme: ${theme.name}`)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/5]`)}`
+  );
+  console.log(
+    `  ${theme.colors.muted("Run")} ${theme.colors.primary("scripe --help")} ${theme.colors.muted("to explore all 123 commands, or")} ${theme.colors.accent("scripe theme")} ${theme.colors.muted("to switch visual directions.")}\n`
+  );
+  program.outputHelp();
+  process.exit(0);
+}
+
 program.parse();
+
