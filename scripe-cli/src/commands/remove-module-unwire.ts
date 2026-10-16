@@ -23,6 +23,24 @@ export function unwireSlnFile(slnPath: string, moduleName: string): void {
       if (!existsSync(slnPath)) return;
       let content = readFile(slnPath);
 
+      if (slnPath.endsWith(".slnx")) {
+            content = content.replace(
+                  new RegExp(`\\s*<Folder Name="\\/src\\/Modules\\/${moduleName}\\/">[\\s\\S]*?<\\/Folder>\\r?\\n?`, "g"),
+                  "\r\n"
+            );
+            content = content.replace(
+                  new RegExp(`\\s*<Folder Name="\\/src\\/Modules\\/${moduleName}\\/"\\s*\\/>\\r?\\n?`, "g"),
+                  "\r\n"
+            );
+            content = content.replace(
+                  new RegExp(`\\s*<Project Path="tests\\/${moduleName}[^"]*\\.csproj"\\s*\\/>\\r?\\n?`, "g"),
+                  "\r\n"
+            );
+            content = content.replace(/(\r?\n\s*){3,}/g, "\r\n\r\n");
+            writeFileSync(slnPath, content, "utf-8");
+            return;
+      }
+
       const folderGuid = solutionFolderGuid(moduleName);
       const domainGuid = domainProjectGuid(moduleName);
       const appGuid = applicationProjectGuid(moduleName);

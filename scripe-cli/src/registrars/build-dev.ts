@@ -20,7 +20,8 @@ export function registerBuildDevCommands(program: Command): void {
       const { ensureRestore } = await import("../utils/resolve-environment.js");
       ensureRestore();
       console.log(chalk.cyan("⚡ Building backend..."));
-      execSync("dotnet build", { stdio: "inherit", cwd: loadConfig().paths.backend.root });
+      const backendConfig = loadConfig().paths.backend;
+      execSync(`dotnet build "${backendConfig.solutionFile}"`, { stdio: "inherit", cwd: backendConfig.root });
     });
   build.command("frontend").description("Next.js production build")
     .action(async () => {
@@ -34,7 +35,8 @@ export function registerBuildDevCommands(program: Command): void {
       const { ensureRestore } = await import("../utils/resolve-environment.js");
       ensureRestore();
       console.log(chalk.cyan("⚡ Building backend..."));
-      execSync("dotnet build", { stdio: "inherit", cwd: loadConfig().paths.backend.root });
+      const backendConfig = loadConfig().paths.backend;
+      execSync(`dotnet build "${backendConfig.solutionFile}"`, { stdio: "inherit", cwd: backendConfig.root });
       console.log(chalk.cyan("⚡ Building frontend..."));
       execSync("pnpm run build", { stdio: "inherit", cwd: loadConfig().paths.frontend.root });
     });

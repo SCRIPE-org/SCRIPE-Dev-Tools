@@ -29,6 +29,50 @@ export interface SlnProject {
 export function addModuleToSln(slnPath: string, moduleName: string): void {
       let content = readFile(slnPath);
 
+      if (slnPath.endsWith(".slnx")) {
+            if (content.includes(`"/src/Modules/${moduleName}/"`) || content.includes(`"${moduleName}.Domain.csproj"`)) {
+                  return; // Already in .slnx
+            }
+
+            const moduleFolderBlock =
+                  `  <Folder Name="/src/Modules/${moduleName}/">\r\n` +
+                  `    <Project Path="src/Modules/${moduleName}/${moduleName}.Application/${moduleName}.Application.csproj" />\r\n` +
+                  `    <Project Path="src/Modules/${moduleName}/${moduleName}.Domain/${moduleName}.Domain.csproj" />\r\n` +
+                  `    <Project Path="src/Modules/${moduleName}/${moduleName}.Infrastructure/${moduleName}.Infrastructure.csproj" />\r\n` +
+                  `  </Folder>\r\n`;
+
+            const testProjectEntry =
+                  `    <Project Path="tests/${moduleName}.Application.Tests/${moduleName}.Application.Tests.csproj" />\r\n`;
+
+            const testsFolderIdx = content.indexOf('<Folder Name="/tests/">');
+            if (testsFolderIdx !== -1) {
+                  content =
+                        content.slice(0, testsFolderIdx) +
+                        moduleFolderBlock +
+                        content.slice(testsFolderIdx);
+
+                  const updatedTestsFolderIdx = content.indexOf('<Folder Name="/tests/">');
+                  const closingTestsFolderIdx = content.indexOf("</Folder>", updatedTestsFolderIdx);
+                  if (closingTestsFolderIdx !== -1) {
+                        content =
+                              content.slice(0, closingTestsFolderIdx) +
+                              testProjectEntry +
+                              content.slice(closingTestsFolderIdx);
+                  }
+            } else {
+                  const closingSolutionIdx = content.indexOf("</Solution>");
+                  if (closingSolutionIdx !== -1) {
+                        content =
+                              content.slice(0, closingSolutionIdx) +
+                              moduleFolderBlock +
+                              content.slice(closingSolutionIdx);
+                  }
+            }
+
+            writeFileSync(slnPath, content, "utf-8");
+            return;
+      }
+
       const folderGuid = solutionFolderGuid(moduleName);
       const domainGuid = domainProjectGuid(moduleName);
       const appGuid = applicationProjectGuid(moduleName);

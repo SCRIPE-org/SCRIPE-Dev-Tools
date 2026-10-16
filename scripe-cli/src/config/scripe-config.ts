@@ -131,7 +131,15 @@ export function loadConfig(): ResolvedConfig {
             paths: {
                   backend: {
                         root: backendRoot,
-                        solutionFile: join(backendRoot, config.backend.solutionFile),
+                        solutionFile: (() => {
+                              const configured = join(backendRoot, config.backend.solutionFile);
+                              if (existsSync(configured)) return configured;
+                              const slnxCandidate = configured.replace(/\.sln$/, ".slnx");
+                              if (existsSync(slnxCandidate)) return slnxCandidate;
+                              const slnCandidate = configured.replace(/\.slnx$/, ".sln");
+                              if (existsSync(slnCandidate)) return slnCandidate;
+                              return configured;
+                        })(),
                         modulesDir: join(backendRoot, config.backend.modulesDir),
                         hostDir: join(backendRoot, config.backend.hostDir),
                         programCs: join(backendRoot, config.backend.hostDir, "Program.cs"),

@@ -73,7 +73,9 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean }): P
       results.push({ category: "Configuration", label: "appsettings.json", ok: appSettingsOk, value: appSettingsOk ? "valid JSON" : "invalid" });
 
       const slnPath = config.paths.backend.solutionFile;
-      results.push({ category: "Configuration", label: "Backend .sln", ok: existsSync(slnPath), value: existsSync(slnPath) ? "found" : "missing" });
+      const isSlnx = slnPath.endsWith(".slnx");
+      const slnLabel = isSlnx ? "Backend .slnx" : "Backend .sln";
+      results.push({ category: "Configuration", label: slnLabel, ok: existsSync(slnPath), value: existsSync(slnPath) ? "found" : "missing" });
 
       // ── Locale Integrity ──
       const registryPath = join(config.paths.frontend.root, "src", "core", "locales", "module-registry.ts");
