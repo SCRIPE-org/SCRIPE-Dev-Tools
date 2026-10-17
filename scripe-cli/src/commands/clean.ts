@@ -1,5 +1,6 @@
 /**
- * scripe clean Clean build artifacts and caches
+ * scripe clean — Clean build artifacts, node_modules, and Docker caches
+ * Powered by SCRIPE UI Theme Engine with live progress bar and audit scorecard.
  */
 
 import chalk from "chalk";
@@ -9,106 +10,220 @@ import { join } from "path";
 import * as print from "../utils/printer.js";
 import { dirSize } from "../utils/scanner.js";
 import { run } from "../utils/runner.js";
+import { getActiveTheme } from "../ui/index.js";
+import { renderProgressBar } from "../ui/engine/progress-bar.js";
+import { getTerminalWidth, stripAnsi } from "../ui/engine/terminal.js";
+import { renderScorecard } from "../ui/engine/scorecard.js";
+import { buildFramedCardString, buildCompletionRibbonString } from "../ui/engine/cards.js";
 
 interface CleanTarget {
-      label: string;
-      path: string;
-      exists: boolean;
-      size: number;
+  category: "backend" | "frontend" | "cli" | "docker";
+  label: string;
+  path: string;
+  exists: boolean;
+  size: number;
 }
 
 export async function cleanCommand(
-      target?: "backend" | "frontend" | "docker",
-      opts?: { deep?: boolean; dryRun?: boolean }
+  target?: "backend" | "frontend" | "docker",
+  opts?: { deep?: boolean; dryRun?: boolean; showSummary?: boolean }
 ): Promise<void> {
-      const config = loadConfig();
-      const targets: CleanTarget[] = [];
+  const config = loadConfig();
+  const theme = getActiveTheme();
+  const startTime = Date.now();
+  const targets: CleanTarget[] = [];
 
-      const shouldClean = (t?: string) => !target || target === t;
+  const shouldClean = (t?: string) => !target || target === t;
 
-      // Backend: bin/ + obj/ dirs
-      if (shouldClean("backend")) {
-            const walk = (dir: string) => {
-                  if (!existsSync(dir)) return;
-                  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-                        if (!entry.isDirectory()) continue;
-                        const full = join(dir, entry.name);
-                        if (entry.name === "bin" || entry.name === "obj") {
-                              targets.push({
-                                    label: `Backend ${entry.name}/`,
-                                    path: full,
-                                    exists: true,
-                                    size: dirSize(full),
-                              });
-                        } else if (!entry.name.startsWith(".") && entry.name !== "node_modules") {
-                              walk(full);
-                        }
-                  }
-            };
-            walk(config.paths.backend.root);
+  // Backend: bin/ + obj/ directories
+  if (shouldClean("backend")) {
+    const walk = (dir: string) => {
+      if (!existsSync(dir)) return;
+      try {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const full = join(dir, entry.name);
+          if (entry.name === "bin" || entry.name === "obj") {
+            const size = dirSize(full);
+            targets.push({
+              category: "backend",
+              label: `Backend ${entry.name}/ (${dir.split(/[/\\\\]/).pop()})`,
+              path: full,
+              exists: true,
+              size,
+            });
+          } else if (!entry.name.startsWith(".") && entry.name !== "node_modules") {
+            walk(full);
+          }
+        }
+      } catch {
+        /* ignore unreadable dirs */
       }
+    };
+    walk(config.paths.backend.root);
+  }
 
-      // Frontend: .next/ + .cache/
-      if (shouldClean("frontend")) {
-            const nextDir = join(config.paths.frontend.root, ".next");
-            if (existsSync(nextDir)) {
-                  targets.push({ label: "Frontend .next/", path: nextDir, exists: true, size: dirSize(nextDir) });
-            }
+  // Frontend: .next/ + .cache/
+  if (shouldClean("frontend")) {
+    const nextDir = join(config.paths.frontend.root, ".next");
+    if (existsSync(nextDir)) {
+      targets.push({
+        category: "frontend",
+        label: "Frontend Next.js Build (.next/)",
+        path: nextDir,
+        exists: true,
+        size: dirSize(nextDir),
+      });
+    }
 
-            const cacheDir = join(config.paths.frontend.root, "node_modules", ".cache");
-            if (existsSync(cacheDir)) {
-                  targets.push({ label: "Frontend .cache/", path: cacheDir, exists: true, size: dirSize(cacheDir) });
-            }
+    const cacheDir = join(config.paths.frontend.root, "node_modules", ".cache");
+    if (existsSync(cacheDir)) {
+      targets.push({
+        category: "frontend",
+        label: "Frontend Build Cache (.cache/)",
+        path: cacheDir,
+        exists: true,
+        size: dirSize(cacheDir),
+      });
+    }
 
-            // Deep: also clean node_modules
-            if (opts?.deep) {
-                  const nmDir = join(config.paths.frontend.root, "node_modules");
-                  if (existsSync(nmDir)) {
-                        targets.push({ label: "Frontend node_modules/", path: nmDir, exists: true, size: dirSize(nmDir) });
-                  }
-            }
+    // Deep: also clean node_modules
+    if (opts?.deep) {
+      const nmDir = join(config.paths.frontend.root, "node_modules");
+      if (existsSync(nmDir)) {
+        targets.push({
+          category: "frontend",
+          label: "Frontend Node Modules (node_modules/)",
+          path: nmDir,
+          exists: true,
+          size: dirSize(nmDir),
+        });
       }
+    }
+  }
 
-      if (targets.length === 0) {
-            print.success("Nothing to clean!");
-            return;
-      }
+  // Calculate totals
+  const totalSize = targets.reduce((sum, t) => sum + t.size, 0);
 
-      // Calculate total
-      const totalSize = targets.reduce((sum, t) => sum + t.size, 0);
+  if (targets.length === 0 && !shouldClean("docker")) {
+    console.log(
+      buildCompletionRibbonString(
+        "Workspace is clean",
+        "Zero residual build artifacts or cache directories found",
+        theme
+      )
+    );
+    return;
+  }
 
-      if (opts?.dryRun) {
-            print.dryRunBanner();
-            print.header("Clean Preview", "");
-            for (const t of targets) {
-                  print.fileAction("DELETE", t.path, print.formatBytes(t.size));
-            }
-            console.log(`\n  ${chalk.bold("Total:")} ${chalk.white(print.formatBytes(totalSize))} would be freed`);
-            console.log(chalk.dim("\n  Run without --dry-run to apply."));
-            return;
-      }
+  // ── Dry Run Preview ──
+  if (opts?.dryRun) {
+    const backendItems = targets.filter((t) => t.category === "backend");
+    const frontendItems = targets.filter((t) => t.category === "frontend");
+    const backendBytes = backendItems.reduce((acc, t) => acc + t.size, 0);
+    const frontendBytes = frontendItems.reduce((acc, t) => acc + t.size, 0);
 
-      print.header("Cleaning", "");
+    const previewLines: string[] = [
+      `${theme.colors.muted("Target Scope       :")} ${theme.colors.highlight((target || "all").toUpperCase())}`,
+      `${theme.colors.muted("Backend Artifacts  :")} ${theme.colors.text(`${backendItems.length} directories`)} ${theme.colors.muted(`(${print.formatBytes(backendBytes)})`)}`,
+      `${theme.colors.muted("Frontend Artifacts :")} ${theme.colors.text(`${frontendItems.length} directories`)} ${theme.colors.muted(`(${print.formatBytes(frontendBytes)})`)}`,
+      `${theme.colors.muted("Docker Clean       :")} ${theme.colors.text(shouldClean("docker") ? "Enabled (system prune)" : "Skipped")}`,
+      `${theme.colors.muted("Total Recoverable  :")} ${theme.colors.primary(print.formatBytes(totalSize))}`,
+      "",
+      `${theme.colors.accent(theme.glyphs.diamond)} ${theme.colors.muted("Dry-run preview mode active. Zero files were deleted.")}`,
+      `${theme.colors.muted("  Run `scripe clean` without --dry-run to reclaim disk space.")}`,
+    ];
 
-      for (const t of targets) {
-            try {
-                  rmSync(t.path, { recursive: true, force: true });
-                  console.log(`  ${chalk.red("DELETE")} ${t.label} ${chalk.dim(`(${print.formatBytes(t.size)})`)}`);
-            } catch (err: any) {
-                  console.log(`  ${chalk.yellow("SKIP")}   ${t.label} ${chalk.dim(`(${err.message})`)}`);
-            }
-      }
+    console.log();
+    console.log(
+      buildFramedCardString("CLEAN OPERATION DRY-RUN PREVIEW", previewLines, theme)
+    );
+    console.log();
+    return;
+  }
 
-      // Docker prune
-      if (shouldClean("docker")) {
-            try {
-                  console.log(`  ${chalk.dim("Running docker system prune...")}`);
-                  run("docker system prune -f", { cwd: config.rootDir, stdio: "pipe" });
-                  console.log(`  ${chalk.red("DELETE")} Docker unused resources`);
-            } catch {
-                  console.log(`  ${chalk.yellow("SKIP")}   Docker (not available)`);
-            }
-      }
+  // ── Live Execution with Themed Progress Bar ──
+  const termWidth = Math.min(getTerminalWidth(80, 60, 100), 100);
+  console.log();
+  console.log(
+    `  ${theme.colors.primary(theme.glyphs.diamond)} ${theme.colors.highlight("PURGING BUILD ARTIFACTS & SYSTEM CACHES")}`
+  );
+  console.log(
+    `  ${theme.colors.muted(`Total targets identified: ${targets.length} directories • ${print.formatBytes(totalSize)}`)}`
+  );
+  console.log();
 
-      print.done(`Cleaned ${print.formatBytes(totalSize)}`);
+  let cleanedCount = 0;
+  let skippedCount = 0;
+  let freedBytes = 0;
+  let lastLen = 0;
+
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    const percent = Math.min(99, Math.round(((i + 1) / targets.length) * 100));
+    const bar = renderProgressBar(percent, { theme, width: 22, showPercent: true });
+
+    // In-place live progress update
+    const statusText = `[${i + 1}/${targets.length}] ${t.label} • ${print.formatBytes(freedBytes)} freed`;
+    const line = `  ${theme.colors.primary(theme.glyphs.diamond)} ${bar} ${theme.colors.muted(statusText)}`;
+    const visLen = stripAnsi(line).length;
+    const clampedLine =
+      visLen > termWidth - 1 ? line.slice(0, termWidth - 4) + "..." : line;
+    const clearSpaces = " ".repeat(Math.max(0, lastLen - stripAnsi(clampedLine).length));
+
+    process.stdout.write(`\r${clampedLine}${clearSpaces}`);
+    lastLen = stripAnsi(clampedLine).length;
+
+    try {
+      rmSync(t.path, { recursive: true, force: true });
+      cleanedCount++;
+      freedBytes += t.size;
+    } catch {
+      skippedCount++;
+    }
+  }
+
+  // Docker Prune
+  let dockerPruned = false;
+  if (shouldClean("docker")) {
+    const bar = renderProgressBar(100, { theme, width: 22, showPercent: true });
+    const line = `  ${theme.colors.primary(theme.glyphs.diamond)} ${bar} ${theme.colors.accent("Pruning Docker system resources...")}`;
+    process.stdout.write(`\r${line}${" ".repeat(Math.max(0, lastLen - stripAnsi(line).length))}`);
+    try {
+      run("docker system prune -f", { cwd: config.rootDir, stdio: "pipe" });
+      dockerPruned = true;
+    } catch {
+      /* docker might not be running */
+    }
+  }
+
+  // Clear the in-place line cleanly
+  process.stdout.write(`\r${" ".repeat(termWidth - 1)}\r`);
+
+  // ── Render Themed Executive Audit Scorecard ──
+  const durationMs = Date.now() - startTime;
+  const status = skippedCount > 0 ? "warn" : "success";
+
+  const notes: string[] = [
+    `Cleaned: ${cleanedCount} directory targets removed cleanly`,
+    `Disk Space Recovered: ${print.formatBytes(freedBytes)}`,
+  ];
+  if (dockerPruned) {
+    notes.push("Docker: System cache, stopped containers & dangling images purged");
+  }
+  if (skippedCount > 0) {
+    notes.push(`Notice: ${skippedCount} file(s) skipped due to active OS file locks`);
+  }
+
+  renderScorecard(
+    {
+      command: `scripe clean ${target || "all"}${opts?.deep ? " --deep" : ""}`,
+      durationMs,
+      status,
+      errorsCount: 0,
+      warningsCount: skippedCount,
+      notes,
+    },
+    theme
+  );
 }

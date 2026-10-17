@@ -79,7 +79,7 @@ export function registerStudioCommand(program: any) {
         console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://localhost:${options.port}`));
         console.log(chalk.dim("  Press Ctrl+C to stop\n"));
 
-        const studio = spawn("pnpm", ["run", "dev"], {
+        const studio = spawn("pnpm run dev", [], {
           cwd: studioDir,
           stdio: "inherit",
           shell: true,
@@ -126,7 +126,7 @@ export function registerStudioCommand(program: any) {
         console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://localhost:${options.port}`));
         console.log(chalk.dim("  Press Ctrl+C to stop\n"));
 
-        const studio = spawn("pnpm", ["run", "start"], {
+        const studio = spawn("pnpm run start", [], {
           cwd: studioDir,
           stdio: "inherit",
           shell: true,

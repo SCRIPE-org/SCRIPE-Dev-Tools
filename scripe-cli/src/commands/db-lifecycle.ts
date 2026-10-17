@@ -11,8 +11,10 @@ import { run, tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
 import { resolveEnvironment, readMergedConfig, ensureRestore, detectDatabaseProviderForEnv } from "../utils/resolve-environment.js";
 
-import { executeWithTelemetry } from "../ui/index.js";
+import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
 import { resolveDiagnosticFlags } from "../config/scripe-config.js";
+import { StepTree } from "../ui/engine/step-manager.js";
+import { renderScorecard } from "../ui/engine/scorecard.js";
 
 // ── DB Seed ──
 
@@ -217,20 +219,49 @@ export async function dbStatusCommand(opts: {
             results.push({ module: mod, migrations });
 
             if (!opts.json) {
-                  console.log(`\n  ${chalk.bold(mod)}`);
+                  const theme = getActiveTheme();
+                  const appliedCount = migrations.filter((m) => m.applied).length;
+                  const title = `${chalk.bold(mod)} (${provider}) • ${appliedCount}/${migrations.length} Applied`;
+                  const tree = new StepTree(title, theme);
                   for (const m of migrations) {
-                        const icon = m.applied ? chalk.green("✔") : chalk.yellow("⚠");
-                        console.log(`    ${icon} ${m.name}`);
+                        const status = m.applied ? "success" : "pending";
+                        const label = m.applied ? m.name : `${m.name} [PENDING APPLICATION]`;
+                        tree.addStep(label, status);
                   }
-                  const applied = migrations.filter((m) => m.applied).length;
-                  const pending = migrations.filter((m) => !m.applied).length;
-                  console.log(chalk.dim(`    Total: ${migrations.length} (${applied} applied, ${pending} pending)`));
+                  console.log(tree.render());
             }
       }
 
       if (opts.json) {
             console.log(JSON.stringify(results, null, 2));
+            return;
       }
+
+      // Render Final Themed Audit Scorecard
+      const theme = getActiveTheme();
+      const allMigrations = results.flatMap((r) => r.migrations);
+      const totalPending = allMigrations.filter((m) => !m.applied).length;
+      const totalApplied = allMigrations.filter((m) => m.applied).length;
+
+      renderScorecard(
+            {
+                  command: `scripe db status ${opts.module || "--all"}`,
+                  durationMs: 0,
+                  status: totalPending > 0 ? "warn" : "success",
+                  errorsCount: 0,
+                  warningsCount: totalPending,
+                  env: resolved.label,
+                  provider,
+                  notes: [
+                        `Analyzed Modules: ${results.length} persistence schemas`,
+                        `Migration Status: ${totalApplied} Applied • ${totalPending} Pending`,
+                        ...(totalPending > 0
+                              ? ["Action Required: Run `scripe db update` to apply pending schema migrations"]
+                              : ["100% Schema Parity: All database schemas are fully up to date"]),
+                  ],
+            },
+            theme
+      );
 }
 
 // ── DB Backup (delegated) ──

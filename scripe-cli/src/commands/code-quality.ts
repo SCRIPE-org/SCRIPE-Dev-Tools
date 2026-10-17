@@ -1,124 +1,115 @@
 /**
- * scripe lint / scripe format Code quality commands
+ * scripe lint / scripe format — Code quality & formatting commands
+ * Powered by SCRIPE UI Theme Engine with live progress bar and audit scorecard.
  */
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { run, tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
+import { executeWithTelemetry } from "../ui/index.js";
+import { getActiveTheme } from "../ui/index.js";
+import { buildFramedCardString } from "../ui/engine/cards.js";
 
 export async function lintCommand(
-      target?: "frontend" | "backend",
-      opts?: { fix?: boolean; dryRun?: boolean }
+  target?: "frontend" | "backend",
+  opts?: { fix?: boolean; dryRun?: boolean }
 ): Promise<void> {
-      const config = loadConfig();
-      const start = Date.now();
-      let hasErrors = false;
+  const config = loadConfig();
+  const theme = getActiveTheme();
 
-      if (opts?.dryRun) {
-            print.dryRunBanner();
-            if (!target || target === "frontend") {
-                  console.log(`  Would run: ${chalk.dim("pnpm eslint src/")}`);
-            }
-            if (!target || target === "backend") {
-                  console.log(`  Would run: ${chalk.dim("dotnet format --verify-no-changes")}`);
-            }
-            return;
-      }
+  if (opts?.dryRun) {
+    const dryRunLines: string[] = [
+      `${theme.colors.muted("Target Scope :")} ${theme.colors.highlight((target || "all").toUpperCase())}`,
+      `${theme.colors.muted("Frontend     :")} ${theme.colors.text("pnpm eslint src/" + (opts?.fix ? " --fix" : ""))}`,
+      `${theme.colors.muted("Backend      :")} ${theme.colors.text("dotnet format " + (opts?.fix ? "" : "--verify-no-changes"))}`,
+      "",
+      `${theme.colors.accent(theme.glyphs.diamond)} ${theme.colors.muted("Dry-run preview mode. No linting processes launched.")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString("LINT CODE QUALITY DRY-RUN PREVIEW", dryRunLines, theme));
+    console.log();
+    return;
+  }
 
-      print.header("Linting", "");
+  // Frontend ESLint
+  if (!target || target === "frontend") {
+    const fixFlag = opts?.fix ? ["--fix"] : [];
+    const res = await executeWithTelemetry({
+      title: "Frontend ESLint Static Code Analysis",
+      command: "pnpm",
+      args: ["eslint", "src/", ...fixFlag],
+      mode: "generic",
+      cwd: config.paths.frontend.root,
+      totalEstimatedSteps: 10,
+    });
+    if (!res.ok) process.exit(res.exitCode || 1);
+  }
 
-      // Frontend
-      if (!target || target === "frontend") {
-            console.log(chalk.blue("  [Frontend] ") + chalk.dim("ESLint"));
-            const fixFlag = opts?.fix ? " --fix" : "";
-            const result = tryRun(`pnpm eslint src/${fixFlag}`, {
-                  cwd: config.paths.frontend.root,
-                  label: "ESLint",
-            });
-            if (!result.ok) {
-                  hasErrors = true;
-                  if (result.output) console.log(result.output);
-                  print.statusLine(false, "Frontend lint", undefined, "errors found");
-            } else {
-                  print.statusLine(true, "Frontend lint", "passed");
-            }
-      }
-
-      // Backend
-      if (!target || target === "backend") {
-            console.log(chalk.green("\n  [Backend] ") + chalk.dim("dotnet format"));
-            const cmd = opts?.fix
-                  ? `dotnet format "${config.paths.backend.solutionFile}"`
-                  : `dotnet format "${config.paths.backend.solutionFile}" --verify-no-changes`;
-            const result = tryRun(cmd, { cwd: config.paths.backend.root });
-            if (!result.ok) {
-                  hasErrors = true;
- print.statusLine(false,"Backend format", undefined, opts?.fix ?"fix failed" :"formatting issues found use --fix");
-            } else {
-                  print.statusLine(true, "Backend format", opts?.fix ? "fixed" : "passed");
-            }
-      }
-
-      if (hasErrors) {
-            print.error("Lint checks failed");
-            process.exit(1);
-      }
-      print.done("All lint checks passed", Date.now() - start);
+  // Backend dotnet format
+  if (!target || target === "backend") {
+    const args = opts?.fix
+      ? ["format", config.paths.backend.solutionFile]
+      : ["format", config.paths.backend.solutionFile, "--verify-no-changes"];
+    const res = await executeWithTelemetry({
+      title: "Backend C# Code Analysis & Format Verification",
+      command: "dotnet",
+      args,
+      mode: "dotnet-build",
+      cwd: config.paths.backend.root,
+      totalEstimatedSteps: 24,
+    });
+    if (!res.ok) process.exit(res.exitCode || 1);
+  }
 }
 
 export async function formatCommand(
-      target?: "frontend" | "backend",
-      opts?: { check?: boolean; dryRun?: boolean }
+  target?: "frontend" | "backend",
+  opts?: { check?: boolean; dryRun?: boolean }
 ): Promise<void> {
-      const config = loadConfig();
-      const start = Date.now();
-      let hasErrors = false;
+  const config = loadConfig();
+  const theme = getActiveTheme();
 
-      if (opts?.dryRun) {
-            print.dryRunBanner();
-            if (!target || target === "frontend") {
-                  console.log(`  Would run: ${chalk.dim("pnpm exec prettier --check .")}`);
-            }
-            if (!target || target === "backend") {
-                  console.log(`  Would run: ${chalk.dim("dotnet format --verify-no-changes")}`);
-            }
-            return;
-      }
+  if (opts?.dryRun) {
+    const dryRunLines: string[] = [
+      `${theme.colors.muted("Target Scope :")} ${theme.colors.highlight((target || "all").toUpperCase())}`,
+      `${theme.colors.muted("Frontend     :")} ${theme.colors.text("pnpm exec prettier " + (opts?.check ? "--check ." : "--write ."))}`,
+      `${theme.colors.muted("Backend      :")} ${theme.colors.text("dotnet format " + (opts?.check ? "--verify-no-changes" : ""))}`,
+      "",
+      `${theme.colors.accent(theme.glyphs.diamond)} ${theme.colors.muted("Dry-run preview mode. No formatters executed.")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString("FORMAT CODE QUALITY DRY-RUN PREVIEW", dryRunLines, theme));
+    console.log();
+    return;
+  }
 
-      print.header("Formatting", "");
+  // Frontend Prettier
+  if (!target || target === "frontend") {
+    const prettierArgs = opts?.check ? ["exec", "prettier", "--check", "."] : ["exec", "prettier", "--write", "."];
+    const res = await executeWithTelemetry({
+      title: opts?.check ? "Frontend Prettier Code Format Check" : "Frontend Prettier Code Auto-Formatting",
+      command: "pnpm",
+      args: prettierArgs,
+      mode: "generic",
+      cwd: config.paths.frontend.root,
+      totalEstimatedSteps: 15,
+    });
+    if (!res.ok && opts?.check) process.exit(res.exitCode || 1);
+  }
 
-      // Frontend
-      if (!target || target === "frontend") {
-            console.log(chalk.blue("  [Frontend] ") + chalk.dim("Prettier"));
-            const cmd = opts?.check ? "pnpm exec prettier --check ." : "pnpm exec prettier --write .";
-            const result = tryRun(cmd, { cwd: config.paths.frontend.root });
-            if (!result.ok && opts?.check) {
-                  hasErrors = true;
- print.statusLine(false,"Frontend format", undefined,"unformatted files run scripe format");
-            } else {
-                  print.statusLine(true, "Frontend format", opts?.check ? "clean" : "formatted");
-            }
-      }
-
-      // Backend
-      if (!target || target === "backend") {
-            console.log(chalk.green("\n  [Backend] ") + chalk.dim("dotnet format"));
-            const cmd = opts?.check
-                  ? `dotnet format "${config.paths.backend.solutionFile}" --verify-no-changes`
-                  : `dotnet format "${config.paths.backend.solutionFile}"`;
-            const result = tryRun(cmd, { cwd: config.paths.backend.root });
-            if (!result.ok && opts?.check) {
-                  hasErrors = true;
- print.statusLine(false,"Backend format", undefined,"unformatted files run scripe format");
-            } else {
-                  print.statusLine(true, "Backend format", opts?.check ? "clean" : "formatted");
-            }
-      }
-
-      if (hasErrors) {
-            print.error("Format checks failed");
-            process.exit(1);
-      }
-      print.done(opts?.check ? "All files properly formatted" : "Formatting complete", Date.now() - start);
+  // Backend dotnet format
+  if (!target || target === "backend") {
+    const args = opts?.check
+      ? ["format", config.paths.backend.solutionFile, "--verify-no-changes"]
+      : ["format", config.paths.backend.solutionFile];
+    const res = await executeWithTelemetry({
+      title: opts?.check ? "Backend .NET Code Format Check" : "Backend .NET Code Auto-Formatting",
+      command: "dotnet",
+      args,
+      mode: "dotnet-build",
+      cwd: config.paths.backend.root,
+      totalEstimatedSteps: 24,
+    });
+    if (!res.ok && opts?.check) process.exit(res.exitCode || 1);
+  }
 }

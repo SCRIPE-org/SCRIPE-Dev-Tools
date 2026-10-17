@@ -17,6 +17,9 @@ import { writeFileSync, mkdirSync, existsSync } from "fs";
 import { join, resolve } from "path";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
+import { getActiveTheme } from "../ui/index.js";
+import { buildFramedCardString } from "../ui/engine/cards.js";
+import { renderScorecard } from "../ui/engine/scorecard.js";
 import {
   type Violation,
   type ArchReport,
@@ -39,7 +42,7 @@ interface ArchCheckCliOpts {
 // ── Rendering helpers ─────────────────────────────────────────────
 
 function severityIcon(s: string): string {
- return s === "critical" ? chalk.red("") : s === "warning" ? chalk.yellow("") : chalk.blue("");
+  return s === "critical" ? chalk.red("✖") : s === "warning" ? chalk.yellow("⚠") : chalk.blue("ℹ");
 }
 
 function scoreColor(score: number): typeof chalk {
@@ -195,18 +198,21 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       return;
     }
 
-    // ── Pretty output ──
-    const sc = scoreColor(report.overallScore);
- console.log(chalk.bold(" Results"));
-    console.log(chalk.gray("━".repeat(50)));
-    console.log("");
-    console.log(`  Overall Score: ${sc.bold(`${report.overallScore}/100`)} ${sc(scoreLabel(report.overallScore))}`);
-    if (report.frontendScore !== null) console.log(`  Frontend:      ${scoreColor(report.frontendScore).bold(`${report.frontendScore}/100`)}`);
-    if (report.backendScore  !== null) console.log(`  Backend:       ${scoreColor(report.backendScore).bold(`${report.backendScore}/100`)}`);
-    console.log("");
- console.log(` ${chalk.red.bold(` ${report.bySeverity.critical} Critical`)} | ${chalk.yellow.bold(` ${report.bySeverity.warning} Warning`)} | ${chalk.blue.bold(` ${report.bySeverity.info} Info`)}`);
-    console.log(`  ${chalk.gray(`Scanned in ${report.duration_ms}ms`)}`);
-    console.log("");
+    // ── Themed Executive Scorecard ──
+    const theme = getActiveTheme();
+    renderScorecard({
+      command: `scripe arch-check --target ${target} --depth ${depth}`,
+      durationMs: report.duration_ms,
+      status: report.bySeverity.critical > 0 ? "error" : report.bySeverity.warning > 0 ? "warn" : "success",
+      errorsCount: report.bySeverity.critical,
+      warningsCount: report.bySeverity.warning,
+      notes: [
+        `Overall Compliance Score: ${report.overallScore}/100 (${scoreLabel(report.overallScore)})`,
+        ...(report.frontendScore !== null ? [`Frontend Score: ${report.frontendScore}/100`] : []),
+        ...(report.backendScore !== null ? [`Backend Score: ${report.backendScore}/100`] : []),
+        `Total Violations Flagged: ${report.totalViolations} (${report.bySeverity.info} informational)`,
+      ],
+    }, theme);
 
     // ── Module table ──
     if (report.modules.length > 0) {

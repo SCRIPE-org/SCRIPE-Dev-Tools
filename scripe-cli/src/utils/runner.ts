@@ -131,7 +131,9 @@ export function spawnPrefixed(
       // commands here (dotnet, git, docker) are real executables, only
       // opt into `shell` for the ones that actually require it.
       const needsShell = process.platform === "win32" && WINDOWS_SHELL_COMMANDS.has(cmd);
-      const child = spawn(cmd, args, {
+      const spawnCmd = needsShell && args.length > 0 ? `${cmd} ${args.join(" ")}` : cmd;
+      const spawnArgs = needsShell && args.length > 0 ? [] : args;
+      const child = spawn(spawnCmd, spawnArgs, {
             cwd: opts.cwd,
             stdio: ["ignore", "pipe", "pipe"],
             shell: needsShell,

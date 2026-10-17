@@ -8,8 +8,11 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { getVersion, commandExists, checkPort } from "../utils/runner.js";
+import { getActiveTheme } from "../ui/index.js";
+import { renderScorecard } from "../ui/engine/scorecard.js";
 
 export async function doctorCommand(opts: { full?: boolean; json?: boolean }): Promise<void> {
+      const startTime = Date.now();
       const config = loadConfig();
       const results: { category: string; label: string; ok: boolean | "warn"; value?: string; detail?: string }[] = [];
 
@@ -136,6 +139,22 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean }): P
       }
 
       console.log();
+      const errorsCount = results.filter((r) => r.ok === false).length;
+      const warningsCount = results.filter((r) => r.ok === "warn").length;
+
+      renderScorecard({
+            command: `scripe doctor${opts.full ? " --full" : ""}`,
+            durationMs: Date.now() - startTime,
+            status: errorsCount > 0 ? "error" : warningsCount > 0 ? "warn" : "success",
+            errorsCount,
+            warningsCount,
+            notes: [
+                  `Prerequisites checked: ${results.filter((r) => r.category === "Prerequisites").length}`,
+                  `Configuration checks: ${results.filter((r) => r.category === "Configuration").length}`,
+                  `Connectivity probes: ${results.filter((r) => r.category === "Connectivity").length}`,
+            ],
+      });
+
       if (hasFailures) {
             print.error("Some checks failed. Fix the issues above and re-run.");
             process.exit(1);

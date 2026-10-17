@@ -16,8 +16,7 @@ const __dirname = path.dirname(__filename);
 
 // When compiled, __dirname = dist/src/commands/ 5 levels up reaches the SCRIPE root
 const CLI_ROOT = path.resolve(__dirname, '../../..');     // tools/scripe-cli/
-const SCRIPE_ROOT = path.resolve(CLI_ROOT, '../..');      // SCRIPE root
-const FRONTEND_DIR = path.resolve(SCRIPE_ROOT, 'SCRIPE-Frontend');
+const DOCS_DIR = path.resolve(SCRIPE_ROOT, 'SCRIPE-Docs-Portal');
 const SCRIPT = path.resolve(CLI_ROOT, 'src/generators/docs-sync.ts');
 
 /**

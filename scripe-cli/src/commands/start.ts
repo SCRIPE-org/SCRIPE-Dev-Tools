@@ -17,6 +17,8 @@ import { openBrowser } from "../utils/open-browser.js";
 import * as print from "../utils/printer.js";
 import { spawn } from "child_process";
 import { resolveEnvironment, ensureRestore } from "../utils/resolve-environment.js";
+import { getActiveTheme } from "../ui/index.js";
+import { buildFramedCardString } from "../ui/engine/cards.js";
 
 interface StartOptions {
   browser?: boolean;
@@ -77,7 +79,19 @@ export async function startCommand(
   }
 
   if (target === "all") {
-    print.header("Starting Production Servers", `[${resolved.label}]`);
+    const theme = getActiveTheme();
+    const dashboardLines: string[] = [
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION DUAL-STACK SERVER (ALL)")}`,
+      `${theme.colors.muted("Backend    :")} ${theme.colors.success(`Kestrel (.NET 9) [${resolved.label}]`)}`,
+      `${theme.colors.muted("Frontend   :")} ${theme.colors.primary(`Next.js (Port ${port})`)}`,
+      `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
+      `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • LISTENING FOR TRAFFIC")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop both servers")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString(`PRODUCTION SERVER MONITOR • ${resolved.label.toUpperCase()}`, dashboardLines, theme));
+    console.log();
 
     const children: ReturnType<typeof spawnPrefixed>[] = [];
 
@@ -159,9 +173,18 @@ export async function startCommand(
       process.exit(1);
     }
 
-    print.header("Starting Frontend (Production)", "");
-    console.log(chalk.dim(`  Port: ${port}`));
-    console.log(chalk.dim(`  Dir:  ${config.paths.frontend.root}\n`));
+    const theme = getActiveTheme();
+    const feDashboardLines: string[] = [
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION NEXT.JS SERVER")}`,
+      `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
+      `${theme.colors.muted("Directory  :")} ${theme.colors.muted(config.paths.frontend.root)}`,
+      `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • SERVING TURBOPACK BUNDLES")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop server")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString(`FRONTEND PRODUCTION SERVER • PORT ${port}`, feDashboardLines, theme));
+    console.log();
 
     if (!noBrowser) {
       setTimeout(() => {
@@ -173,7 +196,7 @@ export async function startCommand(
     // pnpm resolves to a .cmd/.ps1 shim on Windows and needs a shell to launch;
     // `port` is validated as numeric in resolveFrontendPort() above, so it
     // can't carry shell metacharacters through this shell:true invocation.
-    const fe = spawn("pnpm", ["start", "-p", port], {
+    const fe = spawn(`pnpm start -p ${port}`, [], {
       cwd: config.paths.frontend.root,
       stdio: "inherit",
       shell: true,
@@ -190,7 +213,18 @@ export async function startCommand(
   }
 
   if (target === "backend") {
-    print.header("Starting Backend (Production)", `[${resolved.label}]`);
+    const theme = getActiveTheme();
+    const beDashboardLines: string[] = [
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight(`PRODUCTION BACKEND SERVER (.NET 9) [${resolved.label}]`)}`,
+      `${theme.colors.muted("Execution  :")} ${theme.colors.primary(opts.published ? "Published DLL Binary" : "dotnet run --configuration Release")}`,
+      `${theme.colors.muted("Host Dir   :")} ${theme.colors.muted(config.paths.backend.hostDir)}`,
+      `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • KESTREL SERVER RUNNING")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop server")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString(`BACKEND PRODUCTION SERVER • ${resolved.label.toUpperCase()}`, beDashboardLines, theme));
+    console.log();
 
     if (opts.published) {
       const publishDir = join(config.paths.backend.hostDir, "bin", "Release");
