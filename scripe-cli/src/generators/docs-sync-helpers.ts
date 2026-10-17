@@ -13,15 +13,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { navigationData } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/data/navigation.js';
+import { navigationData } from '../../../../SCRIPE-Docs-Portal/src/data/navigation';
 import type {
   DocSection, HeadingSection, ParagraphSection, CodeSection,
   TabsSection, FlowchartSection, ApiTableSection, InfoSection,
   StepGuideSection, TableSection, ListSection, ImageSection,
   ComparisonSection, FeatureGridSection,
-} from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/domain/entities/DocSection.js';
-import type { DocPageData } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/domain/entities/DocPage.js';
-import type { DocNavItem, DocCategoryData } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/domain/entities/DocCategory.js';
+} from '../../../../SCRIPE-Docs-Portal/src/domain/entities/DocSection';
+import type { DocPageData } from '../../../../SCRIPE-Docs-Portal/src/domain/entities/DocPage';
+import type { DocNavItem, DocCategoryData } from '../../../../SCRIPE-Docs-Portal/src/domain/entities/DocCategory';
 
 export function makeTranslator(locale: Record<string, any>) {
   return function t(key: string | undefined): string {

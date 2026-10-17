@@ -31,6 +31,11 @@ export interface ScripeConfig {
             coreDir: string;
             localesDir: string;
       };
+      docs?: {
+            root: string;
+            contentDir: string;
+            localesDir: string;
+      };
       defaults: {
             targetFramework: string;
             languages: string[];
@@ -65,6 +70,11 @@ export interface ResolvedConfig extends ScripeConfig {
                   modulesDir: string;
                   appDir: string;
                   coreDir: string;
+                  localesDir: string;
+            };
+            docs: {
+                  root: string;
+                  contentDir: string;
                   localesDir: string;
             };
             cli: {
@@ -127,6 +137,7 @@ export function loadConfig(): ResolvedConfig {
 
       const backendRoot = resolve(rootDir, config.backend.root);
       const frontendRoot = resolve(rootDir, config.frontend.root);
+      const docsRoot = resolve(rootDir, config.docs?.root || "./SCRIPE-Docs-Portal");
 
       // Find the CLI tools dir dynamically
       let cliDir = resolveDevToolDir(rootDir, "scripe-cli");
@@ -169,6 +180,11 @@ export function loadConfig(): ResolvedConfig {
                         appDir: join(frontendRoot, config.frontend.appDir),
                         coreDir: join(frontendRoot, config.frontend.coreDir),
                         localesDir: join(frontendRoot, config.frontend.localesDir),
+                  },
+                  docs: {
+                        root: docsRoot,
+                        contentDir: join(docsRoot, config.docs?.contentDir || "src/data/content"),
+                        localesDir: join(docsRoot, config.docs?.localesDir || "src/locales"),
                   },
                   cli: {
                         templatesDir: join(cliDir, "templates"),

@@ -50,6 +50,19 @@ export function registerBuildDevCommands(program: Command): void {
       if (!res.ok) process.exit(res.exitCode);
     });
 
+  build.command("docs").description("Next.js documentation portal build")
+    .action(async () => {
+      const { executeWithTelemetry } = await import("../ui/index.js");
+      const res = await executeWithTelemetry({
+        title: "SCRIPE Docs Portal Production Build (Turbopack)",
+        command: "pnpm",
+        args: ["run", "build"],
+        mode: "pnpm-build",
+        cwd: loadConfig().paths.docs.root,
+      });
+      if (!res.ok) process.exit(res.exitCode);
+    });
+
   build.command("all").description("Build backend and frontend with unified telemetry")
     .option("--release", "Build backend in Release configuration")
     .action(async (opts: Record<string, unknown>) => {
@@ -112,6 +125,13 @@ export function registerBuildDevCommands(program: Command): void {
       const { execSync } = await import("child_process");
       execSync("pnpm run dev", { stdio: "inherit", cwd: loadConfig().paths.frontend.root });
       if (opts.browser !== false) openBrowser("http://localhost:3000");
+    });
+  dev.command("docs").description("Docs portal Next.js dev server (port 3002)")
+    .option("--no-browser", "Don't auto-open browser")
+    .action(async (opts) => {
+      const { execSync } = await import("child_process");
+      execSync("pnpm run dev", { stdio: "inherit", cwd: loadConfig().paths.docs.root });
+      if (opts.browser !== false) openBrowser("http://localhost:3002");
     });
   dev.command("backend").description(".NET dev server")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
