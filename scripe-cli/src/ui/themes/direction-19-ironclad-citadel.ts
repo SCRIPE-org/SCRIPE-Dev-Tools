@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const ironcladCitadelTheme: CliTheme = {
+  id: "ironclad-citadel",
+  directionNumber: 19,
+  name: "SCRIPE Cryptographic PBAC Citadel",
+  tagline: "5-Layer Fort Knox Blast Armor & Hardware Security Module",
+  philosophy:
+    "Military-grade cryptographic vault doors, tungsten armored plate, dual combination dial locks, strict tenant isolation, and impenetrable defense.",
+  colors: {
+    primary: (text: string) => chalk.hex("#94A3B8").bold(text),
+    secondary: (text: string) => chalk.hex("#CBD5E1")(text),
+    accent: (text: string) => chalk.hex("#F59E0B").bold(text),
+    muted: (text: string) => chalk.hex("#475569")(text),
+    success: (text: string) => chalk.hex("#10B981").bold(text),
+    warning: (text: string) => chalk.hex("#F59E0B").bold(text),
+    error: (text: string) => chalk.hex("#EF4444").bold(text),
+    border: (text: string) => chalk.hex("#334155")(text),
+    text: (text: string) => chalk.hex("#F8FAFC")(text),
+    highlight: (text: string) => chalk.hex("#FBBF24").bold(text),
+    badge: (text: string) => chalk.bgHex("#1E293B").hex("#F59E0B").bold(` ⟦•⟧ ${text} ⟦•⟧ `),
+  },
+  glyphs: {
+    bullet: "⊘",
+    bulletSub: "⊙",
+    success: "⟦✔⟧",
+    warning: "⟦▲⟧",
+    error: "⟦✖⟧",
+    info: "⊛",
+    pending: "░",
+    progressFill: "▓",
+    progressEmpty: "░",
+    diamond: "⊗",
+    treeBranch: "╠═",
+    treeLast: "╚═",
+    treeVertical: "║ ",
+  },
+  box: {
+    topLeft: "⟦",
+    topRight: "⟧",
+    bottomLeft: "⟦",
+    bottomRight: "⟧",
+    horizontal: "═",
+    vertical: "║",
+    ruleCappedLeft: "⟦•⟧══ [ ⊘ ",
+    ruleCappedRight: " ⊘ ] ══⟦•⟧",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "⟦•⟧══  S C R I P E   P B A C   C I T A D E L  ══⟦•⟧",
+    "Cryptographic Vault • Tungsten Armor • Hardware Security",
+  ],
+};

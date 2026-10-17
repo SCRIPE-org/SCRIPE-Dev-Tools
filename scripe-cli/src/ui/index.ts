@@ -20,6 +20,7 @@ export * from "./engine/progress-bar.js";
 export * from "./engine/diagnostic-box.js";
 export * from "./engine/cards.js";
 export * from "./engine/preview.js";
+export * from "./engine/interceptor.js";
 
 /**
  * Get the currently active CLI theme.

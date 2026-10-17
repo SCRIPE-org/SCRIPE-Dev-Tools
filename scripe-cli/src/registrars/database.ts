@@ -4,11 +4,12 @@
 //            db history, db generate-seed, db anonymize, db export, db import
 
 import type { Command } from "commander";
-import { dbAddMigrationCommand, dbUpdateCommand, dbRemoveMigrationCommand, dbUpdateAllCommand } from "../commands/db.js";
+import { dbAddMigrationCommand, dbUpdateCommand, dbRemoveMigrationCommand, dbUpdateAllCommand, dbDiffCommand } from "../commands/db.js";
 import { dbSeedCommand, dbResetCommand, dbStatusCommand } from "../commands/db-lifecycle.js";
 import { dbBackupCommand, dbRestoreCommand } from "../commands/db-backup-restore.js";
 import { dbListBackupsCommand, dbPruneBackupsCommand } from "../commands/db-backup-manage.js";
 import { dbCompareCommand, dbSnapshotCommand, dbHistoryCommand, dbGenerateSeedCommand, dbAnonymizeCommand, dbExportCommand, dbImportCommand } from "../commands/db-extended.js";
+import { outboxStatusCommand, outboxReplayCommand, outboxPurgeCommand } from "../commands/outbox.js";
 
 export function registerDatabaseCommands(program: Command): void {
   const db = program.command("db").description("Manage multi-database EF Core migrations");
@@ -19,8 +20,15 @@ export function registerDatabaseCommands(program: Command): void {
     .requiredOption("-m, --module <module>", "Target backend module name")
     .option("-p, --provider <provider>", "Specific provider (SqlServer, Oracle, PostgreSql)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
+    .option("--no-build", "Use existing build outputs and skip EF's project build")
     .action(async (name: string, opts: Record<string, unknown>) => {
-      await dbAddMigrationCommand(name, opts.module as string, opts.provider as string | undefined, opts.env as string | undefined);
+      await dbAddMigrationCommand(
+        name,
+        opts.module as string,
+        opts.provider as string | undefined,
+        opts.env as string | undefined,
+        opts.noBuild === true || opts.build === false,
+      );
     });
 
   db.command("remove-migration")
@@ -76,6 +84,36 @@ export function registerDatabaseCommands(program: Command): void {
     .option("--json", "JSON output")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action((opts) => dbStatusCommand(opts));
+
+  db.command("diff").description("Inspect schema drift & pending model changes between EF Core model and migrations")
+    .option("-m, --module <name>", "Target single module")
+    .option("-p, --provider <provider>", "Specific provider (SqlServer, Oracle, PostgreSql)")
+    .option("-e, --env <environment>", "Target environment (production, development, local)")
+    .action(async (opts) => {
+      await dbDiffCommand(opts.module, opts.provider, opts.env);
+    });
+
+  const outbox = db.command("outbox").description("Inspect and supervise per-module Outbox & Inbox event dispatch queues");
+  outbox.command("status").description("Audit outbox queue status and schema topology across modules")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Audit all modules (default)")
+    .option("--json", "Machine-readable JSON output")
+    .option("-e, --env <environment>", "Target environment")
+    .action((opts) => outboxStatusCommand(opts));
+  outbox.command("replay").description("Reset dead-letter messages for automatic redelivery")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Replay across all modules")
+    .option("--id <guid>", "Target specific message ID")
+    .option("--dry-run", "Preview affected messages")
+    .option("-e, --env <environment>", "Target environment")
+    .action((opts) => outboxReplayCommand(opts));
+  outbox.command("purge").description("Purge processed outbox and inbox records older than retention threshold")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Purge across all modules")
+    .option("--older-than <days>", "Retention days threshold (default: 7)", (v) => parseInt(v, 10))
+    .option("--dry-run", "Preview records that would be purged")
+    .option("-e, --env <environment>", "Target environment")
+    .action((opts) => outboxPurgeCommand(opts));
 
   db.command("backup").description("Backup database (real physical dump via pg_dump / sqlcmd)")
     .option("-m, --module <name>", "Single module")
@@ -139,4 +177,27 @@ export function registerDatabaseCommands(program: Command): void {
     .argument("<file>", "File to import")
     .option("-m, --module <name>", "Target module")
     .action((file, opts) => dbImportCommand(file, opts));
+
+  // Top-level outbox command shortcut (scripe outbox ...)
+  const topOutbox = program.command("outbox").description("Inspect and supervise per-module Outbox & Inbox event dispatch queues");
+  topOutbox.command("status").description("Audit outbox queue status and schema topology across modules")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Audit all modules (default)")
+    .option("--json", "Machine-readable JSON output")
+    .option("-e, --env <environment>", "Target environment")
+    .action((opts) => outboxStatusCommand(opts));
+  topOutbox.command("replay").description("Reset dead-letter messages for automatic redelivery")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Replay across all modules")
+    .option("--id <guid>", "Target specific message ID")
+    .option("--dry-run", "Preview affected messages")
+    .option("-e, --env <environment>", "Target environment")
+    .action((opts) => outboxReplayCommand(opts));
+  topOutbox.command("purge").description("Purge processed outbox and inbox records older than retention threshold")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Purge across all modules")
+    .option("--older-than <days>", "Retention days threshold (default: 7)", (v) => parseInt(v, 10))
+    .option("--dry-run", "Preview records that would be purged")
+    .option("-e, --env <environment>", "Target environment")
+    .action((opts) => outboxPurgeCommand(opts));
 }

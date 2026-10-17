@@ -6,6 +6,7 @@ import { log } from "../utils/logger.js";
 import { toPascalCase, assertSafeName } from "../utils/naming.js";
 import { resolveEnvironment, detectDatabaseProviderForEnv, ensureRestore } from "../utils/resolve-environment.js";
 import { cleanEnv } from "../utils/runner.js";
+import { executeWithTelemetry, renderProgressBar, getActiveTheme, createStepTree } from "../ui/index.js";
 
 const PROVIDERS = ["SqlServer", "Oracle", "PostgreSql"];
 
@@ -23,7 +24,13 @@ function resolveProviders(providerOpt?: string): string[] {
       return [match];
 }
 
-export async function dbAddMigrationCommand(name: string, moduleNameRaw: string, providerOpt?: string, envFlag?: string) {
+export async function dbAddMigrationCommand(
+      name: string,
+      moduleNameRaw: string,
+      providerOpt?: string,
+      envFlag?: string,
+      noBuild = false,
+) {
       assertSafeName(name, "migration name");
       assertSafeName(moduleNameRaw, "module name");
       const moduleName = toPascalCase(moduleNameRaw);
@@ -39,24 +46,20 @@ export async function dbAddMigrationCommand(name: string, moduleNameRaw: string,
       const apiProjectDir = config.paths.backend.hostDir;
 
       for (const provider of providers) {
-            log.info(`Generating migration for ${provider}...`);
-
             const contextName = `${provider}${moduleName}DbContext`;
             const outputDir = `Migrations/${provider}`;
-
-            // Argument-array invocation (no shell): `name`/`moduleName` can never be
-            // interpreted as extra shell commands, regardless of their contents.
             const args = ["ef", "migrations", "add", name, "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName, "--output-dir", outputDir];
+            if (noBuild) args.push("--no-build");
 
-            try {
-                  log.info(`> dotnet ${args.join(" ")}`);
-                  execFileSync("dotnet", args, {
-                        stdio: "inherit",
-                        env: { ...cleanEnv(), ...resolved.envVars }
-                  });
-                  log.success(`Successfully generated ${provider} migration.`);
-            } catch (error) {
-                  log.error(`Failed to generate ${provider} migration: ${(error as Error).message}`);
+            const res = await executeWithTelemetry({
+                  title: `EF Core Migration Add [${provider} • ${moduleName}]`,
+                  command: "dotnet",
+                  args,
+                  mode: "dotnet-ef",
+                  env: { ...cleanEnv(), ...resolved.envVars },
+            });
+            if (!res.ok) {
+                  log.error(`Failed to generate ${provider} migration.`);
                   process.exit(1);
             }
       }
@@ -92,15 +95,15 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
             const args = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
             if (useForce) args.push("--force");
 
-            try {
-                  log.info(`> dotnet ${args.join(" ")}`);
-                  execFileSync("dotnet", args, {
-                        stdio: "inherit",
-                        env: { ...cleanEnv(), ...resolved.envVars }
-                  });
-                  log.success(`Successfully removed ${provider} migration.`);
-            } catch (error) {
-                  log.error(`Failed to remove ${provider} migration: ${(error as Error).message}`);
+            const res = await executeWithTelemetry({
+                  title: `EF Core Migration Remove [${provider} • ${moduleName}]`,
+                  command: "dotnet",
+                  args,
+                  mode: "dotnet-ef",
+                  env: { ...cleanEnv(), ...resolved.envVars },
+            });
+            if (!res.ok) {
+                  log.error(`Failed to remove ${provider} migration.`);
                   process.exit(1);
             }
 
@@ -113,43 +116,35 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
 
       // ── All providers mode (existing behavior) ──
       const activeProvider = detectDatabaseProviderForEnv(apiProjectDir, envFlag);
-      log.info(`Auto-detected active provider: ${activeProvider}`);
 
       // 1. Remove from active provider first to ensure DB checks pass
-      log.info(`Removing latest migration for active provider (${activeProvider})...`);
       const activeContextName = `${activeProvider}${moduleName}DbContext`;
       const activeArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", activeContextName];
 
-      try {
-            log.info(`> dotnet ${activeArgs.join(" ")}`);
-            execFileSync("dotnet", activeArgs, {
-                  stdio: "inherit",
-                  env: { ...cleanEnv(), ...resolved.envVars }
-            });
-            log.success(`Successfully removed active ${activeProvider} migration.`);
-      } catch (error) {
+      const activeRes = await executeWithTelemetry({
+            title: `EF Core Migration Remove [Active: ${activeProvider} • ${moduleName}]`,
+            command: "dotnet",
+            args: activeArgs,
+            mode: "dotnet-ef",
+            env: { ...cleanEnv(), ...resolved.envVars },
+      });
+      if (!activeRes.ok) {
             log.error(`Failed to remove active provider migration. Please ensure it is reverted from the database first.`);
             process.exit(1);
       }
 
       // 2. Remove from other providers using --force (skips DB check)
       for (const provider of PROVIDERS.filter(p => p !== activeProvider)) {
-            log.info(`Force removing latest migration for ${provider}...`);
-
             const contextName = `${provider}${moduleName}DbContext`;
             const forceArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName, "--force"];
 
-            try {
-                  log.info(`> dotnet ${forceArgs.join(" ")}`);
-                  execFileSync("dotnet", forceArgs, {
-                        stdio: "inherit",
-                        env: { ...cleanEnv(), ...resolved.envVars }
-                  });
-                  log.success(`Successfully force-removed ${provider} migration.`);
-            } catch (error) {
-                  log.error(`Failed to force-remove ${provider} migration: ${(error as Error).message}`);
-                  // Note: We don't exit here to ensure we try all providers
-            }
+            await executeWithTelemetry({
+                  title: `EF Core Migration Force-Remove [${provider} • ${moduleName}]`,
+                  command: "dotnet",
+                  args: forceArgs,
+                  mode: "dotnet-ef",
+                  env: { ...cleanEnv(), ...resolved.envVars },
+            });
       }
 
       log.summary("Multi-Database Migrations removed successfully!", [
@@ -184,35 +179,19 @@ export async function dbUpdateCommand(moduleNameRaw: string, providerOpt: string
       if (migration) args.push(migration);
       args.push("--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName);
 
-      const spinner = log.spinner(`Applying ${provider} migrations for module [${moduleName}]...`);
-      const start = Date.now();
-      try {
-            execFileSync("dotnet", args, {
-                  stdio: "pipe",
-                  env: { ...cleanEnv(), ...resolved.envVars }
-            });
-            const elapsed = Date.now() - start;
-            spinner.succeed(`Database updated successfully for ${moduleName} (${elapsed}ms).`);
-            console.log();
+      const res = await executeWithTelemetry({
+            title: `DATABASE SCHEMA UPDATE: ${moduleName.toUpperCase()} (${provider.toUpperCase()})`,
+            command: "dotnet",
+            args,
+            mode: "dotnet-ef",
+            env: { ...cleanEnv(), ...resolved.envVars },
+      });
 
-            const stepTree = log.stepTree(`Migration Details`);
-            stepTree.addStep(`Target Context: ${contextName}`, "success");
-            stepTree.addStep(`Provider: ${provider} [${resolved.label}]`, "success");
-            if (migration) stepTree.addStep(`Target Migration: ${migration}`, "pending");
-            stepTree.render();
-
-            log.summary(`Module Migration Complete: ${moduleName}`, [
-                  { label: "Module", value: moduleName },
-                  { label: "Provider", value: provider },
-                  { label: "Environment", value: resolved.label },
-                  { label: "Duration", value: `${elapsed}ms` },
-            ]);
-      } catch (error) {
-            spinner.fail(`Failed to update ${provider} database for ${moduleName}.`);
+      if (!res.ok) {
             log.diagnostic({
                   title: `Migration Execution Failed (${moduleName})`,
                   location: `${moduleDir}`,
-                  offense: (error as Error).message,
+                  offense: res.stderr || "Unknown EF Core migration error",
                   suggestion: `Verify connection string for ${provider} in appsettings.json and run 'scripe db status -m ${moduleName}' to check pending migrations.`,
             });
             process.exit(1);
@@ -262,24 +241,26 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
       log.info(`Discovered ${modules.length} domain modules to synchronize`);
       console.log();
 
-      // Step 1: Build startup project with a themed spinner
-      const buildSpinner = log.spinner(`Compiling API host project (${apiProjectDir})...`);
-      const buildStart = Date.now();
-      try {
-            execFileSync("dotnet", ["build", apiProjectDir, "--nologo", "-v", "q"], {
-                  stdio: "pipe",
-                  env: { ...cleanEnv(), ...resolved.envVars }
-            });
-            const buildElapsed = ((Date.now() - buildStart) / 1000).toFixed(2);
-            buildSpinner.succeed(`Startup project compiled successfully in ${buildElapsed}s (net10.0 runtime verified).`);
-      } catch (error) {
-            buildSpinner.fail(`Failed to build startup project: ${(error as Error).message}`);
+      // Step 1: Build startup project with UTSI telemetry
+      const buildRes = await executeWithTelemetry({
+            title: "API Host Startup Project Compilation",
+            command: "dotnet",
+            args: ["build", apiProjectDir, "--nologo"],
+            mode: "dotnet-build",
+            cwd: apiProjectDir,
+            env: { ...cleanEnv(), ...resolved.envVars },
+            totalEstimatedSteps: 12,
+      });
+
+      if (!buildRes.ok) {
+            log.error("Failed to compile API startup project.");
             process.exit(1);
       }
 
       console.log();
       const stepTree = log.stepTree(`Multi-Database Migration Pipeline [${provider}]`);
       const results: { module: string; success: boolean; error?: string }[] = [];
+      const isTTY = Boolean(process.stdout.isTTY);
 
       for (let idx = 0; idx < modules.length; idx++) {
             const moduleName = modules[idx];
@@ -295,7 +276,7 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
                         env: { ...cleanEnv(), ...resolved.envVars }
                   });
                   const elapsed = Date.now() - start;
-                  stepTree.addStep(`[${moduleName}] Schema synchronized`, "success", `${elapsed}ms`);
+                  stepTree.addStep(`[${moduleName}] Schema synchronized (${provider})`, "success", `${elapsed}ms`);
                   results.push({ module: moduleName, success: true });
             } catch (error) {
                   const elapsed = Date.now() - start;
@@ -305,7 +286,17 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
             }
 
             const pct = Math.round(((idx + 1) / modules.length) * 100);
-            log.progress(pct, `Progress: ${idx + 1}/${modules.length} modules • [${moduleName}]`);
+            if (isTTY) {
+                  const bar = renderProgressBar(pct, {
+                        width: 26,
+                        label: `Synchronizing: ${idx + 1}/${modules.length} • [${moduleName}]`,
+                  });
+                  process.stdout.write(`\r  ${bar}`);
+            }
+      }
+
+      if (isTTY) {
+            process.stdout.write(`\r${" ".repeat(85)}\r`);
       }
 
       console.log();
@@ -325,6 +316,94 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
       ]);
 
       if (failed.length > 0) {
+            process.exit(1);
+      }
+}
+
+/**
+ * scripe db diff [-m <module>] [-p <provider>] [-e <env>]
+ *
+ * Inspects EF Core DbContext model snapshots against compiled domain entities
+ * to detect un-migrated schema changes before deployment.
+ */
+export async function dbDiffCommand(moduleOpt?: string, providerOpt?: string, envFlag?: string) {
+      const config = loadConfig();
+      ensureRestore();
+      const apiProjectDir = config.paths.backend.hostDir;
+      const provider = providerOpt || detectDatabaseProviderForEnv(apiProjectDir, envFlag);
+      const resolved = resolveEnvironment(envFlag);
+
+      const allModules = discoverModules(config.paths.backend.modulesDir);
+      const targetModules = moduleOpt
+            ? allModules.filter(m => m.toLowerCase() === moduleOpt.toLowerCase())
+            : allModules;
+
+      if (targetModules.length === 0) {
+            log.error(moduleOpt ? `Module "${moduleOpt}" not found.` : "No backend modules discovered.");
+            process.exit(1);
+      }
+
+      log.header(`DATABASE SCHEMA DRIFT & MODEL DIFF INSPECTOR (${provider.toUpperCase()})`);
+      log.info(`Target Environment: ${resolved.label} • Active Provider: ${provider}`);
+      log.info(`Auditing ${targetModules.length} domain modules for un-migrated model changes...`);
+      console.log();
+
+      const theme = getActiveTheme();
+      const stepTree = createStepTree("EF Core Model Snapshot vs Entity Alignment");
+
+      const driftedModules: string[] = [];
+      const cleanModules: string[] = [];
+
+      for (const mod of targetModules) {
+            const moduleDir = join(config.paths.backend.modulesDir, mod, `${mod}.Infrastructure`);
+            const contextName = `${provider}${mod}DbContext`;
+
+            // Execute dotnet ef migrations has-pending-model-changes
+            const args = [
+                  "ef", "migrations", "has-pending-model-changes",
+                  "--project", moduleDir,
+                  "--startup-project", apiProjectDir,
+                  "--context", contextName,
+                  "--no-build"
+            ];
+
+            const res = await executeWithTelemetry({
+                  title: `Audit Schema Drift [${mod}]`,
+                  command: "dotnet",
+                  args,
+                  mode: "dotnet-ef",
+                  cwd: moduleDir,
+                  env: { ...cleanEnv(), ...resolved.envVars },
+            });
+
+            if (res.ok) {
+                  cleanModules.push(mod);
+                  stepTree.addStep(`${mod}: In Sync • 0 pending model changes`, "success");
+            } else {
+                  driftedModules.push(mod);
+                  stepTree.addStep(`${mod}: Model Drift Detected • Un-migrated entity changes found`, "error");
+            }
+      }
+
+      console.log();
+      stepTree.print();
+
+      console.log();
+
+      if (driftedModules.length === 0) {
+            log.summary("Database Schema Drift Audit Passed", [
+                  { label: "Audited Modules", value: `${cleanModules.length} Modules in Total Sync` },
+                  { label: "Drift Status", value: "ZERO SCHEMA DRIFT • All EF snapshots match entity models" },
+                  { label: "Active Provider", value: provider },
+                  { label: "Environment", value: resolved.label },
+            ]);
+      } else {
+            log.diagnostic({
+                  title: `Schema Drift Detected in ${driftedModules.length} Module(s)`,
+                  location: driftedModules.map(m => `src/Modules/${m}`).join(", "),
+                  offense: `Domain entity models have diverged from the latest EF Core migration snapshots.`,
+                  suggestion: `Run 'scripe db add-migration <Name> -m <Module>' for each drifted module before committing.`,
+            });
             process.exit(1);
       }
 }

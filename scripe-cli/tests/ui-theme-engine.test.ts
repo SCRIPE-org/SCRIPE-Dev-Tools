@@ -40,12 +40,15 @@ describe("SCRIPE UI Theme Engine", () => {
     setRuntimeTheme("tri-material");
   });
 
-  describe("Theme Registry & 10 Directions", () => {
-    it("registers all 10 visual design directions", () => {
+  describe("Theme Registry & 20 Directions", () => {
+    it("registers all 20 visual design directions", () => {
       const themes = listThemes();
-      expect(themes).toHaveLength(10);
+      expect(themes).toHaveLength(20);
       const dirNumbers = themes.map((t) => t.directionNumber);
-      expect(dirNumbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(dirNumbers).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+        11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      ]);
     });
 
     it("has Direction 8 ('tri-material') as the default and flagship theme", () => {
@@ -56,7 +59,7 @@ describe("SCRIPE UI Theme Engine", () => {
       expect(defaultTheme.name).toBe("SCRIPE Tri-Material Relay Monolith");
     });
 
-    it("correctly resolves each direction by number (1 to 10)", () => {
+    it("correctly resolves each direction by number (1 to 20)", () => {
       expect(getTheme(1).id).toBe("titanium-cyber");
       expect(getTheme(2).id).toBe("hyper-neon");
       expect(getTheme(3).id).toBe("sovereign-emerald");
@@ -67,6 +70,16 @@ describe("SCRIPE UI Theme Engine", () => {
       expect(getTheme(8).id).toBe("tri-material");
       expect(getTheme(9).id).toBe("operational-zen");
       expect(getTheme(10).id).toBe("sentry-radar");
+      expect(getTheme(11).id).toBe("carbon-monolith");
+      expect(getTheme(12).id).toBe("tactical-pitch");
+      expect(getTheme(13).id).toBe("sovereign-ledger");
+      expect(getTheme(14).id).toBe("glacial-aurora");
+      expect(getTheme(15).id).toBe("solar-plasma");
+      expect(getTheme(16).id).toBe("blueprint-architect");
+      expect(getTheme(17).id).toBe("cyber-phosphor");
+      expect(getTheme(18).id).toBe("velodrome-aero");
+      expect(getTheme(19).id).toBe("ironclad-citadel");
+      expect(getTheme(20).id).toBe("championship-laurels");
 
       expect(resolveThemeId(1)).toBe("titanium-cyber");
       expect(resolveThemeId(2)).toBe("hyper-neon");
@@ -78,6 +91,16 @@ describe("SCRIPE UI Theme Engine", () => {
       expect(resolveThemeId(8)).toBe("tri-material");
       expect(resolveThemeId(9)).toBe("operational-zen");
       expect(resolveThemeId(10)).toBe("sentry-radar");
+      expect(resolveThemeId(11)).toBe("carbon-monolith");
+      expect(resolveThemeId(12)).toBe("tactical-pitch");
+      expect(resolveThemeId(13)).toBe("sovereign-ledger");
+      expect(resolveThemeId(14)).toBe("glacial-aurora");
+      expect(resolveThemeId(15)).toBe("solar-plasma");
+      expect(resolveThemeId(16)).toBe("blueprint-architect");
+      expect(resolveThemeId(17)).toBe("cyber-phosphor");
+      expect(resolveThemeId(18)).toBe("velodrome-aero");
+      expect(resolveThemeId(19)).toBe("ironclad-citadel");
+      expect(resolveThemeId(20)).toBe("championship-laurels");
     });
 
     it("resolves friendly theme aliases", () => {
@@ -102,6 +125,26 @@ describe("SCRIPE UI Theme Engine", () => {
       expect(resolveThemeId("zen")).toBe("operational-zen");
       expect(resolveThemeId("radar")).toBe("sentry-radar");
       expect(resolveThemeId("sentry")).toBe("sentry-radar");
+      expect(resolveThemeId("carbon")).toBe("carbon-monolith");
+      expect(resolveThemeId("stealth")).toBe("carbon-monolith");
+      expect(resolveThemeId("pitch")).toBe("tactical-pitch");
+      expect(resolveThemeId("tactical")).toBe("tactical-pitch");
+      expect(resolveThemeId("ledger")).toBe("sovereign-ledger");
+      expect(resolveThemeId("guilloche")).toBe("sovereign-ledger");
+      expect(resolveThemeId("glacial")).toBe("glacial-aurora");
+      expect(resolveThemeId("frost")).toBe("glacial-aurora");
+      expect(resolveThemeId("plasma")).toBe("solar-plasma");
+      expect(resolveThemeId("fusion")).toBe("solar-plasma");
+      expect(resolveThemeId("blueprint")).toBe("blueprint-architect");
+      expect(resolveThemeId("c4")).toBe("blueprint-architect");
+      expect(resolveThemeId("phosphor")).toBe("cyber-phosphor");
+      expect(resolveThemeId("vt100")).toBe("cyber-phosphor");
+      expect(resolveThemeId("velodrome")).toBe("velodrome-aero");
+      expect(resolveThemeId("aero")).toBe("velodrome-aero");
+      expect(resolveThemeId("citadel")).toBe("ironclad-citadel");
+      expect(resolveThemeId("pbac")).toBe("ironclad-citadel");
+      expect(resolveThemeId("championship")).toBe("championship-laurels");
+      expect(resolveThemeId("laurels")).toBe("championship-laurels");
     });
 
     it("validates theme identifiers with isValidTheme()", () => {
@@ -109,15 +152,19 @@ describe("SCRIPE UI Theme Engine", () => {
       expect(isValidTheme(5)).toBe(true);
       expect(isValidTheme(8)).toBe(true);
       expect(isValidTheme(10)).toBe(true);
+      expect(isValidTheme(11)).toBe(true);
+      expect(isValidTheme(15)).toBe(true);
+      expect(isValidTheme(20)).toBe(true);
       expect(isValidTheme("tri-material")).toBe(true);
       expect(isValidTheme("apollo-gold")).toBe(true);
-      expect(isValidTheme("titanium")).toBe(true);
-      expect(isValidTheme("relay-hex")).toBe(true);
+      expect(isValidTheme("carbon-monolith")).toBe(true);
+      expect(isValidTheme("tactical-pitch")).toBe(true);
+      expect(isValidTheme("championship-laurels")).toBe(true);
       expect(isValidTheme(99)).toBe(false);
       expect(isValidTheme("nonexistent-theme")).toBe(false);
     });
 
-    it("ensures all 10 themes have complete token, glyph, and box contracts", () => {
+    it("ensures all 20 themes have complete token, glyph, and box contracts", () => {
       const themes = listThemes();
       for (const t of themes) {
         expect(t.name).toBeTruthy();
@@ -295,11 +342,11 @@ describe("SCRIPE UI Theme Engine", () => {
   });
 
   describe("Theme Live Preview Engine", () => {
-    it("builds complete live preview mockup string for all 10 directions", () => {
-      for (let dir = 1; dir <= 10; dir++) {
+    it("builds complete live preview mockup string for all 20 directions", () => {
+      for (let dir = 1; dir <= 20; dir++) {
         const preview = buildThemePreviewString(dir);
         const clean = stripAnsi(preview);
-        expect(clean).toContain(`DIRECTION ${dir} OF 10`);
+        expect(clean).toContain(`DIRECTION ${dir} OF 20`);
         expect(clean).toContain("ACTIVE SESSION METRICS");
         expect(clean).toContain("ORCHESTRATION PIPELINE");
         expect(clean).toContain("ALL TASKS COMPLETED");
@@ -321,8 +368,8 @@ describe("SCRIPE UI Theme Engine", () => {
       }
     });
 
-    it("ensures framed cards have rectangular alignment between borders and body rows across all 10 themes", () => {
-      for (let dir = 1; dir <= 10; dir++) {
+    it("ensures framed cards have rectangular alignment between borders and body rows across all 20 themes", () => {
+      for (let dir = 1; dir <= 20; dir++) {
         const theme = getTheme(dir);
         const card = buildSessionMetricsString("TEST METRICS", [
           ["Key1", "Value1"],
@@ -347,6 +394,10 @@ describe("SCRIPE UI Theme Engine", () => {
       const { theme: theme8 } = setActiveTheme("tri-material");
       expect(theme8.id).toBe("tri-material");
       expect(getActiveTheme().id).toBe("tri-material");
+
+      const { theme: theme20 } = setActiveTheme(20);
+      expect(theme20.id).toBe("championship-laurels");
+      expect(getActiveTheme().id).toBe("championship-laurels");
     });
   });
 
@@ -358,7 +409,7 @@ describe("SCRIPE UI Theme Engine", () => {
       const output = logSpy.mock.calls[0][0];
       const parsed = JSON.parse(output);
       expect(Array.isArray(parsed)).toBe(true);
-      expect(parsed).toHaveLength(10);
+      expect(parsed).toHaveLength(20);
       expect(parsed.find((t: any) => t.id === "tri-material")?.isDefault).toBe(true);
       logSpy.mockRestore();
     });

@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const glacialAuroraTheme: CliTheme = {
+  id: "glacial-aurora",
+  directionNumber: 14,
+  name: "SCRIPE Glacial Aurora (Polar Frost)",
+  tagline: "Sub-Zero Cold-Start Optimization & Polar Teal Titanium",
+  philosophy:
+    "Liquid nitrogen cooling arrays, sub-zero cold start elimination, polar aurora glow, crystalline snowflakes, and translucent hairlines.",
+  colors: {
+    primary: (text: string) => chalk.hex("#38BDF8").bold(text),
+    secondary: (text: string) => chalk.hex("#2DD4BF")(text),
+    accent: (text: string) => chalk.hex("#F0F9FF").bold(text),
+    muted: (text: string) => chalk.hex("#64748B")(text),
+    success: (text: string) => chalk.hex("#34D399").bold(text),
+    warning: (text: string) => chalk.hex("#FBBF24").bold(text),
+    error: (text: string) => chalk.hex("#FB7185").bold(text),
+    border: (text: string) => chalk.hex("#0284C7")(text),
+    text: (text: string) => chalk.hex("#E0F2FE")(text),
+    highlight: (text: string) => chalk.hex("#7DD3FC").bold(text),
+    badge: (text: string) => chalk.bgHex("#082F49").hex("#38BDF8").bold(` ❄ ${text} ❅ `),
+  },
+  glyphs: {
+    bullet: "❄",
+    bulletSub: "❅",
+    success: "❄ ✓",
+    warning: "▲ ⚠",
+    error: "✖ ✗",
+    info: "◇",
+    pending: "┄",
+    progressFill: "━",
+    progressEmpty: "┈",
+    diamond: "◇",
+    treeBranch: "├┄",
+    treeLast: "└┄",
+    treeVertical: "┆ ",
+  },
+  box: {
+    topLeft: "◇",
+    topRight: "◇",
+    bottomLeft: "◇",
+    bottomRight: "◇",
+    horizontal: "┄",
+    vertical: "┆",
+    ruleCappedLeft: "◇┄┄ ❄ ",
+    ruleCappedRight: " ❅ ┄┄◇",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "◇┄  S C R I P E   G L A C I A L   A U R O R A  ┄◇",
+    "Polar Frost • Sub-Zero Latency • Frictionless Architecture",
+  ],
+};

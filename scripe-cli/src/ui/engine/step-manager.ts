@@ -51,6 +51,9 @@ export class StepTree {
 
   formatStatusBadge(status: StepStatus, durationMs?: number): string {
     const timeStr = durationMs !== undefined ? ` ${durationMs}ms` : "";
+    if (status === "info") {
+      return this.theme.colors.accent(`[ℹ INFO${timeStr}]`);
+    }
     switch (this.theme.id) {
       case "apollo-gold":
         switch (status) {

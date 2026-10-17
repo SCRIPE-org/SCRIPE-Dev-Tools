@@ -1,174 +1,167 @@
 /**
- * scripe check Pre-push quality gate
- * Runs lint, format, build, test, and locale validation in sequence.
+ * scripe check — Pre-push quality gate
+ * Runs lint, format, build, test, and locale validation in sequence
+ * powered by the SCRIPE UI Theme Engine.
  */
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { tryRun } from "../utils/runner.js";
-import * as print from "../utils/printer.js";
+import { log } from "../utils/logger.js";
+import { getActiveTheme, createStepTree } from "../ui/index.js";
 import { join } from "path";
 import { existsSync, rmSync } from "fs";
 import { isDockerRunning, checkBackendCoverage } from "../utils/coverage-checker.js";
 
 interface StepResult {
-      name: string;
-      ok: boolean;
-      duration: number;
-      error?: string;
+  name: string;
+  ok: boolean;
+  duration: number;
+  error?: string;
 }
 
 export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json?: boolean }): Promise<void> {
-      const config = loadConfig();
-      const start = Date.now();
-      const results: StepResult[] = [];
+  const config = loadConfig();
+  const theme = getActiveTheme();
+  const start = Date.now();
+  const results: StepResult[] = [];
+  const stepTree = createStepTree("Universal Monorepo Quality Gate");
 
-      print.header("Quality Gate", "");
+  // Step 1: Lint
+  {
+    const s = Date.now();
+    const fixFlag = opts?.fix ? " --fix" : "";
+    const beFormatCmd = opts?.fix
+      ? `dotnet format "${config.paths.backend.solutionFile}"`
+      : `dotnet format "${config.paths.backend.solutionFile}" --verify-no-changes`;
 
-      // Step 1: Lint
-      {
-            console.log(chalk.dim("  [1/5] Linting..."));
-            const s = Date.now();
-            const fixFlag = opts?.fix ? " --fix" : "";
-            const beFormatCmd = opts?.fix
-                  ? `dotnet format "${config.paths.backend.solutionFile}"`
-                  : `dotnet format "${config.paths.backend.solutionFile}" --verify-no-changes`;
+    const fe = tryRun(`pnpm eslint src/${fixFlag}`, { cwd: config.paths.frontend.root });
+    const be = tryRun(beFormatCmd, { cwd: config.paths.backend.root });
 
-            const fe = tryRun(`pnpm eslint src/${fixFlag}`, { cwd: config.paths.frontend.root });
-            const be = tryRun(beFormatCmd, { cwd: config.paths.backend.root });
+    const ok = fe.ok && be.ok;
+    const dur = Date.now() - s;
+    results.push({ name: "Lint", ok, duration: dur, error: !ok ? "ESLint or dotnet format reported violations" : undefined });
+    stepTree.addStep("ESLint & C# Code Analysis (Lint)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+  }
 
-            const ok = fe.ok && be.ok;
-            results.push({ name: "Lint", ok, duration: Date.now() - s });
-            printStep("Lint", ok);
+  // Step 2: Format check
+  {
+    const s = Date.now();
+    const formatCmd = opts?.fix ? "pnpm exec prettier --write ." : "pnpm exec prettier --check .";
+
+    const fe = tryRun(formatCmd, { cwd: config.paths.frontend.root });
+    const ok = fe.ok;
+    const dur = Date.now() - s;
+    results.push({ name: "Format", ok, duration: dur, error: !ok ? "Prettier formatting deviations found" : undefined });
+    stepTree.addStep("Prettier Formatting Verification", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+  }
+
+  // Step 3: Build
+  {
+    const s = Date.now();
+    const be = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore`, { cwd: config.paths.backend.root });
+    const fe = tryRun("pnpm run build", { cwd: config.paths.frontend.root });
+
+    const ok = be.ok && fe.ok;
+    const dur = Date.now() - s;
+    results.push({ name: "Build", ok, duration: dur, error: !ok ? "Backend or frontend compilation failure" : undefined });
+    stepTree.addStep("Clean Solution Build (Backend + Frontend)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+  }
+
+  // Step 4: Tests (skip if --quick)
+  if (!opts?.quick) {
+    const s = Date.now();
+    const resultsDir = join(config.paths.backend.root, "TestResults");
+    if (existsSync(resultsDir)) {
+      rmSync(resultsDir, { recursive: true, force: true });
+    }
+
+    const dockerRunning = isDockerRunning();
+    let backendCmd = `dotnet test "${config.paths.backend.solutionFile}" --no-build --collect:"XPlat Code Coverage" --results-directory "TestResults"`;
+    if (!dockerRunning) {
+      backendCmd += ` --filter "FullyQualifiedName!~API.IntegrationTests"`;
+    }
+
+    const be = tryRun(backendCmd, { cwd: config.paths.backend.root });
+    const fe = tryRun("pnpm exec vitest run --passWithNoTests", { cwd: config.paths.frontend.root });
+
+    let testsOk = be.ok && fe.ok;
+    let coverageError: string | undefined;
+
+    if (be.ok) {
+      const report = checkBackendCoverage(resultsDir, 80.0);
+      if (!report.passed) {
+        testsOk = false;
+        coverageError = `Coverage gate failed: ${report.percent.toFixed(2)}% < 80%`;
       }
+    }
 
-      // Step 2: Format check
-      {
-            console.log(chalk.dim("  [2/5] Checking formatting..."));
-            const s = Date.now();
-            const formatCmd = opts?.fix ? "pnpm exec prettier --write ." : "pnpm exec prettier --check .";
+    const dur = Date.now() - s;
+    results.push({ name: "Tests", ok: testsOk, duration: dur, error: coverageError });
+    stepTree.addStep(
+      `Test Suites & 80% Coverage Gate${!dockerRunning ? " (Docker skipped)" : ""}`,
+      testsOk ? "success" : "error",
+      `${(dur / 1000).toFixed(1)}s`
+    );
+  } else {
+    results.push({ name: "Tests", ok: true, duration: 0 });
+    stepTree.addStep("Test Suites (Skipped via --quick)", "info", "0.0s");
+  }
 
-            const fe = tryRun(formatCmd, { cwd: config.paths.frontend.root });
-            const ok = fe.ok;
-            results.push({ name: "Format", ok, duration: Date.now() - s });
-            printStep("Format", ok);
-      }
+  // Step 5: Locale validation
+  {
+    const s = Date.now();
+    try {
+      const { validateLocalesCommand } = await import("./validate-locales.js");
+      let localeOk = true;
+      const oldExit = process.exit.bind(process);
+      (process as any).exit = (code?: number) => {
+        if (code !== 0) localeOk = false;
+      };
+      await validateLocalesCommand({ missing: true });
+      (process as any).exit = oldExit;
 
-      // Step 3: Build
-      {
-            console.log(chalk.dim("  [3/5] Building..."));
-            const s = Date.now();
+      const dur = Date.now() - s;
+      results.push({ name: "Locales", ok: localeOk, duration: dur });
+      stepTree.addStep("Bilingual Locale Parity (EN/AR)", localeOk ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    } catch {
+      const dur = Date.now() - s;
+      results.push({ name: "Locales", ok: false, duration: dur, error: "Locale validation threw" });
+      stepTree.addStep("Bilingual Locale Parity (EN/AR)", "error", `${(dur / 1000).toFixed(1)}s`);
+    }
+  }
 
-            const be = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore`, { cwd: config.paths.backend.root });
-            const fe = tryRun("pnpm run build", { cwd: config.paths.frontend.root });
+  // Render step tree
+  console.log();
+  stepTree.render();
 
-            const ok = be.ok && fe.ok;
-            results.push({ name: "Build", ok, duration: Date.now() - s, error: !ok ? "Build failed" : undefined });
-            printStep("Build", ok);
-      }
+  const totalTime = Date.now() - start;
+  const allPassed = results.every((r) => r.ok);
 
-      // Step 4: Tests (skip if --quick)
-      if (!opts?.quick) {
-            console.log(chalk.dim("  [4/5] Running tests with coverage..."));
-            const s = Date.now();
+  if (opts?.json) {
+    console.log(JSON.stringify({ passed: allPassed, results, totalTimeMs: totalTime }, null, 2));
+    process.exit(allPassed ? 0 : 1);
+  }
 
-            // Clear old test results first
-            const resultsDir = join(config.paths.backend.root, "TestResults");
-            if (existsSync(resultsDir)) {
-                  rmSync(resultsDir, { recursive: true, force: true });
-            }
+  const failedSteps = results.filter((r) => !r.ok);
 
-            // Detect if Docker is running; if not, exclude integration tests
-            const dockerRunning = isDockerRunning();
-            let backendCmd = `dotnet test "${config.paths.backend.solutionFile}" --no-build --collect:"XPlat Code Coverage" --results-directory "TestResults"`;
-            if (!dockerRunning) {
-                  console.log(chalk.yellow("  ⚠ Docker daemon not detected. Skipping integration tests to avoid failures."));
-                  backendCmd += ` --filter "FullyQualifiedName!~API.IntegrationTests"`;
-            }
+  log.summary("Universal Monorepo Gate Summary", [
+    { label: "Overall Gate Status", value: allPassed ? "100% HEALTHY • READY TO PUSH" : "GATE FAILED" },
+    { label: "Execution Duration", value: `${(totalTime / 1000).toFixed(2)}s` },
+    { label: "Passed Checks", value: `${results.filter((r) => r.ok).length} / ${results.length}` },
+    ...(failedSteps.length > 0
+      ? [{ label: "Failed Stages", value: failedSteps.map((f) => f.name).join(", ") }]
+      : []),
+  ]);
 
-            const be = tryRun(backendCmd, { cwd: config.paths.backend.root });
-            const fe = tryRun("pnpm exec vitest run --passWithNoTests", { cwd: config.paths.frontend.root });
-
-            let testsOk = be.ok && fe.ok;
-            let coverageError: string | undefined;
-
-            // Check coverage if backend tests ran successfully
-            if (be.ok) {
-                  console.log(chalk.dim("  [4/5] Evaluating code coverage..."));
-                  const report = checkBackendCoverage(resultsDir, 80.0);
-                  console.log(chalk.cyan(`  📊 Backend CQRS Handlers/Entities Line Coverage: ${report.percent.toFixed(2)}% (${report.coveredLines}/${report.totalLines} lines across ${report.classesCount} classes)`));
-                  
-                  if (!report.passed) {
-                        console.log(chalk.red(`  ❌ Code coverage (${report.percent.toFixed(2)}%) is below the required 80% threshold!`));
-                        testsOk = false;
-                        coverageError = `Coverage gate failed: ${report.percent.toFixed(2)}% < 80%`;
-                  } else {
-                        console.log(chalk.green(`  ✔ Code coverage passed!`));
-                  }
-            }
-
-            results.push({ name: "Tests", ok: testsOk, duration: Date.now() - s, error: coverageError });
-            printStep("Tests", testsOk);
-      } else {
-            console.log(chalk.dim("  [4/5] Tests skipped (--quick)"));
-            results.push({ name: "Tests", ok: true, duration: 0 });
-      }
-
-      // ── Step 5: Locale validation  real deep check (parity + undefined keys) ──
-      {
-            console.log(chalk.dim("  [5/5] Validating locales..."));
-            const s = Date.now();
-
-            try {
-                  const { validateLocalesCommand } = await import("./validate-locales.js");
-                  // Run without --deep or --unused (fast mode for CI gate)
-                  // ── Exit code 1 is caught  locale step fails ──
-                  let localeOk = true;
-                  const oldExit = process.exit.bind(process);
-                  // Temporarily intercept process.exit to capture failure
-                  (process as any).exit = (code?: number) => {
-                        if (code !== 0) localeOk = false;
-                  };
-                  await validateLocalesCommand({ missing: true });
-                  (process as any).exit = oldExit;
-
-                  results.push({ name: "Locales", ok: localeOk, duration: Date.now() - s });
-                  printStep("Locales", localeOk);
-            } catch {
-                  results.push({ name: "Locales", ok: false, duration: Date.now() - s, error: "Locale validation threw" });
-                  printStep("Locales", false);
-            }
-      }
-
-      // ── Summary ──
-      const totalTime = Date.now() - start;
-      const allPassed = results.every((r) => r.ok);
-
-      if (opts?.json) {
-            console.log(JSON.stringify({ passed: allPassed, results, totalTimeMs: totalTime }, null, 2));
-            process.exit(allPassed ? 0 : 1);
-      }
-
-      console.log();
-      print.table(
-            ["Step", "Status", "Time"],
-            results.map((r) => [
-                  r.name,
-                  r.ok ? chalk.green("PASS") : chalk.red("FAIL"),
-                  `${(r.duration / 1000).toFixed(1)}s`,
-            ])
-      );
-
-      if (allPassed) {
-            print.done(`All checks passed`, totalTime);
-      } else {
-            const failed = results.filter((r) => !r.ok).map((r) => r.name).join(", ");
-            print.error(`Failed: ${failed}`);
-            process.exit(1);
-      }
-}
-
-function printStep(name: string, ok: boolean): void {
- const icon = ok ? chalk.green(" ") : chalk.red(" ");
-      console.log(`${icon} ${name}`);
+  if (!allPassed) {
+    for (const f of failedSteps) {
+      log.diagnostic({
+        title: `Gate Failure in [${f.name}]`,
+        offense: f.error || "Stage returned non-zero exit code",
+        suggestion: `Run 'scripe ${f.name.toLowerCase()}' individually to inspect and resolve violations.`,
+      });
+    }
+    process.exit(1);
+  }
 }

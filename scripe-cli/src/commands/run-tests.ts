@@ -1,99 +1,115 @@
-
 import chalk from "chalk";
-import { execSync, execFileSync } from "child_process";
 import { loadConfig } from "../config/scripe-config.js";
 import { isDockerRunning } from "../utils/coverage-checker.js";
+import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
+import { log } from "../utils/logger.js";
 
 export async function runTestsCommand(
-      target: "backend" | "frontend" | "e2e" | "all",
-      options: { watch?: boolean; coverage?: boolean }
+  target: "backend" | "frontend" | "e2e" | "all",
+  options: { watch?: boolean; coverage?: boolean }
 ) {
-      const config = loadConfig();
-      let hasError = false;
+  const config = loadConfig();
+  const theme = getActiveTheme();
+  let hasError = false;
+  const testResults: { name: string; passed: boolean; duration: string }[] = [];
 
-      // 1. Backend Tests
-      if (target === "all" || target === "backend") {
- console.log(chalk.blue.bold("\n Running Backend Tests..."));
-            try {
-                  // dotnet test doesn't support watch in the same way, but 'dotnet watch test' does.
-                  // For now we stick to standard test.
-                  // Argument-array invocation (no shell): the solution path is a config
-                  // value, not a hardcoded literal, so it can't be interpreted as extra
-                  // shell commands this way.
-                  if (!options.watch) {
-                        // Build as its own step, checked on its own exit code. `dotnet test
-                        // <sln>` on a multi-project solution can exit 0 even when one test
-                        // project fails to build -- the aggregate exit code only reflects the
-                        // projects that did build and run, so a compile error (e.g. CS2012)
-                        // can go unreported. Building first means a build failure fails this
-                        // command by itself, independent of that aggregate.
-                        execFileSync("dotnet", ["build", config.paths.backend.solutionFile, "--verbosity", "normal"], {
-                              cwd: config.paths.backend.root,
-                              stdio: "inherit"
-                        });
-                  }
+  // 1. Backend Tests
+  if (target === "all" || target === "backend") {
+    const buildRes = await executeWithTelemetry({
+      title: "Backend Test Pre-Compilation",
+      command: "dotnet",
+      args: ["build", config.paths.backend.solutionFile, "--nologo"],
+      mode: "dotnet-build",
+      cwd: config.paths.backend.root,
+      totalEstimatedSteps: 24,
+    });
 
-                  const args = options.watch
-                        ? ["watch", "test", "--project", config.paths.backend.solutionFile]
-                        : ["test", config.paths.backend.solutionFile, "--no-build", "--verbosity", "normal"];
+    if (!buildRes.ok) {
+      log.error("Backend pre-build failed before test execution.");
+      process.exit(1);
+    }
 
-                  if (options.coverage) {
-                        args.push("--collect:XPlat Code Coverage", "--results-directory", "TestResults");
-                  }
+    const testArgs = ["test", config.paths.backend.solutionFile, "--no-build", "--nologo"];
+    if (options.coverage) {
+      testArgs.push("--collect:XPlat Code Coverage", "--results-directory", "TestResults");
+    }
+    if (!isDockerRunning()) {
+      log.warn("Docker daemon not detected. Skipping integration tests.");
+      testArgs.push("--filter", "FullyQualifiedName!~API.IntegrationTests");
+    }
 
-                  if (!isDockerRunning()) {
-                        console.log(chalk.yellow("  ⚠ Docker daemon not detected. Skipping integration tests to avoid failures."));
-                        args.push("--filter", "FullyQualifiedName!~API.IntegrationTests");
-                  }
+    const testRes = await executeWithTelemetry({
+      title: "SCRIPE Backend Test Suites Execution",
+      command: "dotnet",
+      args: testArgs,
+      mode: "dotnet-test",
+      cwd: config.paths.backend.root,
+    });
 
-                  execFileSync("dotnet", args, {
-                        cwd: config.paths.backend.root,
-                        stdio: "inherit"
-                  });
- console.log(chalk.green(" Backend tests passed"));
-            } catch (e) {
- console.error(chalk.red(" Backend tests failed"));
-                  hasError = true;
-            }
-      }
+    testResults.push({
+      name: "Backend Tests",
+      passed: testRes.ok,
+      duration: `${(testRes.durationMs / 1000).toFixed(2)}s`,
+    });
 
-      // 2. Frontend Unit Tests
-      if (target === "all" || target === "frontend") {
- console.log(chalk.blue.bold("\n Running Frontend Unit Tests..."));
-            let cmd = options.watch ? "npx vitest" : "npx vitest run";
-            if (options.coverage) cmd += " --coverage";
+    if (!testRes.ok) hasError = true;
+  }
 
-            try {
-                  execSync(cmd, {
-                        cwd: config.paths.frontend.root,
-                        stdio: "inherit"
-                  });
- console.log(chalk.green(" Frontend tests passed"));
-            } catch (e) {
- console.error(chalk.red(" Frontend tests failed"));
-                  hasError = true;
-            }
-      }
+  // 2. Frontend Unit Tests
+  if (target === "all" || target === "frontend") {
+    const vitestArgs = options.watch ? [] : ["run"];
+    if (options.coverage) vitestArgs.push("--coverage");
 
-      // 3. E2E Tests
-      if (target === "all" || target === "e2e") {
- console.log(chalk.blue.bold("\n Running E2E Tests..."));
-            // E2E usually doesn't watch in CLI, but has --ui
-            const cmd = options.watch ? "npx playwright test --ui" : "npx playwright test";
+    const feRes = await executeWithTelemetry({
+      title: "SCRIPE Frontend Vitest Suites",
+      command: "npx",
+      args: ["vitest", ...vitestArgs],
+      mode: "generic",
+      cwd: config.paths.frontend.root,
+    });
 
-            try {
-                  execSync(cmd, {
-                        cwd: config.paths.frontend.root,
-                        stdio: "inherit"
-                  });
- console.log(chalk.green(" E2E tests passed"));
-            } catch (e) {
- console.error(chalk.red(" E2E tests failed"));
-                  hasError = true;
-            }
-      }
+    testResults.push({
+      name: "Frontend Unit Tests",
+      passed: feRes.ok,
+      duration: `${(feRes.durationMs / 1000).toFixed(2)}s`,
+    });
 
-      if (hasError) {
-            process.exit(1);
-      }
+    if (!feRes.ok) hasError = true;
+  }
+
+  // 3. E2E Tests
+  if (target === "all" || target === "e2e") {
+    const playwrightArgs = ["playwright", "test"];
+    if (options.watch) playwrightArgs.push("--ui");
+
+    const e2eRes = await executeWithTelemetry({
+      title: "SCRIPE Playwright E2E Verification",
+      command: "npx",
+      args: playwrightArgs,
+      mode: "generic",
+      cwd: config.paths.frontend.root,
+    });
+
+    testResults.push({
+      name: "Playwright E2E",
+      passed: e2eRes.ok,
+      duration: `${(e2eRes.durationMs / 1000).toFixed(2)}s`,
+    });
+
+    if (!e2eRes.ok) hasError = true;
+  }
+
+  // Final Execution Summary
+  log.summary("Test Execution Overview", [
+    { label: "Target Scope", value: target.toUpperCase() },
+    { label: "Overall Result", value: !hasError ? "100% SUITES PASSED" : "TEST FAILURES DETECTED" },
+    ...testResults.map((r) => ({
+      label: r.name,
+      value: `${r.passed ? theme.colors.success("PASSED") : theme.colors.error("FAILED")} (${r.duration})`,
+    })),
+  ]);
+
+  if (hasError) {
+    process.exit(1);
+  }
 }

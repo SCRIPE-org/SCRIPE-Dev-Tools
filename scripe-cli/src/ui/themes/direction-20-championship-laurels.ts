@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const championshipLaurelsTheme: CliTheme = {
+  id: "championship-laurels",
+  directionNumber: 20,
+  name: "SCRIPE Championship Laurels & Olympic Gold",
+  tagline: "The Pinnacle of Athletic Achievement & World Record Software Engineering",
+  philosophy:
+    "Olympic gold podiums, Ballon d'Or gala ceremonies, classical victory laurels, royal purple velvet, and halogen stadium floodlights.",
+  colors: {
+    primary: (text: string) => chalk.hex("#EAB308").bold(text),
+    secondary: (text: string) => chalk.hex("#C084FC")(text),
+    accent: (text: string) => chalk.hex("#FEF08A").bold(text),
+    muted: (text: string) => chalk.hex("#7E22CE")(text),
+    success: (text: string) => chalk.hex("#EAB308").bold(text),
+    warning: (text: string) => chalk.hex("#FDE047").bold(text),
+    error: (text: string) => chalk.hex("#F43F5E").bold(text),
+    border: (text: string) => chalk.hex("#A855F7")(text),
+    text: (text: string) => chalk.hex("#FAF5FF")(text),
+    highlight: (text: string) => chalk.hex("#FEF9C3").bold(text),
+    badge: (text: string) => chalk.bgHex("#3B0764").hex("#EAB308").bold(` 𐀔 ${text} 𐀔 `),
+  },
+  glyphs: {
+    bullet: "𐀔",
+    bulletSub: "⚜",
+    success: "🏆 ✓",
+    warning: "▲ ⚠",
+    error: "✖ ✗",
+    info: "👑",
+    pending: "░",
+    progressFill: "═",
+    progressEmpty: "░",
+    diamond: "⚜",
+    treeBranch: "╠═",
+    treeLast: "╚═",
+    treeVertical: "║ ",
+  },
+  box: {
+    topLeft: "╔",
+    topRight: "╗",
+    bottomLeft: "╚",
+    bottomRight: "╝",
+    horizontal: "═",
+    vertical: "║",
+    ruleCappedLeft: "╔══ 𐀔 ⚜ ",
+    ruleCappedRight: " ⚜ 𐀔 ══╗",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "╔══  S C R I P E   C H A M P I O N S H I P   G O L D  ══╗",
+    "Olympic Laurels • World Record Software • Grand Gala",
+  ],
+};

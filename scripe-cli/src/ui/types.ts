@@ -15,9 +15,19 @@ export type ThemeId =
   | "auth-nebula"
   | "tri-material"
   | "operational-zen"
-  | "sentry-radar";
+  | "sentry-radar"
+  | "carbon-monolith"
+  | "tactical-pitch"
+  | "sovereign-ledger"
+  | "glacial-aurora"
+  | "solar-plasma"
+  | "blueprint-architect"
+  | "cyber-phosphor"
+  | "velodrome-aero"
+  | "ironclad-citadel"
+  | "championship-laurels";
 
-export type ThemeNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+export type ThemeNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
 
 export interface ColorTokens {
   /** Primary brand / logo accent */
@@ -85,7 +95,7 @@ export interface CliTheme {
   subtitles: string[];
 }
 
-export type StepStatus = "pending" | "running" | "success" | "warn" | "error";
+export type StepStatus = "pending" | "running" | "success" | "warn" | "error" | "info";
 
 export interface StepItem {
   id?: string;

@@ -10,6 +10,16 @@ import {
   triMaterialTheme,
   operationalZenTheme,
   sentryRadarTheme,
+  carbonMonolithTheme,
+  tacticalPitchTheme,
+  sovereignLedgerTheme,
+  glacialAuroraTheme,
+  solarPlasmaTheme,
+  blueprintArchitectTheme,
+  cyberPhosphorTheme,
+  velodromeAeroTheme,
+  ironcladCitadelTheme,
+  championshipLaurelsTheme,
 } from "./themes/index.js";
 
 export const DEFAULT_THEME_ID: ThemeId = "tri-material";
@@ -25,6 +35,16 @@ export const THEMES: Record<ThemeId, CliTheme> = {
   "tri-material": triMaterialTheme,
   "operational-zen": operationalZenTheme,
   "sentry-radar": sentryRadarTheme,
+  "carbon-monolith": carbonMonolithTheme,
+  "tactical-pitch": tacticalPitchTheme,
+  "sovereign-ledger": sovereignLedgerTheme,
+  "glacial-aurora": glacialAuroraTheme,
+  "solar-plasma": solarPlasmaTheme,
+  "blueprint-architect": blueprintArchitectTheme,
+  "cyber-phosphor": cyberPhosphorTheme,
+  "velodrome-aero": velodromeAeroTheme,
+  "ironclad-citadel": ironcladCitadelTheme,
+  "championship-laurels": championshipLaurelsTheme,
 };
 
 const THEME_ALIASES: Record<string, ThemeId> = {
@@ -96,10 +116,83 @@ const THEME_ALIASES: Record<string, ThemeId> = {
   radar: "sentry-radar",
   crt: "sentry-radar",
   telemetry: "sentry-radar",
+  // Direction 11
+  "11": "carbon-monolith",
+  "carbon-monolith": "carbon-monolith",
+  carbon: "carbon-monolith",
+  stealth: "carbon-monolith",
+  f1: "carbon-monolith",
+  monocoque: "carbon-monolith",
+  // Direction 12
+  "12": "tactical-pitch",
+  "tactical-pitch": "tactical-pitch",
+  pitch: "tactical-pitch",
+  tactical: "tactical-pitch",
+  spatial: "tactical-pitch",
+  football: "tactical-pitch",
+  // Direction 13
+  "13": "sovereign-ledger",
+  "sovereign-ledger": "sovereign-ledger",
+  ledger: "sovereign-ledger",
+  guilloche: "sovereign-ledger",
+  swiss: "sovereign-ledger",
+  banknote: "sovereign-ledger",
+  settlement: "sovereign-ledger",
+  // Direction 14
+  "14": "glacial-aurora",
+  "glacial-aurora": "glacial-aurora",
+  glacial: "glacial-aurora",
+  aurora: "glacial-aurora",
+  frost: "glacial-aurora",
+  subzero: "glacial-aurora",
+  polar: "glacial-aurora",
+  // Direction 15
+  "15": "solar-plasma",
+  "solar-plasma": "solar-plasma",
+  plasma: "solar-plasma",
+  solar: "solar-plasma",
+  tokamak: "solar-plasma",
+  fusion: "solar-plasma",
+  // Direction 16
+  "16": "blueprint-architect",
+  "blueprint-architect": "blueprint-architect",
+  blueprint: "blueprint-architect",
+  architect: "blueprint-architect",
+  c4: "blueprint-architect",
+  cad: "blueprint-architect",
+  cyanotype: "blueprint-architect",
+  // Direction 17
+  "17": "cyber-phosphor",
+  "cyber-phosphor": "cyber-phosphor",
+  phosphor: "cyber-phosphor",
+  vt100: "cyber-phosphor",
+  matrix: "cyber-phosphor",
+  terminal: "cyber-phosphor",
+  // Direction 18
+  "18": "velodrome-aero",
+  "velodrome-aero": "velodrome-aero",
+  velodrome: "velodrome-aero",
+  aero: "velodrome-aero",
+  slipstream: "velodrome-aero",
+  kinetic: "velodrome-aero",
+  // Direction 19
+  "19": "ironclad-citadel",
+  "ironclad-citadel": "ironclad-citadel",
+  ironclad: "ironclad-citadel",
+  citadel: "ironclad-citadel",
+  pbac: "ironclad-citadel",
+  armor: "ironclad-citadel",
+  // Direction 20
+  "20": "championship-laurels",
+  "championship-laurels": "championship-laurels",
+  championship: "championship-laurels",
+  laurels: "championship-laurels",
+  olympic: "championship-laurels",
+  trophy: "championship-laurels",
 };
 
 /**
- * Return all registered themes sorted by direction number (1..10).
+ * Return all registered themes sorted by direction number (1..20).
  */
 export function listThemes(): CliTheme[] {
   return Object.values(THEMES).sort((a, b) => a.directionNumber - b.directionNumber);
@@ -110,7 +203,7 @@ export function listThemes(): CliTheme[] {
  */
 export function isValidTheme(identifier: string | number): boolean {
   if (typeof identifier === "number") {
-    return identifier >= 1 && identifier <= 10;
+    return identifier >= 1 && identifier <= 20;
   }
   const normalized = String(identifier).trim().toLowerCase();
   return Boolean(THEME_ALIASES[normalized]);

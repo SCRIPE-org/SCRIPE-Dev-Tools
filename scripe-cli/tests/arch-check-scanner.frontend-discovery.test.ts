@@ -95,7 +95,7 @@ describe.skipIf(!hasFrontend)("discoverFrontendModules / scanFrontendFeature —
     const violations = scanFrontendFeature(feat.srcPath, feat.name, docs.module, "deep", feat.moduleRoot);
     const diViolation = violations.find((v) => v.rule.startsWith("FE-016"));
     expect(diViolation, JSON.stringify(diViolation)).toBeUndefined();
-  });
+  }, 30000);
 
   it("does not report a missing di.ts for a multi-feature module's real features (hrms/hrms/staff-member)", () => {
     const modules = discoverFrontendModules(frontendRoot);

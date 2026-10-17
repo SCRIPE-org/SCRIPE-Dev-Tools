@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const blueprintArchitectTheme: CliTheme = {
+  id: "blueprint-architect",
+  directionNumber: 16,
+  name: "SCRIPE C4 Architectural Blueprint",
+  tagline: "Clean Architecture Cyanotype Drafting & CAD Structural Precision",
+  philosophy:
+    "Master architectural blueprints, C4 Container drafting crosshairs, technical cyanotype cobalt, and strict 3-project clean architecture boundaries.",
+  colors: {
+    primary: (text: string) => chalk.hex("#60A5FA").bold(text),
+    secondary: (text: string) => chalk.hex("#93C5FD")(text),
+    accent: (text: string) => chalk.hex("#F59E0B").bold(text),
+    muted: (text: string) => chalk.hex("#6B7280")(text),
+    success: (text: string) => chalk.hex("#38BDF8").bold(text),
+    warning: (text: string) => chalk.hex("#F59E0B").bold(text),
+    error: (text: string) => chalk.hex("#EF4444").bold(text),
+    border: (text: string) => chalk.hex("#1D4ED8")(text),
+    text: (text: string) => chalk.hex("#EFF6FF")(text),
+    highlight: (text: string) => chalk.hex("#DBEAFE").bold(text),
+    badge: (text: string) => chalk.bgHex("#1E3A8A").hex("#60A5FA").bold(` ┼ ${text} ┼ `),
+  },
+  glyphs: {
+    bullet: "┼",
+    bulletSub: "╂",
+    success: "┼ ✓",
+    warning: "▲ ⚠",
+    error: "✖ ✗",
+    info: "╬",
+    pending: "·",
+    progressFill: "█",
+    progressEmpty: "·",
+    diamond: "┼",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "┏",
+    topRight: "┓",
+    bottomLeft: "┗",
+    bottomRight: "┛",
+    horizontal: "╍",
+    vertical: "╏",
+    ruleCappedLeft: "┏╍╍ [ ┼ ",
+    ruleCappedRight: " ┼ ] ╍╍┓",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "┏╍  S C R I P E   C 4   B L U E P R I N T   C A D  ╍┓",
+    "Cyanotype Drafting • Clean Architecture • Structural CAD",
+  ],
+};

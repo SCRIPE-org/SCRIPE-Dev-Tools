@@ -25,6 +25,7 @@ import {
   Settings,
   Building2,
   BookOpen,
+  Palette,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -80,6 +81,7 @@ const navGroups: NavGroup[] = [
   {
     label: "System",
     items: [
+      { href: "/themes", label: "Theme Lab (20)", icon: Palette },
       { href: "/settings", label: "Settings", icon: Settings },
     ],
   },

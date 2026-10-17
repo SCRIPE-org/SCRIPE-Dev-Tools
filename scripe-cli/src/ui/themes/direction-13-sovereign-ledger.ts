@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const sovereignLedgerTheme: CliTheme = {
+  id: "sovereign-ledger",
+  directionNumber: 13,
+  name: "SCRIPE Sovereign Ledger & Guilloche",
+  tagline: "Swiss Banking Security Printing & Multi-Tenant Audit Settlement",
+  philosophy:
+    "Swiss central banking vaults, banknote intaglio guilloche patterns, deep sovereign sapphire, antique gold leaf, and cryptographic immutability.",
+  colors: {
+    primary: (text: string) => chalk.hex("#D97706").bold(text),
+    secondary: (text: string) => chalk.hex("#38BDF8")(text),
+    accent: (text: string) => chalk.hex("#FDE047").bold(text),
+    muted: (text: string) => chalk.hex("#64748B")(text),
+    success: (text: string) => chalk.hex("#10B981").bold(text),
+    warning: (text: string) => chalk.hex("#F59E0B").bold(text),
+    error: (text: string) => chalk.hex("#E11D48").bold(text),
+    border: (text: string) => chalk.hex("#1E3A8A")(text),
+    text: (text: string) => chalk.hex("#F8FAFC")(text),
+    highlight: (text: string) => chalk.hex("#FCD34D").bold(text),
+    badge: (text: string) => chalk.bgHex("#0F172A").hex("#F59E0B").bold(` ⟦ § ${text} § ⟧ `),
+  },
+  glyphs: {
+    bullet: "§",
+    bulletSub: "¶",
+    success: "⟦✔⟧",
+    warning: "⟦⚠⟧",
+    error: "⟦✗⟧",
+    info: "‡",
+    pending: "░",
+    progressFill: "═",
+    progressEmpty: "░",
+    diamond: "§",
+    treeBranch: "╠═",
+    treeLast: "╚═",
+    treeVertical: "║ ",
+  },
+  box: {
+    topLeft: "╔",
+    topRight: "╗",
+    bottomLeft: "╚",
+    bottomRight: "╝",
+    horizontal: "═",
+    vertical: "║",
+    ruleCappedLeft: "╔═ ⟦ § ",
+    ruleCappedRight: " § ⟧ ═╗",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "╔══  S C R I P E   S O V E R E I G N   L E D G E R  ══╗",
+    "Swiss Guilloche • Immutable Audit • Entitlements Settlement",
+  ],
+};

@@ -6,11 +6,12 @@ import { useEngine } from "@/hooks/use-engine";
 import { toast } from "sonner";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { useState } from "react";
+import Link from "next/link";
 import {
   Settings, Keyboard, Shield, Trash2, Download,
   RefreshCw, Info, Wrench, Search, FileText,
   Lock, Eye, Globe, KeyRound, Send, Users,
-  WifiOff,
+  WifiOff, Palette, Sparkles, ExternalLink,
 } from "lucide-react";
 
 import { SHORTCUTS } from "@/hooks/use-shortcuts";
@@ -52,6 +53,84 @@ export default function SettingsPage() {
           <p className="text-sm text-amber-300">Connect the engine for full functionality.</p>
         </div>
       )}
+
+      {/* Active Theme & Terminal Appearance */}
+      <section>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <Palette className="w-4 h-4 text-amber-400" />
+            <h2 className="text-sm font-semibold text-[rgb(var(--text-secondary))] uppercase tracking-wider">
+              CLI & Studio Appearance (20 Master Themes)
+            </h2>
+          </div>
+          <Link
+            href="/themes"
+            className="flex items-center gap-1.5 text-xs text-amber-400 hover:text-amber-300 font-medium transition-colors"
+          >
+            <span>Open Theme Lab</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        <div className="rounded-2xl border border-[rgb(var(--border-subtle))] bg-gradient-to-br from-[rgb(var(--bg-surface))] to-amber-950/10 p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-lime-400 animate-pulse" />
+                <h3 className="text-base font-bold text-[rgb(var(--text-primary))]">
+                  Direction 8: SCRIPE Tri-Material Relay Monolith (Active Flagship)
+                </h3>
+              </div>
+              <p className="text-xs text-[rgb(var(--text-muted))] mt-1">
+                Authentic Brand Palette: Signal Lime (#C6FF00), Mineral Silver (#D7D8D6), Graphite Slate (#3F4347).
+              </p>
+            </div>
+            <Link
+              href="/themes"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/30 hover:bg-amber-500/20 transition-all"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Switch Direction (1 – 20)
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[rgb(var(--border-subtle))]">
+            {[
+              { num: 8, name: "Tri-Material (Flagship)", color: "#C6FF00" },
+              { num: 1, name: "Titanium Cyber", color: "#00F0FF" },
+              { num: 5, name: "Apollo Molten Gold", color: "#F59E0B" },
+              { num: 3, name: "Sovereign Emerald", color: "#10B981" },
+            ].map((fav) => (
+              <button
+                key={fav.num}
+                onClick={async () => {
+                  try {
+                    await engineApi.executeCommand("theme", ["set", String(fav.num)]);
+                    await engineApi.setPreference("theme", String(fav.num));
+                    toast.success(`Switched to Direction ${fav.num}: ${fav.name}`);
+                  } catch (err: any) {
+                    toast.error(err.message);
+                  }
+                }}
+                className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--bg-base))] border border-[rgb(var(--border-subtle))] hover:border-amber-500/40 text-left transition-all"
+              >
+                <div
+                  className="w-3.5 h-3.5 rounded-full shadow-sm shrink-0"
+                  style={{ backgroundColor: fav.color }}
+                />
+                <div className="overflow-hidden">
+                  <div className="text-[11px] font-bold text-[rgb(var(--text-primary))] truncate">
+                    {fav.name}
+                  </div>
+                  <div className="text-[9px] text-[rgb(var(--text-muted))]">
+                    Direction {fav.num}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* Studio Preferences */}
       <section>

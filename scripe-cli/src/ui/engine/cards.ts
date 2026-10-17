@@ -20,6 +20,10 @@ export function buildFramedCardString(
   const boxW = Math.min(getTerminalWidth(80, 60, 92), 92);
   const leftBorderLen = stripAnsi(theme.box.vertical).length;
   const rightBorderLen = stripAnsi(theme.box.vertical).length;
+  const topLeftLen = stripAnsi(theme.box.topLeft).length;
+  const topRightLen = stripAnsi(theme.box.topRight).length;
+  const bottomLeftLen = stripAnsi(theme.box.bottomLeft).length;
+  const bottomRightLen = stripAnsi(theme.box.bottomRight).length;
   const innerW = boxW - leftBorderLen - rightBorderLen - 2;
 
   const lines: string[] = [];
@@ -28,19 +32,21 @@ export function buildFramedCardString(
   if (title) {
     const formattedTitle = ` ${theme.colors.accent(title)} `;
     const titleLen = stripAnsi(formattedTitle).length;
-    const remaining = Math.max(2, boxW - 2 - titleLen - 2);
+    const remaining = Math.max(2, boxW - topLeftLen - topRightLen - titleLen - 2);
     topBorder =
       theme.colors.border(theme.box.topLeft + theme.box.horizontal.repeat(2)) +
       formattedTitle +
       theme.colors.border(theme.box.horizontal.repeat(remaining) + theme.box.topRight);
   } else {
+    const topRepeat = Math.max(0, boxW - topLeftLen - topRightLen);
     topBorder = theme.colors.border(
-      theme.box.topLeft + theme.box.horizontal.repeat(boxW - 2) + theme.box.topRight
+      theme.box.topLeft + theme.box.horizontal.repeat(topRepeat) + theme.box.topRight
     );
   }
 
+  const bottomRepeat = Math.max(0, boxW - bottomLeftLen - bottomRightLen);
   const bottomBorder = theme.colors.border(
-    theme.box.bottomLeft + theme.box.horizontal.repeat(boxW - 2) + theme.box.bottomRight
+    theme.box.bottomLeft + theme.box.horizontal.repeat(bottomRepeat) + theme.box.bottomRight
   );
 
   lines.push(`  ${topBorder}`);

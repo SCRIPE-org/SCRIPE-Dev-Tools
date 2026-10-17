@@ -8,7 +8,7 @@ import { localeAddCommand, localeSyncCommand } from "../commands/advanced.js";
 import { localeStatsCommand, localeFixUndefinedCommand, localeExportCommand } from "../commands/locale-commands.js";
 import { envInitCommand, envValidateCommand, envGenerateCommand } from "../commands/env.js";
 import { secretsGenerateCommand, auditCommand } from "../commands/security.js";
-import { tenantListCommand, tenantCloneCommand, tenantExportCommand, cacheFlushCommand, cacheStatsCommand, webhookTestCommand, featureToggleCommand, featureListCommand, licenseCheckCommand, secretScanCommand, corsCheckCommand, permissionsAuditCommand } from "../commands/enterprise.js";
+import { tenantListCommand, tenantCloneCommand, tenantExportCommand, tenantVerifyCommand, cacheFlushCommand, cacheStatsCommand, webhookTestCommand, featureToggleCommand, featureListCommand, licenseCheckCommand, secretScanCommand, corsCheckCommand, permissionsAuditCommand } from "../commands/enterprise.js";
 
 import { registerThemeCommands } from "../commands/theme.js";
 
@@ -120,6 +120,11 @@ export function registerEnterpriseCommands(program: Command): void {
   tenant.command("list").description("List all tenants")
     .option("--json", "JSON output")
     .action((opts) => tenantListCommand(opts));
+  tenant.command("verify").description("Audit multi-tenant boundary and EF query filters across modules")
+    .option("-m, --module <name>", "Specific module")
+    .option("--strict", "Strict mode (fails on un-scoped entities)")
+    .option("--json", "JSON output")
+    .action((opts) => tenantVerifyCommand(opts));
   tenant.command("clone").description("Deep clone a tenant for debugging")
     .argument("<id>", "Tenant ID")
     .option("--target <env>", "Target environment", "dev")

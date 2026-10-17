@@ -15,38 +15,84 @@ export function registerBuildDevCommands(program: Command): void {
   // ── Build ──
   const build = program.command("build").description("Build backend, frontend, or CLI");
   build.command("backend").description("dotnet build (verify compilation)")
-    .action(async () => {
-      const { execSync } = await import("child_process");
+    .option("--release", "Build in Release configuration")
+    .option("--no-restore", "Skip implicit restore")
+    .action(async (opts: Record<string, unknown>) => {
       const { ensureRestore } = await import("../utils/resolve-environment.js");
+      const { executeWithTelemetry } = await import("../ui/index.js");
       ensureRestore();
-      console.log(chalk.cyan("⚡ Building backend..."));
       const backendConfig = loadConfig().paths.backend;
-      execSync(`dotnet build "${backendConfig.solutionFile}"`, { stdio: "inherit", cwd: backendConfig.root });
+      const args = ["build", backendConfig.solutionFile, "--nologo"];
+      if (opts.release) args.push("-c", "Release");
+      if (opts.restore === false) args.push("--no-restore");
+
+      const res = await executeWithTelemetry({
+        title: "SCRIPE Backend Solution Compilation",
+        command: "dotnet",
+        args,
+        mode: "dotnet-build",
+        cwd: backendConfig.root,
+        totalEstimatedSteps: 24,
+      });
+      if (!res.ok) process.exit(res.exitCode);
     });
+
   build.command("frontend").description("Next.js production build")
     .action(async () => {
-      const { execSync } = await import("child_process");
-      console.log(chalk.cyan("⚡ Building frontend..."));
-      execSync("pnpm run build", { stdio: "inherit", cwd: loadConfig().paths.frontend.root });
+      const { executeWithTelemetry } = await import("../ui/index.js");
+      const res = await executeWithTelemetry({
+        title: "SCRIPE Frontend Production Build (Turbopack)",
+        command: "pnpm",
+        args: ["run", "build"],
+        mode: "pnpm-build",
+        cwd: loadConfig().paths.frontend.root,
+      });
+      if (!res.ok) process.exit(res.exitCode);
     });
-  build.command("all").description("Build everything")
-    .action(async () => {
-      const { execSync } = await import("child_process");
+
+  build.command("all").description("Build backend and frontend with unified telemetry")
+    .option("--release", "Build backend in Release configuration")
+    .action(async (opts: Record<string, unknown>) => {
       const { ensureRestore } = await import("../utils/resolve-environment.js");
+      const { executeWithTelemetry } = await import("../ui/index.js");
       ensureRestore();
-      console.log(chalk.cyan("⚡ Building backend..."));
       const backendConfig = loadConfig().paths.backend;
-      execSync(`dotnet build "${backendConfig.solutionFile}"`, { stdio: "inherit", cwd: backendConfig.root });
-      console.log(chalk.cyan("⚡ Building frontend..."));
-      execSync("pnpm run build", { stdio: "inherit", cwd: loadConfig().paths.frontend.root });
+      const beArgs = ["build", backendConfig.solutionFile, "--nologo"];
+      if (opts.release) beArgs.push("-c", "Release");
+
+      const beRes = await executeWithTelemetry({
+        title: "SCRIPE Backend Solution Compilation",
+        command: "dotnet",
+        args: beArgs,
+        mode: "dotnet-build",
+        cwd: backendConfig.root,
+        totalEstimatedSteps: 24,
+      });
+      if (!beRes.ok) process.exit(beRes.exitCode);
+
+      const feRes = await executeWithTelemetry({
+        title: "SCRIPE Frontend Production Build (Turbopack)",
+        command: "pnpm",
+        args: ["run", "build"],
+        mode: "pnpm-build",
+        cwd: loadConfig().paths.frontend.root,
+      });
+      if (!feRes.ok) process.exit(feRes.exitCode);
     });
+
   build.command("cli").description("Rebuild CLI from source")
     .action(async () => {
-      const { execSync } = await import("child_process");
+      const { executeWithTelemetry } = await import("../ui/index.js");
       const { resolveDevToolDir } = await import("../config/scripe-config.js");
-      console.log(chalk.cyan("⚡ Building CLI..."));
       const cliDir = resolveDevToolDir(loadConfig().rootDir, "scripe-cli");
-      execSync("npm run build", { stdio: "inherit", cwd: cliDir });
+      const res = await executeWithTelemetry({
+        title: "SCRIPE CLI TypeScript Compilation",
+        command: "npm",
+        args: ["run", "build"],
+        mode: "generic",
+        cwd: cliDir,
+      });
+      if (!res.ok) process.exit(res.exitCode);
     });
 
   // ── Install ──

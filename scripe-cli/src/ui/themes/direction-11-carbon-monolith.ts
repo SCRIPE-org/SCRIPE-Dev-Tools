@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const carbonMonolithTheme: CliTheme = {
+  id: "carbon-monolith",
+  directionNumber: 11,
+  name: "SCRIPE Carbon Monolith (Stealth F1)",
+  tagline: "Formula 1 Pre-Season Carbon Monocoque & Telemetry Razor Lime",
+  philosophy:
+    "Aerospace-grade pre-preg carbon fiber chassis, matte weave textures, razor-sharp hairlines, and laser lime telemetry. Zero bloat, surgical telemetry.",
+  colors: {
+    primary: (text: string) => chalk.hex("#C6FF00").bold(text),
+    secondary: (text: string) => chalk.hex("#94A3B8")(text),
+    accent: (text: string) => chalk.hex("#F8FAFC").bold(text),
+    muted: (text: string) => chalk.hex("#475569")(text),
+    success: (text: string) => chalk.hex("#C6FF00").bold(text),
+    warning: (text: string) => chalk.hex("#FACC15").bold(text),
+    error: (text: string) => chalk.hex("#F43F5E").bold(text),
+    border: (text: string) => chalk.hex("#262A2E")(text),
+    text: (text: string) => chalk.hex("#E2E8F0")(text),
+    highlight: (text: string) => chalk.hex("#C6FF00").bold(text),
+    badge: (text: string) => chalk.bgHex("#151719").hex("#C6FF00").bold(` ▞ ${text} ▚ `),
+  },
+  glyphs: {
+    bullet: "▶",
+    bulletSub: "▷",
+    success: "✔",
+    warning: "▲",
+    error: "✖",
+    info: "▷",
+    pending: "▱",
+    progressFill: "▰",
+    progressEmpty: "▱",
+    diamond: "❯",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "┌",
+    topRight: "┐",
+    bottomLeft: "└",
+    bottomRight: "┘",
+    horizontal: "─",
+    vertical: "│",
+    ruleCappedLeft: "┌─ [ ",
+    ruleCappedRight: " ] ─┐",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "┌─  S C R I P E   C A R B O N   M O N O C O Q U E  ─┐",
+    "Stealth Carbon Weave • Telemetry Razor Lime • F1 Precision",
+  ],
+};

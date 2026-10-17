@@ -23,7 +23,7 @@ export function buildThemePreviewString(themeIdentifier: string | number | CliTh
   // Theme Header Badge
   const isDefault = theme.id === "tri-material";
   const defBadge = isDefault ? chalk.bgHex("#C6FF00").black.bold(" ★ ACTIVE FLAGSHIP DEFAULT ") : "";
-  const dirBadge = chalk.bgHex("#334155").white.bold(` DIRECTION ${theme.directionNumber} OF 10 `);
+  const dirBadge = chalk.bgHex("#334155").white.bold(` DIRECTION ${theme.directionNumber} OF 20 `);
 
   out.push("");
   out.push(`${dirBadge} ${defBadge}`);
@@ -58,7 +58,13 @@ export function buildThemePreviewString(themeIdentifier: string | number | CliTh
   out.push("");
 
   // 4. Progress Bars
-  if (theme.id === "hyper-neon" || theme.id === "sentry-radar") {
+  if (
+    theme.id === "hyper-neon" ||
+    theme.id === "sentry-radar" ||
+    theme.id === "carbon-monolith" ||
+    theme.id === "solar-plasma" ||
+    theme.id === "velodrome-aero"
+  ) {
     // Multi-lane progress
     const lanes = [
       { tag: "CORE:BACKEND", percent: 100, statusText: "32/32 Modules OK (0.8s)" },

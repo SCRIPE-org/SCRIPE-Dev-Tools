@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const cyberPhosphorTheme: CliTheme = {
+  id: "cyber-phosphor",
+  directionNumber: 17,
+  name: "SCRIPE 1999 VT100 CRT & Digital Rain",
+  tagline: "Subterranean Hacker Terminal & P1 Monochromatic Green Matrix",
+  philosophy:
+    "DEC VT100 CRT green phosphor monitors, 1999 subterranean cyber-decks, matrix digital rain fragments, and pure retro assembly-level engineering.",
+  colors: {
+    primary: (text: string) => chalk.hex("#22C55E").bold(text),
+    secondary: (text: string) => chalk.hex("#4ADE80")(text),
+    accent: (text: string) => chalk.hex("#86EFAC").bold(text),
+    muted: (text: string) => chalk.hex("#166534")(text),
+    success: (text: string) => chalk.hex("#22C55E").bold(text),
+    warning: (text: string) => chalk.hex("#86EFAC").bold(text),
+    error: (text: string) => chalk.hex("#F87171").bold(text),
+    border: (text: string) => chalk.hex("#15803D")(text),
+    text: (text: string) => chalk.hex("#DCFCE7")(text),
+    highlight: (text: string) => chalk.hex("#F0FDF4").bold(text),
+    badge: (text: string) => chalk.bgHex("#14532D").hex("#22C55E").bold(` [ ${text} ] `),
+  },
+  glyphs: {
+    bullet: ">",
+    bulletSub: ":",
+    success: "[OK]",
+    warning: "[WARN]",
+    error: "[ERR]",
+    info: "[*]",
+    pending: "░",
+    progressFill: "█",
+    progressEmpty: "░",
+    diamond: "#",
+    treeBranch: "+-",
+    treeLast: "\\-",
+    treeVertical: "| ",
+  },
+  box: {
+    topLeft: "+",
+    topRight: "+",
+    bottomLeft: "+",
+    bottomRight: "+",
+    horizontal: "-",
+    vertical: "|",
+    ruleCappedLeft: "+-- [ ",
+    ruleCappedRight: " ] --+",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "+--  S C R I P E   V T 1 0 0   P H O S P H O R   C R T  --+",
+    "P1 Green Phosphor • Matrix Digital Rain • Assembly Ethos",
+  ],
+};

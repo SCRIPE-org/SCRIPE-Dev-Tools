@@ -29,7 +29,7 @@ export function registerThemeCommands(program: Command): void {
   const themeCmd = program
     .command("theme")
     .alias("themes")
-    .description("Switch and preview world-class CLI visual themes (10 design directions)");
+    .description("Switch and preview world-class CLI visual themes (20 design directions)");
 
   // Default action: interactive selector or list
   themeCmd.action(async () => {
@@ -43,21 +43,21 @@ export function registerThemeCommands(program: Command): void {
   // scripe theme list
   themeCmd
     .command("list")
-    .description("List all 10 visual design directions with palette previews and active status")
+    .description("List all 20 visual design directions with palette previews and active status")
     .option("--json", "Output as JSON")
     .action((opts) => themeListCommand(opts));
 
   // scripe theme set <theme>
   themeCmd
     .command("set <theme>")
-    .description("Set and persist the active CLI theme (1-10 or theme ID e.g. tri-material)")
+    .description("Set and persist the active CLI theme (1-20 or theme ID e.g. tri-material)")
     .action((themeArg) => themeSetCommand(themeArg));
 
   // scripe theme preview [theme]
   themeCmd
     .command("preview [theme]")
-    .description("Preview live terminal mockup of a theme (or all 10 if omitted)")
-    .option("--all", "Force preview of all 10 themes")
+    .description("Preview live terminal mockup of a theme (or all 20 if omitted)")
+    .option("--all", "Force preview of all 20 themes")
     .action((themeArg, opts) => themePreviewCommand(themeArg, opts));
 
   // scripe theme current
@@ -98,7 +98,7 @@ export function themeListCommand(opts: { json?: boolean }): void {
   );
   console.log(
     chalk.bold.white(
-      "   SCRIPE CLI VISUAL DESIGN SUITE — 10 WORLD-CLASS DIRECTIONS"
+      "   SCRIPE CLI VISUAL DESIGN SUITE — 20 WORLD-CLASS DIRECTIONS"
     )
   );
   console.log(
@@ -137,7 +137,7 @@ export function themeListCommand(opts: { json?: boolean }): void {
   console.log(
     chalk.dim(
       "  To switch theme:  " +
-        chalk.white.bold("scripe theme set <1-10 | id>") +
+        chalk.white.bold("scripe theme set <1-20 | id>") +
         "  (e.g., " +
         chalk.hex("#C6FF00")("scripe theme set 8") +
         ")"
@@ -161,16 +161,26 @@ export function themeSetCommand(themeArg: string): void {
     console.log(chalk.red("  ✗ Invalid theme identifier: ") + chalk.bold(themeArg));
     console.log();
     console.log(chalk.dim("  Valid themes:"));
-    console.log(chalk.yellow("     1 | titanium-cyber    ") + chalk.dim("— Titanium Cyber-Enterprise"));
-    console.log(chalk.yellow("     2 | hyper-neon        ") + chalk.dim("— Hyper-Monolith Neon Synth"));
-    console.log(chalk.yellow("     3 | sovereign-emerald ") + chalk.dim("— Sovereign Glass & Emerald"));
-    console.log(chalk.yellow("     4 | nordic-minimal    ") + chalk.dim("— Nordic Minimalist Brutalism"));
-    console.log(chalk.yellow("     5 | apollo-gold       ") + chalk.dim("— Apollo Obsidian & Molten Gold"));
-    console.log(chalk.hex("#C6FF00")("     6 | relay-hex         ") + chalk.dim("— Quantum Hex & Relay Mesh"));
-    console.log(chalk.hex("#8B5CF6")("     7 | auth-nebula       ") + chalk.dim("— Auth Nebula & Celestial Vault"));
-    console.log(chalk.hex("#C6FF00")("     8 | tri-material      ") + chalk.bold.hex("#C6FF00")("— SCRIPE Tri-Material Relay Monolith (Flagship Default)"));
-    console.log(chalk.hex("#61D49A")("     9 | operational-zen   ") + chalk.dim("— Operational Zen & Enso Harmony"));
-    console.log(chalk.hex("#FF6B6B")("    10 | sentry-radar      ") + chalk.dim("— Sentry Radar & Tactical Horizon"));
+    console.log(chalk.yellow("     1 | titanium-cyber       ") + chalk.dim("— Titanium Cyber-Enterprise"));
+    console.log(chalk.yellow("     2 | hyper-neon           ") + chalk.dim("— Hyper-Monolith Neon Synth"));
+    console.log(chalk.yellow("     3 | sovereign-emerald    ") + chalk.dim("— Sovereign Glass & Emerald"));
+    console.log(chalk.yellow("     4 | nordic-minimal       ") + chalk.dim("— Nordic Minimalist Brutalism"));
+    console.log(chalk.yellow("     5 | apollo-gold          ") + chalk.dim("— Apollo Obsidian & Molten Gold"));
+    console.log(chalk.hex("#C6FF00")("     6 | relay-hex            ") + chalk.dim("— Quantum Hex & Relay Mesh"));
+    console.log(chalk.hex("#8B5CF6")("     7 | auth-nebula          ") + chalk.dim("— Auth Nebula & Celestial Vault"));
+    console.log(chalk.hex("#C6FF00")("     8 | tri-material         ") + chalk.bold.hex("#C6FF00")("— SCRIPE Tri-Material Relay Monolith (Flagship Default)"));
+    console.log(chalk.hex("#61D49A")("     9 | operational-zen      ") + chalk.dim("— Operational Zen & Enso Harmony"));
+    console.log(chalk.hex("#FF6B6B")("    10 | sentry-radar         ") + chalk.dim("— Sentry Radar & Tactical Horizon"));
+    console.log(chalk.hex("#C6FF00")("    11 | carbon-monolith      ") + chalk.dim("— Carbon Monolith (Stealth F1)"));
+    console.log(chalk.hex("#16A34A")("    12 | tactical-pitch       ") + chalk.dim("— Tactical Pitch & Spatial Radar"));
+    console.log(chalk.hex("#D97706")("    13 | sovereign-ledger     ") + chalk.dim("— Sovereign Ledger & Guilloche"));
+    console.log(chalk.hex("#38BDF8")("    14 | glacial-aurora       ") + chalk.dim("— Glacial Aurora (Polar Frost)"));
+    console.log(chalk.hex("#F97316")("    15 | solar-plasma         ") + chalk.dim("— Thermonuclear Plasma Core"));
+    console.log(chalk.hex("#60A5FA")("    16 | blueprint-architect  ") + chalk.dim("— C4 Architectural Blueprint"));
+    console.log(chalk.hex("#22C55E")("    17 | cyber-phosphor       ") + chalk.dim("— 1999 VT100 CRT & Digital Rain"));
+    console.log(chalk.hex("#00F0FF")("    18 | velodrome-aero       ") + chalk.dim("— Velodrome Kinetic Slipstream"));
+    console.log(chalk.hex("#94A3B8")("    19 | ironclad-citadel     ") + chalk.dim("— Cryptographic PBAC Citadel"));
+    console.log(chalk.hex("#EAB308")("    20 | championship-laurels ") + chalk.dim("— Championship Laurels & Olympic Gold"));
     console.log();
     process.exitCode = 1;
     return;
@@ -189,7 +199,7 @@ export function themeSetCommand(themeArg: string): void {
   console.log(
     `  ${theme.colors.primary(theme.glyphs.diamond)} ${theme.colors.success(`THEME ACTIVATED: ${theme.name}`)}`
   );
-  console.log(`    ${theme.colors.muted("Direction:")} ${theme.colors.highlight(`Direction ${theme.directionNumber} of 10`)}`);
+  console.log(`    ${theme.colors.muted("Direction:")} ${theme.colors.highlight(`Direction ${theme.directionNumber} of 20`)}`);
   console.log(`    ${theme.colors.muted("Theme ID :")} ${theme.colors.accent(theme.id)}`);
   console.log(`    ${theme.colors.muted("Tagline  :")} ${theme.colors.text(theme.tagline)}`);
   if (savedLocations.length > 0) {
@@ -250,7 +260,7 @@ export function themeCurrentCommand(opts: { json?: boolean }): void {
   console.log(
     `  ${current.colors.primary(current.glyphs.diamond)} ${current.colors.highlight("CURRENT ACTIVE THEME:")} ${current.name}`
   );
-  console.log(`    ${current.colors.muted("Direction:")} Direction ${current.directionNumber} of 10`);
+  console.log(`    ${current.colors.muted("Direction:")} Direction ${current.directionNumber} of 20`);
   console.log(`    ${current.colors.muted("ID       :")} ${current.id}`);
   console.log(`    ${current.colors.muted("Tagline  :")} ${current.tagline}`);
   console.log(`    ${current.colors.muted("Default  :")} ${current.id === "tri-material" ? "Yes (Flagship Default)" : "No"}`);
@@ -270,7 +280,7 @@ async function promptThemeSelection(): Promise<void> {
   }));
 
   choices.push({
-    name: "▶ Preview all 10 visual directions in terminal",
+    name: "▶ Preview all 20 visual directions in terminal",
     value: "PREVIEW_ALL",
   });
 
