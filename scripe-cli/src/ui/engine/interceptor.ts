@@ -214,18 +214,64 @@ export function parseNextBuildLine(rawLine: string): TelemetryEvent | null {
     return { type: "phase", label: "Optimizing production build with Turbopack" };
   }
 
+  // Detailed static page generation counters: `Generating static pages (42/150)`
+  const pagesProgressMatch = line.match(/generating static pages\s*\((\d+)\/(\d+)\)/i);
+  if (pagesProgressMatch) {
+    return {
+      type: "phase",
+      label: `Generating static pages (${pagesProgressMatch[1]}/${pagesProgressMatch[2]})`,
+    };
+  }
+
   if (/generating static pages/i.test(line) || /collecting page data/i.test(line)) {
     return { type: "phase", label: "Collecting page data & generating static routes" };
   }
 
-  // Route compilation: `✓ Compiled /admin/venues in 420ms (1240 modules)`
-  const routeMatch = line.match(/^[✓✔]\s*Compiled\s+([^\s]+)\s+in\s+([^\s]+)(?:\s+\((\d+)\s+modules\))?/i);
+  if (/finalizing page optimization/i.test(line)) {
+    return { type: "phase", label: "Finalizing page optimization & bundles" };
+  }
+
+  if (/collecting build traces/i.test(line)) {
+    return { type: "phase", label: "Collecting build traces & telemetry" };
+  }
+
+  if (/compiled successfully/i.test(line)) {
+    return { type: "phase", label: "Compilation succeeded (Turbopack)" };
+  }
+
+  // Route compilation: `✓ Compiled /admin/venues in 420ms (1240 modules)` or `Compiled /admin/venues in 420ms`
+  const routeMatch = line.match(/^(?:[✓✔]\s*)?Compiled\s+([^\s]+)\s+in\s+([^\s]+)(?:\s+\((\d+)\s+modules\))?/i);
   if (routeMatch) {
     return {
       type: "route-compiled",
       route: routeMatch[1].trim(),
       duration: routeMatch[2].trim(),
       modules: routeMatch[3] ? parseInt(routeMatch[3], 10) : undefined,
+    };
+  }
+
+  // Route rows from Next.js summary: `├ ○ /admin/venues`, `│ ƒ /api/users`, `┌ ● /`
+  const routeRowMatch = line.match(/^[┌├└│]\s*[○●λƒ]\s*([^\s]+)/);
+  if (routeRowMatch) {
+    return {
+      type: "route-compiled",
+      route: routeRowMatch[1].trim(),
+    };
+  }
+
+  // Error lines
+  if (/^Failed to compile/i.test(line) || /^Type error:/i.test(line)) {
+    return {
+      type: "error",
+      message: line,
+    };
+  }
+
+  // Warning lines
+  if (/^Warning:/i.test(line) || /^warn\s*-\s*/i.test(line)) {
+    return {
+      type: "warning",
+      message: line,
     };
   }
 
@@ -348,6 +394,79 @@ export interface TelemetryExecutionResult {
 }
 
 /**
+ * Initial status label by execution mode
+ */
+export function getInitialTelemetryStatus(mode: TelemetryMode, title: string): string {
+  switch (mode) {
+    case "pnpm-build":
+    case "pnpm-next":
+      return "Compiling Next.js modules & bundling routes";
+    case "dotnet-build":
+      return "Compiling .NET solution & project references";
+    case "dotnet-test":
+      return "Executing test suites & assertions";
+    case "dotnet-ef":
+      return "Applying database schema migrations";
+    case "dotnet-run":
+      return "Executing runtime pipeline & database seeding";
+    case "package-manager":
+      return "Resolving dependencies & packages";
+    case "generic":
+    default:
+      return title || "Executing command...";
+  }
+}
+
+/**
+ * Formats a single responsive live telemetry ticker line:
+ * [progress bar] [00:45 elapsed] [●] Compiling Next.js modules • 45s elapsed
+ * Guarantees zero line wrapping across any terminal width.
+ */
+export function formatLiveTelemetryLine(
+  bar: string,
+  elapsedTimer: string,
+  pulse: string,
+  statusLabel: string,
+  elapsedText: string,
+  theme: any,
+  termWidth: number
+): string {
+  const indent = "  ";
+  const indentLen = 2;
+  const barLen = stripAnsi(bar).length;
+  const timerLen = stripAnsi(elapsedTimer).length;
+  const pulseLen = 3; // `[●]`
+  const fixedLen = indentLen + barLen + 1 + timerLen + 1 + pulseLen + 1;
+
+  const remaining = termWidth - fixedLen - 2;
+  const suffix = ` • ${elapsedText}`;
+  const suffixLen = suffix.length;
+
+  let finalStatus = statusLabel;
+  let finalSuffix = "";
+
+  if (remaining >= 35) {
+    finalSuffix = suffix;
+    const availForStatus = remaining - suffixLen;
+    if (finalStatus.length > availForStatus) {
+      finalStatus = finalStatus.slice(0, Math.max(5, availForStatus - 3)) + "...";
+    }
+  } else if (remaining >= 15) {
+    if (finalStatus.length > remaining) {
+      finalStatus = finalStatus.slice(0, Math.max(5, remaining - 3)) + "...";
+    }
+  } else {
+    finalStatus = finalStatus.slice(0, Math.max(3, remaining));
+  }
+
+  const pulseColored = theme.colors.accent(`[${pulse}]`);
+  const statusColored = theme.colors.text(finalStatus);
+  const suffixColored = finalSuffix ? theme.colors.muted(finalSuffix) : "";
+
+  return `${indent}${bar} ${theme.colors.muted(elapsedTimer)} ${pulseColored} ${statusColored}${suffixColored}`;
+}
+
+/**
  * Executes a child process while intercepting telemetry in real-time,
  * suppressing raw noisy compiler lines and rendering beautiful theme progress.
  */
@@ -375,11 +494,79 @@ export async function executeWithTelemetry(
   let stdoutAccum = "";
   let stderrAccum = "";
 
-  const termWidth = Math.min(getTerminalWidth(80, 60, 92), 92);
+  const termWidth = Math.min(getTerminalWidth(80, 60, 100), 100);
   const isTTY = Boolean(process.stdout.isTTY);
 
   let currentProjectCount = 0;
-  const totalEstimated = options.totalEstimatedSteps || 17;
+  let completedItems = 0;
+  const totalEstimated = options.totalEstimatedSteps || (mode === "dotnet-build" ? 24 : 100);
+
+  let currentStatus = getInitialTelemetryStatus(mode, options.title);
+  let currentPercent = 5;
+  let targetPercent = 10;
+  let tickCount = 0;
+  let lastVisibleLen = 0;
+  let isFinished = false;
+
+  const HEARTBEAT_PULSES = ["●", "◉", "○", "◉"];
+
+  const renderActiveTick = () => {
+    if (isFinished) return;
+    tickCount++;
+
+    const elapsedMs = Date.now() - start;
+    const elapsedSec = Math.floor(elapsedMs / 1000);
+    const mins = Math.floor(elapsedSec / 60).toString().padStart(2, "0");
+    const secs = (elapsedSec % 60).toString().padStart(2, "0");
+    const elapsedTimer = `[${mins}:${secs} elapsed]`;
+    const elapsedText = `${elapsedSec}s elapsed`;
+
+    // Smooth asymptotic easing towards targetPercent
+    if (currentPercent < targetPercent) {
+      currentPercent += Math.max(0.2, (targetPercent - currentPercent) * 0.15);
+    } else if (currentPercent < 95) {
+      currentPercent += 0.05; // ~0.5% advance per second during long tasks
+    }
+    const displayPercent = Math.min(99, Math.max(1, Math.round(currentPercent)));
+
+    const pulse = HEARTBEAT_PULSES[tickCount % HEARTBEAT_PULSES.length];
+    const currentTheme = getActiveTheme();
+    const currentTermWidth = Math.min(getTerminalWidth(80, 60, 100), 100);
+    const bar = renderProgressBar(displayPercent, {
+      width: 22,
+      theme: currentTheme,
+      showPercent: true,
+    });
+
+    if (isTTY) {
+      const line = formatLiveTelemetryLine(
+        bar,
+        elapsedTimer,
+        pulse,
+        currentStatus,
+        elapsedText,
+        currentTheme,
+        currentTermWidth
+      );
+      const visibleLen = stripAnsi(line).length;
+      const maxPad = Math.max(0, currentTermWidth - visibleLen - 1);
+      const neededPad = Math.max(0, lastVisibleLen - visibleLen);
+      const clearPad = " ".repeat(Math.min(maxPad, neededPad));
+      process.stdout.write(`\r${line}${clearPad}`);
+      lastVisibleLen = Math.min(currentTermWidth - 1, Math.max(visibleLen, lastVisibleLen));
+    } else if (tickCount === 1 || tickCount % 50 === 0) {
+      // Non-TTY / CI heartbeat output on startup (tick 1) and every 5 seconds so logs are never silent
+      const nonTtyLine = `  ${bar} ${elapsedTimer} [${pulse}] ${currentStatus} • ${elapsedText}\n`;
+      process.stdout.write(nonTtyLine);
+    }
+  };
+
+  const tickerInterval = setInterval(renderActiveTick, 100);
+  if (typeof tickerInterval.unref === "function") {
+    tickerInterval.unref();
+  }
+  // Immediate initial render so terminal is never blank
+  renderActiveTick();
 
   const isWindows = process.platform === "win32";
   const needsShell =
@@ -390,6 +577,13 @@ export async function executeWithTelemetry(
     const finish = (result: TelemetryExecutionResult) => {
       if (resolved) return;
       resolved = true;
+      isFinished = true;
+      clearInterval(tickerInterval);
+
+      if (isTTY) {
+        const clearLen = Math.min(termWidth - 1, Math.max(lastVisibleLen, 10));
+        process.stdout.write("\r" + " ".repeat(clearLen) + "\r");
+      }
       resolve(result);
     };
 
@@ -411,6 +605,8 @@ export async function executeWithTelemetry(
         });
       }
     } catch (err) {
+      isFinished = true;
+      clearInterval(tickerInterval);
       return reject(err);
     }
 
@@ -422,90 +618,123 @@ export async function executeWithTelemetry(
 
         if (event) {
           events.push(event);
-        options.onEvent?.(event);
+          options.onEvent?.(event);
 
-        switch (event.type) {
-          case "project-compiled": {
-            currentProjectCount++;
-            const pct = Math.min(99, Math.round((currentProjectCount / totalEstimated) * 100));
-            stepTree.addStep(
-              `Compiled: ${theme.colors.highlight(event.target)}`,
-              "success"
-            );
-
-            if (isTTY) {
-              const bar = renderProgressBar(pct, {
-                width: 26,
-                label: `Compiled ${currentProjectCount}/${totalEstimated} • [${event.target}]`,
-              });
-              process.stdout.write(`\r  ${bar}`);
+          switch (event.type) {
+            case "project-compiled": {
+              currentProjectCount++;
+              completedItems++;
+              targetPercent = Math.min(98, Math.max(15, Math.round((currentProjectCount / totalEstimated) * 100)));
+              currentStatus = `Compiled: ${event.target}`;
+              stepTree.addStep(
+                `Compiled: ${theme.colors.highlight(event.target)}`,
+                "success"
+              );
+              renderActiveTick();
+              break;
             }
-            break;
-          }
 
-          case "phase": {
-            stepTree.addStep(event.label, "info");
-            break;
-          }
+            case "phase": {
+              currentStatus = event.label;
+              if (/restor/i.test(event.label)) targetPercent = Math.max(targetPercent, 15);
+              else if (/type/i.test(event.label)) targetPercent = Math.max(targetPercent, 25);
+              else if (/optimi|turbopack/i.test(event.label)) targetPercent = Math.max(targetPercent, 50);
+              else if (/collect|page data/i.test(event.label)) targetPercent = Math.max(targetPercent, 70);
+              else if (/generating static/i.test(event.label)) {
+                const progressMatch = event.label.match(/\((\d+)\/(\d+)\)/);
+                if (progressMatch) {
+                  const current = parseInt(progressMatch[1], 10);
+                  const total = parseInt(progressMatch[2], 10) || 1;
+                  const ratio = Math.min(1, Math.max(0, current / total));
+                  targetPercent = Math.max(targetPercent, Math.round(75 + ratio * 19));
+                } else {
+                  targetPercent = Math.max(targetPercent, 82);
+                }
+              }
+              else if (/finaliz/i.test(event.label)) targetPercent = Math.max(targetPercent, 94);
+              stepTree.addStep(event.label, "info");
+              renderActiveTick();
+              break;
+            }
 
-          case "migration-applying": {
-            stepTree.addStep(
-              `Applying migration: ${theme.colors.highlight(event.migrationName)}`,
-              "pending"
-            );
-            break;
-          }
+            case "migration-applying": {
+              currentStatus = `Applying: ${event.migrationName}`;
+              targetPercent = Math.min(95, targetPercent + 10);
+              stepTree.addStep(
+                `Applying migration: ${theme.colors.highlight(event.migrationName)}`,
+                "pending"
+              );
+              renderActiveTick();
+              break;
+            }
 
-          case "already-up-to-date": {
-            stepTree.addStep("Database schema is already up to date", "success");
-            break;
-          }
+            case "already-up-to-date": {
+              currentStatus = "Database schema is already up to date";
+              targetPercent = 100;
+              stepTree.addStep("Database schema is already up to date", "success");
+              renderActiveTick();
+              break;
+            }
 
-          case "test-suite": {
-            const status = event.failed === 0 ? "success" : "error";
-            const detail = `${event.passed} passed, ${event.failed} failed (${event.duration || ""})`;
-            stepTree.addStep(`Suite: ${event.suiteName}`, status, detail);
-            break;
-          }
+            case "test-suite": {
+              completedItems++;
+              currentStatus = `Suite: ${event.suiteName} (${event.passed} passed)`;
+              targetPercent = Math.min(95, targetPercent + 8);
+              const status = event.failed === 0 ? "success" : "error";
+              const detail = `${event.passed} passed, ${event.failed} failed (${event.duration || ""})`;
+              stepTree.addStep(`Suite: ${event.suiteName}`, status, detail);
+              renderActiveTick();
+              break;
+            }
 
-          case "route-compiled": {
-            stepTree.addStep(
-              `Route: ${event.route}`,
-              "success",
-              event.duration
-            );
-            break;
-          }
+            case "route-compiled": {
+              completedItems++;
+              currentStatus = `Route: ${event.route}`;
+              targetPercent = Math.min(95, Math.max(targetPercent, 70 + Math.min(25, completedItems)));
+              stepTree.addStep(
+                `Route: ${event.route}`,
+                "success",
+                event.duration
+              );
+              renderActiveTick();
+              break;
+            }
 
-          case "error": {
-            errors.push({
-              title: `Compilation Error (${event.code || "ERR"})`,
-              location: event.file ? `${event.file}:${event.lineNumber}:${event.columnNumber}` : undefined,
-              offense: event.message,
-              suggestion: "Inspect the referenced file and fix the compilation diagnostic.",
-            });
-            break;
-          }
+            case "error": {
+              currentStatus = `Error: ${event.message.slice(0, 40)}`;
+              errors.push({
+                title: `Compilation Error (${event.code || "ERR"})`,
+                location: event.file ? `${event.file}:${event.lineNumber}:${event.columnNumber}` : undefined,
+                offense: event.message,
+                suggestion: "Inspect the referenced file and fix the compilation diagnostic.",
+              });
+              renderActiveTick();
+              break;
+            }
 
-          case "warning": {
-            warnings.push({
-              title: `Compilation Warning (${event.code || "WARN"})`,
-              location: event.file ? `${event.file}:${event.lineNumber}:${event.columnNumber}` : undefined,
-              warning: event.message || "Compiler or runtime warning flagged.",
-              suggestion: "Inspect the referenced file and address the diagnostic warning.",
-            });
-            break;
-          }
+            case "warning": {
+              warnings.push({
+                title: `Compilation Warning (${event.code || "WARN"})`,
+                location: event.file ? `${event.file}:${event.lineNumber}:${event.columnNumber}` : undefined,
+                warning: event.message || "Compiler or runtime warning flagged.",
+                suggestion: "Inspect the referenced file and address the diagnostic warning.",
+              });
+              break;
+            }
 
-          default:
-            break;
+            default:
+              break;
+          }
+        } else if (!silentRaw && isTTY) {
+          // Clear active ticker line before printing raw line
+          if (lastVisibleLen > 0) {
+            process.stdout.write("\r" + " ".repeat(lastVisibleLen) + "\r");
+            lastVisibleLen = 0;
+          }
+          process.stdout.write(`  ${raw}\n`);
         }
-      } else if (!silentRaw && isTTY) {
-        // Fallback for non-suppressed lines
-        process.stdout.write(`  ${raw}\n`);
-      }
-    });
-  }
+      });
+    }
 
     if (child.stderr) {
       const rlErr = readline.createInterface({ input: child.stderr });
@@ -538,14 +767,18 @@ export async function executeWithTelemetry(
       const durationMs = Date.now() - start;
       const ok = exitCode === 0;
 
+      isFinished = true;
+      clearInterval(tickerInterval);
+
       // Clear the in-place progress bar line
       if (isTTY) {
-        process.stdout.write("\r" + " ".repeat(termWidth) + "\r");
+        const clearLen = Math.min(termWidth - 1, Math.max(lastVisibleLen, 10));
+        process.stdout.write("\r" + " ".repeat(clearLen) + "\r");
       }
 
       // Render the final step tree
       console.log();
-      stepTree.render();
+      console.log(stepTree.render());
 
       // If execution failed but no specific compiler/build errors were parsed, extract actionable error from outputs
       if (!ok && errors.length === 0) {
@@ -630,12 +863,16 @@ export async function executeWithTelemetry(
 
     child.on("error", (err) => {
       const durationMs = Date.now() - start;
+      isFinished = true;
+      clearInterval(tickerInterval);
+
       if (isTTY) {
-        process.stdout.write("\r" + " ".repeat(termWidth) + "\r");
+        const clearLen = Math.min(termWidth - 1, Math.max(lastVisibleLen, 10));
+        process.stdout.write("\r" + " ".repeat(clearLen) + "\r");
       }
       console.log();
       stepTree.addStep(`Failed to launch process '${options.command}': ${err.message}`, "error");
-      stepTree.render();
+      console.log(stepTree.render());
 
       const isPnpmOnWindows = isWindows && options.command.toLowerCase() === "pnpm";
       errors.push({

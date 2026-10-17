@@ -133,7 +133,7 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
 
   // Render step tree
   console.log();
-  stepTree.render();
+  console.log(stepTree.render());
 
   const totalTime = Date.now() - start;
   const allPassed = results.every((r) => r.ok);

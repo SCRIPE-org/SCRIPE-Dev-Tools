@@ -99,8 +99,9 @@ export function registerBuildDevCommands(program: Command): void {
   program.command("install")
     .description("Install all dependencies with active theme telemetry")
     .argument("[target]", "frontend | backend (default: all)")
-    .action(async (target) => {
-      await restoreCommand(target as any);
+    .option("--frozen", "Frozen lockfile mode for CI (pnpm)")
+    .action(async (target, opts) => {
+      await restoreCommand(target as any, opts);
     });
 
   // ── Dev servers ──
@@ -122,7 +123,7 @@ export function registerBuildDevCommands(program: Command): void {
       const resolved = resolveEnvironment(opts.env);
       execSync("dotnet watch run", { 
         stdio: "inherit", 
-        cwd: loadConfig().paths.backend.root,
+        cwd: loadConfig().paths.backend.hostDir,
         env: { ...cleanEnv(), ...resolved.envVars }
       });
     });

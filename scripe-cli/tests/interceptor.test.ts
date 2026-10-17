@@ -8,9 +8,12 @@ import {
   parseNextBuildLine,
   stripCompilerNoise,
   filterTelemetryLine,
+  getInitialTelemetryStatus,
+  formatLiveTelemetryLine,
   type TelemetryEvent,
 } from "../src/ui/engine/interceptor.js";
-import { setRuntimeTheme } from "../src/ui/index.js";
+import { setRuntimeTheme, getActiveTheme } from "../src/ui/index.js";
+import { stripAnsi } from "../src/ui/engine/terminal.js";
 
 describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
   beforeEach(() => {
@@ -131,6 +134,108 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
       expect(event?.type).toBe("route-compiled");
       expect(event?.route).toBe("/admin/venues");
       expect(event?.duration).toBe("420ms");
+    });
+
+    it("parses detailed static page generation counters", () => {
+      const line = "Generating static pages (42/150)";
+      const event = parseNextBuildLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("phase");
+      expect(event?.label).toBe("Generating static pages (42/150)");
+    });
+
+    it("parses route compilation line without checkmark", () => {
+      const line = "Compiled /dashboard in 210ms";
+      const event = parseNextBuildLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("route-compiled");
+      expect(event?.route).toBe("/dashboard");
+      expect(event?.duration).toBe("210ms");
+    });
+
+    it("parses route tree summary rows with various markers", () => {
+      const line1 = "├ ○ /admin/venues/new";
+      const event1 = parseNextBuildLine(line1);
+      expect(event1).not.toBeNull();
+      expect(event1?.type).toBe("route-compiled");
+      expect(event1?.route).toBe("/admin/venues/new");
+
+      const line2 = "│ ƒ /api/health";
+      const event2 = parseNextBuildLine(line2);
+      expect(event2).not.toBeNull();
+      expect(event2?.type).toBe("route-compiled");
+      expect(event2?.route).toBe("/api/health");
+
+      const line3 = "┌ ● /checkout";
+      const event3 = parseNextBuildLine(line3);
+      expect(event3).not.toBeNull();
+      expect(event3?.type).toBe("route-compiled");
+      expect(event3?.route).toBe("/checkout");
+    });
+
+    it("parses Next.js build errors and warnings", () => {
+      const errEvent = parseNextBuildLine("Type error: Property 'id' does not exist on type 'User'.");
+      expect(errEvent).not.toBeNull();
+      expect(errEvent?.type).toBe("error");
+      expect(errEvent?.message).toContain("Type error:");
+
+      const warnEvent = parseNextBuildLine("warn - Image with src '/logo.png' was detected as slow.");
+      expect(warnEvent).not.toBeNull();
+      expect(warnEvent?.type).toBe("warning");
+      expect(warnEvent?.message).toContain("slow");
+    });
+  });
+
+  describe("Live Progress Telemetry Engine & Responsive Ticker", () => {
+    it("returns appropriate initial status for each telemetry mode", () => {
+      expect(getInitialTelemetryStatus("pnpm-build", "Build Frontend")).toContain("Compiling Next.js modules");
+      expect(getInitialTelemetryStatus("dotnet-build", "Build Backend")).toContain("Compiling .NET solution");
+      expect(getInitialTelemetryStatus("dotnet-test", "Run Tests")).toContain("Executing test suites");
+      expect(getInitialTelemetryStatus("dotnet-ef", "Migrate DB")).toContain("Applying database schema");
+      expect(getInitialTelemetryStatus("dotnet-run", "Seed DB")).toContain("Executing runtime pipeline");
+      expect(getInitialTelemetryStatus("package-manager", "Restore")).toContain("Resolving dependencies");
+      expect(getInitialTelemetryStatus("generic", "Custom Task")).toBe("Custom Task");
+    });
+
+    it("formats live telemetry line with progress bar, elapsed timer, and heartbeat pulse", () => {
+      const theme = getActiveTheme();
+      const line = formatLiveTelemetryLine(
+        "[██████████          ]  45%",
+        "[00:45 elapsed]",
+        "●",
+        "Compiling Next.js modules",
+        "45s elapsed",
+        theme,
+        100
+      );
+
+      const stripped = stripAnsi(line);
+      expect(stripped).toContain("[██████████          ]  45%");
+      expect(stripped).toContain("[00:45 elapsed]");
+      expect(stripped).toContain("[●]");
+      expect(stripped).toContain("Compiling Next.js modules");
+      expect(stripped).toContain("45s elapsed");
+      expect(stripped.length).toBeLessThanOrEqual(100);
+    });
+
+    it("safely adapts to narrower terminal widths without wrapping", () => {
+      const theme = getActiveTheme();
+      const line80 = formatLiveTelemetryLine(
+        "[██████████          ]  45%",
+        "[00:45 elapsed]",
+        "●",
+        "Compiling Next.js modules and optimizing Turbopack packages",
+        "45s elapsed",
+        theme,
+        80
+      );
+
+      const stripped80 = stripAnsi(line80);
+      expect(stripped80.length).toBeLessThanOrEqual(80);
+      expect(stripped80).toContain("[00:45 elapsed]");
+      expect(stripped80).toContain("[●]");
+      // Status is cleanly truncated with ellipsis and line strictly stays within 80 chars
+      expect(stripped80).toContain("...");
     });
   });
 

@@ -340,7 +340,7 @@ export async function dbUpdateAllCommand(
       }
 
       console.log();
-      stepTree.render();
+      console.log(stepTree.render());
 
       const succeeded = results.filter((r) => r.success);
       const failed = results.filter((r) => !r.success);

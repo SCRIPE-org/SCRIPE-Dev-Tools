@@ -132,5 +132,13 @@ if (process.argv.slice(2).length === 0) {
   process.exit(0);
 }
 
-program.parse();
+try {
+  await program.parseAsync(process.argv);
+} catch (error: any) {
+  if (error?.code !== "commander.helpDisplayed" && error?.code !== "commander.version") {
+    console.error(error);
+    process.exit(1);
+  }
+}
+
 

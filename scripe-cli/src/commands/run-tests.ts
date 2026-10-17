@@ -5,16 +5,17 @@ import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
 import { log } from "../utils/logger.js";
 
 export async function runTestsCommand(
-  target: "backend" | "frontend" | "e2e" | "all",
-  options: { watch?: boolean; coverage?: boolean }
+  target?: "backend" | "frontend" | "e2e" | "all",
+  options: { watch?: boolean; coverage?: boolean } = {}
 ) {
+  const scope = (target || "all").toLowerCase() as "backend" | "frontend" | "e2e" | "all";
   const config = loadConfig();
   const theme = getActiveTheme();
   let hasError = false;
   const testResults: { name: string; passed: boolean; duration: string }[] = [];
 
   // 1. Backend Tests
-  if (target === "all" || target === "backend") {
+  if (scope === "all" || scope === "backend") {
     const buildRes = await executeWithTelemetry({
       title: "Backend Test Pre-Compilation",
       command: "dotnet",
@@ -56,7 +57,7 @@ export async function runTestsCommand(
   }
 
   // 2. Frontend Unit Tests
-  if (target === "all" || target === "frontend") {
+  if (scope === "all" || scope === "frontend") {
     const vitestArgs = options.watch ? [] : ["run"];
     if (options.coverage) vitestArgs.push("--coverage");
 
@@ -78,7 +79,7 @@ export async function runTestsCommand(
   }
 
   // 3. E2E Tests
-  if (target === "all" || target === "e2e") {
+  if (scope === "all" || scope === "e2e") {
     const playwrightArgs = ["playwright", "test"];
     if (options.watch) playwrightArgs.push("--ui");
 
@@ -101,7 +102,7 @@ export async function runTestsCommand(
 
   // Final Execution Summary
   log.summary("Test Execution Overview", [
-    { label: "Target Scope", value: target.toUpperCase() },
+    { label: "Target Scope", value: scope.toUpperCase() },
     { label: "Overall Result", value: !hasError ? "100% SUITES PASSED" : "TEST FAILURES DETECTED" },
     ...testResults.map((r) => ({
       label: r.name,
