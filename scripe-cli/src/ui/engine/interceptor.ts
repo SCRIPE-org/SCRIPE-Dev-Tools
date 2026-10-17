@@ -19,6 +19,9 @@ import { resolveDiagnosticFlags } from "../../config/scripe-config.js";
 import type { DiagnosticOptions, WarningOptions } from "../types.js";
 import { buildFramedCardString } from "./cards.js";
 import { stripAnsi, getTerminalWidth } from "./terminal.js";
+import { cleanEnv } from "../../utils/runner.js";
+
+const WINDOWS_SHELL_COMMANDS = new Set(["pnpm", "npm", "npx", "yarn", "scripe"]);
 
 export type TelemetryMode =
   | "dotnet-build"
@@ -322,6 +325,7 @@ export interface TelemetryExecutionOptions {
   mode?: TelemetryMode;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  shell?: boolean;
   silentRaw?: boolean;
   totalEstimatedSteps?: number;
   showErrors?: boolean;
@@ -377,28 +381,47 @@ export async function executeWithTelemetry(
   let currentProjectCount = 0;
   const totalEstimated = options.totalEstimatedSteps || 17;
 
+  const isWindows = process.platform === "win32";
+  const needsShell =
+    options.shell ?? (isWindows && WINDOWS_SHELL_COMMANDS.has(options.command.toLowerCase()));
+
   return new Promise<TelemetryExecutionResult>((resolve, reject) => {
+    let resolved = false;
+    const finish = (result: TelemetryExecutionResult) => {
+      if (resolved) return;
+      resolved = true;
+      resolve(result);
+    };
+
     let child: ChildProcess;
     try {
-      child = spawn(options.command, options.args, {
-        cwd: options.cwd || process.cwd(),
-        env: { ...process.env, ...options.env },
-        stdio: ["ignore", "pipe", "pipe"],
-        shell: false,
-      });
+      if (needsShell && options.args && options.args.length > 0) {
+        child = spawn(`${options.command} ${options.args.join(" ")}`, [], {
+          cwd: options.cwd || process.cwd(),
+          env: { ...cleanEnv(), ...options.env },
+          stdio: ["ignore", "pipe", "pipe"],
+          shell: true,
+        });
+      } else {
+        child = spawn(options.command, options.args, {
+          cwd: options.cwd || process.cwd(),
+          env: { ...cleanEnv(), ...options.env },
+          stdio: ["ignore", "pipe", "pipe"],
+          shell: needsShell,
+        });
+      }
     } catch (err) {
       return reject(err);
     }
 
-    const rlOut = readline.createInterface({ input: child.stdout! });
-    const rlErr = readline.createInterface({ input: child.stderr! });
+    if (child.stdout) {
+      const rlOut = readline.createInterface({ input: child.stdout });
+      rlOut.on("line", (raw) => {
+        stdoutAccum += raw + "\n";
+        const event = filterTelemetryLine(raw, mode);
 
-    rlOut.on("line", (raw) => {
-      stdoutAccum += raw + "\n";
-      const event = filterTelemetryLine(raw, mode);
-
-      if (event) {
-        events.push(event);
+        if (event) {
+          events.push(event);
         options.onEvent?.(event);
 
         switch (event.type) {
@@ -482,30 +505,34 @@ export async function executeWithTelemetry(
         process.stdout.write(`  ${raw}\n`);
       }
     });
+  }
 
-    rlErr.on("line", (raw) => {
-      stderrAccum += raw + "\n";
-      const line = stripAnsi(raw).trim();
-      if (!line) return;
+    if (child.stderr) {
+      const rlErr = readline.createInterface({ input: child.stderr });
+      rlErr.on("line", (raw) => {
+        stderrAccum += raw + "\n";
+        const line = stripAnsi(raw).trim();
+        if (!line) return;
 
-      // Check if it's an actionable error
-      const errorEvent = parseDotnetBuildLine(raw);
-      if (errorEvent && errorEvent.type === "error") {
-        errors.push({
-          title: `Build Failure (${errorEvent.code || "ERR"})`,
-          location: errorEvent.file ? `${errorEvent.file}:${errorEvent.lineNumber}` : undefined,
-          offense: errorEvent.message,
-          suggestion: "Fix the syntax or type violation.",
-        });
-      } else if (errorEvent && errorEvent.type === "warning") {
-        warnings.push({
-          title: `Build Warning (${errorEvent.code || "WARN"})`,
-          location: errorEvent.file ? `${errorEvent.file}:${errorEvent.lineNumber}` : undefined,
-          warning: errorEvent.message || "Build diagnostic warning flagged.",
-          suggestion: "Inspect the referenced file and address the diagnostic warning.",
-        });
-      }
-    });
+        // Check if it's an actionable error
+        const errorEvent = parseDotnetBuildLine(raw);
+        if (errorEvent && errorEvent.type === "error") {
+          errors.push({
+            title: `Build Failure (${errorEvent.code || "ERR"})`,
+            location: errorEvent.file ? `${errorEvent.file}:${errorEvent.lineNumber}` : undefined,
+            offense: errorEvent.message,
+            suggestion: "Fix the syntax or type violation.",
+          });
+        } else if (errorEvent && errorEvent.type === "warning") {
+          warnings.push({
+            title: `Build Warning (${errorEvent.code || "WARN"})`,
+            location: errorEvent.file ? `${errorEvent.file}:${errorEvent.lineNumber}` : undefined,
+            warning: errorEvent.message || "Build diagnostic warning flagged.",
+            suggestion: "Inspect the referenced file and address the diagnostic warning.",
+          });
+        }
+      });
+    }
 
     child.on("close", (exitCode) => {
       const durationMs = Date.now() - start;
@@ -589,7 +616,7 @@ export async function executeWithTelemetry(
         console.log();
       }
 
-      resolve({
+      finish({
         ok,
         exitCode: exitCode ?? 1,
         durationMs,
@@ -602,7 +629,51 @@ export async function executeWithTelemetry(
     });
 
     child.on("error", (err) => {
-      reject(err);
+      const durationMs = Date.now() - start;
+      if (isTTY) {
+        process.stdout.write("\r" + " ".repeat(termWidth) + "\r");
+      }
+      console.log();
+      stepTree.addStep(`Failed to launch process '${options.command}': ${err.message}`, "error");
+      stepTree.render();
+
+      const isPnpmOnWindows = isWindows && options.command.toLowerCase() === "pnpm";
+      errors.push({
+        title: `Process Execution Error (${(err as any).code || "SPAWN_ERR"})`,
+        location: options.cwd || process.cwd(),
+        offense: `Failed to execute '${options.command}': ${err.message}`,
+        suggestion: isPnpmOnWindows
+          ? "Ensure pnpm is installed and available in PATH (run 'npm i -g pnpm')."
+          : `Verify that '${options.command}' is installed and present in your system PATH.`,
+        codeSnippet: err.stack,
+      });
+
+      if (isShowErrors) {
+        for (const diag of errors) {
+          renderDiagnosticBox(diag);
+        }
+      }
+
+      if (isShowSummary) {
+        renderScorecard({
+          command: `${options.command} ${options.args.slice(0, 4).join(" ")}`,
+          durationMs,
+          status: "error",
+          errorsCount: errors.length,
+          warningsCount: warnings.length,
+        });
+      }
+
+      finish({
+        ok: false,
+        exitCode: 1,
+        durationMs,
+        stdout: stdoutAccum,
+        stderr: stderrAccum + "\n" + err.message,
+        events,
+        errors,
+        warnings,
+      });
     });
   });
 }
