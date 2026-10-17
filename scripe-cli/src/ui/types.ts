@@ -115,6 +115,39 @@ export interface DiagnosticOptions {
   codeSnippet?: string;
 }
 
+export interface WarningOptions {
+  title: string;
+  location?: string;
+  warning: string;
+  code?: string;
+  suggestion?: string;
+  codeSnippet?: string;
+}
+
+export type VulnerabilitySeverity = "critical" | "high" | "moderate" | "low" | "info";
+
+export interface VulnerabilityOptions {
+  package: string;
+  severity: VulnerabilitySeverity;
+  id?: string;
+  installedVersion?: string;
+  patchedVersion?: string;
+  advisory?: string;
+  fixCommand?: string;
+}
+
+export interface ExecutionScorecardOptions {
+  command: string;
+  durationMs: number;
+  status: "success" | "warn" | "error";
+  errorsCount: number;
+  warningsCount: number;
+  vulnerabilitiesCount?: number;
+  env?: string;
+  provider?: string;
+  notes?: string[];
+}
+
 export interface CardOptions {
   title?: string;
   padding?: number;

@@ -13,11 +13,17 @@ import {
   createStepTree,
   renderProgressBar,
   renderDiagnosticBox,
+  renderWarningBox,
+  renderVulnerabilityBox,
+  renderScorecard,
   buildFramedCardString,
   getTerminalWidth,
   cappedRule,
   type BannerOptions,
   type DiagnosticOptions,
+  type WarningOptions,
+  type VulnerabilityOptions,
+  type ExecutionScorecardOptions,
   type StepTree,
 } from "../ui/index.js";
 
@@ -124,6 +130,21 @@ export const log = {
   /** Render a Rust/Vite-grade diagnostic error card */
   diagnostic(options: DiagnosticOptions): void {
     renderDiagnosticBox(options);
+  },
+
+  /** Render a warning diagnostic callout box */
+  warningBox(options: WarningOptions): void {
+    renderWarningBox(options);
+  },
+
+  /** Render a security vulnerability shield callout box */
+  vulnerabilityBox(options: VulnerabilityOptions): void {
+    renderVulnerabilityBox(options);
+  },
+
+  /** Render an executive post-execution audit scorecard */
+  scorecard(options: ExecutionScorecardOptions): void {
+    renderScorecard(options);
   },
 
   /** Final framed summary */

@@ -4,7 +4,31 @@ import { loadActiveThemeId } from "../config.js";
 import { getTerminalWidth, stripAnsi } from "./terminal.js";
 
 /**
+ * Wrap a string into lines that do not exceed maxLen visible characters.
+ */
+function wrapWords(text: string, maxLen: number): string[] {
+  if (!text) return [""];
+  const words = text.split(" ");
+  const result: string[] = [];
+  let current = "";
+
+  for (const word of words) {
+    if (!current) {
+      current = word;
+    } else if (stripAnsi(current + " " + word).length <= maxLen) {
+      current += " " + word;
+    } else {
+      result.push(current);
+      current = word;
+    }
+  }
+  if (current) result.push(current);
+  return result.length > 0 ? result : [text];
+}
+
+/**
  * Build a Rust-grade diagnostic error callout box string.
+ * Supports intelligent word-wrapping, location indicators, and code snippets.
  */
 export function buildDiagnosticBoxString(
   options: DiagnosticOptions,
@@ -44,22 +68,53 @@ export function buildDiagnosticBoxString(
   lines.push(`  ${emptyRow()}`);
 
   if (options.location) {
-    lines.push(
-      `  ${formatRow(`${theme.colors.muted("Location:")} ${theme.colors.highlight(options.location)}`)}`
-    );
+    const locPrefix = theme.colors.muted("Location: ");
+    const locPrefixLen = stripAnsi(locPrefix).length;
+    const available = innerW - locPrefixLen;
+    const locText = options.location;
+
+    if (stripAnsi(locText).length > available) {
+      const wrapped = wrapWords(locText, available);
+      lines.push(`  ${formatRow(`${locPrefix}${theme.colors.highlight(wrapped[0])}`)}`);
+      for (let i = 1; i < wrapped.length; i++) {
+        lines.push(`  ${formatRow(`${" ".repeat(locPrefixLen)}${theme.colors.highlight(wrapped[i])}`)}`);
+      }
+    } else {
+      lines.push(`  ${formatRow(`${locPrefix}${theme.colors.highlight(locText)}`)}`);
+    }
   }
 
   if (options.offense) {
-    lines.push(
-      `  ${formatRow(`${theme.colors.muted("Offense :")} ${theme.colors.error(options.offense)}`)}`
-    );
+    const offPrefix = theme.colors.muted("Offense : ");
+    const offPrefixLen = stripAnsi(offPrefix).length;
+    const available = innerW - offPrefixLen;
+    const rawOffense = options.offense;
+
+    // Handle multiline or long single-line offenses
+    const inputLines = rawOffense.split("\n");
+    let isFirst = true;
+    for (const iLine of inputLines) {
+      const wrapped = wrapWords(iLine, available);
+      for (const w of wrapped) {
+        if (isFirst) {
+          lines.push(`  ${formatRow(`${offPrefix}${theme.colors.error(w)}`)}`);
+          isFirst = false;
+        } else {
+          lines.push(`  ${formatRow(`${" ".repeat(offPrefixLen)}${theme.colors.error(w)}`)}`);
+        }
+      }
+    }
   }
 
   if (options.codeSnippet) {
     lines.push(`  ${emptyRow()}`);
+    lines.push(`  ${formatRow(theme.colors.muted("── Diagnostic Trace / Context ───────────────────"))}`);
     const snippetLines = options.codeSnippet.split("\n");
     for (const sLine of snippetLines) {
-      lines.push(`  ${formatRow(`  ${theme.colors.muted("│")} ${theme.colors.text(sLine)}`)}`);
+      const trimmed = sLine.trimEnd();
+      const visible = stripAnsi(trimmed);
+      const safeSnippet = visible.length > innerW - 4 ? visible.slice(0, innerW - 7) + "..." : trimmed;
+      lines.push(`  ${formatRow(`  ${theme.colors.border("│")} ${theme.colors.text(safeSnippet)}`)}`);
     }
   }
 
@@ -68,7 +123,13 @@ export function buildDiagnosticBoxString(
     lines.push(`  ${formatRow(theme.colors.accent("Suggested Fix:"))}`);
     const suggLines = options.suggestion.split("\n");
     for (const sLine of suggLines) {
-      lines.push(`  ${formatRow(`  ${theme.colors.primary(theme.glyphs.bulletSub)} ${theme.colors.text(sLine)}`)}`);
+      const prefix = `  ${theme.colors.primary(theme.glyphs.bulletSub)} `;
+      const prefixLen = stripAnsi(prefix).length;
+      const wrapped = wrapWords(sLine, innerW - prefixLen);
+      lines.push(`  ${formatRow(`${prefix}${theme.colors.text(wrapped[0])}`)}`);
+      for (let i = 1; i < wrapped.length; i++) {
+        lines.push(`  ${formatRow(`${" ".repeat(prefixLen)}${theme.colors.text(wrapped[i])}`)}`);
+      }
     }
   }
 

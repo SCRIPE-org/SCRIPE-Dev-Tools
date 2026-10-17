@@ -21,6 +21,10 @@ export * from "./engine/diagnostic-box.js";
 export * from "./engine/cards.js";
 export * from "./engine/preview.js";
 export * from "./engine/interceptor.js";
+export * from "./engine/error-extractor.js";
+export * from "./engine/warning-box.js";
+export * from "./engine/vulnerability-box.js";
+export * from "./engine/scorecard.js";
 
 /**
  * Get the currently active CLI theme.

@@ -37,7 +37,13 @@ program
     chalk.bold("🚀 SCRIPE CLI v5.0") +
     " — Enterprise platform management (123 commands)"
   )
-  .version("5.0.0");
+  .version("5.0.0")
+  .option("--show-errors", "Display detailed diagnostic boxes and exception traces on failure")
+  .option("--no-warnings", "Suppress warning diagnostic callout boxes")
+  .option("--no-errors", "Suppress error diagnostic callout boxes")
+  .option("--no-summary", "Suppress executive audit scorecard")
+  .option("-q, --quiet", "Quiet mode (suppress warnings and summaries)")
+  .option("-v, --verbose", "Enable verbose telemetry and output streams");
 
 // ── Universal Pre-Action Hook: Centered Hero Banner & Execution Context Card ──
 program.hook("preAction", (_thisCommand, actionCommand) => {
@@ -117,7 +123,7 @@ if (process.argv.slice(2).length === 0) {
   renderHeroBanner();
   const theme = getActiveTheme();
   console.log(
-    `  ${theme.colors.primary(theme.glyphs.diamond)} ${theme.colors.highlight("SCRIPE GLOBAL PLATFORM TOOLCHAIN")} ${theme.colors.muted("•")} ${theme.colors.accent(`Active Theme: ${theme.name}`)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/5]`)}`
+    `  ${theme.colors.primary(theme.glyphs.diamond)} ${theme.colors.highlight("SCRIPE GLOBAL PLATFORM TOOLCHAIN")} ${theme.colors.muted("•")} ${theme.colors.accent(`Active Theme: ${theme.name}`)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/10]`)}`
   );
   console.log(
     `  ${theme.colors.muted("Run")} ${theme.colors.primary("scripe --help")} ${theme.colors.muted("to explore all 123 commands, or")} ${theme.colors.accent("scripe theme")} ${theme.colors.muted("to switch visual directions.")}\n`

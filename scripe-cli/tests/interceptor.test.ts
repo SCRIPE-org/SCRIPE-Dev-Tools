@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   parseDotnetBuildLine,
+  parseDotnetRunLine,
+  parsePackageLine,
   parseDotnetTestLine,
   parseDotnetEfLine,
   parseNextBuildLine,
@@ -137,6 +139,9 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
       expect(stripCompilerNoise("Microsoft (R) Build Engine version 17.10.0")).toBe(true);
       expect(stripCompilerNoise("Copyright (C) Microsoft Corporation. All rights reserved.")).toBe(true);
       expect(stripCompilerNoise("MSBuild version 17.10.0+18e563243 for .NET")).toBe(true);
+      expect(stripCompilerNoise("Application is shutting down...")).toBe(true);
+      expect(stripCompilerNoise("Content root path: D:\\01_PROJECTS\\SCRIPE")).toBe(true);
+      expect(stripCompilerNoise("Hosting environment: Development")).toBe(true);
       expect(stripCompilerNoise("")).toBe(true);
       expect(stripCompilerNoise("   ")).toBe(true);
     });
@@ -144,6 +149,236 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
     it("preserves actionable informative lines", () => {
       expect(stripCompilerNoise("Identity.Domain -> Identity.Domain.dll")).toBe(false);
       expect(stripCompilerNoise("error CS0103: The name 'x' does not exist")).toBe(false);
+    });
+  });
+
+  describe("Dotnet Run / Database Seeding Telemetry Parsing", () => {
+    it("parses starting database seeding phase", () => {
+      const line = "[16:42:00 INF] Starting database seeding...";
+      const event = parseDotnetRunLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("phase");
+      expect(event?.label).toContain("Initializing database seeding pipeline");
+    });
+
+    it("parses active module seeding phase", () => {
+      const line = "[16:42:01 INF] Seeding module: Identity...";
+      const event = parseDotnetRunLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("phase");
+      expect(event?.label).toContain("Seeding module: Identity");
+    });
+
+    it("parses seeded module completion as a project-compiled step", () => {
+      const line = "[16:42:02 INF] Seeded Identity successfully";
+      const event = parseDotnetRunLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("project-compiled");
+      expect(event?.target).toBe("Identity (Seeded)");
+    });
+
+    it("parses database seeding completed phase", () => {
+      const line = "Database seeding completed successfully";
+      const event = parseDotnetRunLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("phase");
+      expect(event?.label).toContain("completed successfully");
+    });
+
+    it("parses EF database drop output", () => {
+      const line = "Successfully dropped database 'SCRIPE_DEVELOPMENT'.";
+      const event = parseDotnetRunLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("phase");
+      expect(event?.label).toContain("Successfully dropped database");
+    });
+
+    it("routes dotnet-run mode in filterTelemetryLine", () => {
+      const event = filterTelemetryLine("[16:42:01 INF] Seeding module: Venue", "dotnet-run");
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("phase");
+      expect(event?.label).toContain("Seeding module: Venue");
+    });
+  });
+
+  describe("Package Manager Telemetry Parsing", () => {
+    it("parses pnpm packages count phase", () => {
+      const line = "Packages: +3";
+      const event = parsePackageLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("phase");
+      expect(event?.label).toBe("Packages: +3");
+    });
+
+    it("parses dotnet add package reference added", () => {
+      const line = "info : Reference 'FluentValidation' added to project 'Identity.Application'.";
+      const event = parsePackageLine(line);
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("project-compiled");
+      expect(event?.target).toBe("FluentValidation (Added)");
+    });
+
+    it("routes package-manager mode in filterTelemetryLine", () => {
+      const event = filterTelemetryLine("Packages: +5", "package-manager");
+      expect(event).not.toBeNull();
+      expect(event?.type).toBe("phase");
+      expect(event?.label).toBe("Packages: +5");
+    });
+  });
+
+  describe("Actionable Diagnostic Error Extractor", () => {
+    it("extracts PostgreSQL table conflict with actionable suggestions", async () => {
+      const { extractActionableError } = await import("../src/ui/engine/error-extractor.js");
+      const stderr = "Npgsql.PostgresException (0x80004005): 42P07: relation \"organization_core.branches\" already exists\n   at Npgsql.Internal.NpgsqlConnector.ReadMessage()";
+      const diag = extractActionableError(stderr, "", { module: "OrganizationCore", provider: "PostgreSql" });
+
+      expect(diag.title).toContain("PostgreSQL Object Conflict");
+      expect(diag.title).toContain("OrganizationCore");
+      expect(diag.offense).toContain("already exists");
+      expect(diag.suggestion).toContain("scripe db status -m OrganizationCore");
+      expect(diag.rawSnippet).toContain("Npgsql.PostgresException");
+    });
+
+    it("extracts PostgreSQL connection refused with docker fix", async () => {
+      const { extractActionableError } = await import("../src/ui/engine/error-extractor.js");
+      const stderr = "System.Net.Sockets.SocketException (10061): No connection could be made because the target machine actively refused it 127.0.0.1:5432\nNpgsql.NpgsqlException: Failed to connect to 127.0.0.1:5432";
+      const diag = extractActionableError(stderr, "", { module: "Venue" });
+
+      expect(diag.title).toContain("PostgreSQL Connection Refused");
+      expect(diag.suggestion).toContain("scripe docker status");
+    });
+
+    it("extracts EF Core pending model changes", async () => {
+      const { extractActionableError } = await import("../src/ui/engine/error-extractor.js");
+      const stdout = "System.InvalidOperationException: The model for context 'PostgreSqlVenueDbContext' has pending model changes.";
+      const diag = extractActionableError("", stdout, { module: "Venue" });
+
+      expect(diag.title).toContain("Pending Model Changes");
+      expect(diag.suggestion).toContain("scripe db add-migration");
+    });
+
+    it("extracts C# compilation error with line number location", async () => {
+      const { extractActionableError } = await import("../src/ui/engine/error-extractor.js");
+      const stderr = "src/Modules/Hrms/Hrms.Domain/Employee.cs(24,12): error CS0103: The name 'Salary' does not exist in the current context";
+      const diag = extractActionableError(stderr, "");
+
+      expect(diag.title).toContain("CS0103");
+      expect(diag.location).toBe("src/Modules/Hrms/Hrms.Domain/Employee.cs:24,12");
+      expect(diag.offense).toContain("Salary");
+    });
+  });
+
+  describe("Diagnostic Box Visual Formatter", () => {
+    it("renders wrapped diagnostic box without breaking borders", async () => {
+      const { buildDiagnosticBoxString } = await import("../src/ui/engine/diagnostic-box.js");
+      const box = buildDiagnosticBoxString({
+        title: "Test Error",
+        location: "D:\\01_PROJECTS\\SCRIPE\\SCRIPE-Backend\\src\\Modules\\Venue\\Infrastructure\\VenueDbContext.cs:42",
+        offense: "This is a very long error message describing a PostgreSQL relation conflict that exceeds typical terminal widths and must be wrapped cleanly across multiple lines so borders are maintained.",
+        suggestion: "1. Run scripe db status to check applied migrations\n2. Run scripe db update -m Venue --show-errors",
+        codeSnippet: "Npgsql.PostgresException: table already exists\n  at VenueDbContext.OnModelCreating()",
+      });
+
+      expect(box).toContain("[ERROR] Test Error");
+      expect(box).toContain("Location:");
+      expect(box).toContain("Offense :");
+      expect(box).toContain("Suggested Fix:");
+      expect(box).toContain("Diagnostic Trace / Context");
+    });
+  });
+
+  describe("Warning & Vulnerability Box Visual Formatters", () => {
+    it("renders warning box with warning offense and suggested fix", async () => {
+      const { buildWarningBoxString } = await import("../src/ui/engine/warning-box.js");
+      const box = buildWarningBoxString({
+        title: "Nullable Reference Type (CS8618)",
+        location: "src/Modules/Identity/User.cs:18",
+        warning: "Non-nullable property 'Email' must contain a non-null value when exiting constructor.",
+        suggestion: "Initialize property with '= string.Empty;' or mark as nullable 'string?'.",
+      });
+
+      expect(box).toContain("[WARNING] Nullable Reference Type (CS8618)");
+      expect(box).toContain("Location:");
+      expect(box).toContain("Warning :");
+      expect(box).toContain("Suggested Cleanliness Fix:");
+    });
+
+    it("renders vulnerability shield box with CVE ID and remediation command", async () => {
+      const { buildVulnerabilityBoxString } = await import("../src/ui/engine/vulnerability-box.js");
+      const box = buildVulnerabilityBoxString({
+        package: "qs",
+        installedVersion: "6.5.2",
+        patchedVersion: ">= 6.5.3",
+        severity: "high",
+        id: "CVE-2022-24999",
+        advisory: "Prototype Pollution vulnerability in qs query string parser.",
+        fixCommand: "pnpm update qs",
+      });
+
+      expect(box).toContain("VULNERABILITY • HIGH");
+      expect(box).toContain("Package :");
+      expect(box).toContain("qs");
+      expect(box).toContain("Advisory: CVE-2022-24999");
+      expect(box).toContain("Patch Command:");
+      expect(box).toContain("pnpm update qs");
+    });
+  });
+
+  describe("Executive Audit Scorecard Formatter", () => {
+    it("renders command scorecard with metrics and health status", async () => {
+      const { buildScorecardString } = await import("../src/ui/engine/scorecard.js");
+      const card = buildScorecardString({
+        command: "scripe db update --all",
+        durationMs: 4250,
+        status: "success",
+        errorsCount: 0,
+        warningsCount: 1,
+        vulnerabilitiesCount: 0,
+        env: "Development",
+        provider: "PostgreSql",
+      });
+
+      expect(card).toContain("COMMAND EXECUTION AUDIT SCORECARD");
+      expect(card).toContain("Command :");
+      expect(card).toContain("Duration: 4.25s");
+      expect(card).toContain("Telemetry Health Metrics:");
+      expect(card).toContain("Zero errors detected");
+      expect(card).toContain("1 warning(s) flagged");
+      expect(card).toContain("Context : Env: Development • Provider: PostgreSql");
+    });
+  });
+
+  describe("Diagnostic Flag Resolver & Policy Precedence", () => {
+    it("resolves all flags to true by default", async () => {
+      const { resolveDiagnosticFlags } = await import("../src/config/scripe-config.js");
+      const flags = resolveDiagnosticFlags({});
+
+      expect(flags.showErrors).toBe(true);
+      expect(flags.showWarnings).toBe(true);
+      expect(flags.showInfo).toBe(true);
+      expect(flags.showVulnerabilities).toBe(true);
+      expect(flags.showSummary).toBe(true);
+      expect(flags.quiet).toBe(false);
+    });
+
+    it("respects explicit --no-warnings opt-out", async () => {
+      const { resolveDiagnosticFlags } = await import("../src/config/scripe-config.js");
+      const flags = resolveDiagnosticFlags({ warnings: false });
+
+      expect(flags.showWarnings).toBe(false);
+      expect(flags.showErrors).toBe(true);
+      expect(flags.showSummary).toBe(true);
+    });
+
+    it("respects explicit quiet mode (-q / --quiet)", async () => {
+      const { resolveDiagnosticFlags } = await import("../src/config/scripe-config.js");
+      const flags = resolveDiagnosticFlags({ quiet: true });
+
+      expect(flags.quiet).toBe(true);
+      expect(flags.showWarnings).toBe(false);
+      expect(flags.showInfo).toBe(false);
+      expect(flags.showSummary).toBe(false);
+      expect(flags.showErrors).toBe(true);
     });
   });
 });

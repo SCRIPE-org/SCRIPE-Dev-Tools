@@ -5,8 +5,16 @@
  * to absolute paths for the generators.
  */
 
-import { readFileSync, existsSync, readdirSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync } from "fs";
 import { resolve, join } from "path";
+
+export interface DiagnosticsConfig {
+      showErrors?: boolean;
+      showWarnings?: boolean;
+      showInfo?: boolean;
+      showVulnerabilities?: boolean;
+      showSummary?: boolean;
+}
 
 export interface ScripeConfig {
       backend: {
@@ -26,6 +34,14 @@ export interface ScripeConfig {
       defaults: {
             targetFramework: string;
             languages: string[];
+            provider?: string;
+            env?: string;
+            diagnostics?: DiagnosticsConfig;
+      };
+      diagnostics?: DiagnosticsConfig;
+      theme?: string;
+      ui?: {
+            theme?: string;
       };
 }
 
@@ -159,4 +175,150 @@ export function loadConfig(): ResolvedConfig {
                   },
             },
       };
+}
+
+/**
+ * Load diagnostics defaults from scripe.config.json.
+ * Defaults all categories to true (always on by default).
+ */
+export function loadDiagnosticsConfig(): Required<DiagnosticsConfig> {
+      try {
+            const { rootDir, configName } = findProjectRoot();
+            const configPath = join(rootDir, configName);
+            if (!existsSync(configPath)) {
+                  return {
+                        showErrors: true,
+                        showWarnings: true,
+                        showInfo: true,
+                        showVulnerabilities: true,
+                        showSummary: true,
+                  };
+            }
+            const raw = readFileSync(configPath, "utf-8");
+            const json = JSON.parse(raw);
+            const diag = json.diagnostics || json.defaults?.diagnostics || {};
+            return {
+                  showErrors: diag.showErrors ?? true,
+                  showWarnings: diag.showWarnings ?? true,
+                  showInfo: diag.showInfo ?? true,
+                  showVulnerabilities: diag.showVulnerabilities ?? true,
+                  showSummary: diag.showSummary ?? true,
+            };
+      } catch {
+            return {
+                  showErrors: true,
+                  showWarnings: true,
+                  showInfo: true,
+                  showVulnerabilities: true,
+                  showSummary: true,
+            };
+      }
+}
+
+/**
+ * Resolve runtime diagnostic flags by merging:
+ * 1. CLI explicit flags (--warnings, --no-warnings, --show-errors, -q/--quiet, etc.)
+ * 2. Configuration file defaults (scripe.config.json)
+ * 3. System defaults (all true)
+ */
+export function resolveDiagnosticFlags(opts?: Record<string, any> | any): Required<DiagnosticsConfig> & { quiet: boolean } {
+      const config = loadDiagnosticsConfig();
+      const argv = process.argv;
+
+      const quiet = Boolean(opts?.quiet || argv.includes("-q") || argv.includes("--quiet"));
+
+      let showErrors = config.showErrors;
+      if (opts?.errors === false || opts?.noErrors === true || argv.includes("--no-errors") || argv.includes("--no-diagnostics")) {
+            showErrors = false;
+      } else if (opts?.showErrors === true || opts?.errors === true || argv.includes("--show-errors") || argv.includes("--errors")) {
+            showErrors = true;
+      }
+
+      let showWarnings = config.showWarnings;
+      if (quiet || opts?.warnings === false || opts?.noWarnings === true || argv.includes("--no-warnings") || argv.includes("--hide-warnings")) {
+            showWarnings = false;
+      } else if (opts?.warnings === true || argv.includes("--warnings")) {
+            showWarnings = true;
+      }
+
+      let showInfo = config.showInfo;
+      if (quiet || opts?.info === false || opts?.noInfo === true || argv.includes("--no-info")) {
+            showInfo = false;
+      } else if (opts?.info === true || argv.includes("--info")) {
+            showInfo = true;
+      }
+
+      let showVulnerabilities = config.showVulnerabilities;
+      if (opts?.vulnerabilities === false || opts?.noVulnerabilities === true || argv.includes("--no-vulnerabilities")) {
+            showVulnerabilities = false;
+      } else if (opts?.vulnerabilities === true || argv.includes("--vulnerabilities")) {
+            showVulnerabilities = true;
+      }
+
+      let showSummary = config.showSummary;
+      if (quiet || opts?.summary === false || opts?.noSummary === true || argv.includes("--no-summary")) {
+            showSummary = false;
+      } else if (opts?.summary === true || argv.includes("--summary")) {
+            showSummary = true;
+      }
+
+      return {
+            showErrors,
+            showWarnings,
+            showInfo,
+            showVulnerabilities,
+            showSummary,
+            quiet,
+      };
+}
+
+/**
+ * Get a dot-separated configuration value from scripe.config.json.
+ */
+export function getConfigValue(keyPath: string): any {
+      const { rootDir, configName } = findProjectRoot();
+      const configPath = join(rootDir, configName);
+      const raw = readFileSync(configPath, "utf-8");
+      const config = JSON.parse(raw);
+
+      const parts = keyPath.split(".");
+      let cur: any = config;
+      for (const p of parts) {
+            if (cur === undefined || cur === null) return undefined;
+            cur = cur[p];
+      }
+      return cur;
+}
+
+/**
+ * Set a dot-separated configuration value in scripe.config.json.
+ */
+export function setConfigValue(keyPath: string, rawVal: any): { keyPath: string; value: any; configPath: string } {
+      const { rootDir, configName } = findProjectRoot();
+      const configPath = join(rootDir, configName);
+      const raw = readFileSync(configPath, "utf-8");
+      const config = JSON.parse(raw);
+
+      // Parse string representations of booleans/numbers
+      let value = rawVal;
+      if (typeof rawVal === "string") {
+            const trimmed = rawVal.trim().toLowerCase();
+            if (trimmed === "true") value = true;
+            else if (trimmed === "false") value = false;
+            else if (!isNaN(Number(rawVal)) && rawVal.trim() !== "") value = Number(rawVal);
+      }
+
+      const parts = keyPath.split(".");
+      let cur: any = config;
+      for (let i = 0; i < parts.length - 1; i++) {
+            const p = parts[i];
+            if (!cur[p] || typeof cur[p] !== "object") {
+                  cur[p] = {};
+            }
+            cur = cur[p];
+      }
+      cur[parts[parts.length - 1]] = value;
+
+      writeFileSync(configPath, JSON.stringify(config, null, 6) + "\n", "utf-8");
+      return { keyPath, value, configPath };
 }

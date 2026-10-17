@@ -12,16 +12,22 @@ import { getActiveTheme } from "../index.js";
 import { createStepTree, type StepTree } from "./step-manager.js";
 import { renderProgressBar } from "./progress-bar.js";
 import { renderDiagnosticBox } from "./diagnostic-box.js";
-import type { DiagnosticOptions } from "../types.js";
+import { renderWarningBox } from "./warning-box.js";
+import { renderScorecard } from "./scorecard.js";
+import { extractActionableError } from "./error-extractor.js";
+import { resolveDiagnosticFlags } from "../../config/scripe-config.js";
+import type { DiagnosticOptions, WarningOptions } from "../types.js";
 import { buildFramedCardString } from "./cards.js";
 import { stripAnsi, getTerminalWidth } from "./terminal.js";
 
 export type TelemetryMode =
   | "dotnet-build"
+  | "dotnet-run"
   | "dotnet-ef"
   | "dotnet-test"
   | "pnpm-build"
   | "pnpm-next"
+  | "package-manager"
   | "generic";
 
 export type TelemetryEvent =
@@ -50,6 +56,9 @@ export function stripCompilerNoise(rawLine: string): boolean {
   if (/^Restore took/i.test(line)) return true;
   if (/^Build succeeded\./i.test(line)) return true;
   if (/^Ready in \d+/i.test(line)) return true;
+  if (/^Application is shutting down/i.test(line)) return true;
+  if (/^Content root path:/i.test(line)) return true;
+  if (/^Hosting environment:/i.test(line)) return true;
 
   return false;
 }
@@ -221,6 +230,66 @@ export function parseNextBuildLine(rawLine: string): TelemetryEvent | null {
 }
 
 /**
+ * Parse dotnet run / seeder / runtime output lines
+ */
+export function parseDotnetRunLine(rawLine: string): TelemetryEvent | null {
+  const line = stripAnsi(rawLine).trim();
+  if (!line) return null;
+
+  // EF Core drop / create
+  const dropMatch = line.match(/(?:Dropping database|Successfully dropped database)\s*['"]?([^'".\s]+)?/i);
+  if (dropMatch) {
+    return { type: "phase", label: dropMatch[0] };
+  }
+
+  // Seeder patterns
+  const seedModuleMatch = line.match(/(?:(?:\[[0-9:]+\s+(?:INF|INFO)\]\s+)?Seeding\s+module:?\s*([A-Za-z0-9_.]+))/i);
+  if (seedModuleMatch) {
+    return { type: "phase", label: `Seeding module: ${seedModuleMatch[1]}` };
+  }
+
+  const seededMatch = line.match(/(?:(?:\[[0-9:]+\s+(?:INF|INFO)\]\s+)?Seeded\s+([A-Za-z0-9_.]+)(?:\s+successfully)?)/i);
+  if (seededMatch) {
+    return { type: "project-compiled", target: `${seededMatch[1]} (Seeded)` };
+  }
+
+  if (/Starting database seeding/i.test(line)) {
+    return { type: "phase", label: "Initializing database seeding pipeline" };
+  }
+
+  if (/Database seeding complete|All seeders finished|Seeding finished/i.test(line)) {
+    return { type: "phase", label: "Database seeding completed successfully" };
+  }
+
+  return parseDotnetBuildLine(rawLine);
+}
+
+/**
+ * Parse package manager (pnpm, npm, dotnet add) output lines
+ */
+export function parsePackageLine(rawLine: string): TelemetryEvent | null {
+  const line = stripAnsi(rawLine).trim();
+  if (!line) return null;
+
+  if (/Packages:\s*\+\d+/i.test(line)) {
+    return { type: "phase", label: line };
+  }
+  if (/Progress:\s*resolved/i.test(line)) {
+    return { type: "phase", label: line };
+  }
+  if (/info\s*:\s*Package\s+['"]?([^'"]+)['"]?\s+is compatible/i.test(line)) {
+    const pkg = line.match(/Package\s+['"]?([^'"]+)['"]?\s+is compatible/i)?.[1];
+    return { type: "phase", label: `Package verified: ${pkg}` };
+  }
+  if (/info\s*:\s*Reference\s+['"]?([^'"]+)['"]?\s+added/i.test(line)) {
+    const pkg = line.match(/Reference\s+['"]?([^'"]+)['"]?\s+added/i)?.[1];
+    return { type: "project-compiled", target: `${pkg} (Added)` };
+  }
+
+  return null;
+}
+
+/**
  * Filter and route telemetry line by mode
  */
 export function filterTelemetryLine(rawLine: string, mode: TelemetryMode): TelemetryEvent | null {
@@ -229,6 +298,8 @@ export function filterTelemetryLine(rawLine: string, mode: TelemetryMode): Telem
   switch (mode) {
     case "dotnet-build":
       return parseDotnetBuildLine(rawLine);
+    case "dotnet-run":
+      return parseDotnetRunLine(rawLine);
     case "dotnet-test":
       return parseDotnetTestLine(rawLine) || parseDotnetBuildLine(rawLine);
     case "dotnet-ef":
@@ -236,6 +307,8 @@ export function filterTelemetryLine(rawLine: string, mode: TelemetryMode): Telem
     case "pnpm-build":
     case "pnpm-next":
       return parseNextBuildLine(rawLine);
+    case "package-manager":
+      return parsePackageLine(rawLine) || { type: "generic", text: rawLine.trim() };
     case "generic":
     default:
       return { type: "generic", text: rawLine.trim() };
@@ -251,6 +324,11 @@ export interface TelemetryExecutionOptions {
   env?: NodeJS.ProcessEnv;
   silentRaw?: boolean;
   totalEstimatedSteps?: number;
+  showErrors?: boolean;
+  showWarnings?: boolean;
+  showSummary?: boolean;
+  verbose?: boolean;
+  quiet?: boolean;
   onEvent?: (event: TelemetryEvent) => void;
 }
 
@@ -262,6 +340,7 @@ export interface TelemetryExecutionResult {
   stderr: string;
   events: TelemetryEvent[];
   errors: DiagnosticOptions[];
+  warnings: WarningOptions[];
 }
 
 /**
@@ -276,9 +355,19 @@ export async function executeWithTelemetry(
   const silentRaw = options.silentRaw ?? true;
   const start = Date.now();
 
+  const flags = resolveDiagnosticFlags(options);
+  const isShowErrors = flags.showErrors;
+  const isShowWarnings = flags.showWarnings;
+  const isShowSummary = flags.showSummary;
+  const isVerbose =
+    options.verbose === true ||
+    process.argv.includes("--verbose") ||
+    process.argv.includes("-v");
+
   const stepTree = createStepTree(options.title);
   const events: TelemetryEvent[] = [];
   const errors: DiagnosticOptions[] = [];
+  const warnings: WarningOptions[] = [];
   let stdoutAccum = "";
   let stderrAccum = "";
 
@@ -375,6 +464,16 @@ export async function executeWithTelemetry(
             break;
           }
 
+          case "warning": {
+            warnings.push({
+              title: `Compilation Warning (${event.code || "WARN"})`,
+              location: event.file ? `${event.file}:${event.lineNumber}:${event.columnNumber}` : undefined,
+              warning: event.message || "Compiler or runtime warning flagged.",
+              suggestion: "Inspect the referenced file and address the diagnostic warning.",
+            });
+            break;
+          }
+
           default:
             break;
         }
@@ -398,6 +497,13 @@ export async function executeWithTelemetry(
           offense: errorEvent.message,
           suggestion: "Fix the syntax or type violation.",
         });
+      } else if (errorEvent && errorEvent.type === "warning") {
+        warnings.push({
+          title: `Build Warning (${errorEvent.code || "WARN"})`,
+          location: errorEvent.file ? `${errorEvent.file}:${errorEvent.lineNumber}` : undefined,
+          warning: errorEvent.message || "Build diagnostic warning flagged.",
+          suggestion: "Inspect the referenced file and address the diagnostic warning.",
+        });
       }
     });
 
@@ -414,24 +520,74 @@ export async function executeWithTelemetry(
       console.log();
       stepTree.render();
 
-      // Render diagnostic boxes if there are any errors
-      for (const diag of errors) {
-        renderDiagnosticBox(diag);
+      // If execution failed but no specific compiler/build errors were parsed, extract actionable error from outputs
+      if (!ok && errors.length === 0) {
+        const extracted = extractActionableError(stderrAccum, stdoutAccum, {
+          command: `${options.command} ${options.args.join(" ")}`,
+          projectPath: options.cwd,
+        });
+        errors.push({
+          title: `Execution Failed: ${options.title}`,
+          location: extracted.location || options.cwd,
+          offense: extracted.offense,
+          suggestion: extracted.suggestion,
+          codeSnippet: isShowErrors ? extracted.rawSnippet : undefined,
+        });
       }
 
-      // Final framed summary card
-      const summaryRows = [
-        `Command:  ${theme.colors.highlight(`${options.command} ${options.args.slice(0, 3).join(" ")}...`)}`,
-        `Duration: ${theme.colors.highlight(`${(durationMs / 1000).toFixed(2)}s`)}`,
-        `Status:   ${ok ? theme.colors.success("100% HEALTHY • SUCCESS") : theme.colors.error("EXECUTION FAILED")}`,
-      ];
-
-      if (errors.length > 0) {
-        summaryRows.push(`Errors:   ${theme.colors.error(String(errors.length))}`);
+      // If showErrors or verbose is on, ensure every diagnostic box includes the codeSnippet trace
+      if (isShowErrors) {
+        for (const diag of errors) {
+          if (!diag.codeSnippet) {
+            const extracted = extractActionableError(stderrAccum, stdoutAccum);
+            if (extracted.rawSnippet) {
+              diag.codeSnippet = extracted.rawSnippet;
+            }
+          }
+        }
       }
 
-      console.log(buildFramedCardString(`${options.title} Summary`, summaryRows, theme));
-      console.log();
+      // 1. Render diagnostic boxes if errors exist and showErrors is enabled
+      if (isShowErrors && errors.length > 0) {
+        for (const diag of errors) {
+          renderDiagnosticBox(diag);
+        }
+      }
+
+      // 2. Render warning boxes if warnings exist and showWarnings is enabled
+      if (isShowWarnings && warnings.length > 0) {
+        for (const w of warnings) {
+          renderWarningBox(w);
+        }
+      }
+
+      // 3. Post-execution audit scorecard (Executive Summary)
+      if (isShowSummary) {
+        renderScorecard({
+          command: `${options.command} ${options.args.slice(0, 4).join(" ")}`,
+          durationMs,
+          status: ok ? (warnings.length > 0 ? "warn" : "success") : "error",
+          errorsCount: errors.length,
+          warningsCount: warnings.length,
+          notes: !ok && !isVerbose
+            ? ["Detailed diagnostic callstacks were surfaced above. Run with --no-errors to suppress."]
+            : undefined,
+        });
+      } else {
+        // Minimal framed summary card fallback if --no-summary is explicitly set
+        const summaryRows = [
+          `Command:  ${theme.colors.highlight(`${options.command} ${options.args.slice(0, 3).join(" ")}...`)}`,
+          `Duration: ${theme.colors.highlight(`${(durationMs / 1000).toFixed(2)}s`)}`,
+          `Status:   ${ok ? theme.colors.success("100% HEALTHY • SUCCESS") : theme.colors.error("EXECUTION FAILED")}`,
+        ];
+
+        if (errors.length > 0) {
+          summaryRows.push(`Errors:   ${theme.colors.error(String(errors.length))}`);
+        }
+
+        console.log(buildFramedCardString(`${options.title} Summary`, summaryRows, theme));
+        console.log();
+      }
 
       resolve({
         ok,
@@ -441,6 +597,7 @@ export async function executeWithTelemetry(
         stderr: stderrAccum,
         events,
         errors,
+        warnings,
       });
     });
 

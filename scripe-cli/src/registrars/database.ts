@@ -47,12 +47,31 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-p, --provider <provider>", "Specific provider (SqlServer, Oracle, PostgreSql)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .option("--confirm", "Required when targeting the Production environment")
+    .option("--show-errors", "Display detailed diagnostic cards and stack traces for failed modules")
+    .option("-v, --verbose", "Enable verbose error logs and telemetry")
     .argument("[migration]", "Target migration name (optional)")
     .action(async (migration: string | undefined, opts: Record<string, unknown>) => {
       if (!opts.module && !opts.all) { console.error("Error: Either -m/--module or --all must be specified."); process.exit(1); }
       if (opts.module && opts.all) { console.error("Error: Cannot use both -m/--module and --all."); process.exit(1); }
-      if (opts.all) { await dbUpdateAllCommand(opts.provider as string | undefined, opts.env as string | undefined, opts.confirm as boolean | undefined); }
-      else { await dbUpdateCommand(opts.module as string, opts.provider as string | undefined, migration, opts.env as string | undefined, opts.confirm as boolean | undefined); }
+      if (opts.all) {
+        await dbUpdateAllCommand(
+          opts.provider as string | undefined,
+          opts.env as string | undefined,
+          opts.confirm as boolean | undefined,
+          opts.showErrors as boolean | undefined,
+          opts.verbose as boolean | undefined
+        );
+      } else {
+        await dbUpdateCommand(
+          opts.module as string,
+          opts.provider as string | undefined,
+          migration,
+          opts.env as string | undefined,
+          opts.confirm as boolean | undefined,
+          opts.showErrors as boolean | undefined,
+          opts.verbose as boolean | undefined
+        );
+      }
     });
 
   db.command("seed").description("Run database seeders")

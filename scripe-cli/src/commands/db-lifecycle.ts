@@ -11,6 +11,9 @@ import { run, tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
 import { resolveEnvironment, readMergedConfig, ensureRestore, detectDatabaseProviderForEnv } from "../utils/resolve-environment.js";
 
+import { executeWithTelemetry } from "../ui/index.js";
+import { resolveDiagnosticFlags } from "../config/scripe-config.js";
+
 // ── DB Seed ──
 
 export async function dbSeedCommand(opts: {
@@ -19,6 +22,10 @@ export async function dbSeedCommand(opts: {
       reset?: boolean;
       dryRun?: boolean;
       env?: string;
+      showErrors?: boolean;
+      showWarnings?: boolean;
+      showSummary?: boolean;
+      verbose?: boolean;
 }): Promise<void> {
       const config = loadConfig();
       ensureRestore();
@@ -33,22 +40,30 @@ export async function dbSeedCommand(opts: {
             return;
       }
 
-      print.header("Database Seeding", `[${resolved.label}]`);
-
       const seedFlags: string[] = ["--seed"];
       if (opts.module) seedFlags.push(`--seed-module=${opts.module}`);
       if (opts.dev) seedFlags.push("--seed-dev");
       if (opts.reset) seedFlags.push("--seed-reset");
 
-      console.log(chalk.dim(`  Running: dotnet run --no-launch-profile ${seedFlags.join(" ")}`));
-      run(`dotnet run --no-launch-profile -- ${seedFlags.join(" ")}`, {
+      const diagFlags = resolveDiagnosticFlags(opts);
+
+      const res = await executeWithTelemetry({
+            title: `SCRIPE Database Seeding — [${resolved.label.toUpperCase()}]`,
+            command: "dotnet",
+            args: ["run", "--no-launch-profile", "--", ...seedFlags],
+            mode: "dotnet-run",
             cwd: config.paths.backend.hostDir,
-            stdio: "inherit",
-            label: "Seeder",
             env: resolved.envVars,
+            totalEstimatedSteps: opts.module ? 4 : 20,
+            showErrors: diagFlags.showErrors,
+            showWarnings: diagFlags.showWarnings,
+            showSummary: diagFlags.showSummary,
+            verbose: opts.verbose,
       });
 
-      print.done("Database seeded successfully");
+      if (!res.ok) {
+            process.exit(res.exitCode || 1);
+      }
 }
 
 // ── DB Reset ──
@@ -59,6 +74,10 @@ export async function dbResetCommand(opts: {
       confirm?: boolean;
       dryRun?: boolean;
       env?: string;
+      showErrors?: boolean;
+      showWarnings?: boolean;
+      showSummary?: boolean;
+      verbose?: boolean;
 }): Promise<void> {
       const config = loadConfig();
       ensureRestore();
@@ -88,45 +107,65 @@ export async function dbResetCommand(opts: {
             process.exit(1);
       }
 
-      print.header("Database Reset", `[${resolved.label}]`);
+      const diagFlags = resolveDiagnosticFlags(opts);
 
       for (const mod of modules) {
             const infraDir = getInfraDir(config, mod);
             if (!infraDir) { print.warn(`Module ${mod} not found, skipping`); continue; }
 
-            console.log(chalk.bold(`\n  Resetting ${mod}...`));
-
             const contextName = `${provider}${mod}DbContext`;
 
             // 1. Drop
-            console.log(chalk.dim("    1. Dropping database..."));
-            tryRun(`dotnet ef database drop --force --project "${infraDir}" --startup-project "${config.paths.backend.hostDir}" --context ${contextName}`, {
+            await executeWithTelemetry({
+                  title: `Reset [Drop Database]: ${mod} (${provider})`,
+                  command: "dotnet",
+                  args: [
+                        "ef", "database", "drop", "--force",
+                        "--project", infraDir,
+                        "--startup-project", config.paths.backend.hostDir,
+                        "--context", contextName
+                  ],
+                  mode: "dotnet-ef",
                   cwd: config.paths.backend.root,
                   env: resolved.envVars,
+                  totalEstimatedSteps: 3,
+                  showErrors: diagFlags.showErrors,
+                  showWarnings: diagFlags.showWarnings,
+                  showSummary: false,
+                  verbose: opts.verbose,
             });
 
             // 2. Update (apply all migrations)
-            console.log(chalk.dim("    2. Applying migrations..."));
-            const migrateResult = tryRun(`dotnet ef database update --project "${infraDir}" --startup-project "${config.paths.backend.hostDir}" --context ${contextName}`, {
+            await executeWithTelemetry({
+                  title: `Reset [Migrate Schema]: ${mod} (${provider})`,
+                  command: "dotnet",
+                  args: [
+                        "ef", "database", "update",
+                        "--project", infraDir,
+                        "--startup-project", config.paths.backend.hostDir,
+                        "--context", contextName
+                  ],
+                  mode: "dotnet-ef",
                   cwd: config.paths.backend.root,
                   env: resolved.envVars,
+                  totalEstimatedSteps: 4,
+                  showErrors: diagFlags.showErrors,
+                  showWarnings: diagFlags.showWarnings,
+                  showSummary: false,
+                  verbose: opts.verbose,
             });
-
-            if (migrateResult.ok) {
-                  print.statusLine(true, `${mod}`, "reset complete");
-            } else {
-                  print.statusLine(false, `${mod}`, "migration failed");
-            }
       }
 
-      console.log(chalk.bold("\n  3. Running seeders..."));
+      // 3. Run seeders
       await dbSeedCommand({
             module: opts.module,
             reset: true,
             env: opts.env,
+            showErrors: diagFlags.showErrors,
+            showWarnings: diagFlags.showWarnings,
+            showSummary: diagFlags.showSummary,
+            verbose: opts.verbose,
       });
-
-      print.done("Database reset complete");
 }
 
 // ── DB Status ──

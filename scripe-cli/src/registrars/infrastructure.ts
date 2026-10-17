@@ -6,7 +6,8 @@ import type { Command } from "commander";
 import { dockerUpCommand, dockerDownCommand, dockerBuildCommand, dockerLogsCommand, dockerStatusCommand } from "../commands/docker.js";
 import { releaseCommand, healthCommand, logsCommand } from "../commands/advanced.js";
 import { benchmarkCommand, changelogCommand, publishCommand, initContributorCommand, reportCommand, ciPipelineCommand, upgradeCommand, traceCommand } from "../commands/enterprise.js";
-import { graphCommand, statsCommand, diffCommand, inspectCommand, unusedCommand, complexityCommand, coverageMergeCommand, configShowCommand, searchCommand, openCommand } from "../commands/architecture.js";
+import { graphCommand, statsCommand, diffCommand, inspectCommand, unusedCommand, complexityCommand, coverageMergeCommand, searchCommand, openCommand } from "../commands/architecture.js";
+import { configShowCommand, configGetCommand, configSetCommand, configResetCommand } from "../commands/config.js";
 import { archCheckCommand } from "../commands/arch-check.js";
 
 export function registerInfraCommands(program: Command): void {
@@ -156,9 +157,27 @@ export function registerInfraCommands(program: Command): void {
     .option("--json", "Output raw JSON to stdout")
     .action(async (opts) => { await archCheckCommand(opts); });
 
-  program.command("config").description("Configuration management")
-    .command("show")
+  const config = program.command("config").description("Platform and diagnostics configuration management")
     .option("--resolved", "Show resolved values")
     .option("--json", "JSON output")
     .action((opts) => configShowCommand(opts));
+
+  config.command("show").description("Display configuration dashboard")
+    .option("--resolved", "Show resolved values")
+    .option("--json", "JSON output")
+    .action((opts) => configShowCommand(opts));
+
+  config.command("get").description("Get a dot-separated configuration value")
+    .argument("<key>", "Key path (e.g. diagnostics.showWarnings, defaults.env)")
+    .option("--json", "JSON output")
+    .action((key, opts) => configGetCommand(key, opts));
+
+  config.command("set").description("Set a dot-separated configuration value in scripe.config.json")
+    .argument("<key>", "Key path (e.g. diagnostics.showWarnings, defaults.env)")
+    .argument("<value>", "Value to set (boolean, string, or number)")
+    .action((key, val) => configSetCommand(key, val));
+
+  config.command("reset").description("Reset a configuration section to baseline defaults")
+    .argument("[section]", "Section to reset (e.g. diagnostics)", "diagnostics")
+    .action((section) => configResetCommand(section));
 }

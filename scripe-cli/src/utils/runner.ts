@@ -24,7 +24,7 @@ export interface RunOptions {
  */
 export function run(cmd: string, opts: RunOptions): string {
       const label = opts.label ? chalk.bold.cyan(`[${opts.label}]`) + " " : "";
-      if (opts.stdio === "inherit") {
+      if (opts.stdio === "inherit" && (process.env.SCRIPE_DEBUG === "1" || process.argv.includes("--verbose") || process.argv.includes("-v"))) {
             console.log(`${label}${chalk.dim("$")} ${chalk.white(cmd)}`);
       }
 

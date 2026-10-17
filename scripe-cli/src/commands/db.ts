@@ -1,12 +1,12 @@
 import { join } from "path";
 import { execFileSync } from "child_process";
 import { readFileSync, existsSync, readdirSync, statSync } from "fs";
-import { loadConfig } from "../config/scripe-config.js";
+import { loadConfig, resolveDiagnosticFlags } from "../config/scripe-config.js";
 import { log } from "../utils/logger.js";
 import { toPascalCase, assertSafeName } from "../utils/naming.js";
 import { resolveEnvironment, detectDatabaseProviderForEnv, ensureRestore } from "../utils/resolve-environment.js";
 import { cleanEnv } from "../utils/runner.js";
-import { executeWithTelemetry, renderProgressBar, getActiveTheme, createStepTree } from "../ui/index.js";
+import { executeWithTelemetry, renderProgressBar, getActiveTheme, createStepTree, extractActionableError, type ActionableDiagnostic } from "../ui/index.js";
 
 const PROVIDERS = ["SqlServer", "Oracle", "PostgreSql"];
 
@@ -154,7 +154,15 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
 }
 
 
-export async function dbUpdateCommand(moduleNameRaw: string, providerOpt: string | undefined, migration?: string, envFlag?: string, confirm?: boolean) {
+export async function dbUpdateCommand(
+      moduleNameRaw: string,
+      providerOpt: string | undefined,
+      migration?: string,
+      envFlag?: string,
+      confirm?: boolean,
+      showErrors?: boolean,
+      verbose?: boolean,
+) {
       assertSafeName(moduleNameRaw, "module name");
       if (migration) assertSafeName(migration, "migration name");
       const moduleName = toPascalCase(moduleNameRaw);
@@ -179,21 +187,22 @@ export async function dbUpdateCommand(moduleNameRaw: string, providerOpt: string
       if (migration) args.push(migration);
       args.push("--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName);
 
+      const flags = resolveDiagnosticFlags({ showErrors, verbose });
+
       const res = await executeWithTelemetry({
             title: `DATABASE SCHEMA UPDATE: ${moduleName.toUpperCase()} (${provider.toUpperCase()})`,
             command: "dotnet",
             args,
             mode: "dotnet-ef",
+            cwd: moduleDir,
             env: { ...cleanEnv(), ...resolved.envVars },
+            showErrors: flags.showErrors,
+            showWarnings: flags.showWarnings,
+            showSummary: flags.showSummary,
+            verbose,
       });
 
       if (!res.ok) {
-            log.diagnostic({
-                  title: `Migration Execution Failed (${moduleName})`,
-                  location: `${moduleDir}`,
-                  offense: res.stderr || "Unknown EF Core migration error",
-                  suggestion: `Verify connection string for ${provider} in appsettings.json and run 'scripe db status -m ${moduleName}' to check pending migrations.`,
-            });
             process.exit(1);
       }
 }
@@ -216,7 +225,13 @@ function discoverModules(modulesDir: string): string[] {
             .sort();
 }
 
-export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string, confirm?: boolean) {
+export async function dbUpdateAllCommand(
+      providerOpt?: string,
+      envFlag?: string,
+      confirm?: boolean,
+      showErrors?: boolean,
+      verbose?: boolean,
+) {
       const config = loadConfig();
       ensureRestore();
       const apiProjectDir = config.paths.backend.hostDir;
@@ -235,6 +250,9 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
             process.exit(1);
       }
 
+      const pipelineStart = Date.now();
+      const flags = resolveDiagnosticFlags({ showErrors, verbose });
+
       log.header(`DATABASE SCHEMA SYNCHRONIZATION — ALL MODULES (${provider.toUpperCase()})`);
 
       log.info(`Target Environment: ${resolved.label} • Active Provider: ${provider}`);
@@ -250,6 +268,10 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
             cwd: apiProjectDir,
             env: { ...cleanEnv(), ...resolved.envVars },
             totalEstimatedSteps: 12,
+            showErrors: flags.showErrors,
+            showWarnings: flags.showWarnings,
+            showSummary: false,
+            verbose,
       });
 
       if (!buildRes.ok) {
@@ -259,7 +281,12 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
 
       console.log();
       const stepTree = log.stepTree(`Multi-Database Migration Pipeline [${provider}]`);
-      const results: { module: string; success: boolean; error?: string }[] = [];
+      const results: {
+            module: string;
+            success: boolean;
+            diagnostic?: ActionableDiagnostic;
+            rawError?: string;
+      }[] = [];
       const isTTY = Boolean(process.stdout.isTTY);
 
       for (let idx = 0; idx < modules.length; idx++) {
@@ -278,11 +305,24 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
                   const elapsed = Date.now() - start;
                   stepTree.addStep(`[${moduleName}] Schema synchronized (${provider})`, "success", `${elapsed}ms`);
                   results.push({ module: moduleName, success: true });
-            } catch (error) {
+            } catch (error: any) {
                   const elapsed = Date.now() - start;
-                  const msg = (error as Error).message;
-                  stepTree.addStep(`[${moduleName}] Failed: ${msg.split("\n")[0]}`, "error", `${elapsed}ms`);
-                  results.push({ module: moduleName, success: false, error: msg });
+                  const stdout = error.stdout ? error.stdout.toString("utf8") : "";
+                  const stderr = error.stderr ? error.stderr.toString("utf8") : "";
+                  const diagnostic = extractActionableError(stderr, stdout, {
+                        module: moduleName,
+                        provider,
+                        projectPath: moduleDir,
+                        command: `dotnet ${args.join(" ")}`,
+                  });
+                  const offenseSummary = (diagnostic.offense || "Migration execution error").split("\n")[0];
+                  stepTree.addStep(`[${moduleName}] Failed: ${offenseSummary}`, "error", `${elapsed}ms`);
+                  results.push({
+                        module: moduleName,
+                        success: false,
+                        diagnostic,
+                        rawError: (stderr + "\n" + stdout).trim(),
+                  });
             }
 
             const pct = Math.round(((idx + 1) / modules.length) * 100);
@@ -305,15 +345,47 @@ export async function dbUpdateAllCommand(providerOpt?: string, envFlag?: string,
       const succeeded = results.filter((r) => r.success);
       const failed = results.filter((r) => !r.success);
 
-      log.summary(`Database Update Complete (${succeeded.length}/${results.length} Modules Synced)`, [
-            { label: "Database Provider", value: provider },
-            { label: "Target Environment", value: resolved.label },
-            { label: "Succeeded Modules", value: `${succeeded.length} / ${results.length}` },
-            { label: "Status", value: failed.length === 0 ? "100% HEALTHY • ZERO MIGRATION ERRORS" : "FAILED" },
-            ...(failed.length > 0
-                  ? [{ label: "Failed Modules", value: failed.map((r) => r.module).join(", ") }]
-                  : []),
-      ]);
+      if (failed.length > 0) {
+            console.log();
+            if (flags.showErrors) {
+                  for (const fail of failed) {
+                        if (fail.diagnostic) {
+                              log.diagnostic({
+                                    title: `Database Migration Failed: ${fail.module} (${provider})`,
+                                    location: fail.diagnostic.location || join(config.paths.backend.modulesDir, fail.module, `${fail.module}.Infrastructure`),
+                                    offense: fail.diagnostic.offense,
+                                    suggestion: fail.diagnostic.suggestion,
+                                    codeSnippet: fail.diagnostic.rawSnippet || fail.rawError,
+                              });
+                        }
+                  }
+            }
+      }
+
+      if (flags.showSummary) {
+            log.scorecard({
+                  command: `scripe db update --all --provider ${provider}`,
+                  durationMs: Date.now() - pipelineStart,
+                  status: failed.length === 0 ? "success" : "error",
+                  errorsCount: failed.length,
+                  warningsCount: 0,
+                  env: resolved.label,
+                  provider: provider,
+                  notes: failed.length > 0
+                        ? [`Failed module(s): ${failed.map(f => f.module).join(", ")}. Diagnostic callout(s) rendered above.`]
+                        : [`All ${succeeded.length} domain modules synchronized successfully.`],
+            });
+      } else {
+            log.summary(`Database Update Complete (${succeeded.length}/${results.length} Modules Synced)`, [
+                  { label: "Database Provider", value: provider },
+                  { label: "Target Environment", value: resolved.label },
+                  { label: "Succeeded Modules", value: `${succeeded.length} / ${results.length}` },
+                  { label: "Status", value: failed.length === 0 ? "100% HEALTHY • ZERO MIGRATION ERRORS" : "FAILED" },
+                  ...(failed.length > 0
+                        ? [{ label: "Failed Modules", value: failed.map((r) => r.module).join(", ") }]
+                        : []),
+            ]);
+      }
 
       if (failed.length > 0) {
             process.exit(1);

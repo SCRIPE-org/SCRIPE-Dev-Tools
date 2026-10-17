@@ -9,6 +9,8 @@ import { existsSync, readFileSync, writeFileSync, readdirSync } from "fs";
 import { join } from "path";
 import { run, tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
+import { executeWithTelemetry } from "../ui/index.js";
+import { resolveDiagnosticFlags } from "../config/scripe-config.js";
 export { localeAddCommand, localeSyncCommand } from "./advanced-locale.js";
 
 // ── Storybook ──
@@ -16,8 +18,15 @@ export { localeAddCommand, localeSyncCommand } from "./advanced-locale.js";
 export async function storybookCommand(opts?: { build?: boolean; port?: string }): Promise<void> {
       const config = loadConfig();
       if (opts?.build) {
-            print.header("Building Storybook", "");
-            run("pnpm build-storybook", { cwd: config.paths.frontend.root, stdio: "inherit" });
+            const res = await executeWithTelemetry({
+                  title: "SCRIPE Storybook Static Build",
+                  command: "pnpm",
+                  args: ["build-storybook"],
+                  mode: "generic",
+                  cwd: config.paths.frontend.root,
+                  totalEstimatedSteps: 8,
+            });
+            if (!res.ok) process.exit(res.exitCode || 1);
       } else {
             const port = opts?.port ?? "6006";
             print.header("Starting Storybook", "");
@@ -27,41 +36,76 @@ export async function storybookCommand(opts?: { build?: boolean; port?: string }
 
 // ── E2E Tests ──
 
-export async function e2eCommand(suite?: string, opts?: { headed?: boolean; ui?: boolean; debug?: boolean; updateSnapshots?: boolean }): Promise<void> {
+export async function e2eCommand(suite?: string, opts?: { headed?: boolean; ui?: boolean; debug?: boolean; updateSnapshots?: boolean; showErrors?: boolean; showWarnings?: boolean; showSummary?: boolean }): Promise<void> {
       const config = loadConfig();
-      print.header("E2E Tests", "");
 
-      const args: string[] = [];
+      const args: string[] = ["exec", "playwright", "test"];
       if (suite) args.push(suite);
       if (opts?.headed) args.push("--headed");
       if (opts?.ui) args.push("--ui");
       if (opts?.debug) args.push("--debug");
       if (opts?.updateSnapshots) args.push("--update-snapshots");
 
-      run(`pnpm exec playwright test ${args.join(" ")}`, { cwd: config.paths.frontend.root, stdio: "inherit" });
+      if (opts?.ui || opts?.debug) {
+            print.header("Interactive E2E Tests", "");
+            run(`pnpm ${args.join(" ")}`, { cwd: config.paths.frontend.root, stdio: "inherit" });
+            return;
+      }
+
+      const diagFlags = resolveDiagnosticFlags(opts);
+      const res = await executeWithTelemetry({
+            title: `SCRIPE Playwright E2E Suite Verification`,
+            command: "pnpm",
+            args,
+            mode: "generic",
+            cwd: config.paths.frontend.root,
+            totalEstimatedSteps: 12,
+            ...diagFlags,
+      });
+
+      if (!res.ok) process.exit(res.exitCode || 1);
 }
 
 // ── Restore ──
 
-export async function restoreCommand(target?: "frontend" | "backend", opts?: { frozen?: boolean }): Promise<void> {
+export async function restoreCommand(target?: "frontend" | "backend", opts?: { frozen?: boolean; showErrors?: boolean; showWarnings?: boolean; showSummary?: boolean; verbose?: boolean }): Promise<void> {
       const config = loadConfig();
-      print.header("Restoring Dependencies", "");
+      const diagFlags = resolveDiagnosticFlags(opts);
 
       if (!target || target === "backend") {
-            console.log(chalk.green("  [Backend] ") + chalk.dim("dotnet restore"));
-            run(`dotnet restore "${config.paths.backend.solutionFile}"`, { cwd: config.paths.backend.root, stdio: "inherit" });
+            const res = await executeWithTelemetry({
+                  title: "SCRIPE Backend Solution Dependency Restore",
+                  command: "dotnet",
+                  args: ["restore", config.paths.backend.solutionFile, "--nologo"],
+                  mode: "dotnet-build",
+                  cwd: config.paths.backend.root,
+                  totalEstimatedSteps: 20,
+                  ...diagFlags,
+                  verbose: opts?.verbose,
+            });
+
             tryRun("dotnet tool restore", { cwd: config.paths.backend.root });
-            print.statusLine(true, "Backend", "restored");
+            if (!res.ok) process.exit(res.exitCode || 1);
       }
 
       if (!target || target === "frontend") {
-            const frozen = opts?.frozen ? " --frozen-lockfile" : "";
-            console.log(chalk.blue("  [Frontend] ") + chalk.dim(`pnpm install${frozen}`));
-            run(`pnpm install${frozen}`, { cwd: config.paths.frontend.root, stdio: "inherit", env: { CI: "true" } });
-            print.statusLine(true, "Frontend", "restored");
-      }
+            const pnpmArgs = ["install"];
+            if (opts?.frozen) pnpmArgs.push("--frozen-lockfile");
 
-      print.done("Dependencies restored");
+            const res = await executeWithTelemetry({
+                  title: "SCRIPE Frontend Dependency Installation (pnpm)",
+                  command: "pnpm",
+                  args: pnpmArgs,
+                  mode: "generic",
+                  cwd: config.paths.frontend.root,
+                  env: { ...process.env, CI: "true" },
+                  totalEstimatedSteps: 10,
+                  ...diagFlags,
+                  verbose: opts?.verbose,
+            });
+
+            if (!res.ok) process.exit(res.exitCode || 1);
+      }
 }
 
 // ── Deps ──
@@ -94,13 +138,26 @@ export async function analyzeCommand(target?: "frontend" | "backend", opts?: { s
       print.header("Analysis", "");
 
       if ((!target || target === "frontend") && !opts?.deps) {
-            console.log(chalk.blue("  [Frontend] ") + chalk.dim("Next.js bundle analyzer"));
-            run("pnpm run build", { cwd: config.paths.frontend.root, stdio: "inherit", env: { ANALYZE: "true" } });
+            await executeWithTelemetry({
+                  title: "Next.js Production Bundle Analysis (ANALYZE=true)",
+                  command: "pnpm",
+                  args: ["run", "build"],
+                  mode: "pnpm-build",
+                  cwd: config.paths.frontend.root,
+                  env: { ...process.env, ANALYZE: "true" },
+                  totalEstimatedSteps: 20,
+            });
       }
 
       if ((!target || target === "backend") && !opts?.deps) {
-            console.log(chalk.green("  [Backend] ") + chalk.dim(".NET analyzers"));
-            run(`dotnet build "${config.paths.backend.solutionFile}" /p:EnableNETAnalyzers=true`, { cwd: config.paths.backend.root, stdio: "inherit" });
+            await executeWithTelemetry({
+                  title: "SCRIPE Backend .NET Quality & Security Analyzers",
+                  command: "dotnet",
+                  args: ["build", config.paths.backend.solutionFile, "/p:EnableNETAnalyzers=true", "--nologo"],
+                  mode: "dotnet-build",
+                  cwd: config.paths.backend.root,
+                  totalEstimatedSteps: 24,
+            });
       }
 }
 
