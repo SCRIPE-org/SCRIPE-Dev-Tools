@@ -74,3 +74,91 @@ export function cappedRule(
   const middleLen = Math.max(0, width - leftLen - rightLen);
   return `${leftCap}${char.repeat(middleLen)}${rightCap}`;
 }
+
+/**
+ * Break an unbreakable word/token (like a long file path, URL, or JSON payload)
+ * into chunks that fit strictly within maxLen visible characters.
+ * Prefers breaking after path/structural separators (\\, /, :, -, ., ,).
+ */
+export function breakLongWord(word: string, maxLen: number): string[] {
+  const safeMax = Math.max(10, maxLen);
+  if (stripAnsi(word).length <= safeMax) return [word];
+  const chunks: string[] = [];
+  let remaining = word;
+
+  while (stripAnsi(remaining).length > safeMax) {
+    const visibleSlice = stripAnsi(remaining.slice(0, safeMax));
+    const lastSep = Math.max(
+      visibleSlice.lastIndexOf("\\"),
+      visibleSlice.lastIndexOf("/"),
+      visibleSlice.lastIndexOf(":"),
+      visibleSlice.lastIndexOf("-"),
+      visibleSlice.lastIndexOf("."),
+      visibleSlice.lastIndexOf(",")
+    );
+
+    let breakIdx = -1;
+    if (lastSep > Math.floor(safeMax * 0.35)) {
+      breakIdx = lastSep + 1;
+    } else {
+      breakIdx = safeMax;
+    }
+
+    chunks.push(remaining.slice(0, breakIdx));
+    remaining = remaining.slice(breakIdx);
+  }
+
+  if (remaining.length > 0) {
+    chunks.push(remaining);
+  }
+
+  return chunks;
+}
+
+/**
+ * Intelligent word wrapping engine:
+ * 1. Wraps words across spaces up to maxLen visible characters.
+ * 2. If a single word/path exceeds maxLen, cleanly breaks it at path separators or safe chunks.
+ * 3. Guarantees that EVERY returned line has visible length <= maxLen.
+ */
+export function wrapWords(text: string, maxLen: number): string[] {
+  const safeMax = Math.max(10, maxLen);
+  if (!text) return [""];
+
+  // Normalize Windows line endings and split
+  const lines = text.split(/\r?\n/);
+  const result: string[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trimEnd();
+    if (!trimmed) {
+      result.push("");
+      continue;
+    }
+
+    const words = trimmed.split(" ");
+    let current = "";
+
+    for (const rawWord of words) {
+      if (!rawWord) continue;
+      const subWords = breakLongWord(rawWord, safeMax);
+
+      for (const word of subWords) {
+        if (!current) {
+          current = word;
+        } else if (stripAnsi(current + " " + word).length <= safeMax) {
+          current += " " + word;
+        } else {
+          result.push(current);
+          current = word;
+        }
+      }
+    }
+
+    if (current) {
+      result.push(current);
+    }
+  }
+
+  return result.length > 0 ? result : [text];
+}

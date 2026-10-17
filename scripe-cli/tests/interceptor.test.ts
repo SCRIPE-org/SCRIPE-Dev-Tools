@@ -322,6 +322,39 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
       expect(box).toContain("Patch Command:");
       expect(box).toContain("pnpm update qs");
     });
+
+    it("guarantees strictly uniform line widths and zero border overflow for 120+ character unbroken paths", async () => {
+      const { buildWarningBoxString } = await import("../src/ui/engine/warning-box.js");
+      const { buildDiagnosticBoxString } = await import("../src/ui/engine/diagnostic-box.js");
+      const { stripAnsi } = await import("../src/ui/engine/terminal.js");
+      const longPath = "D:\\01_PROJECTS\\SCRIPE\\SCRIPE-Backend\\src\\Modules\\Identity\\Infrastructure\\Persistence\\Seeders\\GuardianTriggerSeeder.cs:410:32";
+
+      const warnBox = buildWarningBoxString({
+        title: "CS8618 Non-nullable field must contain a non-null value",
+        location: longPath,
+        warning: "Field '_roleManager' must contain a non-null value when exiting constructor. Consider declaring the field as nullable.",
+        suggestion: "Initialize '_roleManager = default!;' or inject it via constructor.",
+      });
+
+      const warnLines = warnBox.split("\n").filter(l => l.trim().length > 0);
+      const expectedWarnWidth = stripAnsi(warnLines[0]).length;
+      for (const line of warnLines) {
+        expect(stripAnsi(line).length).toBe(expectedWarnWidth);
+      }
+
+      const diagBox = buildDiagnosticBoxString({
+        title: "CS0103 The name does not exist in the current context",
+        location: longPath,
+        offense: "The name 'GuardianConfigOptionMatrix' does not exist in the current context (CS0103).",
+        suggestion: "Ensure using directive 'using Scripe.Module.Identity.Domain.Entities;' is present.",
+      });
+
+      const diagLines = diagBox.split("\n").filter(l => l.trim().length > 0);
+      const expectedDiagWidth = stripAnsi(diagLines[0]).length;
+      for (const line of diagLines) {
+        expect(stripAnsi(line).length).toBe(expectedDiagWidth);
+      }
+    });
   });
 
   describe("Executive Audit Scorecard Formatter", () => {
