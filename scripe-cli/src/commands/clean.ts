@@ -17,7 +17,7 @@ import { renderScorecard } from "../ui/engine/scorecard.js";
 import { buildFramedCardString, buildCompletionRibbonString } from "../ui/engine/cards.js";
 
 interface CleanTarget {
-  category: "backend" | "frontend" | "cli" | "docker";
+  category: "backend" | "frontend" | "docs" | "cli" | "docker";
   label: string;
   path: string;
   exists: boolean;
@@ -25,7 +25,7 @@ interface CleanTarget {
 }
 
 export async function cleanCommand(
-  target?: "backend" | "frontend" | "docker",
+  target?: "backend" | "frontend" | "docs" | "docker",
   opts?: { deep?: boolean; dryRun?: boolean; showSummary?: boolean }
 ): Promise<void> {
   const config = loadConfig();
@@ -101,6 +101,45 @@ export async function cleanCommand(
       }
     }
   }
+ 
+  // Docs: .next/ + .cache/
+  if (shouldClean("docs")) {
+    const nextDir = join(config.paths.docs.root, ".next");
+    if (existsSync(nextDir)) {
+      targets.push({
+        category: "docs",
+        label: "Docs Portal Next.js Build (.next/)",
+        path: nextDir,
+        exists: true,
+        size: dirSize(nextDir),
+      });
+    }
+
+    const cacheDir = join(config.paths.docs.root, "node_modules", ".cache");
+    if (existsSync(cacheDir)) {
+      targets.push({
+        category: "docs",
+        label: "Docs Portal Build Cache (.cache/)",
+        path: cacheDir,
+        exists: true,
+        size: dirSize(cacheDir),
+      });
+    }
+
+    // Deep: also clean node_modules
+    if (opts?.deep) {
+      const nmDir = join(config.paths.docs.root, "node_modules");
+      if (existsSync(nmDir)) {
+        targets.push({
+          category: "docs",
+          label: "Docs Portal Node Modules (node_modules/)",
+          path: nmDir,
+          exists: true,
+          size: dirSize(nmDir),
+        });
+      }
+    }
+  }
 
   // Calculate totals
   const totalSize = targets.reduce((sum, t) => sum + t.size, 0);
@@ -120,13 +159,16 @@ export async function cleanCommand(
   if (opts?.dryRun) {
     const backendItems = targets.filter((t) => t.category === "backend");
     const frontendItems = targets.filter((t) => t.category === "frontend");
+    const docsItems = targets.filter((t) => t.category === "docs");
     const backendBytes = backendItems.reduce((acc, t) => acc + t.size, 0);
     const frontendBytes = frontendItems.reduce((acc, t) => acc + t.size, 0);
+    const docsBytes = docsItems.reduce((acc, t) => acc + t.size, 0);
 
     const previewLines: string[] = [
       `${theme.colors.muted("Target Scope       :")} ${theme.colors.highlight((target || "all").toUpperCase())}`,
       `${theme.colors.muted("Backend Artifacts  :")} ${theme.colors.text(`${backendItems.length} directories`)} ${theme.colors.muted(`(${print.formatBytes(backendBytes)})`)}`,
       `${theme.colors.muted("Frontend Artifacts :")} ${theme.colors.text(`${frontendItems.length} directories`)} ${theme.colors.muted(`(${print.formatBytes(frontendBytes)})`)}`,
+      `${theme.colors.muted("Docs Artifacts     :")} ${theme.colors.text(`${docsItems.length} directories`)} ${theme.colors.muted(`(${print.formatBytes(docsBytes)})`)}`,
       `${theme.colors.muted("Docker Clean       :")} ${theme.colors.text(shouldClean("docker") ? "Enabled (system prune)" : "Skipped")}`,
       `${theme.colors.muted("Total Recoverable  :")} ${theme.colors.primary(print.formatBytes(totalSize))}`,
       "",

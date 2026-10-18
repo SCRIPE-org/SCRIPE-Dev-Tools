@@ -63,7 +63,7 @@ export function registerBuildDevCommands(program: Command): void {
       if (!res.ok) process.exit(res.exitCode);
     });
 
-  build.command("all").description("Build backend and frontend with unified telemetry")
+  build.command("all").description("Build backend, frontend, and docs with unified telemetry")
     .option("--release", "Build backend in Release configuration")
     .action(async (opts: Record<string, unknown>) => {
       const { ensureRestore } = await import("../utils/resolve-environment.js");
@@ -91,6 +91,15 @@ export function registerBuildDevCommands(program: Command): void {
         cwd: loadConfig().paths.frontend.root,
       });
       if (!feRes.ok) process.exit(feRes.exitCode);
+
+      const docsRes = await executeWithTelemetry({
+        title: "SCRIPE Docs Portal Production Build (Turbopack)",
+        command: "pnpm",
+        args: ["run", "build"],
+        mode: "pnpm-build",
+        cwd: loadConfig().paths.docs.root,
+      });
+      if (!docsRes.ok) process.exit(docsRes.exitCode);
     });
 
   build.command("cli").description("Rebuild CLI from source")
@@ -111,7 +120,7 @@ export function registerBuildDevCommands(program: Command): void {
   // ── Install ──
   program.command("install")
     .description("Install all dependencies with active theme telemetry")
-    .argument("[target]", "frontend | backend (default: all)")
+    .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--frozen", "Frozen lockfile mode for CI (pnpm)")
     .action(async (target, opts) => {
       await restoreCommand(target as any, opts);
@@ -147,7 +156,7 @@ export function registerBuildDevCommands(program: Command): void {
         env: { ...cleanEnv(), ...resolved.envVars }
       });
     });
-  dev.command("all").description("Start both concurrently with labeled output")
+  dev.command("all").description("Start backend, frontend, and docs concurrently with labeled output")
     .option("--no-browser", "Don't auto-open browser")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action(async (opts) => { await devAllCommand(opts); });
@@ -155,7 +164,7 @@ export function registerBuildDevCommands(program: Command): void {
   // ── Start (production) ──
   program.command("start")
     .description("Start production servers")
-    .argument("<target>", "frontend | backend | all")
+    .argument("<target>", "frontend | backend | docs | all")
     .option("--no-browser", "Don't auto-open browser")
     .option("--published", "Start from pre-compiled DLL (backend)")
     .option("-p, --port <port>", "Custom frontend port")
@@ -166,13 +175,13 @@ export function registerBuildDevCommands(program: Command): void {
 
   // ── Clean & Restore ──
   program.command("clean").description("Clean build artifacts and caches")
-    .argument("[target]", "backend | frontend | docker (default: all)")
+    .argument("[target]", "backend | frontend | docs | docker (default: all)")
     .option("--deep", "Also remove node_modules + NuGet caches")
     .option("--dry-run", "Preview what would be deleted + total size")
     .action((target, opts) => cleanCommand(target, opts));
 
   program.command("restore").description("Restore all dependencies (dotnet restore + pnpm install + dotnet tool restore)")
-    .argument("[target]", "frontend | backend (default: all)")
+    .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--frozen", "Frozen lockfile mode for CI (pnpm)")
     .action((target, opts) => restoreCommand(target, opts));
 }

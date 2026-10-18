@@ -36,24 +36,27 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
       : `dotnet format "${config.paths.backend.solutionFile}" --verify-no-changes`;
 
     const fe = tryRun(`pnpm eslint src/${fixFlag}`, { cwd: config.paths.frontend.root });
+    const docs = tryRun(`pnpm eslint .${fixFlag}`, { cwd: config.paths.docs.root });
     const be = tryRun(beFormatCmd, { cwd: config.paths.backend.root });
 
-    const ok = fe.ok && be.ok;
+    const ok = fe.ok && docs.ok && be.ok;
     const dur = Date.now() - s;
     results.push({ name: "Lint", ok, duration: dur, error: !ok ? "ESLint or dotnet format reported violations" : undefined });
-    stepTree.addStep("ESLint & C# Code Analysis (Lint)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    stepTree.addStep("ESLint & C# Code Analysis (Frontend + Docs + Backend)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
   }
 
   // Step 2: Format check
   {
     const s = Date.now();
-    const formatCmd = opts?.fix ? "pnpm exec prettier --write ." : "pnpm exec prettier --check .";
+    const feFormatCmd = opts?.fix ? "pnpm exec prettier --write ." : "pnpm exec prettier --check .";
+    const docsFormatCmd = opts?.fix ? "pnpm exec prettier --write src/" : "pnpm exec prettier --check src/";
 
-    const fe = tryRun(formatCmd, { cwd: config.paths.frontend.root });
-    const ok = fe.ok;
+    const fe = tryRun(feFormatCmd, { cwd: config.paths.frontend.root });
+    const docs = tryRun(docsFormatCmd, { cwd: config.paths.docs.root });
+    const ok = fe.ok && docs.ok;
     const dur = Date.now() - s;
-    results.push({ name: "Format", ok, duration: dur, error: !ok ? "Prettier formatting deviations found" : undefined });
-    stepTree.addStep("Prettier Formatting Verification", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    results.push({ name: "Format", ok, duration: dur, error: !ok ? "Prettier formatting deviations found in frontend or docs" : undefined });
+    stepTree.addStep("Prettier Formatting Verification (Frontend + Docs)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
   }
 
   // Step 3: Build
@@ -61,11 +64,12 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
     const s = Date.now();
     const be = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore`, { cwd: config.paths.backend.root });
     const fe = tryRun("pnpm run build", { cwd: config.paths.frontend.root });
+    const docs = tryRun("pnpm run build", { cwd: config.paths.docs.root });
 
-    const ok = be.ok && fe.ok;
+    const ok = be.ok && fe.ok && docs.ok;
     const dur = Date.now() - s;
-    results.push({ name: "Build", ok, duration: dur, error: !ok ? "Backend or frontend compilation failure" : undefined });
-    stepTree.addStep("Clean Solution Build (Backend + Frontend)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    results.push({ name: "Build", ok, duration: dur, error: !ok ? "Backend, frontend, or docs compilation failure" : undefined });
+    stepTree.addStep("Clean Solution Build (Backend + Frontend + Docs)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
   }
 
   // Step 4: Tests (skip if --quick)
@@ -84,8 +88,9 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
 
     const be = tryRun(backendCmd, { cwd: config.paths.backend.root });
     const fe = tryRun("pnpm exec vitest run --passWithNoTests", { cwd: config.paths.frontend.root });
+    const docs = tryRun("pnpm exec vitest run", { cwd: config.paths.docs.root });
 
-    let testsOk = be.ok && fe.ok;
+    let testsOk = be.ok && fe.ok && docs.ok;
     let coverageError: string | undefined;
 
     if (be.ok) {

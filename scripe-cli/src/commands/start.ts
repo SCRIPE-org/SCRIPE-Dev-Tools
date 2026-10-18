@@ -73,21 +73,23 @@ export async function startCommand(
   const envFlag = opts.env || "production";
   const resolved = resolveEnvironment(envFlag);
 
-  if (!["frontend", "backend", "all"].includes(target)) {
-    console.error(chalk.red(` Unknown target "${target}". Use: frontend | backend | all`));
+  if (!["frontend", "backend", "docs", "all"].includes(target)) {
+    console.error(chalk.red(` Unknown target "${target}". Use: frontend | backend | docs | all`));
     process.exit(1);
   }
 
   if (target === "all") {
     const theme = getActiveTheme();
     const dashboardLines: string[] = [
-      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION DUAL-STACK SERVER (ALL)")}`,
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION TRIPLE-STACK SERVER (ALL)")}`,
       `${theme.colors.muted("Backend    :")} ${theme.colors.success(`Kestrel (.NET 9) [${resolved.label}]`)}`,
       `${theme.colors.muted("Frontend   :")} ${theme.colors.primary(`Next.js (Port ${port})`)}`,
+      `${theme.colors.muted("Docs       :")} ${theme.colors.secondary(`Next.js (Port 3002)`)}`,
       `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
+      `${theme.colors.muted("Docs URL   :")} ${theme.colors.secondary(`http://localhost:3002`)}`,
       `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
       `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • LISTENING FOR TRAFFIC")}`,
-      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop both servers")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop all servers")}`,
     ];
     console.log();
     console.log(buildFramedCardString(`PRODUCTION SERVER MONITOR • ${resolved.label.toUpperCase()}`, dashboardLines, theme));
@@ -136,7 +138,22 @@ export async function startCommand(
       env: resolved.envVars,
     }));
 
-    console.log(chalk.dim(`\n  Press Ctrl+C to stop both servers\n`));
+    // Docs Portal
+    console.log(chalk.cyan(`  [DOCS] `) + chalk.dim(`next start -p 3002`));
+
+    if (!existsSync(join(config.paths.docs.root, ".next", "BUILD_ID"))) {
+      console.error(chalk.red(" Docs portal not built. Run `scripe build docs` first."));
+      process.exit(1);
+    }
+
+    children.push(spawnPrefixed("pnpm", ["start", "-p", "3002"], {
+      cwd: config.paths.docs.root,
+      prefix: "DOCS",
+      color: chalk.cyan,
+      env: resolved.envVars,
+    }));
+
+    console.log(chalk.dim(`\n  Press Ctrl+C to stop all servers\n`));
 
     // Auto-open browser
     if (!noBrowser) {
@@ -209,6 +226,49 @@ export async function startCommand(
     });
 
     await new Promise<void>((resolve) => fe.on("close", resolve));
+    return;
+  }
+
+  if (target === "docs") {
+    if (!existsSync(join(config.paths.docs.root, ".next", "BUILD_ID"))) {
+      console.error(chalk.red(" Docs portal not built. Run `scripe build docs` first."));
+      process.exit(1);
+    }
+
+    const docsPort = opts.port || "3002";
+    const theme = getActiveTheme();
+    const docsDashboardLines: string[] = [
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION DOCS PORTAL SERVER")}`,
+      `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${docsPort}`)}`,
+      `${theme.colors.muted("Directory  :")} ${theme.colors.muted(config.paths.docs.root)}`,
+      `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • SERVING DOCS PORTAL")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop server")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString(`DOCS PRODUCTION SERVER • PORT ${docsPort}`, docsDashboardLines, theme));
+    console.log();
+
+    if (!noBrowser) {
+      setTimeout(() => {
+        console.log(chalk.cyan(` Opening http://localhost:${docsPort}...\n`));
+        openBrowser(`http://localhost:${docsPort}`);
+      }, 3000);
+    }
+
+    const docs = spawn(`pnpm start -p ${docsPort}`, [], {
+      cwd: config.paths.docs.root,
+      stdio: "inherit",
+      shell: true,
+      env: { ...cleanEnv(), ...resolved.envVars },
+    });
+
+    docs.on("error", (err) => {
+      console.error(chalk.red("Failed to start docs portal:"), err.message);
+      process.exit(1);
+    });
+
+    await new Promise<void>((resolve) => docs.on("close", resolve));
     return;
   }
 

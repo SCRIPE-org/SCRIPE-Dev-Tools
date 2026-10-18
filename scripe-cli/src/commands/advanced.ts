@@ -68,7 +68,7 @@ export async function e2eCommand(suite?: string, opts?: { headed?: boolean; ui?:
 
 // ── Restore ──
 
-export async function restoreCommand(target?: "frontend" | "backend", opts?: { frozen?: boolean; showErrors?: boolean; showWarnings?: boolean; showSummary?: boolean; verbose?: boolean }): Promise<void> {
+export async function restoreCommand(target?: "frontend" | "backend" | "docs", opts?: { frozen?: boolean; showErrors?: boolean; showWarnings?: boolean; showSummary?: boolean; verbose?: boolean }): Promise<void> {
       const config = loadConfig();
       const diagFlags = resolveDiagnosticFlags(opts);
 
@@ -106,11 +106,30 @@ export async function restoreCommand(target?: "frontend" | "backend", opts?: { f
 
             if (!res.ok) process.exit(res.exitCode || 1);
       }
+
+      if (!target || target === "docs") {
+            const pnpmArgs = ["install"];
+            if (opts?.frozen) pnpmArgs.push("--frozen-lockfile");
+
+            const res = await executeWithTelemetry({
+                  title: "SCRIPE Docs Portal Dependency Installation (pnpm)",
+                  command: "pnpm",
+                  args: pnpmArgs,
+                  mode: "generic",
+                  cwd: config.paths.docs.root,
+                  env: { ...process.env, CI: "true" },
+                  totalEstimatedSteps: 8,
+                  ...diagFlags,
+                  verbose: opts?.verbose,
+            });
+
+            if (!res.ok) process.exit(res.exitCode || 1);
+      }
 }
 
 // ── Deps ──
 
-export async function depsCommand(target?: "frontend" | "backend", opts?: { module?: string; tree?: boolean; json?: boolean }): Promise<void> {
+export async function depsCommand(target?: "frontend" | "backend" | "docs", opts?: { module?: string; tree?: boolean; json?: boolean }): Promise<void> {
       const config = loadConfig();
       print.header("Dependencies", "");
 
@@ -118,6 +137,13 @@ export async function depsCommand(target?: "frontend" | "backend", opts?: { modu
             console.log(chalk.blue("  [Frontend]"));
             const treeFlag = opts?.tree ? "" : " --depth=0";
             const result = tryRun(`pnpm list${treeFlag}`, { cwd: config.paths.frontend.root });
+            console.log(result.output);
+      }
+
+      if (!target || target === "docs") {
+            console.log(chalk.cyan("  [Docs Portal]"));
+            const treeFlag = opts?.tree ? "" : " --depth=0";
+            const result = tryRun(`pnpm list${treeFlag}`, { cwd: config.paths.docs.root });
             console.log(result.output);
       }
 

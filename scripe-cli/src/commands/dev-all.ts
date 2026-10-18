@@ -39,14 +39,23 @@ export async function devAllCommand(opts: { docker?: boolean; noBrowser?: boolea
       // Start frontend
       const feArgs = opts.noBrowser ? ["run", "dev", "--", "--no-open"] : ["run", "dev"];
       const fePkgManager = "pnpm";
- console.log(chalk.blue(` [FE] `) + chalk.dim(`${fePkgManager} dev ${config.paths.frontend.root}`));
+      console.log(chalk.blue(`  [FE] `) + chalk.dim(`${fePkgManager} dev ${config.paths.frontend.root} (Port 3000)`));
       const frontend = spawnPrefixed(
             fePkgManager, feArgs,
             { cwd: config.paths.frontend.root, prefix: "FE", color: chalk.blue }
       );
       children.push(frontend);
 
-      console.log(chalk.dim("\n  Press Ctrl+C to stop both servers\n"));
+      // Start docs portal
+      const docsArgs = opts.noBrowser ? ["run", "dev", "--", "--no-open"] : ["run", "dev"];
+      console.log(chalk.cyan(`  [DOCS] `) + chalk.dim(`pnpm dev ${config.paths.docs.root} (Port 3002)`));
+      const docs = spawnPrefixed(
+            "pnpm", docsArgs,
+            { cwd: config.paths.docs.root, prefix: "DOCS", color: chalk.cyan }
+      );
+      children.push(docs);
+
+      console.log(chalk.dim("\n  Press Ctrl+C to stop all servers\n"));
 
       // Handle graceful shutdown
       const cleanup = () => {

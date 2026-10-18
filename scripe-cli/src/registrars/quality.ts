@@ -10,20 +10,20 @@ import { addPackageCommand, removePackageCommand, outdatedCommand } from "../com
 
 export function registerQualityCommands(program: Command): void {
   program.command("test").description("Run tests")
-    .argument("[target]", "frontend | backend (default: all)")
+    .argument("[target]", "frontend | backend | docs | e2e (default: all)")
     .option("--coverage", "With coverage report")
     .option("--watch", "Watch mode")
     .option("--verbose", "Verbose output")
     .action((target, opts) => runTestsCommand(target, opts));
 
   program.command("lint").description("Lint code (ESLint + dotnet format)")
-    .argument("[target]", "frontend | backend (default: all)")
+    .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--fix", "Auto-fix issues")
     .option("--dry-run", "Preview what --fix would change")
     .action((target, opts) => lintCommand(target, opts));
 
   program.command("format").description("Format code (Prettier + dotnet format)")
-    .argument("[target]", "frontend | backend (default: all)")
+    .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--check", "Verify-only mode (CI)")
     .option("--dry-run", "Same as --check with diff output")
     .action((target, opts) => formatCommand(target, opts));
@@ -77,7 +77,7 @@ export function registerQualityCommands(program: Command): void {
     .action((target, opts) => outdatedCommand(target, opts));
 
   program.command("deps").description("Show dependency tree/list")
-    .argument("[target]", "frontend | backend")
+    .argument("[target]", "frontend | backend | docs (default: all)")
     .option("-m, --module <name>", "Specific module (backend)")
     .option("--tree", "Full dependency tree")
     .option("--json", "JSON output")

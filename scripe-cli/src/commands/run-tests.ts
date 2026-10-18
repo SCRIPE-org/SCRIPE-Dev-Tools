@@ -5,10 +5,10 @@ import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
 import { log } from "../utils/logger.js";
 
 export async function runTestsCommand(
-  target?: "backend" | "frontend" | "e2e" | "all",
+  target?: "backend" | "frontend" | "docs" | "e2e" | "all",
   options: { watch?: boolean; coverage?: boolean } = {}
 ) {
-  const scope = (target || "all").toLowerCase() as "backend" | "frontend" | "e2e" | "all";
+  const scope = (target || "all").toLowerCase() as "backend" | "frontend" | "docs" | "e2e" | "all";
   const config = loadConfig();
   const theme = getActiveTheme();
   let hasError = false;
@@ -78,7 +78,29 @@ export async function runTestsCommand(
     if (!feRes.ok) hasError = true;
   }
 
-  // 3. E2E Tests
+  // 3. Docs Portal Unit Tests
+  if (scope === "all" || scope === "docs") {
+    const vitestArgs = options.watch ? [] : ["run"];
+    if (options.coverage) vitestArgs.push("--coverage");
+
+    const docsRes = await executeWithTelemetry({
+      title: "SCRIPE Docs Portal Vitest Suites",
+      command: "npx",
+      args: ["vitest", ...vitestArgs],
+      mode: "generic",
+      cwd: config.paths.docs.root,
+    });
+
+    testResults.push({
+      name: "Docs Portal Tests",
+      passed: docsRes.ok,
+      duration: `${(docsRes.durationMs / 1000).toFixed(2)}s`,
+    });
+
+    if (!docsRes.ok) hasError = true;
+  }
+
+  // 4. E2E Tests
   if (scope === "all" || scope === "e2e") {
     const playwrightArgs = ["playwright", "test"];
     if (options.watch) playwrightArgs.push("--ui");
