@@ -37,8 +37,9 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-p, --provider <provider>", "Specific provider (SqlServer, Oracle, PostgreSql)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .option("--force", "Skip EF's database-applied check and remove migration source only")
+    .option("--no-build", "Use existing build outputs and skip EF's project build")
     .action(async (opts: Record<string, unknown>) => {
-      await dbRemoveMigrationCommand(opts.module as string, opts.provider as string | undefined, opts.env as string | undefined, opts.force as boolean | undefined);
+      await dbRemoveMigrationCommand(opts.module as string, opts.provider as string | undefined, opts.env as string | undefined, opts.force as boolean | undefined, opts.noBuild === true || opts.build === false);
     });
 
   db.command("update")

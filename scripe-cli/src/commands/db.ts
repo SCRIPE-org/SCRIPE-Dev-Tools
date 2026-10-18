@@ -70,7 +70,7 @@ export async function dbAddMigrationCommand(
       ]);
 }
 
-export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOpt?: string, envFlag?: string, force = false) {
+export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOpt?: string, envFlag?: string, force = false, noBuild = false) {
       assertSafeName(moduleNameRaw, "module name");
       const moduleName = toPascalCase(moduleNameRaw);
       const config = loadConfig();
@@ -94,6 +94,7 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
             const contextName = `${provider}${moduleName}DbContext`;
             const args = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
             if (useForce) args.push("--force");
+            if (noBuild) args.push("--no-build");
 
             const res = await executeWithTelemetry({
                   title: `EF Core Migration Remove [${provider} • ${moduleName}]`,
@@ -121,6 +122,7 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
       const activeContextName = `${activeProvider}${moduleName}DbContext`;
       const activeArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", activeContextName];
       if (force) activeArgs.push("--force");
+      if (noBuild) activeArgs.push("--no-build");
 
       const activeRes = await executeWithTelemetry({
             title: `EF Core Migration Remove [Active: ${activeProvider} • ${moduleName}]`,
@@ -138,6 +140,7 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
       for (const provider of PROVIDERS.filter(p => p !== activeProvider)) {
             const contextName = `${provider}${moduleName}DbContext`;
             const forceArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName, "--force"];
+            if (noBuild) forceArgs.push("--no-build");
 
             await executeWithTelemetry({
                   title: `EF Core Migration Force-Remove [${provider} • ${moduleName}]`,
