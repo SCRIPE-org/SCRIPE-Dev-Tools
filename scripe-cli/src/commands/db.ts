@@ -70,7 +70,7 @@ export async function dbAddMigrationCommand(
       ]);
 }
 
-export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOpt?: string, envFlag?: string) {
+export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOpt?: string, envFlag?: string, force = false) {
       assertSafeName(moduleNameRaw, "module name");
       const moduleName = toPascalCase(moduleNameRaw);
       const config = loadConfig();
@@ -87,7 +87,7 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
             const providers = resolveProviders(providerOpt);
             const provider = providers[0];
             const activeProvider = detectDatabaseProviderForEnv(apiProjectDir, envFlag);
-            const useForce = provider !== activeProvider;
+            const useForce = force || provider !== activeProvider;
 
  log.info(`Removing latest migration for ${provider}...${useForce ? " (force not active provider)" : ""}`);
 
@@ -109,7 +109,7 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
 
             log.summary("Migration removed successfully!", [
                   { label: "Provider", value: provider },
-                  { label: "Force", value: useForce ? "Yes" : "No" }
+            { label: "Force", value: useForce ? "Yes" : "No" }
             ]);
             return;
       }
@@ -117,9 +117,10 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
       // ── All providers mode (existing behavior) ──
       const activeProvider = detectDatabaseProviderForEnv(apiProjectDir, envFlag);
 
-      // 1. Remove from active provider first to ensure DB checks pass
+      // 1. Remove from active provider first unless the caller explicitly skips EF's database check.
       const activeContextName = `${activeProvider}${moduleName}DbContext`;
       const activeArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", activeContextName];
+      if (force) activeArgs.push("--force");
 
       const activeRes = await executeWithTelemetry({
             title: `EF Core Migration Remove [Active: ${activeProvider} • ${moduleName}]`,

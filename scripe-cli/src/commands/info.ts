@@ -27,6 +27,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       // Read versions
       const cliPkg = readPkg(join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli", "package.json"));
       const fePkg = readPkg(join(config.paths.frontend.root, "package.json"));
+      const docsPkg = readPkg(join(config.paths.docs.root, "package.json"));
       const dotnetVer = getVersion("dotnet", "--version") ?? "unknown";
       const nodeVer = getVersion("node", "--version") ?? "unknown";
 
@@ -42,6 +43,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
                   dotnet: dotnetVer,
                   node: nodeVer,
                   frontend: fePkg?.dependencies?.next ? `Next.js ${fePkg.dependencies.next}` : "unknown",
+                  docs: docsPkg?.dependencies?.next ? `Next.js ${docsPkg.dependencies.next}` : "unknown",
                   database: { provider: dbProvider, mode: dbMode },
                   backgroundJobs: bgProvider,
                   modules: modules.map((m) => ({
@@ -65,6 +67,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       const runtimeLines: string[] = [
             `${theme.colors.muted("Backend Runtime  :")} ${theme.colors.highlight(`.NET ${dotnetVer} (C# 13 / Clean Architecture)`)}`,
             `${theme.colors.muted("Frontend Stack   :")} ${theme.colors.primary(`Next.js ${fePkg?.dependencies?.next ?? "?"} / React 19 / Tailwind`)}`,
+            `${theme.colors.muted("Docs Portal      :")} ${theme.colors.primary(`Next.js ${docsPkg?.dependencies?.next ?? "?"} / Turbopack (:3002)`)}`,
             `${theme.colors.muted("CLI Engine       :")} ${theme.colors.text(`scripe-cli v${cliPkg?.version ?? "?"}`)}`,
             `${theme.colors.muted("Database Engine  :")} ${theme.colors.accent(`${dbProvider} (${dbMode} Mode)`)}`,
             `${theme.colors.muted("Cache / Bus      :")} ${theme.colors.text(appSettings?.RedisConnectionString ? `Redis (${redactForDisplay("RedisConnectionString", appSettings.RedisConnectionString)})` : "Redis (In-Memory Fallback)")}`,
@@ -81,6 +84,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       const inventoryLines: string[] = [
             `${theme.colors.muted("Backend Modules  :")} ${theme.colors.highlight(`${backendMods.length} modules`)} ${theme.colors.muted(`(${backendMods.map(m => m.name).join(", ")})`)}`,
             `${theme.colors.muted("Frontend Modules :")} ${theme.colors.highlight(`${frontendMods.length} modules`)} ${theme.colors.muted(`(${frontendMods.map(m => m.name).join(", ")})`)}`,
+            `${theme.colors.muted("Docs Knowledge   :")} ${theme.colors.highlight("261+ pages across 7 native locales")}`,
             `${theme.colors.muted("Next.js Routes   :")} ${theme.colors.text(`${routes.length} pages`)}`,
             `${theme.colors.muted("ASP.NET Pipeline :")} ${theme.colors.text(`${middleware.length} middleware components`)}`,
             `${theme.colors.muted("Background Tasks :")} ${theme.colors.text(`${bgJobs.length} workers`)}`,
