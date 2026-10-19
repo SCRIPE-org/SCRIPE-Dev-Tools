@@ -118,7 +118,7 @@ export async function dbResetCommand(opts: {
             const contextName = `${provider}${mod}DbContext`;
 
             // 1. Drop
-            await executeWithTelemetry({
+            const dropResult = await executeWithTelemetry({
                   title: `Reset [Drop Database]: ${mod} (${provider})`,
                   command: "dotnet",
                   args: [
@@ -136,9 +136,13 @@ export async function dbResetCommand(opts: {
                   showSummary: false,
                   verbose: opts.verbose,
             });
+            if (!dropResult.ok) {
+                  process.exitCode = dropResult.exitCode || 1;
+                  return;
+            }
 
             // 2. Update (apply all migrations)
-            await executeWithTelemetry({
+            const migrationResult = await executeWithTelemetry({
                   title: `Reset [Migrate Schema]: ${mod} (${provider})`,
                   command: "dotnet",
                   args: [
@@ -156,6 +160,10 @@ export async function dbResetCommand(opts: {
                   showSummary: false,
                   verbose: opts.verbose,
             });
+            if (!migrationResult.ok) {
+                  process.exitCode = migrationResult.exitCode || 1;
+                  return;
+            }
       }
 
       // 3. Run seeders
