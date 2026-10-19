@@ -82,7 +82,7 @@ export async function startCommand(
     const theme = getActiveTheme();
     const dashboardLines: string[] = [
       `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION TRIPLE-STACK SERVER (ALL)")}`,
-      `${theme.colors.muted("Backend    :")} ${theme.colors.success(`Kestrel (.NET 9) [${resolved.label}]`)}`,
+      `${theme.colors.muted("Backend    :")} ${theme.colors.success(`Kestrel (.NET 10) [${resolved.label}]`)}`,
       `${theme.colors.muted("Frontend   :")} ${theme.colors.primary(`Next.js (Port ${port})`)}`,
       `${theme.colors.muted("Docs       :")} ${theme.colors.secondary(`Next.js (Port 3002)`)}`,
       `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
@@ -275,7 +275,7 @@ export async function startCommand(
   if (target === "backend") {
     const theme = getActiveTheme();
     const beDashboardLines: string[] = [
-      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight(`PRODUCTION BACKEND SERVER (.NET 9) [${resolved.label}]`)}`,
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight(`PRODUCTION BACKEND SERVER (.NET 10) [${resolved.label}]`)}`,
       `${theme.colors.muted("Execution  :")} ${theme.colors.primary(opts.published ? "Published DLL Binary" : "dotnet run --configuration Release")}`,
       `${theme.colors.muted("Host Dir   :")} ${theme.colors.muted(config.paths.backend.hostDir)}`,
       `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,

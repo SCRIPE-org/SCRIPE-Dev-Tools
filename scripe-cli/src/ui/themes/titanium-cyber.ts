@@ -60,6 +60,6 @@ export const titaniumCyberTheme: CliTheme = {
   ],
   subtitles: [
     "GLOBAL ENTERPRISE PLATFORM TOOLCHAIN",
-    "v5.0.0 • CORE RUNTIME: .NET 9 / NEXT 15 • NODE 22",
+    "v5.0.0 • CORE RUNTIME: .NET 10 / NEXT 15 • NODE 22",
   ],
 };

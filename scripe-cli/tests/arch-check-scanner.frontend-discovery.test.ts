@@ -31,14 +31,16 @@
  * and generalizes discovery to treat ANY subdirectory of mod/ that owns a
  * src/ as a real feature, not just one literally named "core".
  *
- * These tests run against the real SCRIPE-Frontend tree in this repo (not a
- * synthetic fixture) because the defect is specifically about mismatches
- * between real, differently-shaped module layouts that exist there.
+ * Multi-feature layout cases run against the real SCRIPE-Frontend tree. The
+ * standalone and nested utility edge cases use temporary fixtures because the
+ * docs portal is now decoupled from SCRIPE-Frontend and no longer owns a
+ * `shared/docs` module there.
  */
 import { describe, it, expect } from "vitest";
 import { fileURLToPath } from "url";
 import { dirname, join, resolve } from "path";
-import { existsSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { discoverFrontendModules, scanFrontendFeature } from "../src/commands/arch-check-scanner.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -46,12 +48,25 @@ const frontendRoot = join(repoRoot, "SCRIPE-Frontend");
 
 const hasFrontend = existsSync(join(frontendRoot, "src", "modules"));
 
+function withFrontendFixture(assertions: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "scripe-arch-check-"));
+  try {
+    assertions(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 describe.skipIf(!hasFrontend)("discoverFrontendModules / scanFrontendFeature — module-root resolution", () => {
-  it("marks a standalone (direct-src) module's moduleRoot as its own directory", () => {
-    const modules = discoverFrontendModules(frontendRoot);
-    const docs = modules.find((m) => m.module === "shared/docs");
-    expect(docs, "shared/docs should be discovered").toBeTruthy();
-    expect(docs!.features[0].moduleRoot).toBe(join(frontendRoot, "src", "modules", "shared", "docs"));
+  it("marks a standalone direct-src module's moduleRoot as its own directory", () => {
+    withFrontendFixture((root) => {
+      const moduleRoot = join(root, "src", "modules", "docs");
+      mkdirSync(join(moduleRoot, "src"), { recursive: true });
+
+      const docs = discoverFrontendModules(root).find((module) => module.module === "docs");
+      expect(docs, "standalone docs module should be discovered").toBeTruthy();
+      expect(docs!.features[0].moduleRoot).toBe(moduleRoot);
+    });
   });
 
   it("discovers every real feature subdirectory of a multi-feature module (hrms/hrms), not just literally-named ones", () => {
@@ -86,15 +101,22 @@ describe.skipIf(!hasFrontend)("discoverFrontendModules / scanFrontendFeature —
     expect(names).toEqual(["account-setup", "core", "password-reset", "signin", "signup"]);
   });
 
-  it("does not report a missing di.ts for shared/docs, which has one one directory up from src/", () => {
-    const modules = discoverFrontendModules(frontendRoot);
-    const docs = modules.find((m) => m.module === "shared/docs")!;
-    const feat = docs.features[0];
-    expect(existsSync(join(frontendRoot, "src", "modules", "shared", "docs", "di.ts"))).toBe(true);
+  it("does not report a missing di.ts for a nested utility module", () => {
+    withFrontendFixture((root) => {
+      const moduleRoot = join(root, "src", "modules", "shared", "docs");
+      const srcPath = join(moduleRoot, "src");
+      mkdirSync(srcPath, { recursive: true });
+      writeFileSync(join(moduleRoot, "di.ts"), "export const di = {};\n");
 
-    const violations = scanFrontendFeature(feat.srcPath, feat.name, docs.module, "deep", feat.moduleRoot);
-    const diViolation = violations.find((v) => v.rule.startsWith("FE-016"));
-    expect(diViolation, JSON.stringify(diViolation)).toBeUndefined();
+      const docs = discoverFrontendModules(root).find((module) => module.module === "shared/docs");
+      expect(docs, "nested docs utility should be discovered").toBeTruthy();
+      const feature = docs!.features[0];
+      expect(feature.moduleRoot).toBe(moduleRoot);
+
+      const violations = scanFrontendFeature(feature.srcPath, feature.name, docs!.module, "deep", feature.moduleRoot);
+      const diViolation = violations.find((violation) => violation.rule.startsWith("FE-016"));
+      expect(diViolation, JSON.stringify(diViolation)).toBeUndefined();
+    });
   }, 30000);
 
   it("does not report a missing di.ts for a multi-feature module's real features (hrms/hrms/staff-member)", () => {
