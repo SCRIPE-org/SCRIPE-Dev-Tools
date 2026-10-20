@@ -30,6 +30,7 @@ export function parseForeignKey(name: string, parts: string[], _modifiers: strin
     isArray: false,
     constraints: parseConstraints(remainingModifiers),
     formInputType: "select",
+    ...parseExtendedModifiers(remainingModifiers),
   };
 }
 
@@ -55,6 +56,7 @@ export function parseEnum(name: string, valuesStr: string, modifiers: string[], 
     constraints: parseConstraints(modifiers),
     defaultValue: defaultValue ?? enumValues[0],
     formInputType: "select",
+    ...parseExtendedModifiers(modifiers),
   };
 }
 
@@ -107,6 +109,58 @@ export function extractDefault(modifiers: string[]): string | undefined {
     if (match) return match[1];
   }
   return undefined;
+}
+
+// ─── PropertyBuilder 2.0 modifiers ────────────────────────────────────────────
+
+const SMART_FORMATS = ["none", "email", "url", "phone", "slug", "money", "address", "dateRange", "percentage", "json", "richtext", "color"];
+
+/**
+ * Parse the 2.0 field options:
+ *   unique, index, pii, searchable, filterable, sortable, readonly,
+ *   hidelist, hideform, hidedetail, precision(N), scale(N),
+ *   format(email|url|phone|slug|money|…), widget(Name), rel(cross|intra|collection)
+ */
+export function parseExtendedModifiers(modifiers: string[]): Partial<ParsedProperty> {
+  const out: Partial<ParsedProperty> = {};
+  for (const mod of modifiers) {
+    const lower = mod.toLowerCase();
+    switch (lower) {
+      case "unique": out.isUnique = true; out.isIndexed = true; continue;
+      case "index": case "indexed": out.isIndexed = true; continue;
+      case "pii": out.isPii = true; continue;
+      case "searchable": out.isSearchable = true; continue;
+      case "filterable": out.isFilterable = true; continue;
+      case "sortable": out.isSortable = true; continue;
+      case "readonly": out.isReadOnly = true; continue;
+      case "hidelist": out.showInList = false; continue;
+      case "hideform": out.showInForm = false; continue;
+      case "hidedetail": out.showInDetail = false; continue;
+    }
+    let m = mod.match(/^precision\((\d+)\)$/i);
+    if (m) { out.precision = parseInt(m[1], 10); continue; }
+    m = mod.match(/^scale\((\d+)\)$/i);
+    if (m) { out.scale = parseInt(m[1], 10); continue; }
+    m = mod.match(/^format\((\w+)\)$/i);
+    if (m) {
+      const fmt = SMART_FORMATS.find((f) => f.toLowerCase() === m![1].toLowerCase());
+      if (!fmt) throw new Error(`Unknown format "${m[1]}". Supported: ${SMART_FORMATS.join(", ")}`);
+      out.format = fmt;
+      continue;
+    }
+    m = mod.match(/^widget\((\w+)\)$/i);
+    if (m) { out.uiWidget = m[1]; continue; }
+    m = mod.match(/^rel\((\w+)\)$/i);
+    if (m) {
+      const r = m[1].toLowerCase();
+      if (r === "cross") out.relationshipType = "cross-module-guid";
+      else if (r === "intra") out.relationshipType = "intra-module-fk";
+      else if (r === "collection") out.relationshipType = "one-to-many-collection";
+      else throw new Error(`Unknown rel "${m[1]}". Use rel(cross|intra|collection)`);
+      continue;
+    }
+  }
+  return out;
 }
 
 // ─── Zod Constraint Application ───────────────────────────────────────────────

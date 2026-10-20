@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Building2, Download, FileText, ChevronDown, ChevronRight, Filter,
   AlertTriangle, CheckCircle2, Info, Search, RefreshCw, Layers, BarChart3,
-  ArrowUpRight, ArrowDownRight, Minus, XCircle, Shield, Code2, Eye, EyeOff,
+  ArrowUpRight, ArrowDownRight, Minus, XCircle, Shield, Code2, Eye, EyeOff, Wand2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -161,6 +161,7 @@ export default function ArchitecturePage() {
   const { connected } = useEngine();
   const [report, setReport] = useState<ArchCheckReport | null>(null);
   const [loading, setLoading] = useState(false);
+  const [fixing, setFixing] = useState(false);
   const [target, setTarget] = useState<string>("all");
   const [depth, setDepth] = useState<string>("deep");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
@@ -175,6 +176,20 @@ export default function ArchitecturePage() {
       setHistory(h);
     } catch {}
   }, []);
+
+  const runAutoFix = async () => {
+    setFixing(true);
+    try {
+      toast.info("Running architecture auto-remediation (scripe arch-check --fix)...");
+      await engineApi.executeCommand("scripe", ["arch-check", "--fix", "--target", target, "--depth", depth]);
+      toast.success("Auto-remediation finished! Re-running compliance audit...");
+      await runAudit();
+    } catch (err: any) {
+      toast.error(`Auto-fix failed: ${err.message}`);
+    } finally {
+      setFixing(false);
+    }
+  };
 
   const runAudit = async () => {
     setLoading(true);
@@ -332,6 +347,11 @@ export default function ArchitecturePage() {
               </button>
             </>
           )}
+          <button onClick={runAutoFix} disabled={!connected || loading || fixing}
+            className="px-4 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/25 transition-all flex items-center gap-1.5 disabled:opacity-40">
+            <Wand2 className={cn("w-3.5 h-3.5", fixing && "animate-spin")} />
+            {fixing ? "Auto-Fixing..." : "⚡ Auto-Fix Violations"}
+          </button>
           <button onClick={runAudit} disabled={!connected || loading}
             className={cn(
               "px-5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2",

@@ -6,7 +6,7 @@
     "dev": "next dev -p 4200",
     "build": "next build",
     "start": "next start -p 4200",
-    "lint": "eslint"
+    "lint": "oxlint"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",
@@ -40,8 +40,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.2.2",
+    "oxlint": "^1.89.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^5"
   }

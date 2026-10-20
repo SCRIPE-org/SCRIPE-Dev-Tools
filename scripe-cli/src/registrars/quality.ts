@@ -16,19 +16,19 @@ export function registerQualityCommands(program: Command): void {
     .option("--verbose", "Verbose output")
     .action((target, opts) => runTestsCommand(target, opts));
 
-  program.command("lint").description("Lint code (ESLint/OXC + dotnet format/Roslynator)")
+  program.command("lint").description("Lint code (oxlint for TypeScript, Roslynator for C#)")
     .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--fix", "Auto-fix issues")
     .option("--dry-run", "Preview what --fix would change")
-    .option("--oxc", "Use high-speed Rust-based oxlint for frontend")
-    .option("--roslynator", "Use Roslynator static analysis for backend")
+    .option("--oxc", "(deprecated no-op) oxlint is always used for TypeScript")
+    .option("--roslynator", "(deprecated no-op) Roslynator is always used for C#")
     .action((target, opts) => lintCommand(target, opts));
 
-  program.command("format").description("Format code (Prettier + CSharpier / dotnet format)")
+  program.command("format").description("Format code (CSharpier for C#; oxlint auto-fix for TypeScript)")
     .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--check", "Verify-only mode (CI)")
     .option("--dry-run", "Same as --check with diff output")
-    .option("--csharpier", "Use CSharpier for deterministic C# formatting")
+    .option("--csharpier", "(deprecated no-op) CSharpier is always used for C#")
     .action((target, opts) => formatCommand(target, opts));
 
   program.command("analyze").description("Bundle and code analysis")
@@ -37,7 +37,7 @@ export function registerQualityCommands(program: Command): void {
     .option("--deps", "Dependency count breakdown per module")
     .action((target, opts) => analyzeCommand(target, opts));
 
-  program.command("check").description("Pre-push quality gate (lint + format + build + test + locales)")
+  program.command("check").description("Pre-push quality gate (oxlint/Roslynator + CSharpier + build + test + locales)")
     .option("--quick", "Skip tests (lint + build only)")
     .option("--fix", "Auto-fix lint + format issues, then build")
     .option("--json", "JSON results for CI")

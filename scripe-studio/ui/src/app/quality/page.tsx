@@ -65,10 +65,25 @@ function severityEmoji(s: string) {
 function ArchCheckSection({ connected }: { connected: boolean }) {
   const [report, setReport] = useState<ArchCheckReport | null>(null);
   const [loading, setLoading] = useState(false);
+  const [fixing, setFixing] = useState(false);
   const [target, setTarget] = useState<string>("all");
   const [depth, setDepth] = useState<string>("deep");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
+
+  const runAutoFix = async () => {
+    setFixing(true);
+    try {
+      toast.info("Running architecture auto-remediation (scripe arch-check --fix)...");
+      await engineApi.executeCommand("scripe", ["arch-check", "--fix", "--target", target, "--depth", depth]);
+      toast.success("Auto-remediation complete! Re-scanning...");
+      await runAudit();
+    } catch (err: any) {
+      toast.error(`Auto-fix failed: ${err.message}`);
+    } finally {
+      setFixing(false);
+    }
+  };
 
   const runAudit = async () => {
     setLoading(true);
@@ -138,6 +153,10 @@ function ArchCheckSection({ connected }: { connected: boolean }) {
           </select>
         </div>
         <div className="flex items-center gap-2 ml-auto">
+          <button onClick={runAutoFix} disabled={!connected || loading || fixing}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/25 transition-all disabled:opacity-40">
+            {fixing ? "Fixing..." : "⚡ Auto-Fix"}
+          </button>
           <button onClick={runAudit} disabled={!connected || loading}
             className={cn(
               "px-4 py-1.5 rounded-lg text-sm font-medium transition-all",
@@ -379,9 +398,9 @@ export default function QualityPage() {
           <Wand2 className="w-3.5 h-3.5" /> Lint & Format
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <QualityAction icon={Wand2} title="Lint (Auto-fix)" description="scripe lint --fix — ESLint + dotnet format" accent="bg-gradient-to-br from-amber-500 to-amber-600" delay={0.12} disabled={!connected}
+          <QualityAction icon={Wand2} title="Lint (Auto-fix)" description="scripe lint --fix — oxlint + Roslynator" accent="bg-gradient-to-br from-amber-500 to-amber-600" delay={0.12} disabled={!connected}
             onClick={() => run(() => engineApi.lint({ fix: true }), "Lint fix")} />
-          <QualityAction icon={FileCode} title="Format Code" description="scripe format — Prettier + dotnet format" accent="bg-gradient-to-br from-blue-500 to-blue-600" delay={0.15} disabled={!connected}
+          <QualityAction icon={FileCode} title="Format Code" description="scripe format — oxfmt + CSharpier" accent="bg-gradient-to-br from-blue-500 to-blue-600" delay={0.15} disabled={!connected}
             onClick={() => run(() => engineApi.format(), "Format")} />
           <QualityAction icon={FileCode} title="Format (Verify)" description="scripe format --check — verify-only for CI" accent="bg-gradient-to-br from-cyan-500 to-cyan-600" delay={0.18} disabled={!connected}
             onClick={() => run(() => engineApi.formatCheck(), "Format check")} />
@@ -442,6 +461,10 @@ export default function QualityPage() {
             onClick={() => run(() => engineApi.getDiff(diagModule, diffSince), `Diff (${diagModule})`)} />
           <QualityAction icon={Stethoscope} title="Run Doctor" description="scripe doctor — prerequisites and health check" accent="bg-gradient-to-br from-emerald-500 to-teal-600" delay={0.38} disabled={!connected}
             onClick={() => run(() => engineApi.doctor(), "Doctor")} />
+          <QualityAction icon={Stethoscope} title="Doctor + Auto-Heal" description="scripe doctor --fix — repair env, secrets & deps" accent="bg-gradient-to-br from-teal-500 to-cyan-600" delay={0.39} disabled={!connected}
+            onClick={() => run(() => engineApi.executeCommand("scripe", ["doctor", "--fix"]), "Doctor Auto-Heal")} />
+          <QualityAction icon={Wand2} title="Undo Last Scaffold" description="scripe undo --confirm — revert last transaction" accent="bg-gradient-to-br from-amber-500 to-orange-600" delay={0.395} disabled={!connected}
+            onClick={() => run(() => engineApi.executeCommand("scripe", ["undo", "--confirm"]), "Undo Last Scaffold")} />
           <QualityAction icon={ShieldCheck} title="Security Audit" description="scripe audit — pnpm audit + dotnet vulnerable" accent="bg-gradient-to-br from-red-500 to-red-600" delay={0.4} disabled={!connected}
             onClick={() => run(() => engineApi.audit(), "Security audit")} />
           <QualityAction icon={Wand2} title="Analyze Bundle" description="scripe analyze frontend — bundle size analysis" accent="bg-gradient-to-br from-pink-500 to-pink-600" delay={0.42} disabled={!connected}

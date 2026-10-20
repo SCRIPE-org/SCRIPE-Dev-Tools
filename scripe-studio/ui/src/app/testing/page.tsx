@@ -1,15 +1,18 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { engineApi } from "@/lib/engine-client";
+import { engineApi, type ModuleInfo } from "@/lib/engine-client";
+import { generatorsClient, type GeneratorPreview } from "@/lib/engine/generators-client";
 import { useRunCommand } from "@/hooks/use-run-command";
 import {
   FlaskConical, Play, Eye,
   FileCode, MonitorPlay, BarChart3,
   Search, CheckCircle2, XCircle, AlertTriangle,
-  RefreshCw, Layers, Shield, Check, Info, ChevronRight
+  RefreshCw, Layers, Shield, Check, Info, ChevronRight, Copy, Loader2
 } from "lucide-react";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
+import { Zap } from "lucide-react";
 
 interface ParsedClass {
   name: string;
@@ -27,11 +30,21 @@ interface CoverageReport {
 }
 
 export default function TestingPage() {
+  const router = useRouter();
   const { run } = useRunCommand();
-  const [activeTab, setActiveTab] = useState<"coverage" | "run">("coverage");
+  const [activeTab, setActiveTab] = useState<"coverage" | "generator" | "run">("coverage");
   const [report, setReport] = useState<CoverageReport | null>(null);
+  const [workspaceModules, setWorkspaceModules] = useState<ModuleInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // 1-Click Test Generator & Live Preview State
+  const [genType, setGenType] = useState<"test" | "integration-test" | "e2e-spec" | "storybook">("test");
+  const [genModule, setGenModule] = useState("Identity");
+  const [genEntity, setGenEntity] = useState("User");
+  const [genPreview, setGenPreview] = useState<GeneratorPreview | null>(null);
+  const [genLoading, setGenLoading] = useState(false);
+  const [genFileIdx, setGenFileIdx] = useState(0);
 
   // Search and filter states
   const [search, setSearch] = useState("");
@@ -42,9 +55,23 @@ export default function TestingPage() {
   const fetchReport = async () => {
     try {
       setLoading(true);
-      const data = await engineApi.getCoverageReport();
-      setReport(data);
-      setError(null);
+      const [data, mods] = await Promise.all([
+        engineApi.getCoverageReport().catch(() => null),
+        engineApi.getModules().catch(() => [] as ModuleInfo[]),
+      ]);
+      setWorkspaceModules(mods);
+      if (mods.length > 0 && mods[0]) {
+        setGenModule((prev) => prev || mods[0]!.name);
+        if (mods[0]!.entities.length > 0 && mods[0]!.entities[0]) {
+          setGenEntity((prev) => prev || mods[0]!.entities[0]!);
+        }
+      }
+      if (data) {
+        setReport(data);
+        setError(null);
+      } else {
+        setError("Failed to load coverage report.");
+      }
     } catch (err: any) {
       setError(err.message || "Failed to load coverage report.");
     } finally {
@@ -56,15 +83,65 @@ export default function TestingPage() {
     fetchReport();
   }, []);
 
+  useEffect(() => {
+    if (!genModule.trim() || !genEntity.trim()) return;
+    let cancelled = false;
+    setGenLoading(true);
+    const params: Record<string, string | boolean> =
+      genType === "storybook"
+        ? { module: genModule, component: `${genEntity}View` }
+        : genType === "e2e-spec"
+        ? { module: genModule, entity: genEntity, route: genEntity.toLowerCase() + "s" }
+        : { module: genModule, entity: genEntity };
+    const timer = setTimeout(() => {
+      generatorsClient
+        .previewGenerator(genType, params)
+        .then((res) => {
+          if (!cancelled) {
+            setGenPreview(res);
+            setGenFileIdx(0);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setGenPreview(null);
+        })
+        .finally(() => {
+          if (!cancelled) setGenLoading(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [genType, genModule, genEntity]);
+
+  const openInlineTestGenerator = (mod: string, entity: string, suite: "test" | "integration-test" | "e2e-spec" | "storybook" = "test") => {
+    setGenModule(mod);
+    setGenEntity(entity);
+    setGenType(suite);
+    setActiveTab("generator");
+  };
+
   // Determine the module from class name
   const getClassModule = (name: string): string => {
-    if (name.startsWith("Core.")) return "Core";
-    if (name.startsWith("Identity.")) return "Identity";
-    if (name.startsWith("Entitlements.")) return "Entitlements";
-    if (name.startsWith("Compliance.")) return "Compliance";
-    if (name.startsWith("Marketplace.")) return "Marketplace";
-    if (name.startsWith("Plugins.")) return "Plugins";
+    if (name.includes("/")) {
+      return name.split("/")[0] || "Other";
+    }
+    const cleaned = name.replace(/^(SCRIPE|Scripe)\.(Modules\.)?/, "");
+    const parts = cleaned.split(".");
+    if (parts.length > 1 && parts[0]) {
+      return parts[0];
+    }
+    if (parts.length === 1 && parts[0]) {
+      return parts[0];
+    }
     return "Other";
+  };
+
+  const getEntityName = (name: string): string => {
+    const base = name.split("/").pop()!.split(".").pop()!;
+    const cleaned = base.replace(/(CommandHandler|QueryHandler|Command|Query|Controller|Repository|Service|Tests?|Spec)$/, "");
+    return cleaned || base;
   };
 
   // Determine the class type
@@ -77,25 +154,20 @@ export default function TestingPage() {
 
   // Compute breakdown per module
   const moduleBreakdown = useMemo(() => {
-    if (!report || !report.classes) return [];
+    if (!report || !report.classes || report.classes.length === 0) return [];
     
-    const modules = ["Core", "Identity", "Entitlements", "Compliance", "Marketplace", "Plugins"];
     const statsMap = new Map<string, { covered: number; total: number; count: number }>();
-    
-    modules.forEach(m => statsMap.set(m, { covered: 0, total: 0, count: 0 }));
 
     report.classes.forEach(c => {
       const m = getClassModule(c.name);
-      if (statsMap.has(m)) {
-        const stats = statsMap.get(m)!;
-        stats.covered += c.covered;
-        stats.total += c.total;
-        stats.count += 1;
-      }
+      const current = statsMap.get(m) ?? { covered: 0, total: 0, count: 0 };
+      current.covered += c.covered;
+      current.total += c.total;
+      current.count += 1;
+      statsMap.set(m, current);
     });
 
-    return modules.map(m => {
-      const stats = statsMap.get(m)!;
+    return Array.from(statsMap.entries()).map(([m, stats]) => {
       const rate = stats.total > 0 ? stats.covered / stats.total : 0;
       return {
         name: m,
@@ -104,7 +176,7 @@ export default function TestingPage() {
         count: stats.count,
         percent: rate * 100
       };
-    });
+    }).sort((a, b) => a.name.localeCompare(b.name));
   }, [report]);
 
   // Filtered classes list
@@ -243,6 +315,16 @@ export default function TestingPage() {
             Dashboard & Coverage
           </button>
           <button
+            onClick={() => setActiveTab("generator")}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-all flex items-center gap-1.5 ${
+              activeTab === "generator"
+                ? "bg-[rgb(var(--accent-primary))] text-white border-[rgb(var(--accent-primary))]"
+                : "bg-[rgb(var(--bg-surface))] text-[rgb(var(--text-secondary))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--bg-surface-hover))]"
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-400" /> 1-Click Test Generator & Live Preview
+          </button>
+          <button
             onClick={() => setActiveTab("run")}
             className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-all ${
               activeTab === "run"
@@ -263,28 +345,94 @@ export default function TestingPage() {
               <p className="text-sm text-[rgb(var(--text-muted))]">Analyzing latest test coverage reports...</p>
             </div>
           ) : error || !report || report.classes.length === 0 ? (
-            <div className="flex flex-col items-center justify-center p-10 rounded-2xl border border-[rgb(var(--border-subtle))] bg-[rgb(var(--bg-surface))] text-center space-y-4 max-w-xl mx-auto">
-              <div className="p-4 rounded-full bg-amber-500/15 border border-amber-500/20">
-                <AlertTriangle className="w-10 h-10 text-amber-500" />
+            <div className="space-y-6">
+              <div className="flex flex-col items-center justify-center p-8 rounded-2xl border border-[rgb(var(--border-subtle))] bg-[rgb(var(--bg-surface))] text-center space-y-4 max-w-2xl mx-auto">
+                <div className="p-4 rounded-full bg-amber-500/15 border border-amber-500/20">
+                  <AlertTriangle className="w-10 h-10 text-amber-500" />
+                </div>
+                <h3 className="text-lg font-bold text-[rgb(var(--text-primary))]">No Cobertura XML Report Found Yet</h3>
+                <p className="text-sm text-[rgb(var(--text-muted))]">
+                  Run backend tests with coverage collection to generate line-by-line Cobertura metrics, or use the dynamic workspace module matrix below to 1-click generate Unit, Integration, E2E, or Storybook test suites with Live IDE Preview.
+                </p>
+                <div className="flex flex-wrap justify-center gap-3 pt-2">
+                  <button
+                    onClick={() => run(() => engineApi.runTests({ target: "backend", coverage: true }), "Backend Tests + Coverage")}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-500 hover:opacity-90 text-xs font-bold text-white transition-all shadow-md flex items-center gap-2"
+                  >
+                    <Play className="w-4 h-4" /> Run Backend Tests & Collect Coverage
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("generator")}
+                    className="px-5 py-2.5 rounded-xl bg-violet-600/20 border border-violet-500/40 text-violet-300 hover:bg-violet-600/30 text-xs font-bold transition-all flex items-center gap-2"
+                  >
+                    <Zap className="w-4 h-4 text-amber-400" /> Open 1-Click Test Generator
+                  </button>
+                  <button
+                    onClick={fetchReport}
+                    className="px-5 py-2.5 rounded-xl bg-[rgb(var(--bg-surface))] border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--bg-surface-hover))] text-xs font-bold transition-all flex items-center gap-2"
+                  >
+                    <RefreshCw className="w-4 h-4" /> Retry Scan
+                  </button>
+                </div>
               </div>
-              <h3 className="text-lg font-bold text-[rgb(var(--text-primary))]">No Coverage Data Found</h3>
-              <p className="text-sm text-[rgb(var(--text-muted))]">
-                No `coverage.cobertura.xml` files were found in backend test results. Ensure you run backend tests with coverage collection to generate the stats.
-              </p>
-              <div className="flex gap-3 pt-2">
-                <button
-                  onClick={() => run(() => engineApi.runTests({ target: "backend", coverage: true }), "Backend Tests + Coverage")}
-                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-500 hover:opacity-90 text-xs font-bold text-white transition-all shadow-md flex items-center gap-2"
-                >
-                  <Play className="w-4 h-4" /> Run Backend Tests & Collect Coverage
-                </button>
-                <button
-                  onClick={fetchReport}
-                  className="px-5 py-2.5 rounded-xl bg-[rgb(var(--bg-surface))] border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--bg-surface-hover))] text-xs font-bold transition-all flex items-center gap-2"
-                >
-                  <RefreshCw className="w-4 h-4" /> Retry Scan
-                </button>
-              </div>
+
+              {/* Dynamic Multi-Module & Entity Test Matrix */}
+              {workspaceModules.length > 0 && (
+                <div className="rounded-2xl border border-[rgb(var(--border-subtle))] bg-[rgb(var(--bg-surface))] overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[rgb(var(--border-subtle))] flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-[rgb(var(--text-primary))]">
+                        Dynamic Workspace Modules & Entities ({workspaceModules.length} Modules)
+                      </h3>
+                      <p className="text-xs text-[rgb(var(--text-muted))]">
+                        Click any entity action to preview and scaffold xUnit, Integration, Playwright E2E, or Storybook test suites
+                      </p>
+                    </div>
+                  </div>
+                  <div className="divide-y divide-[rgb(var(--border-subtle))]">
+                    {workspaceModules.map((mod) => (
+                      <div key={mod.name} className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-[rgb(var(--text-primary))]">{mod.name}</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                              {mod.entityCount} entities
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            {(mod.entities.length > 0 ? mod.entities : ["DefaultEntity"]).map((ent) => (
+                              <div key={ent} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[rgb(var(--bg-primary))] border border-[rgb(var(--border-subtle))] text-xs">
+                                <span className="font-mono text-[rgb(var(--text-primary))] font-medium mr-1">{ent}</span>
+                                <button
+                                  onClick={() => openInlineTestGenerator(mod.name, ent, "test")}
+                                  className="px-1.5 py-0.5 rounded text-[10px] bg-violet-500/15 text-violet-300 hover:bg-violet-500/25"
+                                  title="Preview & generate xUnit Handler Unit Tests"
+                                >
+                                  ⚡ xUnit
+                                </button>
+                                <button
+                                  onClick={() => openInlineTestGenerator(mod.name, ent, "integration-test")}
+                                  className="px-1.5 py-0.5 rounded text-[10px] bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25"
+                                  title="Preview & generate WebApplicationFactory Integration Tests"
+                                >
+                                  API Test
+                                </button>
+                                <button
+                                  onClick={() => openInlineTestGenerator(mod.name, ent, "e2e-spec")}
+                                  className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                                  title="Preview & generate Playwright E2E + RTL + Axe Suite"
+                                >
+                                  E2E
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-6">
@@ -439,12 +587,9 @@ export default function TestingPage() {
                       className="px-3 py-2 text-xs bg-[rgb(var(--bg-primary))] border border-[rgb(var(--border-subtle))] rounded-xl text-[rgb(var(--text-secondary))] focus:outline-none"
                     >
                       <option value="all">All Modules</option>
-                      <option value="Core">Core</option>
-                      <option value="Identity">Identity</option>
-                      <option value="Entitlements">Entitlements</option>
-                      <option value="Compliance">Compliance</option>
-                      <option value="Marketplace">Marketplace</option>
-                      <option value="Plugins">Plugins</option>
+                      {moduleBreakdown.map((m) => (
+                        <option key={m.name} value={m.name}>{m.name}</option>
+                      ))}
                     </select>
 
                     {/* Type Filter */}
@@ -482,12 +627,13 @@ export default function TestingPage() {
                         <th className="p-4 font-bold text-[rgb(var(--text-secondary))] text-xs uppercase tracking-wider">Type</th>
                         <th className="p-4 font-bold text-[rgb(var(--text-secondary))] text-xs uppercase tracking-wider">Coverage</th>
                         <th className="p-4 font-bold text-[rgb(var(--text-secondary))] text-xs uppercase tracking-wider text-right">Lines</th>
+                        <th className="p-4 font-bold text-[rgb(var(--text-secondary))] text-xs uppercase tracking-wider text-right">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[rgb(var(--border-subtle))]">
                       {filteredClasses.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="p-10 text-center text-xs text-[rgb(var(--text-muted))]">
+                          <td colSpan={6} className="p-10 text-center text-xs text-[rgb(var(--text-muted))]">
                             No classes matched the filter criteria.
                           </td>
                         </tr>
@@ -544,6 +690,30 @@ export default function TestingPage() {
                               <td className="p-4 text-right text-xs text-[rgb(var(--text-muted))] font-mono">
                                 {c.covered} / {c.total}
                               </td>
+                              <td className="p-4 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    onClick={() => {
+                                      const entity = getEntityName(c.name);
+                                      openInlineTestGenerator(m, entity, "test");
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border border-violet-500/30 text-violet-400 hover:bg-violet-500/10 transition-colors"
+                                    title={`1-click inline preview & generate test for ${c.name}`}
+                                  >
+                                    <Zap className="w-3 h-3 text-amber-400" /> Generate Test
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      const entity = getEntityName(c.name);
+                                      router.push(`/generators?id=test&module=${encodeURIComponent(m)}&entity=${encodeURIComponent(entity)}`);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded-lg border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))] transition-colors"
+                                    title="Open in full Generators Studio"
+                                  >
+                                    Studio →
+                                  </button>
+                                </div>
+                              </td>
                             </tr>
                           );
                         })
@@ -562,6 +732,217 @@ export default function TestingPage() {
               </div>
             </div>
           )}
+        </div>
+      ) : activeTab === "generator" ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left Configuration Column */}
+          <div className="lg:col-span-5 rounded-2xl border border-[rgb(var(--border-subtle))] bg-[rgb(var(--bg-surface))] p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-[rgb(var(--text-primary))] flex items-center gap-2">
+                <Zap className="w-4 h-4 text-amber-400" /> 1-Click Test Suite Generator
+              </h3>
+              <p className="text-xs text-[rgb(var(--text-muted))] mt-0.5">
+                Preview and scaffold xUnit, Integration, Playwright E2E, or Storybook test suites for any module and entity.
+              </p>
+            </div>
+
+            {/* Suite Type Selector */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-[rgb(var(--text-muted))] block">
+                Test Suite Type
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: "test" as const, label: "xUnit Handler Tests", sub: "Happy-path, validation, 404 & concurrency" },
+                  { id: "integration-test" as const, label: "API Integration Tests", sub: "WebApplicationFactory HTTP pipeline" },
+                  { id: "e2e-spec" as const, label: "Playwright E2E + Axe", sub: "POM + CRUD + Arabic RTL + a11y" },
+                  { id: "storybook" as const, label: "Storybook CSF3 Story", sub: "Component story + play() assertions" },
+                ].map((suite) => (
+                  <button
+                    key={suite.id}
+                    type="button"
+                    onClick={() => setGenType(suite.id)}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      genType === suite.id
+                        ? "bg-violet-500/15 border-violet-500/40 text-violet-300"
+                        : "bg-[rgb(var(--bg-primary))] border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:border-[rgb(var(--border-default))]"
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{suite.label}</div>
+                    <div className="text-[10px] text-[rgb(var(--text-muted))] mt-0.5">{suite.sub}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Module Selector */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-[rgb(var(--text-muted))] block">
+                Target Module
+              </label>
+              <input
+                value={genModule}
+                onChange={(e) => setGenModule(e.target.value)}
+                placeholder="e.g. Identity"
+                className="w-full px-3 py-2 rounded-xl bg-[rgb(var(--bg-primary))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] outline-none"
+              />
+              {workspaceModules.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {workspaceModules.map((mod) => (
+                    <button
+                      key={mod.name}
+                      type="button"
+                      onClick={() => {
+                        setGenModule(mod.name);
+                        if (mod.entities.length > 0 && mod.entities[0]) setGenEntity(mod.entities[0]);
+                      }}
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-all ${
+                        genModule.toLowerCase() === mod.name.toLowerCase()
+                          ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
+                          : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
+                      }`}
+                    >
+                      {mod.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Entity Selector */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-[rgb(var(--text-muted))] block">
+                Target Entity / Component
+              </label>
+              <input
+                value={genEntity}
+                onChange={(e) => setGenEntity(e.target.value)}
+                placeholder="e.g. User"
+                className="w-full px-3 py-2 rounded-xl bg-[rgb(var(--bg-primary))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] outline-none"
+              />
+              {(() => {
+                const modObj = workspaceModules.find((m) => m.name.toLowerCase() === genModule.toLowerCase());
+                const ents = modObj && modObj.entities.length > 0 ? modObj.entities : workspaceModules.flatMap((m) => m.entities).slice(0, 10);
+                return ents.length > 0 ? (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {ents.map((ent) => (
+                      <button
+                        key={ent}
+                        type="button"
+                        onClick={() => setGenEntity(ent)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-all ${
+                          genEntity === ent
+                            ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
+                            : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
+                        }`}
+                      >
+                        {ent}
+                      </button>
+                    ))}
+                  </div>
+                ) : null;
+              })()}
+            </div>
+
+            {/* Execute Buttons */}
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                disabled={!genModule.trim() || !genEntity.trim()}
+                onClick={() => {
+                  const params: Record<string, string | boolean> =
+                    genType === "storybook"
+                      ? { module: genModule, component: `${genEntity}View` }
+                      : genType === "e2e-spec"
+                      ? { module: genModule, entity: genEntity, route: genEntity.toLowerCase() + "s" }
+                      : { module: genModule, entity: genEntity };
+                  void run(() => generatorsClient.runGenerator(genType, params, false), `Generate ${genType} (${genModule}.${genEntity})`);
+                }}
+                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-xs font-bold hover:opacity-95 disabled:opacity-40 transition-all shadow-md"
+              >
+                <Play className="w-3.5 h-3.5" /> 1-Click Generate Test Suite
+              </button>
+              <button
+                type="button"
+                disabled={!genModule.trim() || !genEntity.trim()}
+                onClick={() => {
+                  const params: Record<string, string | boolean> =
+                    genType === "storybook"
+                      ? { module: genModule, component: `${genEntity}View` }
+                      : genType === "e2e-spec"
+                      ? { module: genModule, entity: genEntity, route: genEntity.toLowerCase() + "s" }
+                      : { module: genModule, entity: genEntity };
+                  void run(() => generatorsClient.runGenerator(genType, params, true), `Dry Run ${genType} (${genModule}.${genEntity})`);
+                }}
+                className="px-3.5 py-2.5 rounded-xl border border-amber-500/30 text-amber-300 text-xs font-semibold hover:bg-amber-500/10 disabled:opacity-40 transition-all flex items-center gap-1.5"
+              >
+                <Eye className="w-3.5 h-3.5" /> Dry Run
+              </button>
+            </div>
+          </div>
+
+          {/* Right Live IDE Preview Column */}
+          <div className="lg:col-span-7 rounded-2xl border border-[rgb(var(--border-subtle))] bg-[rgb(var(--bg-surface))] p-5 flex flex-col min-h-[480px]">
+            <div className="flex items-center justify-between border-b border-[rgb(var(--border-subtle))] pb-3 mb-3">
+              <div className="flex items-center gap-2">
+                <FileCode className="w-4 h-4 text-violet-400" />
+                <span className="text-xs font-bold text-[rgb(var(--text-primary))]">Live IDE Test Preview</span>
+                {genPreview && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[rgb(var(--bg-primary))] text-[rgb(var(--text-muted))]">
+                    {genPreview.mode === "files" ? `${genPreview.files.length} generated file(s)` : "dry-run output"}
+                  </span>
+                )}
+              </div>
+              {genLoading && <Loader2 className="w-3.5 h-3.5 text-violet-400 animate-spin" />}
+            </div>
+
+            {genPreview?.mode === "files" && genPreview.files.length > 0 ? (
+              <div className="flex flex-col flex-1 min-h-0">
+                <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                  <div className="flex gap-1 flex-wrap">
+                    {genPreview.files.map((f, idx) => (
+                      <button
+                        key={f.path}
+                        type="button"
+                        onClick={() => setGenFileIdx(idx)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border transition-all ${
+                          genFileIdx === idx
+                            ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
+                            : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                        }`}
+                      >
+                        {f.path.split("/").pop()}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activeFile = genPreview.files[genFileIdx];
+                      if (activeFile) {
+                        void navigator.clipboard.writeText(activeFile.content);
+                        toast.success("Copied test file to clipboard");
+                      }
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))]"
+                  >
+                    <Copy className="w-3 h-3" /> Copy
+                  </button>
+                </div>
+                <div className="text-[10px] font-mono text-[rgb(var(--text-muted))] mb-2 truncate">
+                  {genPreview.files[genFileIdx]?.path}
+                </div>
+                <pre className="flex-1 overflow-auto p-3.5 rounded-xl bg-black/40 border border-[rgb(var(--border-subtle))] text-[11px] leading-relaxed font-mono text-[rgb(var(--text-secondary))] max-h-[420px]">
+                  <code>{genPreview.files[genFileIdx]?.content}</code>
+                </pre>
+              </div>
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center text-center text-xs text-[rgb(var(--text-muted))]">
+                <FileCode className="w-10 h-10 opacity-20 mb-2" />
+                <p>Select a module and entity to preview the generated test suite in real time.</p>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         <div className="space-y-8">

@@ -7,6 +7,9 @@ import { scanModules, scanPermissions, scanEndpoints, scanAllFrontendModules, sc
 import { executeCommand } from "../services/cli-executor.js";
 import { getPreference, setPreference } from "../services/database.js";
 import { sanitizeArg, sanitizeArgs, validateIdentifier, sanitizeOptional, sanitizeProperties } from "../utils/sanitize.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export class ModulesController implements IController {
   readonly name = "Modules";
@@ -130,13 +133,42 @@ export class ModulesController implements IController {
     router.post("/modules/create", (req: Request, res: Response) => {
       const {
         name, backendOnly, frontendOnly, withNoEntity, withWebhooks, entity, dryRun, noCache, noCleanerBgService, noCustomFields,
-        workspaceType, contextScope, featureFlag, colorHue, homeRoute, platformHomeRoute, requiredPermission
+        workspaceType, contextScope, featureFlag, colorHue, homeRoute, platformHomeRoute, requiredPermission, entities
       } = req.body;
       if (!name || typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9]*$/.test(name)) {
         res.status(400).json({ error: "Module name must be alphanumeric and start with a letter" });
         return;
       }
+      // Multi-entity blueprint: entities[] = [{ name, properties }] → temp blueprint + --from-blueprint
+      let blueprintFile: string | undefined;
+      if (Array.isArray(entities) && entities.length > 0) {
+        try {
+          const bpEntities = entities.map((e: any, i: number) => ({
+            name: validateIdentifier(String(e?.name ?? ""), `entity #${i + 1} name`),
+            properties: sanitizeProperties(e?.properties),
+            paradigm: e?.paradigm === "standard" ? "standard" : e?.paradigm === "ddd" ? "ddd" : undefined,
+            options: e?.options && typeof e.options === "object" ? e.options : undefined,
+            stateMachine: e?.stateMachine && typeof e.stateMachine === "object" ? e.stateMachine : undefined,
+          }));
+          const bp = {
+            version: 1,
+            module: name,
+            workspaceType: workspaceType || undefined,
+            contextScope: contextScope || undefined,
+            featureFlag: featureFlag || undefined,
+            colorHue: colorHue !== undefined && colorHue !== "" ? Number(colorHue) : undefined,
+            entities: bpEntities,
+          };
+          const dir = mkdtempSync(join(tmpdir(), "scripe-bp-"));
+          blueprintFile = join(dir, ".scripe-blueprint.json");
+          writeFileSync(blueprintFile, JSON.stringify(bp, null, 2), "utf8");
+        } catch (err: any) {
+          res.status(400).json({ error: err.message });
+          return;
+        }
+      }
       const args = ["new-module", name];
+      if (blueprintFile) args.push("--from-blueprint", `"${blueprintFile}"`);
       if (backendOnly) args.push("--backend-only");
       if (frontendOnly) args.push("--frontend-only");
       if (withNoEntity) args.push("--with-no-entity");
@@ -177,7 +209,7 @@ export class ModulesController implements IController {
       try {
         const {
           entity, properties, withWebhooks, backendOnly, frontendOnly, noController, noCache, noCleanerBgService, noCustomFields, dryRun,
-          requiresTenantContext, requiresPlatformContext, featureFlag
+          requiresTenantContext, requiresPlatformContext, featureFlag, paradigm, stateMachine
         } = req.body;
         const moduleName = validateIdentifier(String(req.params.name), "module name");
         const safeEntity = sanitizeArg(String(entity), "entity name");
@@ -195,6 +227,16 @@ export class ModulesController implements IController {
         if (requiresPlatformContext) args.push("--requires-platform-context");
         const ff = sanitizeOptional(featureFlag, "feature flag");
         if (ff) args.push("--feature-flag", ff);
+        if (paradigm === "ddd" || paradigm === "standard") args.push("--paradigm", paradigm);
+        if (stateMachine && typeof stateMachine === "object" && stateMachine.field && Array.isArray(stateMachine.transitions) && stateMachine.transitions.length > 0) {
+          const smSpec = `${validateIdentifier(String(stateMachine.field), "state machine field")}:${stateMachine.transitions
+            .filter((t: any) => t?.action && Array.isArray(t?.from) && t.from.length > 0 && t?.to)
+            .map((t: any) => `${validateIdentifier(String(t.action), "action")}=${t.from.map((f: string) => validateIdentifier(String(f), "state")).join("|")}~${validateIdentifier(String(t.to), "target state")}`)
+            .join("/")}`;
+          if (smSpec.includes("=")) args.push("--state-machine", `"${smSpec}"`);
+        } else if (typeof stateMachine === "string" && stateMachine.trim()) {
+          args.push("--state-machine", `"${stateMachine.replace(/["`$;&<>]/g, "")}"`);
+        }
 
         const id = executeCommand("scripe", args, io, { cwd: scripeRoot, module: moduleName });
         res.json({ id });

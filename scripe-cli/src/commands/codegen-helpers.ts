@@ -6,8 +6,10 @@
 
 import { mkdirSync } from "fs";
 import { dirname } from "path";
+import { isCapturing } from "../utils/emit.js";
 
 export function ensureDir(filePath: string): void {
+  if (isCapturing()) return;
   mkdirSync(dirname(filePath), { recursive: true });
 }
 

@@ -6,6 +6,7 @@ import { renderTemplate } from "../../utils/template-engine.js";
 import { log } from "../../utils/logger.js";
 import type { ResolvedConfig } from "../../config/scripe-config.js";
 import type { ParsedProperty } from "../../parsers/property-parser.js";
+import { renderStateMachineCsharp, validateStateMachine, type StateMachine } from "../../utils/state-machine.js";
 import { wireApplicationMappingRule, wireDbContext, wireDI, wirePermissionSeeder, wireWebhookEvents, wireWebhookRegistry, wireMenuProviderItem, wireEntityTypeCatalogEntry, wireEntityExistenceCheckerEntry } from "./feature-wirers.js";
 
 export interface BackendFeatureResult {
@@ -25,6 +26,10 @@ export interface BackendFeatureOptions {
       requiresTenantContext?: boolean;
       requiresPlatformContext?: boolean;
       featureFlag?: string;
+      /** DDD aggregate (default) vs standard AuditableEntity */
+      isDdd?: boolean;
+      /** Domain actions that transition an enum property (DDD only) */
+      stateMachine?: StateMachine;
 }
 
 /**
@@ -61,6 +66,7 @@ export async function generateBackendFeature(
       };
 
       // Build template context with property information
+      const isDdd = featureOptions.isDdd !== false; // default true
       const enrichedProperties = properties.map((p) => {
             const enumCsharpType = p.isEnum ? `${entityNaming.name}${p.name}` : p.csharpType;
             return {
@@ -68,35 +74,59 @@ export async function generateBackendFeature(
                   camelName: toCamelCase(p.name),
                   csharpType: p.isEnum ? enumCsharpType : p.csharpType,
                   csharpResponseType: p.isEnum ? "string" : p.csharpType,
+                  // FK navigation + HasOne only for intra-module FKs (cross-module = logical Guid, no physical FK)
+                  isPhysicalFk: p.isForeignKey && p.relationshipType !== "cross-module-guid",
+                  hasPrecision: p.precision !== undefined || p.scale !== undefined,
+                  precisionValue: p.precision ?? 18,
+                  scaleValue: p.scale ?? 2,
+                  maxLengthValue: p.csharpType.startsWith("string")
+                        ? p.constraints.find((c) => c.type === "max" || c.type === "maxLength")?.value
+                        : undefined,
             };
       });
 
-      // Use first string property for search, fallback to "Name"
+      // Search: every [searchable] string property; fallback to the first string property, then "Name"
+      const explicitSearchable = properties.filter((p) => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey);
       const firstSearchable = properties.find(
             (p) => p.csharpType === "string" && !p.isForeignKey
       );
-      const firstSearchableProperty = firstSearchable?.name ?? "Name";
+      const searchProperties = (explicitSearchable.length > 0 ? explicitSearchable : firstSearchable ? [firstSearchable] : [])
+            .map((p) => ({ name: p.name }));
+      const firstSearchableProperty = searchProperties[0]?.name ?? "Name";
 
-      // For list response, select first 5 non-FK properties
+      // For list response, select first 5 non-FK properties that are visible in lists (PII is never listed)
       const listProperties = enrichedProperties
-            .filter((p) => !p.isForeignKey)
+            .filter((p) => !p.isForeignKey && p.showInList !== false && !p.isPii)
             .slice(0, 5);
 
       const hasEnums = enrichedProperties.some((p) => p.isEnum);
       const enumProperties = enrichedProperties.filter((p) => p.isEnum);
+
+      let stateMachineCode = "";
+      if (featureOptions.stateMachine) {
+            if (!isDdd) throw new Error("State machines require the DDD aggregate paradigm");
+            validateStateMachine(featureOptions.stateMachine, properties);
+            stateMachineCode = renderStateMachineCsharp(
+                  featureOptions.stateMachine,
+                  `${entityNaming.name}${featureOptions.stateMachine.field}`,
+                  entityNaming.name
+            );
+      }
 
       const context = {
             module: moduleNaming,
             entity: entityNaming,
             properties: enrichedProperties,
             listProperties,
+            searchProperties,
             firstSearchableProperty,
             hasEnums,
             cacheable,
             withWebhooks,
             withCustomFields,
             entityTypeModulePrefix: moduleNaming.name.toLowerCase(),
-            isDdd: true,
+            isDdd,
+            stateMachineCode,
       };
 
  log.header(`Feature: ${entityNaming.name} ${moduleNaming.name}`);

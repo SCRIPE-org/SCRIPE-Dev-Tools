@@ -1,7 +1,24 @@
 // ─── Generators Client ───────────────────────────────────────────
 import { request } from "./http";
 
+export interface CatalogField { name: string; label: string; kind: "identifier" | "text" | "textarea" | "select" | "boolean"; required?: boolean; placeholder?: string; options?: string[] }
+export interface CatalogEntry {
+  id: string; command: string; title: string; description: string;
+  group: "Backend" | "Frontend" | "Quality" | "Scaffold";
+  fields: CatalogField[];
+  preview: "files" | "dry-run";
+}
+export type GeneratorPreview =
+  | { mode: "files"; files: { path: string; content: string }[]; error?: string }
+  | { mode: "dry-run"; output: string; ok: boolean };
+
 export const generatorsClient = {
+  getCatalog: () => request<CatalogEntry[]>("/generators/catalog"),
+  previewGenerator: (id: string, args: Record<string, unknown>) =>
+    request<GeneratorPreview>("/generators/preview", { method: "POST", body: JSON.stringify({ id, args }) }),
+  runGenerator: (id: string, args: Record<string, unknown>, dryRun = false) =>
+    request<{ id: string }>("/generators/run", { method: "POST", body: JSON.stringify({ id, args, dryRun }) }),
+
   generateEvent: (module: string, name: string, properties?: string) =>
     request<{ id: string }>("/generators/event", { method: "POST", body: JSON.stringify({ module, name, properties }) }),
   generateSpec: (module: string, entity: string, filter?: string) =>

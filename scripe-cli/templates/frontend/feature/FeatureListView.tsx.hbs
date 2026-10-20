@@ -46,7 +46,7 @@ const config: CrudConfig<{{entity.name}}> = {
       },
       ],
       createFields: [
-      {{#each properties}}
+      {{#each formProperties}}
       {
       name: "{{camelName}}",
       label: "{{name}}",
@@ -63,7 +63,7 @@ const config: CrudConfig<{{entity.name}}> = {
       ],
       editFields: [
       { name: "id", type: "hidden" as const, required: true },
-      {{#each properties}}
+      {{#each formProperties}}
       {
       name: "{{camelName}}",
       label: "{{name}}",

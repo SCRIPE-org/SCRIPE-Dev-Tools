@@ -9,6 +9,11 @@ export const modulesClient = {
     entity?: string; dryRun?: boolean; noCache?: boolean; noCleanerBgService?: boolean; noCustomFields?: boolean;
     workspaceType?: string; contextScope?: string; featureFlag?: string; colorHue?: number | string;
     homeRoute?: string; platformHomeRoute?: string; requiredPermission?: string;
+    entities?: {
+      name: string; properties: string; paradigm?: "ddd" | "standard";
+      options?: Record<string, boolean>;
+      stateMachine?: { field: string; transitions: { action: string; from: string[]; to: string }[] };
+    }[];
   }) =>
     request<{ id: string }>("/modules/create", {
       method: "POST",
@@ -20,6 +25,8 @@ export const modulesClient = {
     backendOnly?: boolean; frontendOnly?: boolean; noController?: boolean;
     noCache?: boolean; noCleanerBgService?: boolean; noCustomFields?: boolean; withWebhooks?: boolean; dryRun?: boolean;
     requiresTenantContext?: boolean; requiresPlatformContext?: boolean; featureFlag?: string;
+    paradigm?: "ddd" | "standard";
+    stateMachine?: string | { field: string; transitions: { action: string; from: string[]; to: string }[] };
   }) =>
     request<{ id: string }>(`/modules/${moduleName}/add-feature`, {
       method: "POST",

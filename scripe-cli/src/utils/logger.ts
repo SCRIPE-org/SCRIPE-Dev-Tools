@@ -6,7 +6,7 @@
  */
 
 import chalk from "chalk";
-import ora, { type Ora } from "ora";
+import { createSpinner, type CliSpinner } from "./prompts.js";
 import {
   getActiveTheme,
   renderHeroBanner,
@@ -99,22 +99,9 @@ export const log = {
     console.log(`  ${theme.colors.muted(theme.glyphs.bulletSub)} ${chalk.dim(text)}`);
   },
 
-  /** Start a theme-styled spinner */
-  spinner(text: string): Ora {
-    const theme = getActiveTheme();
-    const spinnerColor =
-      theme.id === "apollo-gold"
-        ? "yellow"
-      : theme.id === "hyper-neon" || theme.id === "auth-nebula"
-        ? "magenta"
-      : theme.id === "sovereign-emerald" || theme.id === "operational-zen"
-        ? "green"
-      : theme.id === "sentry-radar"
-        ? "red"
-      : theme.id === "tri-material"
-        ? "yellow"
-      : "cyan";
-    return ora({ text, color: spinnerColor }).start();
+  /** Start a spinner (clack-backed; plain-text fallback when not a TTY) */
+  spinner(text: string): CliSpinner {
+    return createSpinner(text);
   },
 
   /** Render a progress bar meter */

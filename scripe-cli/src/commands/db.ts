@@ -166,6 +166,7 @@ export async function dbUpdateCommand(
       confirm?: boolean,
       showErrors?: boolean,
       verbose?: boolean,
+      noBuild = false,
 ) {
       assertSafeName(moduleNameRaw, "module name");
       if (migration) assertSafeName(migration, "migration name");
@@ -187,9 +188,7 @@ export async function dbUpdateCommand(
       const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
       const contextName = `${provider}${moduleName}DbContext`;
 
-      const args = ["ef", "database", "update"];
-      if (migration) args.push(migration);
-      args.push("--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName);
+      const args = buildDatabaseUpdateEfArgs({ migration, moduleDir, apiProjectDir, contextName, noBuild });
 
       const flags = resolveDiagnosticFlags({ showErrors, verbose });
 
@@ -209,6 +208,26 @@ export async function dbUpdateCommand(
       if (!res.ok) {
             process.exit(1);
       }
+}
+
+export function buildDatabaseUpdateEfArgs({
+      migration,
+      moduleDir,
+      apiProjectDir,
+      contextName,
+      noBuild = false,
+}: {
+      migration?: string;
+      moduleDir: string;
+      apiProjectDir: string;
+      contextName: string;
+      noBuild?: boolean;
+}): string[] {
+      const args = ["ef", "database", "update"];
+      if (migration) args.push(migration);
+      if (noBuild) args.push("--no-build");
+      args.push("--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName);
+      return args;
 }
 
 

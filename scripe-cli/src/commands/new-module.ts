@@ -15,9 +15,12 @@ import { generateBackendModule } from "../generators/backend/module-generator.js
 import { generateFrontendModule } from "../generators/frontend/module-generator.js";
 import { log } from "../utils/logger.js";
 import { toPascalCase } from "../utils/naming.js";
-import inquirer from "inquirer";
+import { loadBlueprint, entityToFeatureOptions } from "../utils/blueprint.js";
+import { newFeatureCommand } from "./new-feature.js";
+import { selectPrompt, textPrompt } from "../utils/prompts.js";
 
 interface NewModuleOptions {
+      fromBlueprint?: string;
       backendOnly?: boolean;
       frontendOnly?: boolean;
       noCache?: boolean;
@@ -41,6 +44,43 @@ export async function newModuleCommand(
       name: string,
       options: NewModuleOptions
 ): Promise<void> {
+      if (options.fromBlueprint) {
+            let blueprint;
+            try {
+                  blueprint = loadBlueprint(options.fromBlueprint);
+            } catch (error) {
+                  log.error((error as Error).message);
+                  process.exit(1);
+            }
+            const { fromBlueprint: _ignored, ...rest } = options;
+            const bpModule = toPascalCase(name || blueprint.module);
+            await newModuleCommand(bpModule, {
+                  ...rest,
+                  workspaceType: options.workspaceType ?? blueprint.workspaceType ?? "Module",
+                  contextScope: options.contextScope ?? blueprint.contextScope ?? "TenantOnly",
+                  featureFlag: options.featureFlag ?? blueprint.featureFlag,
+                  colorHue: options.colorHue ?? blueprint.colorHue,
+                  withNoEntity: true,
+            });
+            for (const entity of blueprint.entities) {
+                  const perEntity = entityToFeatureOptions(entity);
+                  await newFeatureCommand(bpModule, entity.name, {
+                        properties: entity.properties,
+                        backendOnly: options.backendOnly,
+                        frontendOnly: options.frontendOnly,
+                        noCache: options.noCache || perEntity.noCache,
+                        noCleanerBgService: options.noCleanerBgService,
+                        noCustomFields: options.noCustomFields || perEntity.noCustomFields,
+                        withWebhooks: options.withWebhooks || perEntity.withWebhooks,
+                        requiresTenantContext: perEntity.requiresTenantContext,
+                        paradigm: perEntity.paradigm,
+                        stateMachine: perEntity.stateMachine,
+                        dryRun: options.dryRun,
+                  });
+            }
+            return;
+      }
+
       const moduleName = toPascalCase(name);
       const config = loadConfig();
 
@@ -59,43 +99,32 @@ export async function newModuleCommand(
             !options.frontendOnly;
 
       if (isInteractive) {
-            const answers = await inquirer.prompt([
-                  {
-                        type: "list",
-                        name: "workspaceType",
-                        message: "Select Workspace Type:",
-                        choices: ["Module", "Admin"],
-                        default: "Module",
+            const wt = await selectPrompt("Select Workspace Type:", [
+                  { value: "Module", label: "Module" },
+                  { value: "Admin", label: "Admin" },
+            ], "Module");
+            const cs = wt && await selectPrompt("Select Context Scope:", [
+                  { value: "TenantOnly", label: "TenantOnly" },
+                  { value: "PlatformOnly", label: "PlatformOnly" },
+                  { value: "Both", label: "Both" },
+            ], "TenantOnly");
+            const ff = cs && await textPrompt("Feature flag gating key:", { initialValue: `${moduleName}.Access` });
+            const hue = ff && await textPrompt("Color hue (0-360, hit Enter for random):", {
+                  initialValue: colorHue.toString(),
+                  validate: (input) => {
+                        const num = parseInt(input, 10);
+                        return !isNaN(num) && num >= 0 && num <= 360 ? undefined : "Must be 0-360";
                   },
-                  {
-                        type: "list",
-                        name: "contextScope",
-                        message: "Select Context Scope:",
-                        choices: ["TenantOnly", "PlatformOnly", "Both"],
-                        default: "TenantOnly",
-                  },
-                  {
-                        type: "input",
-                        name: "featureFlag",
-                        message: "Feature flag gating key:",
-                        default: `${moduleName}.Access`,
-                  },
-                  {
-                        type: "input",
-                        name: "colorHue",
-                        message: "Color hue (0-360, hit Enter for random):",
-                        default: () => Math.floor(Math.random() * 360).toString(),
-                        validate: (input: string) => {
-                              const num = parseInt(input, 10);
-                              return (!isNaN(num) && num >= 0 && num <= 360) || "Must be 0-360";
-                        },
-                  },
-            ]);
+            });
+            if (!wt || !cs || !ff || !hue) {
+                  log.warn("Cancelled — no files were created.");
+                  return;
+            }
 
-            workspaceType = answers.workspaceType;
-            contextScope = answers.contextScope;
-            featureFlag = answers.featureFlag;
-            colorHue = parseInt(answers.colorHue, 10);
+            workspaceType = wt;
+            contextScope = cs;
+            featureFlag = ff;
+            colorHue = parseInt(hue, 10);
       }
 
       log.header(`SCRIPE CLI New Module: ${moduleName}`);

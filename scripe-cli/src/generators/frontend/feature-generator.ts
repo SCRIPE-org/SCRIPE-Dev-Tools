@@ -77,11 +77,16 @@ export async function generateFrontendFeature(
             camelName: toCamelCase(p.name),
       }));
 
-      // List properties = first 5 non-FK
-      const listProperties = enrichedProperties.filter((p) => !p.isForeignKey).slice(0, 5);
+      // List properties = first 5 non-FK visible in lists (PII is never listed)
+      const listProperties = enrichedProperties
+            .filter((p) => !p.isForeignKey && p.showInList !== false && !p.isPii)
+            .slice(0, 5);
+
+      // Form fields: showInForm=false hides a field; readOnly fields are not editable
+      const formProperties = enrichedProperties.filter((p) => p.showInForm !== false && !p.isReadOnly);
 
       // First display property
-      const firstDisplay = enrichedProperties.find((p) => p.csharpType === "string" && !p.isForeignKey);
+      const firstDisplay = enrichedProperties.find((p) => p.csharpType === "string" && !p.isForeignKey && !p.isPii);
       const firstDisplayProperty = firstDisplay ? toCamelCase(firstDisplay.name) : "id";
 
       const context = {
@@ -89,6 +94,7 @@ export async function generateFrontendFeature(
             entity: entityNaming,
             properties: enrichedProperties,
             listProperties,
+            formProperties,
             firstDisplayProperty,
             withCustomFields,
             // See the matching comment in generators/frontend/module-generator.ts: computed

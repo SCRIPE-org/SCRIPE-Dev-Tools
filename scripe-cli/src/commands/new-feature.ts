@@ -16,6 +16,7 @@ import { parseProperties } from "../parsers/property-parser.js";
 import { log } from "../utils/logger.js";
 import { toPascalCase } from "../utils/naming.js";
 import { runFeatureWizard } from "../prompts/feature-wizard.js";
+import { parseStateMachine } from "../utils/state-machine.js";
 
 interface NewFeatureOptions {
       properties?: string;
@@ -29,6 +30,10 @@ interface NewFeatureOptions {
       requiresTenantContext?: boolean;
       requiresPlatformContext?: boolean;
       featureFlag?: string;
+      /** ddd (default) | standard */
+      paradigm?: string;
+      /** State-machine spec, see utils/state-machine.ts */
+      stateMachine?: string;
       dryRun?: boolean;
 }
 
@@ -86,7 +91,23 @@ export async function newFeatureCommand(
             log.blank();
       }
 
+      if (opts.paradigm !== undefined && opts.paradigm !== "ddd" && opts.paradigm !== "standard") {
+            log.error(`Unknown paradigm "${opts.paradigm}". Use ddd or standard.`);
+            process.exit(1);
+      }
+      const isDdd = opts.paradigm !== "standard";
+      let stateMachine;
+      if (opts.stateMachine) {
+            try {
+                  stateMachine = parseStateMachine(opts.stateMachine);
+            } catch (error) {
+                  log.error(`State machine: ${(error as Error).message}`);
+                  process.exit(1);
+            }
+      }
+
       const cacheable = !opts.noCache;
+
       const cleanerBgService = !opts.noCleanerBgService;
       const withCustomFields = !opts.noCustomFields;
 
@@ -111,6 +132,8 @@ export async function newFeatureCommand(
                               requiresTenantContext: opts.requiresTenantContext,
                               requiresPlatformContext: opts.requiresPlatformContext,
                               featureFlag: opts.featureFlag,
+                              isDdd,
+                              stateMachine,
                         }
                   );
                   backendCount = result.filesCreated.length;

@@ -17,6 +17,7 @@ export function registerScaffoldingCommands(program: Command): void {
   program.command("new-module")
     .description("Create a new full-stack module (backend 3-project structure + frontend module)")
     .argument("<name>", "Module name in PascalCase (e.g., Products, Inventory)")
+    .option("--from-blueprint <file>", "Create the module and all its entities from a .scripe-blueprint.json file")
     .option("--backend-only", "Generate only backend module")
     .option("--frontend-only", "Generate only frontend module")
     .option("--entity <name>", "Name of the first entity (default: singularized module name)")
@@ -36,6 +37,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--dry-run", "Preview files without creating them")
     .action(async (name: string, opts: Record<string, unknown>) => {
       await newModuleCommand(name, {
+        fromBlueprint: opts.fromBlueprint as string | undefined,
         backendOnly: opts.backendOnly as boolean | undefined,
         frontendOnly: opts.frontendOnly as boolean | undefined,
         noCache: opts.cache === false,
@@ -71,6 +73,8 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--requires-tenant-context", "Restrict menu item to tenant context")
     .option("--requires-platform-context", "Restrict menu item to platform context")
     .option("--feature-flag <flag>", "License gating feature flag for this menu item")
+    .option("--paradigm <paradigm>", "Entity paradigm: ddd | standard (default: ddd)")
+    .option("--state-machine <spec>", "Domain actions on an enum field: Field:Action=From1|From2~To/Action2=From~To")
     .option("--dry-run", "Preview files without creating them")
     .action(async (module?: string, entity?: string, opts: Record<string, unknown> = {}) => {
       await newFeatureCommand(module, entity, {
@@ -89,6 +93,10 @@ export function registerScaffoldingCommands(program: Command): void {
     .description("Generate frontend proxy code from Swagger/OpenAPI JSON")
     .argument("<url>", "Swagger JSON URL (e.g., https://localhost:5035/swagger/v1/swagger.json)")
     .requiredOption("-m, --module <module>", "Target frontend module name")
+    .option("--check", "Drift gate: write nothing, exit 1 when generated files differ from the spec (CI)")
+    .option("--tag <tags>", "Only generate clients for these OpenAPI tags (comma separated)")
+    .option("--prune", "Delete generated clients whose tag no longer exists in the spec")
+    .option("--json", "Machine-readable change report")
     .option("--dry-run", "Preview files without creating them")
     .action(async (url: string, opts: Record<string, unknown>) => {
       await syncApiCommand(url, opts);

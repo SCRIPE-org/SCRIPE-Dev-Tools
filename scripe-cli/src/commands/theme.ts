@@ -11,7 +11,7 @@
 
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { selectPrompt } from "../utils/prompts.js";
 import {
   listThemes,
   getActiveTheme,
@@ -284,15 +284,12 @@ async function promptThemeSelection(): Promise<void> {
     value: "PREVIEW_ALL",
   });
 
-  const { selected } = await inquirer.prompt([
-    {
-      type: "list",
-      name: "selected",
-      message: "Select visual design theme for SCRIPE CLI:",
-      choices,
-      default: current.id,
-    },
-  ]);
+  const selected = await selectPrompt(
+    "Select visual design theme for SCRIPE CLI:",
+    choices.map((c) => ({ value: c.value, label: c.name })),
+    current.id
+  );
+  if (!selected) return;
 
   if (selected === "PREVIEW_ALL") {
     renderThemePreview();

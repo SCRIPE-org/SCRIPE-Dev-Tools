@@ -1,458 +1,633 @@
-﻿"use client";
+"use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { engineApi, type ModuleInfo } from "@/lib/engine-client";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { useRunCommand } from "@/hooks/use-run-command";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import {
-  Wand2, Zap, Filter, ShieldCheck, List, GitBranch,
-  Component, FileCode, Layout, Loader2, CheckCircle2,
-  AlertCircle, ChevronRight
+  Wand2, Search, Loader2, FileCode, Play, Eye, Copy, Check, AlertCircle, WifiOff,
+  Sliders, Code2, Clock, Workflow, Sparkles, PanelLeftClose, PanelLeftOpen,
 } from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { useEngine } from "@/hooks/use-engine";
+import { useRunCommand } from "@/hooks/use-run-command";
+import { engineApi, type ModuleInfo } from "@/lib/engine-client";
+import { generatorsClient, type CatalogEntry, type CatalogField, type GeneratorPreview } from "@/lib/engine/generators-client";
+import { LiveIdePreview } from "@/components/LiveIdePreview/LiveIdePreview";
+import { EntityConfigBuilder } from "@/components/EntityBuilder/EntityConfigBuilder";
+import { PropertyBuilder, serializeProperties } from "@/components/PropertyBuilder/PropertyBuilder";
+import { makeEntity, parsePropertyDsl, prop, type EntityDraft } from "@/lib/blueprint";
 
-interface GeneratorConfig {
-  id: string;
-  title: string;
-  description: string;
-  icon: React.ElementType;
-  color: string;
-  fields: FieldConfig[];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  action: (values: Record<string, string>) => Promise<any>;
+const GROUPS: CatalogEntry["group"][] = ["Scaffold", "Backend", "Frontend", "Quality"];
+const INPUT = "w-full px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] outline-none focus:border-violet-500";
+
+const CRON_PRESETS = [
+  { label: "Every 5m", value: "*/5 * * * *" },
+  { label: "Every 15m", value: "*/15 * * * *" },
+  { label: "Hourly", value: "0 * * * *" },
+  { label: "Daily 3 AM", value: "0 3 * * *" },
+  { label: "Weekly Sun", value: "0 0 * * 0" },
+  { label: "Monthly 1st", value: "0 0 1 * *" },
+];
+
+const STATE_MACHINE_PRESETS = [
+  {
+    label: "Invoice Flow",
+    value: "Status:Send=Draft~Sent/MarkPaid=Sent|Overdue~Paid/Cancel=Draft|Sent~Cancelled",
+  },
+  {
+    label: "Order Fulfillment",
+    value: "Status:Confirm=Pending~Confirmed/Ship=Confirmed~Shipped/Deliver=Shipped~Delivered",
+  },
+  {
+    label: "Approval Workflow",
+    value: "Status:Submit=Draft~Submitted/Approve=Submitted~Approved/Reject=Submitted~Rejected",
+  },
+];
+
+function requiredMissing(entry: CatalogEntry, values: Record<string, string | boolean>): string | null {
+  for (const f of entry.fields) {
+    if (f.required && !String(values[f.name] ?? "").trim()) return f.label;
+  }
+  return null;
 }
 
-interface FieldConfig {
-  name: string;
-  label: string;
-  type: "text" | "select" | "textarea" | "checkbox";
-  placeholder?: string;
-  required?: boolean;
-  options?: string[];
-  help?: string;
+function defaultValuesForEntry(entry: CatalogEntry, modules: ModuleInfo[]): Record<string, string | boolean> {
+  const firstMod = modules[0]?.name || "Billing";
+  const firstEntity = modules[0]?.entities[0] || "Invoice";
+  const out: Record<string, string | boolean> = {};
+  for (const f of entry.fields) {
+    if (f.kind === "boolean") {
+      out[f.name] = false;
+      continue;
+    }
+    switch (f.name) {
+      case "module":
+        out[f.name] = firstMod;
+        break;
+      case "entity":
+        out[f.name] = firstEntity;
+        break;
+      case "name":
+        out[f.name] = f.placeholder?.split(",")[0]?.replace(/^e\.g\.\s*/i, "").trim() || `${firstEntity}Item`;
+        break;
+      case "properties":
+        out[f.name] = f.placeholder || "Title:string:required,Amount:decimal:min(0)";
+        break;
+      case "filter":
+        out[f.name] = f.placeholder || "Title:contains,Status:eq";
+        break;
+      case "values":
+        out[f.name] = f.placeholder || "Draft,Active,Archived";
+        break;
+      case "schedule":
+        out[f.name] = "0 3 * * *";
+        break;
+      case "spec":
+        out[f.name] = STATE_MACHINE_PRESETS[0].value;
+        break;
+      case "route":
+        out[f.name] = f.placeholder || "/billing/invoices";
+        break;
+      case "url":
+        out[f.name] = f.placeholder || "https://localhost:5001/swagger/v1/swagger.json";
+        break;
+      case "type":
+      case "kind":
+      case "scope":
+      case "operation":
+      case "target":
+        out[f.name] = f.options?.[0] ?? "";
+        break;
+      default:
+        if (f.required && f.placeholder) {
+          out[f.name] = f.placeholder.split(",")[0].replace(/^e\.g\.\s*/i, "").trim();
+        }
+        break;
+    }
+  }
+  return out;
+}
+
+function Field({
+  field,
+  entryId,
+  value,
+  onChange,
+  modules,
+  selectedModuleName,
+}: {
+  field: CatalogField;
+  entryId: string;
+  value: string | boolean | undefined;
+  onChange: (v: string | boolean) => void;
+  modules: ModuleInfo[];
+  selectedModuleName: string;
+}) {
+  const [visualMode, setVisualMode] = useState(field.name === "properties");
+  const strValue = String(value ?? "");
+
+  const moduleEntities = useMemo(() => {
+    const matched = modules.find((m) => m.name.toLowerCase() === selectedModuleName.toLowerCase());
+    if (matched && matched.entities.length > 0) return matched.entities;
+    return modules.flatMap((m) => m.entities).slice(0, 12);
+  }, [modules, selectedModuleName]);
+
+  // 1. Properties field -> Visual PropertyBuilder 3.0 + Raw DSL toggle
+  if (field.name === "properties") {
+    const isEntityContext = entryId === "feature" || entryId === "module" || entryId === "evolve-entity";
+    return (
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <label className="text-[11px] font-medium text-[rgb(var(--text-secondary))]">
+            {field.label}{field.required && <span className="text-red-400"> *</span>}
+            {!isEntityContext && (
+              <span className="ml-1.5 text-[10px] text-cyan-300 font-mono">(Payload / Schema Fields)</span>
+            )}
+          </label>
+          <button
+            type="button"
+            onClick={() => setVisualMode((v) => !v)}
+            className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border border-violet-500/30 text-violet-300 hover:bg-violet-500/15 cursor-pointer"
+          >
+            {visualMode ? <><Code2 className="w-3 h-3" /> Raw DSL</> : <><Sliders className="w-3 h-3" /> Visual Builder</>}
+          </button>
+        </div>
+        {visualMode ? (
+          <div className="p-3 rounded-xl bg-black/15 border border-[rgb(var(--border-subtle))]">
+            <PropertyBuilder
+              contextMode={isEntityContext ? "entity" : "dto-or-event"}
+              availableModules={modules.map((m) => m.name)}
+              workspaceModules={modules.map((m) => ({ module: m.name, entities: m.entities }))}
+              blueprintEntities={moduleEntities.map((name) => ({ name }))}
+              initialProperties={strValue.trim() ? parsePropertyDsl(strValue) : undefined}
+              onChange={(serialized) => {
+                if (serialized !== strValue) onChange(serialized);
+              }}
+            />
+          </div>
+        ) : (
+          <textarea
+            rows={3}
+            value={strValue}
+            placeholder={field.placeholder}
+            onChange={(e) => onChange(e.target.value)}
+            className={cn(INPUT, "font-mono")}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-1">
+      <label className="text-[11px] text-[rgb(var(--text-muted))] block">
+        {field.label}{field.required && <span className="text-red-400"> *</span>}
+      </label>
+      {field.kind === "textarea" ? (
+        <textarea rows={3} value={strValue} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} className={cn(INPUT, "font-mono")} />
+      ) : field.kind === "select" ? (
+        <select value={strValue} onChange={(e) => onChange(e.target.value)} className={INPUT}>
+          <option value="">(default)</option>
+          {field.options?.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      ) : field.kind === "boolean" ? (
+        <label className="flex items-center gap-2 text-xs cursor-pointer">
+          <input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} className="accent-violet-500" /> Enabled
+        </label>
+      ) : (
+        <input value={strValue} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} className={cn(INPUT, field.kind === "identifier" && "font-mono")} />
+      )}
+
+      {/* Quick-select Module Pills */}
+      {field.name === "module" && modules.length > 0 && (
+        <div className="flex flex-wrap gap-1 pt-0.5">
+          {modules.map((m) => (
+            <button
+              key={m.name}
+              type="button"
+              onClick={() => onChange(m.name)}
+              className={cn(
+                "px-2 py-0.5 rounded text-[10px] font-mono border transition-all cursor-pointer",
+                strValue.toLowerCase() === m.name.toLowerCase()
+                  ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
+                  : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
+              )}
+            >
+              {m.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Quick-select Entity Pills */}
+      {field.name === "entity" && moduleEntities.length > 0 && (
+        <div className="flex flex-wrap gap-1 pt-0.5">
+          {moduleEntities.map((ent) => (
+            <button
+              key={ent}
+              type="button"
+              onClick={() => onChange(ent)}
+              className={cn(
+                "px-2 py-0.5 rounded text-[10px] font-mono border transition-all cursor-pointer",
+                strValue.toLowerCase() === ent.toLowerCase()
+                  ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
+                  : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
+              )}
+            >
+              {ent}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* CRON Schedule Presets */}
+      {field.name === "schedule" && (
+        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          <Clock className="w-3 h-3 text-violet-400 mr-0.5" />
+          {CRON_PRESETS.map((preset) => (
+            <button
+              key={preset.value}
+              type="button"
+              onClick={() => onChange(preset.value)}
+              className={cn(
+                "px-2 py-0.5 rounded text-[10px] font-mono border transition-all cursor-pointer",
+                strValue === preset.value
+                  ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
+                  : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
+              )}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* State Machine Spec Presets */}
+      {field.name === "spec" && (
+        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          <Workflow className="w-3 h-3 text-violet-400 mr-0.5" />
+          {STATE_MACHINE_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => onChange(preset.value)}
+              className={cn(
+                "px-2 py-0.5 rounded text-[10px] font-medium border transition-all cursor-pointer",
+                strValue === preset.value
+                  ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
+                  : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
+              )}
+            >
+              <Sparkles className="w-2.5 h-2.5 inline mr-1" />
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function GeneratorsPage() {
-  const router = useRouter();
+  const { connected } = useEngine({ pollInterval: 10_000 });
   const { run } = useRunCommand();
-  const [selectedGenerator, setSelectedGenerator] = useState<string | null>(null);
-  const [formValues, setFormValues] = useState<Record<string, string>>({});
-  const [lastResult, setLastResult] = useState<{ id: string; type: string } | null>(null);
+  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
+  const [modules, setModules] = useState<ModuleInfo[]>([]);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState("");
+  const [query, setQuery] = useState("");
+  const [values, setValues] = useState<Record<string, string | boolean>>({});
+  const [preview, setPreview] = useState<GeneratorPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [fileIdx, setFileIdx] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const [catalogCollapsed, setCatalogCollapsed] = useState(false);
+  const [blueprintEntities, setBlueprintEntities] = useState<EntityDraft[]>(() => [
+    makeEntity("Item", [prop("Title", "string"), prop("Amount", "decimal", { minValue: 0, format: "money", uiWidget: "CurrencyInput" })]),
+  ]);
+  const seq = useRef(0);
 
-  const { data: modules = [] } = useQuery<ModuleInfo[]>({
-    queryKey: ["modules"],
-    queryFn: () => engineApi.getModules(),
-  });
-
-  const moduleOptions = modules.map((m: ModuleInfo) => m.name);
-
-  const generators: GeneratorConfig[] = [
-    {
-      id: "feature",
-      title: "CRUD Feature",
-      description: "Full entity with Domain, Application, Infrastructure layers + frontend",
-      icon: Zap,
-      color: "from-amber-500 to-orange-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "entity", label: "Entity Name", type: "text", required: true, placeholder: "e.g. Invoice" },
-        { name: "properties", label: "Properties", type: "textarea", required: true, placeholder: "Title:string:required:max(200),Amount:decimal:required:min(0),Status:enum(Draft|Sent|Paid)" },
-        { name: "withWebhooks", label: "Enable Webhook Events", type: "checkbox", help: "IWebhookEmitter on generated CRUD commands" },
-      ],
-      action: (v) => engineApi.addFeature(v.module, v.entity, v.properties, { withWebhooks: v.withWebhooks === "true" }),
-    },
-    {
-      id: "event",
-      title: "Domain Event",
-      description: "Event record + handler with AstraFlow INotification pattern",
-      icon: Zap,
-      color: "from-violet-500 to-purple-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "name", label: "Event Name", type: "text", required: true, placeholder: "e.g. InvoicePaid" },
-        { name: "properties", label: "Properties", type: "text", placeholder: "UserId:Guid,Amount:decimal" },
-      ],
-      action: (v) => engineApi.generateEvent(v.module, v.name, v.properties),
-    },
-    {
-      id: "spec",
-      title: "Specification",
-      description: "Ardalis.Specification search filter for entities",
-      icon: Filter,
-      color: "from-cyan-500 to-teal-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "entity", label: "Entity", type: "text", required: true, placeholder: "e.g. Invoice" },
-        { name: "filter", label: "Filter Fields", type: "text", placeholder: "search,status,dateRange" },
-      ],
-      action: (v) => engineApi.generateSpec(v.module, v.entity, v.filter),
-    },
-    {
-      id: "validator",
-      title: "Validator",
-      description: "FluentValidation rules for a CQRS command",
-      icon: ShieldCheck,
-      color: "from-emerald-500 to-green-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "command", label: "Command Name", type: "text", required: true, placeholder: "e.g. CreateInvoice" },
-        { name: "properties", label: "Validation Rules", type: "text", placeholder: "Title:required:maxLength(200),Amount:min(0)" },
-      ],
-      action: (v) => engineApi.generateValidator(v.module, v.command, v.properties),
-    },
-    {
-      id: "enum",
-      title: "Domain Enum",
-      description: "Typed enumeration for status/type fields",
-      icon: List,
-      color: "from-pink-500 to-rose-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "name", label: "Enum Name", type: "text", required: true, placeholder: "e.g. InvoiceStatus" },
-        { name: "values", label: "Values", type: "text", required: true, placeholder: "Draft,Sent,Paid,Overdue,Cancelled" },
-      ],
-      action: (v) => engineApi.generateEnum(v.module, v.name, v.values),
-    },
-    {
-      id: "middleware",
-      title: "Middleware",
-      description: "ASP.NET Core pipeline middleware with auto-wiring",
-      icon: GitBranch,
-      color: "from-blue-500 to-indigo-500",
-      fields: [
-        { name: "name", label: "Middleware Name", type: "text", required: true, placeholder: "e.g. RequestLogging" },
-        { name: "wire", label: "Auto-wire to pipeline", type: "checkbox" },
-      ],
-      action: (v) => engineApi.generateMiddleware(v.name, v.wire === "true"),
-    },
-    {
-      id: "hook",
-      title: "React Hook",
-      description: "TanStack Query hook with repository pattern",
-      icon: Component,
-      color: "from-sky-500 to-blue-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "name", label: "Hook Name", type: "text", required: true, placeholder: "e.g. useInvoices" },
-      ],
-      action: (v) => engineApi.generateHook(v.module, v.name),
-    },
-    {
-      id: "component",
-      title: "React Component",
-      description: "Typed component scaffolding (ui, view, form, card, list, or dialog)",
-      icon: FileCode,
-      color: "from-orange-500 to-red-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "name", label: "Component Name", type: "text", required: true, placeholder: "e.g. InvoiceCard" },
-        { name: "type", label: "Type", type: "select", options: ["ui", "view", "form", "card", "list", "dialog"] },
-      ],
-      action: (v) => engineApi.generateComponent(v.module, v.name, v.type),
-    },
-    {
-      id: "page",
-      title: "Next.js Page",
-      description: "Route page with permission guard and layout",
-      icon: Layout,
-      color: "from-fuchsia-500 to-pink-500",
-      fields: [
-        { name: "route", label: "Route Path", type: "text", required: true, placeholder: "e.g. /invoices" },
-        { name: "permission", label: "Required Permission", type: "text", placeholder: "e.g. invoices.view" },
-      ],
-      action: (v) => engineApi.generatePage(v.route, v.permission),
-    },
-    {
-      id: "dto",
-      title: "DTO",
-      description: "Request/Response DTOs for a CQRS entity",
-      icon: FileCode,
-      color: "from-teal-500 to-emerald-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "entity", label: "Entity Name", type: "text", required: true, placeholder: "e.g. Invoice" },
-        { name: "properties", label: "Properties", type: "text", placeholder: "Title:string,Amount:decimal" },
-      ],
-      action: (v) => engineApi.generateDto(v.module, v.entity, { properties: v.properties }),
-    },
-    {
-      id: "mapper",
-      title: "AstraFlow Mapper Convention Profile",
-      description: "Entity ↔ DTO mapping profile for AstraFlow Mapper",
-      icon: GitBranch,
-      color: "from-lime-500 to-green-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "entity", label: "Entity Name", type: "text", required: true, placeholder: "e.g. Invoice" },
-      ],
-      action: (v) => engineApi.generateMapper(v.module, v.entity),
-    },
-    {
-      id: "repository",
-      title: "Repository",
-      description: "Repository interface + EF Core implementation",
-      icon: GitBranch,
-      color: "from-amber-500 to-yellow-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "entity", label: "Entity Name", type: "text", required: true, placeholder: "e.g. Invoice" },
-      ],
-      action: (v) => engineApi.generateRepository(v.module, v.entity),
-    },
-    {
-      id: "service",
-      title: "Application Service",
-      description: "Domain service class with DI registration",
-      icon: Zap,
-      color: "from-indigo-500 to-violet-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "name", label: "Service Name", type: "text", required: true, placeholder: "e.g. InvoiceCalculator" },
-      ],
-      action: (v) => engineApi.generateService(v.module, v.name),
-    },
-    {
-      id: "seeder",
-      title: "Database Seeder",
-      description: "Data seeder class for dev/production seeding",
-      icon: List,
-      color: "from-stone-500 to-zinc-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "name", label: "Seeder Name", type: "text", required: true, placeholder: "e.g. InvoiceSeeder" },
-      ],
-      action: (v) => engineApi.generateSeeder(v.module, v.name),
-    },
-    {
-      id: "test",
-      title: "Unit Test",
-      description: "Test class with xUnit/Jest scaffolding",
-      icon: ShieldCheck,
-      color: "from-red-500 to-rose-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "entity", label: "Entity/Name", type: "text", required: true, placeholder: "e.g. Invoice" },
-        { name: "type", label: "Test Type", type: "select", options: ["unit", "integration", "e2e"] },
-      ],
-      action: (v) => engineApi.generateTest(v.module, v.entity, { type: v.type }),
-    },
-    {
-      id: "controller",
-      title: "API Controller",
-      description: "ASP.NET Controller with CRUD endpoints + auth",
-      icon: Layout,
-      color: "from-cyan-500 to-blue-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "entity", label: "Entity Name", type: "text", required: true, placeholder: "e.g. Invoice" },
-      ],
-      action: (v) => engineApi.generateController(v.module, v.entity),
-    },
-    {
-      id: "job",
-      title: "Background Job",
-      description: "Hangfire/Quartz recurring job with schedule",
-      icon: Zap,
-      color: "from-slate-500 to-gray-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "name", label: "Job Name", type: "text", required: true, placeholder: "e.g. InvoiceReminderJob" },
-        { name: "schedule", label: "Cron Schedule", type: "text", placeholder: "0 3 * * * (daily 3am)" },
-      ],
-      action: (v) => engineApi.generateJob(v.module, v.name, { schedule: v.schedule }),
-    },
-    {
-      id: "integration-test",
-      title: "Integration Test Suite",
-      description: "Full integration test with WebApplicationFactory",
-      icon: ShieldCheck,
-      color: "from-purple-500 to-fuchsia-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-      ],
-      action: (v) => engineApi.generateIntegrationTest(v.module),
-    },
-    {
-      id: "full-scaffold",
-      title: "Full Scaffold",
-      description: "Complete entity: Domain + DTOs + Repository + Controller + Frontend",
-      icon: Wand2,
-      color: "from-yellow-500 to-amber-500",
-      fields: [
-        { name: "module", label: "Module", type: "select", required: true, options: moduleOptions },
-        { name: "entity", label: "Entity Name", type: "text", required: true, placeholder: "e.g. Invoice" },
-        { name: "properties", label: "Properties", type: "textarea", placeholder: "Title:string:required:max(200),Amount:decimal:required" },
-      ],
-      action: (v) => engineApi.fullScaffold(v.module, v.entity, { properties: v.properties }),
-    },
-  ];
-
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const gen = generators.find((g) => g.id === selectedGenerator);
-      if (!gen) throw new Error("No generator selected");
-      // Use useRunCommand to auto-navigate to terminal
-      const result = await run(() => gen.action(formValues), gen.title, { navigate: true });
-      return result;
-    },
-    onSuccess: (data: { id: string } | null) => {
-      if (data) {
-        setLastResult({ id: data.id, type: selectedGenerator! });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("id");
+    if (id) {
+      setSelectedId(id);
+      const initial: Record<string, string | boolean> = {};
+      params.forEach((val, key) => {
+        if (key !== "id") initial[key] = val;
+      });
+      if (Object.keys(initial).length > 0) {
+        setValues((prev) => ({ ...initial, ...prev }));
       }
-      setFormValues({});
-    },
-  });
+    }
+  }, []);
 
-  const activeGen = generators.find((g) => g.id === selectedGenerator);
+  useEffect(() => {
+    if (!connected) return;
+    Promise.all([
+      generatorsClient.getCatalog(),
+      engineApi.getModules().catch(() => [] as ModuleInfo[]),
+    ])
+      .then(([c, mods]) => {
+        setCatalog(c);
+        setModules(mods);
+        setCatalogError(null);
+        setSelectedId((id) => {
+          const chosen = id || c[0]?.id || "";
+          const found = c.find((g) => g.id === chosen);
+          if (found) {
+            setValues((prev) => ({ ...defaultValuesForEntry(found, mods), ...prev }));
+          }
+          return chosen;
+        });
+      })
+      .catch((e: Error) => setCatalogError(e.message));
+  }, [connected]);
 
-  return (
-    <div className="page-container page-container--lg">
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <div className="p-2.5 rounded-xl bg-gradient-to-br from-violet-500/20 to-purple-500/20 border border-violet-500/20">
-          <Wand2 className="w-6 h-6 text-violet-400" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold text-[rgb(var(--text-primary))]">Code Generators</h1>
-          <p className="text-sm text-[rgb(var(--text-muted))]">
-            Scaffold new features, events, validators, components, and more
-          </p>
+  const entry = catalog.find((g) => g.id === selectedId);
+  const isFullWorkbench = entry?.id === "feature" || entry?.id === "module";
+
+  // Keep `values.entity` and `values.properties` synchronized with `blueprintEntities[0]` when in Full Workbench mode
+  useEffect(() => {
+    if (!isFullWorkbench || blueprintEntities.length === 0) return;
+    const primary = blueprintEntities[0];
+    const dsl = serializeProperties(primary.properties);
+    setValues((prev) => {
+      if (prev.entity === primary.name && prev.properties === dsl) return prev;
+      return {
+        ...prev,
+        entity: primary.name,
+        properties: dsl,
+      };
+    });
+  }, [isFullWorkbench, blueprintEntities]);
+
+  const missing = entry ? requiredMissing(entry, values) : "n/a";
+
+  // Debounced live preview (race-safe via sequence number)
+  useEffect(() => {
+    if (!entry || missing || isFullWorkbench) { setPreview(null); setPreviewError(null); return; }
+    const mine = ++seq.current;
+    setLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await generatorsClient.previewGenerator(entry.id, values);
+        if (mine !== seq.current) return;
+        setPreview(res);
+        setPreviewError(res.mode === "files" ? res.error ?? null : null);
+        setFileIdx(0);
+      } catch (e) {
+        if (mine === seq.current) { setPreview(null); setPreviewError((e as Error).message); }
+      } finally {
+        if (mine === seq.current) setLoading(false);
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [entry, values, missing, isFullWorkbench]);
+
+  const grouped = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return GROUPS.map((g) => ({
+      group: g,
+      items: catalog.filter((c) => c.group === g && (!q || `${c.title} ${c.description} ${c.id}`.toLowerCase().includes(q))),
+    })).filter((g) => g.items.length > 0);
+  }, [catalog, query]);
+
+  const select = (id: string) => {
+    setSelectedId(id);
+    const found = catalog.find((g) => g.id === id);
+    setValues(found ? defaultValuesForEntry(found, modules) : {});
+    setPreview(null);
+    setPreviewError(null);
+  };
+  const set = (name: string, v: string | boolean) => setValues((prev) => ({ ...prev, [name]: v }));
+
+  const generate = (dryRun: boolean) => {
+    if (!entry || missing) { toast.error(`Missing: ${missing}`); return; }
+    void run(() => generatorsClient.runGenerator(entry.id, values, dryRun), `${entry.title}${dryRun ? " (dry run)" : ""}`);
+  };
+
+  const file = preview?.mode === "files" ? preview.files[fileIdx] : undefined;
+  const copy = () => {
+    if (!file) return;
+    void navigator.clipboard.writeText(file.content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  if (!connected) {
+    return (
+      <div className="page-container">
+        <div className="glass-card p-12 flex flex-col items-center text-center">
+          <WifiOff className="w-12 h-12 opacity-20 mb-3" /><p className="text-sm text-[rgb(var(--text-muted))]">Engine not connected</p>
         </div>
       </div>
+    );
+  }
 
-      <div className="grid grid-cols-12 gap-6">
-        {/* Generator Grid */}
-        <div className="col-span-12 lg:col-span-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
-            {generators.map((gen) => {
-              const Icon = gen.icon;
-              const isSelected = selectedGenerator === gen.id;
-              return (
-                <button
-                  key={gen.id}
-                  onClick={() => {
-                    setSelectedGenerator(gen.id);
-                    setFormValues({});
-                    setLastResult(null);
-                  }}
-                  className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-all duration-200 ${
-                    isSelected
-                      ? "bg-gradient-to-r from-blue-500/10 to-cyan-500/10 border-blue-500/30 ring-1 ring-blue-500/20"
-                      : "bg-[rgb(var(--bg-surface))] border-[rgb(var(--border-subtle))] hover:border-[rgb(var(--border-default))] hover:bg-[rgb(var(--bg-surface-hover))]"
-                  }`}
-                >
-                  <div className={`p-2 rounded-lg bg-gradient-to-br ${gen.color} shrink-0`}>
-                    <Icon className="w-4 h-4 text-white" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-[rgb(var(--text-primary))]">{gen.title}</div>
-                    <div className="text-xs text-[rgb(var(--text-muted))] truncate">{gen.description}</div>
-                  </div>
-                  <ChevronRight className={`w-4 h-4 shrink-0 transition-colors ${isSelected ? "text-blue-400" : "text-[rgb(var(--text-muted))]"}`} />
-                </button>
-              );
-            })}
+  return (
+    <div className="page-container">
+      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-fuchsia-500 to-violet-600 flex items-center justify-center"><Wand2 className="w-5 h-5 text-white" /></div>
+          <div>
+            <h1 className="text-2xl font-bold text-[rgb(var(--text-primary))]">Generators Workbench 3.0</h1>
+            <p className="text-sm text-[rgb(var(--text-secondary))]">{catalog.length} full-option generators · wide split-pane form &amp; sticky live IDE preview</p>
           </div>
         </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCatalogCollapsed((v) => !v)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--surface-hover))] cursor-pointer"
+          >
+            {catalogCollapsed ? <><PanelLeftOpen className="w-3.5 h-3.5 text-violet-400" /> Show Catalog Sidebar</> : <><PanelLeftClose className="w-3.5 h-3.5 text-violet-400" /> Collapse Catalog for Wide View</>}
+          </button>
+        </div>
+      </motion.div>
 
-        {/* Generator Form */}
-        <div className="col-span-12 lg:col-span-7">
-          {activeGen ? (
-            <div className="rounded-2xl border border-[rgb(var(--border-subtle))] bg-[rgb(var(--bg-surface))] p-6 space-y-5">
-              <div className="flex items-center gap-3">
-                <div className={`p-2 rounded-lg bg-gradient-to-br ${activeGen.color}`}>
-                  <activeGen.icon className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold text-[rgb(var(--text-primary))]">{activeGen.title}</h2>
-                  <p className="text-xs text-[rgb(var(--text-muted))]">{activeGen.description}</p>
-                </div>
-              </div>
+      {/* Compact Top Generator Switcher when Sidebar is Collapsed */}
+      {catalogCollapsed && (
+        <div className="glass-card p-2.5 flex items-center gap-1.5 overflow-x-auto">
+          <span className="text-[10px] uppercase tracking-wider text-[rgb(var(--text-muted))] px-2 shrink-0">Generator:</span>
+          {catalog.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => select(g.id)}
+              className={cn(
+                "px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer",
+                g.id === selectedId
+                  ? "bg-violet-500 text-white"
+                  : "bg-[rgb(var(--surface-base))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--surface-hover))]"
+              )}
+            >
+              {g.title}
+            </button>
+          ))}
+        </div>
+      )}
 
-              <div className="space-y-4">
-                {activeGen.fields.map((field) => (
-                  <div key={field.name}>
-                    <label className="block text-xs font-medium text-[rgb(var(--text-secondary))] mb-1.5">
-                      {field.label} {field.required && <span className="text-red-400">*</span>}
-                    </label>
-                    {field.type === "select" ? (
-                      <select
-                        value={formValues[field.name] ?? ""}
-                        onChange={(e) => setFormValues((p) => ({ ...p, [field.name]: e.target.value }))}
-                        className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--bg-base))] border border-[rgb(var(--border-subtle))] text-sm text-[rgb(var(--text-primary))] focus:outline-none focus:ring-1 focus:ring-blue-500/50"
-                      >
-                        <option value="">Select...</option>
-                        {field.options?.map((opt) => (
-                          <option key={opt} value={opt}>{opt}</option>
-                        ))}
-                      </select>
-                    ) : field.type === "textarea" ? (
-                      <textarea
-                        value={formValues[field.name] ?? ""}
-                        onChange={(e) => setFormValues((p) => ({ ...p, [field.name]: e.target.value }))}
-                        placeholder={field.placeholder}
-                        rows={3}
-                        className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--bg-base))] border border-[rgb(var(--border-subtle))] text-sm text-[rgb(var(--text-primary))] placeholder:text-[rgb(var(--text-muted))] focus:outline-none focus:ring-1 focus:ring-blue-500/50 font-mono text-xs"
-                      />
-                    ) : field.type === "checkbox" ? (
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={formValues[field.name] === "true"}
-                          onChange={(e) => setFormValues((p) => ({ ...p, [field.name]: String(e.target.checked) }))}
-                          className="rounded border-[rgb(var(--border-subtle))]"
-                        />
-                        <span className="text-sm text-[rgb(var(--text-secondary))]">Enable</span>
-                      </label>
-                    ) : (
-                      <input
-                        type="text"
-                        value={formValues[field.name] ?? ""}
-                        onChange={(e) => setFormValues((p) => ({ ...p, [field.name]: e.target.value }))}
-                        placeholder={field.placeholder}
-                        className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--bg-base))] border border-[rgb(var(--border-subtle))] text-sm text-[rgb(var(--text-primary))] placeholder:text-[rgb(var(--text-muted))] focus:outline-none focus:ring-1 focus:ring-blue-500/50"
-                      />
-                    )}
-                    {field.help && <p className="text-xs text-[rgb(var(--text-muted))] mt-1">{field.help}</p>}
-                  </div>
+      {catalogError && (
+        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-300">
+          <AlertCircle className="w-4 h-4" /> Could not load the generator catalog: {catalogError}
+        </div>
+      )}
+
+      <div className={cn(
+        "grid grid-cols-1 gap-5 items-start",
+        catalogCollapsed
+          ? "xl:grid-cols-12"
+          : "xl:grid-cols-[230px_minmax(460px,1.15fr)_minmax(440px,1fr)]"
+      )}>
+        {/* Collapsible Catalog Sidebar */}
+        {!catalogCollapsed && (
+          <div className="glass-card p-3 space-y-3 max-h-[calc(100vh-8rem)] xl:sticky xl:top-20 overflow-y-auto">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[rgb(var(--text-muted))]" />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search 26 generators…" className={cn(INPUT, "pl-8")} />
+            </div>
+            {grouped.map(({ group, items }) => (
+              <div key={group}>
+                <div className="text-[10px] uppercase tracking-wider text-[rgb(var(--text-muted))] px-1 mb-1">{group}</div>
+                {items.map((g) => (
+                  <button key={g.id} type="button" onClick={() => select(g.id)}
+                    className={cn("w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer",
+                      g.id === selectedId ? "bg-violet-500/20 text-violet-300 border border-violet-500/30" : "hover:bg-[rgb(var(--surface-hover))] text-[rgb(var(--text-secondary))]")}>
+                    <div className="font-medium">{g.title}</div>
+                    <div className="text-[10px] text-[rgb(var(--text-muted))] truncate">{g.description}</div>
+                  </button>
                 ))}
               </div>
+            ))}
+          </div>
+        )}
 
-              <button
-                onClick={() => mutation.mutate()}
-                disabled={mutation.isPending}
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-sm font-semibold hover:from-blue-600 hover:to-cyan-600 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
-              >
-                {mutation.isPending ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Generating...</>
-                ) : (
-                  <><Wand2 className="w-4 h-4" /> Generate</>
-                )}
-              </button>
-
-              {/* Result */}
-              {lastResult && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="text-sm text-emerald-300">
-                    Generation started! Track in{" "}
-                    <button onClick={() => router.push("/terminal")} className="underline font-medium">Terminal</button>
-                  </span>
-                </div>
-              )}
-              {mutation.isError && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20">
-                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-                  <span className="text-sm text-red-300">{mutation.error?.message}</span>
-                </div>
-              )}
+        {/* Form Column */}
+        {entry && (
+          <div className={cn("glass-card p-5 space-y-4 min-w-0", catalogCollapsed && "xl:col-span-7")}>
+            <div className="flex items-center justify-between border-b border-[rgb(var(--border-subtle))] pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-[rgb(var(--text-primary))]">{entry.title}</h3>
+                <p className="text-[11px] font-mono text-violet-300">scripe {entry.command}</p>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-[10px] text-violet-300">
+                {entry.group}
+              </span>
             </div>
+
+            {isFullWorkbench ? (
+              <div className="space-y-4">
+                {/* Module or Name selector + Full Studio 3.0 EntityConfigBuilder */}
+                {entry.id === "module" ? (
+                  <Field
+                    field={{ name: "name", label: "Module Name", kind: "identifier", required: true, placeholder: "Billing" }}
+                    entryId={entry.id}
+                    value={values.name}
+                    onChange={(v) => set("name", v)}
+                    modules={modules}
+                    selectedModuleName={String(values.name ?? "")}
+                  />
+                ) : (
+                  <Field
+                    field={{ name: "module", label: "Target Module", kind: "identifier", required: true, placeholder: "Billing" }}
+                    entryId={entry.id}
+                    value={values.module}
+                    onChange={(v) => set("module", v)}
+                    modules={modules}
+                    selectedModuleName={String(values.module ?? "")}
+                  />
+                )}
+
+                <div className="p-3.5 rounded-xl bg-black/15 border border-[rgb(var(--border-subtle))]">
+                  <EntityConfigBuilder
+                    entities={blueprintEntities}
+                    onChange={setBlueprintEntities}
+                    availableModules={modules.map((m) => m.name)}
+                    workspaceModules={modules.map((m) => ({ module: m.name, entities: m.entities }))}
+                    existingModuleEntities={
+                      modules.find((m) => m.name.toLowerCase() === String(values.module ?? values.name ?? "").toLowerCase())?.entities ?? []
+                    }
+                  />
+                </div>
+              </div>
+            ) : (
+              entry.fields.map((f) => (
+                <Field
+                  key={f.name}
+                  field={f}
+                  entryId={entry.id}
+                  value={values[f.name]}
+                  onChange={(v) => set(f.name, v)}
+                  modules={modules}
+                  selectedModuleName={String(values.module ?? "")}
+                />
+              ))
+            )}
+
+            <div className="flex gap-2 pt-2">
+              <button type="button" onClick={() => generate(false)} disabled={Boolean(missing)}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-violet-500 text-white text-xs font-semibold hover:bg-violet-600 disabled:opacity-40 cursor-pointer shadow-lg shadow-violet-500/20">
+                <Play className="w-3.5 h-3.5" /> Generate {entry.title}
+              </button>
+              <button type="button" onClick={() => generate(true)} disabled={Boolean(missing)}
+                className="px-3.5 py-2.5 rounded-xl border border-[rgb(var(--border-subtle))] text-xs flex items-center gap-1.5 disabled:opacity-40 cursor-pointer hover:bg-[rgb(var(--surface-hover))]">
+                <Eye className="w-3.5 h-3.5" /> Dry Run
+              </button>
+            </div>
+            {missing && <p className="text-[10px] text-amber-400">Fill in “{missing}” to enable preview &amp; generation.</p>}
+          </div>
+        )}
+
+        {/* Sticky Live Preview Column */}
+        <div className={cn("xl:sticky xl:top-20 self-start min-w-0", catalogCollapsed && "xl:col-span-5")} data-testid="generator-preview">
+          {isFullWorkbench ? (
+            <LiveIdePreview
+              moduleName={String(values.module || values.name || "Billing")}
+              entities={blueprintEntities}
+              entityName={blueprintEntities[0]?.name}
+              properties={blueprintEntities[0]?.properties}
+            />
           ) : (
-            <div className="rounded-2xl border border-dashed border-[rgb(var(--border-subtle))] bg-[rgb(var(--bg-surface))] p-12 flex flex-col items-center justify-center text-center">
-              <Wand2 className="w-12 h-12 text-[rgb(var(--text-muted))] mb-4 opacity-30" />
-              <p className="text-sm text-[rgb(var(--text-muted))]">
-                Select a generator from the list to get started
-              </p>
+            <div className="glass-card overflow-hidden min-h-[520px] flex flex-col">
+              <div className="px-3.5 py-2.5 border-b border-[rgb(var(--border-subtle))] bg-black/20 flex items-center justify-between text-xs">
+                <span className="flex items-center gap-2 font-semibold">
+                  <FileCode className="w-4 h-4 text-violet-400" /> Live Code Preview
+                  {loading && <Loader2 className="w-3 h-3 animate-spin text-violet-400" />}
+                </span>
+                {file && (
+                  <button type="button" onClick={copy} className="flex items-center gap-1 text-[11px] text-[rgb(var(--text-secondary))] cursor-pointer">
+                    {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />} Copy
+                  </button>
+                )}
+              </div>
+
+              {previewError ? (
+                <pre className="p-4 text-xs text-red-300 whitespace-pre-wrap">{previewError}</pre>
+              ) : preview?.mode === "dry-run" ? (
+                <pre className="p-4 text-[11px] font-mono whitespace-pre-wrap max-h-[70vh] overflow-auto">{preview.output}</pre>
+              ) : preview?.mode === "files" ? (
+                <div className="flex flex-col flex-1">
+                  <div className="flex gap-1 flex-wrap p-2 border-b border-[rgb(var(--border-subtle))] bg-black/10">
+                    {preview.files.map((f, i) => (
+                      <button key={f.path} type="button" onClick={() => setFileIdx(i)}
+                        className={cn("px-2.5 py-1 rounded-md text-[11px] font-mono cursor-pointer", i === fileIdx ? "bg-violet-500/20 text-violet-300 border border-violet-500/30" : "text-[rgb(var(--text-muted))] hover:bg-[rgb(var(--surface-hover))]")}>
+                        {f.path.split(/[\\/]/).pop()}
+                      </button>
+                    ))}
+                  </div>
+                  {file && (
+                    <>
+                      <div className="px-3.5 py-1.5 text-[10px] font-mono text-[rgb(var(--text-muted))] border-b border-[rgb(var(--border-subtle))] truncate">{file.path}</div>
+                      <pre className="p-4 text-[11px] font-mono leading-relaxed overflow-auto max-h-[68vh]">{file.content}</pre>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <p className="p-6 text-xs text-[rgb(var(--text-muted))]">Fill in the required fields — the exact files this generator writes appear here in real time, without touching disk.</p>
+              )}
             </div>
           )}
         </div>

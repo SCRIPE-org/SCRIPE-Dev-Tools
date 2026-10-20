@@ -1,14 +1,16 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import * as Icons from "lucide-react";
-import { Search, Check, Filter } from "lucide-react";
+import { Search, Check, ChevronDown, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface LucideIconPickerProps {
   selectedIcon: string;
   onSelectIcon: (iconName: string) => void;
   accentColor?: string;
+  /** "popover" (default) renders a compact single-line trigger button that opens a floating picker; "inline" renders expanded */
+  mode?: "popover" | "inline";
 }
 
 interface CategoryDefinition {
@@ -97,6 +99,8 @@ const CATEGORIES: CategoryDefinition[] = [
       "Network",
       "Zap",
       "Binary",
+      "Layers",
+      "Blocks",
     ],
   },
   {
@@ -128,6 +132,7 @@ const CATEGORIES: CategoryDefinition[] = [
       "UserCheck",
       "Contact",
       "Briefcase",
+      "Building2",
       "Award",
       "Crown",
       "HeartHandshake",
@@ -169,6 +174,7 @@ const CATEGORIES: CategoryDefinition[] = [
       "AtSign",
       "Globe",
       "Headphones",
+      "LifeBuoy",
     ],
   },
 ];
@@ -182,9 +188,30 @@ export function LucideIconPicker({
   selectedIcon,
   onSelectIcon,
   accentColor = "text-violet-400",
+  mode = "popover",
 }: LucideIconPickerProps) {
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || mode !== "popover") return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [open, mode]);
 
   const filteredIcons = useMemo(() => {
     let baseList =
@@ -210,36 +237,41 @@ export function LucideIconPicker({
     return <IconComp className={className || "w-4 h-4"} />;
   };
 
-  return (
-    <div className="space-y-3 rounded-xl border border-[rgb(var(--border-subtle))] bg-[rgb(var(--surface-base))] p-3.5">
+  const pickerPanel = (
+    <div className="space-y-3 rounded-xl border border-violet-500/30 bg-[rgb(var(--surface-base))] p-3.5 shadow-2xl">
       {/* ── Search & Selected Preview ─────────────────────────────── */}
-      <div className="flex items-center gap-3">
-        {/* Live Icon Preview Tile */}
-        <div className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] shrink-0">
-          <div className={cn("p-1.5 rounded-md bg-violet-500/10", accentColor)}>
-            {renderIconComponent(selectedIcon || "Box", "w-5 h-5")}
+      <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] shrink-0">
+          <div className={cn("p-1 rounded-md bg-violet-500/10", accentColor)}>
+            {renderIconComponent(selectedIcon || "Box", "w-4 h-4")}
           </div>
-          <div>
-            <div className="text-[10px] text-[rgb(var(--text-muted))] uppercase tracking-wider font-semibold">
-              Selected Icon
-            </div>
-            <div className="text-xs font-mono font-bold text-[rgb(var(--text-primary))]">
-              {selectedIcon || "Box"}
-            </div>
+          <div className="text-xs font-mono font-bold text-[rgb(var(--text-primary))]">
+            {selectedIcon || "Box"}
           </div>
         </div>
 
         {/* Search Bar */}
-        <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-[rgb(var(--text-muted))] absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-3.5 h-3.5 text-[rgb(var(--text-muted))] absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search icons (e.g., CreditCard, Users, Shield, Tag)..."
-            className="w-full pl-8 pr-3 py-2 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] placeholder:text-[rgb(var(--text-muted))] outline-none focus:border-violet-500 transition-colors"
+            placeholder="Search 95+ Lucide icons..."
+            className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] placeholder:text-[rgb(var(--text-muted))] outline-none focus:border-violet-500 transition-colors"
           />
         </div>
+
+        {mode === "popover" && (
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="p-1.5 rounded-lg text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))] hover:bg-[rgb(var(--surface-elevated))] cursor-pointer"
+            title="Close icon picker"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {/* ── Category Tabs ─────────────────────────────────────────── */}
@@ -253,7 +285,7 @@ export function LucideIconPicker({
               setSearch("");
             }}
             className={cn(
-              "px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer",
+              "px-2 py-1 rounded-md text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer",
               activeCategory === cat.id && !search.trim()
                 ? "bg-violet-500 text-white shadow-sm"
                 : "bg-[rgb(var(--surface-elevated))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--surface-hover))]"
@@ -265,7 +297,7 @@ export function LucideIconPicker({
       </div>
 
       {/* ── Icon Grid ─────────────────────────────────────────────── */}
-      <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2 max-h-48 overflow-y-auto p-1 rounded-lg bg-black/15 border border-[rgb(var(--border-subtle))]">
+      <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5 max-h-52 overflow-y-auto p-1.5 rounded-lg bg-black/20 border border-[rgb(var(--border-subtle))]">
         {filteredIcons.length === 0 ? (
           <div className="col-span-full py-6 text-center text-xs text-[rgb(var(--text-muted))]">
             No matching icons found for &quot;{search}&quot;
@@ -277,7 +309,10 @@ export function LucideIconPicker({
               <button
                 key={iconName}
                 type="button"
-                onClick={() => onSelectIcon(iconName)}
+                onClick={() => {
+                  onSelectIcon(iconName);
+                  if (mode === "popover") setOpen(false);
+                }}
                 title={iconName}
                 className={cn(
                   "flex flex-col items-center justify-center p-2 rounded-lg border text-center transition-all cursor-pointer group",
@@ -294,7 +329,7 @@ export function LucideIconPicker({
                     </span>
                   )}
                 </div>
-                <span className="text-[10px] font-mono truncate w-full group-hover:text-violet-300">
+                <span className="text-[9px] font-mono truncate w-full group-hover:text-violet-300">
                   {iconName}
                 </span>
               </button>
@@ -302,6 +337,43 @@ export function LucideIconPicker({
           })
         )}
       </div>
+    </div>
+  );
+
+  if (mode === "inline") {
+    return pickerPanel;
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          "w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border text-xs transition-all cursor-pointer",
+          open
+            ? "border-violet-500 ring-1 ring-violet-500/30"
+            : "border-[rgb(var(--border-subtle))] hover:border-violet-500/40"
+        )}
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <span className={cn("p-1 rounded bg-violet-500/15 shrink-0", accentColor)}>
+            {renderIconComponent(selectedIcon || "Box", "w-3.5 h-3.5")}
+          </span>
+          <span className="font-mono font-semibold text-[rgb(var(--text-primary))] truncate">
+            {selectedIcon || "Box"}
+          </span>
+        </span>
+        <span className="flex items-center gap-1 text-[10px] text-[rgb(var(--text-muted))] shrink-0">
+          Icon <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", open && "rotate-180")} />
+        </span>
+      </button>
+
+      {open && (
+        <div className="absolute z-50 mt-1.5 right-0 sm:left-0 w-[320px] sm:w-[440px]">
+          {pickerPanel}
+        </div>
+      )}
     </div>
   );
 }

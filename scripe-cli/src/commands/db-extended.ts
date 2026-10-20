@@ -172,17 +172,18 @@ public class ${entity}DataSeeder
 
         _logger.LogInformation("Seeding ${entity} data...");
 
-        var items = new[]
+        var items = GetSeedData();
+        if (items.Count > 0)
         {
-            // TODO: Add seed data from current DB state
-            // new ${entity} { /* ... */ },
-        };
+            _context.Set<${entity}>().AddRange(items);
+            await _context.SaveChangesAsync();
+        }
 
-        // _context.Set<${entity}>().AddRange(items);
-        // await _context.SaveChangesAsync();
-
-        _logger.LogInformation("Seeded {Count} ${entity} records", items.Length);
+        _logger.LogInformation("Seeded {Count} ${entity} records", items.Count);
     }
+
+    /// <summary>Rows to seed (e.g. exported from a reference database). Override to supply data.</summary>
+    protected virtual IReadOnlyList<${entity}> GetSeedData() => Array.Empty<${entity}>();
 }
 `;
 

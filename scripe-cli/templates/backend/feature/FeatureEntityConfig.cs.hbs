@@ -17,7 +17,7 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
         builder.Ignore(e => e.DomainEvents);
 
         {{#each properties}}
-        {{#if isForeignKey}}
+        {{#if isPhysicalFk}}
         builder.HasOne(e => e.{{fkEntity}}Navigation)
             .WithMany()
             .HasForeignKey(e => e.{{name}})
@@ -29,19 +29,24 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
             {{#if isRequired}}.IsRequired(){{/if}};
         {{else if (eq csharpType "decimal")}}
         builder.Property(e => e.{{name}})
-            .HasPrecision(18, 2)
+            .HasPrecision({{precisionValue}}, {{scaleValue}})
             {{#if isRequired}}.IsRequired(){{/if}};
         {{else}}
         {{#if isRequired}}
         builder.Property(e => e.{{name}})
-            .IsRequired(){{#each constraints}}{{#if (eq type "max")}}
-            .HasMaxLength({{value}}){{/if}}{{/each}};
+            .IsRequired(){{#if maxLengthValue}}
+            .HasMaxLength({{maxLengthValue}}){{/if}};
         {{else}}
-        {{#each constraints}}{{#if (eq type "max")}}
-        builder.Property(e => e.{{../name}})
-            .HasMaxLength({{value}});
-        {{/if}}{{/each}}
+        {{#if maxLengthValue}}
+        builder.Property(e => e.{{name}})
+            .HasMaxLength({{maxLengthValue}});
         {{/if}}
+        {{/if}}
+        {{/if}}
+        {{#if isUnique}}
+        builder.HasIndex(e => e.{{name}}).IsUnique();
+        {{else if isIndexed}}
+        builder.HasIndex(e => e.{{name}});
         {{/if}}
         {{/each}}
     }

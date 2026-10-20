@@ -6,6 +6,10 @@
 import type { Command } from "commander";
 import { newEventCommand, newSpecCommand, newValidatorCommand, newEnumCommand, newMiddlewareCommand, newHookCommand, newComponentCommand, newPageCommand } from "../commands/codegen.js";
 import { newDtoCommand, newMapperCommand, newRepositoryCommand, newServiceCommand, newSeederCommand, newTestCommand, newControllerCommand, newJobCommand, newIntegrationTestCommand } from "../commands/codegen-extended.js";
+import {
+  newZodSchemaCommand, newZustandStoreCommand, newContractCommand, newStateMachineCommand,
+  newStorybookCommand, newE2eSpecCommand, evolveEntityCommand, genPreviewCommand,
+} from "../commands/codegen-advanced.js";
 
 export function registerCodegenCommands(program: Command): void {
   program.command("new-event").description("Generate domain event + handler")
@@ -103,4 +107,51 @@ export function registerCodegenCommands(program: Command): void {
     .argument("<module>", "Module name")
     .option("--dry-run", "Preview files")
     .action((m, o) => newIntegrationTestCommand(m, o));
+
+  program.command("new-zod-schema").description("Generate create/update Zod schemas from the property DSL")
+    .argument("<module>", "Module name").argument("<entity>", "Entity name")
+    .requiredOption("-p, --properties <props>", "Property definitions")
+    .option("--dry-run", "Preview files")
+    .action((m, e, o) => newZodSchemaCommand(m, e, o));
+
+  program.command("new-zustand-store").description("Generate a Zustand UI store (selection, search, filters)")
+    .argument("<module>", "Module name").argument("<name>", "Store name (e.g., Invoice -> useInvoiceStore)")
+    .option("--dry-run", "Preview files")
+    .action((m, n, o) => newZustandStoreCommand(m, n, o));
+
+  program.command("new-contract").description("Generate a cross-module read contract (interface + summary record)")
+    .argument("<module>", "Owning module").argument("<name>", "Contract name (e.g., Customer)")
+    .option("--dry-run", "Preview files")
+    .action((m, n, o) => newContractCommand(m, n, o));
+
+  program.command("new-state-machine").description("Generate a declarative state machine + xUnit tests for an enum field")
+    .argument("<module>", "Module name").argument("<entity>", "Entity name")
+    .requiredOption("--spec <spec>", 'Transitions, e.g. "Status:Send=Draft~Sent/MarkPaid=Sent|Overdue~Paid"')
+    .option("-p, --properties <props>", "Validate states against the entity's property DSL")
+    .option("--dry-run", "Preview files")
+    .action((m, e, o) => newStateMachineCommand(m, e, o));
+
+  program.command("new-storybook").description("Generate a Storybook (CSF3) story for a component")
+    .argument("<module>", "Module name").argument("<component>", "Component name")
+    .option("--dry-run", "Preview files")
+    .action((m, c, o) => newStorybookCommand(m, c, o));
+
+  program.command("new-e2e-spec").description("Generate a Playwright CRUD spec for an entity page")
+    .argument("<module>", "Module name").argument("<entity>", "Entity name")
+    .option("--route <route>", "Page route (default: {module}/{entity-kebab})")
+    .option("--dry-run", "Preview files")
+    .action((m, e, o) => newE2eSpecCommand(m, e, o));
+
+  program.command("evolve-entity").description("Add properties to an existing entity and its EF configuration")
+    .argument("<module>", "Module name").argument("<entity>", "Entity name")
+    .requiredOption("-p, --properties <props>", "New property definitions")
+    .option("--dry-run", "Preview changes")
+    .action((m, e, o) => evolveEntityCommand(m, e, o));
+
+  program.command("gen-preview").description("Studio helper: print the generator catalog or the exact files a generator would write")
+    .argument("[generator]", "Generator id (see --catalog)")
+    .option("--catalog", "Print the generator catalog as JSON")
+    .option("--args <json>", "Generator arguments as JSON")
+    .option("--args-b64 <base64>", "Generator arguments as base64-encoded JSON (shell-safe)")
+    .action((g, o) => genPreviewCommand(g, o));
 }

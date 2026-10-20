@@ -16,8 +16,9 @@ public class {{entity.name}} : AggregateRoot<Guid>
     private {{entity.name}}() { }
 
     {{#each properties}}
-    public {{csharpType}} {{name}} { get; private set; }{{#if (eq csharpType "string")}} = string.Empty;{{/if}}
-    {{#if isForeignKey}}
+    {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
+    {{/if}}public {{csharpType}} {{name}} { get; private set; }{{#if (eq csharpType "string")}} = string.Empty;{{/if}}
+    {{#if isPhysicalFk}}
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; private set; } = null!;
     {{/if}}
     {{/each}}
@@ -71,6 +72,7 @@ public class {{entity.name}} : AggregateRoot<Guid>
     }
     {{/if}}
     {{/each}}
+{{{stateMachineCode}}}
 }
 {{else}}
 using Core.Domain.Entities;
@@ -80,9 +82,10 @@ namespace {{module.name}}.Domain.Entities;
 public class {{entity.name}} : AuditableEntity
 {
     {{#each properties}}
-    public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
+    {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
+    {{/if}}public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
       null!;{{/if}}
-    {{#if isForeignKey}}
+    {{#if isPhysicalFk}}
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;
     {{/if}}
     {{/each}}

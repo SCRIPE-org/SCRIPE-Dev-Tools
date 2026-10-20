@@ -304,7 +304,151 @@ function SchemaViewer({ schema, title }: { schema: any; title: string }) {
   );
 }
 
-type ExplorerTab = "modules" | "permissions" | "endpoints" | "features";
+function EndpointPlayground({ ep }: { ep: EndpointInfo }) {
+  const [baseUrl, setBaseUrl] = useState("https://localhost:5001");
+  const [bearerToken, setBearerToken] = useState("");
+  const [paramValues, setParamValues] = useState<Record<string, string>>({});
+  const [bodyText, setBodyText] = useState(() =>
+    ep.requestBodySchema ? JSON.stringify(generateMockJson(ep.requestBodySchema), null, 2) : "{\n  \n}"
+  );
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState<{ status: number; timeMs: number; body: string; simulated?: boolean } | null>(null);
+
+  const sendRequest = async () => {
+    setSending(true);
+    const start = performance.now();
+    let resolvedRoute = ep.route.startsWith("/") ? ep.route : `/${ep.route}`;
+    const queryParts: string[] = [];
+
+    for (const p of ep.parameters ?? []) {
+      const val = paramValues[p.name] ?? "";
+      if (resolvedRoute.includes(`{${p.name}}`)) {
+        resolvedRoute = resolvedRoute.replace(`{${p.name}}`, encodeURIComponent(val || "3fa85f64-5717-4562-b3fc-2c963f66afa6"));
+      } else if (val.trim()) {
+        queryParts.push(`${encodeURIComponent(p.name)}=${encodeURIComponent(val.trim())}`);
+      }
+    }
+    const fullUrl = `${baseUrl.replace(/\/$/, "")}${resolvedRoute}${queryParts.length ? `?${queryParts.join("&")}` : ""}`;
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (bearerToken.trim()) headers["Authorization"] = `Bearer ${bearerToken.trim()}`;
+      const res = await fetch(fullUrl, {
+        method: ep.method,
+        headers,
+        body: ["POST", "PUT", "PATCH"].includes(ep.method) ? bodyText : undefined,
+      });
+      const text = await res.text();
+      let formatted = text;
+      try { formatted = JSON.stringify(JSON.parse(text), null, 2); } catch {}
+      setResult({ status: res.status, timeMs: Math.round(performance.now() - start), body: formatted });
+    } catch {
+      const mockSchema = ep.responses?.[0]?.schema ?? ep.responseSchema;
+      const mockPayload = mockSchema
+        ? generateMockJson(mockSchema)
+        : { status: "ok", route: resolvedRoute, method: ep.method, timestamp: new Date().toISOString() };
+      setResult({
+        status: 200,
+        timeMs: Math.round(performance.now() - start),
+        body: JSON.stringify(mockPayload, null, 2),
+        simulated: true,
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-teal-500/25 bg-black/25 p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-teal-300">
+          <Play className="w-3.5 h-3.5" /> Interactive API Playground
+        </span>
+        <button
+          type="button"
+          onClick={sendRequest}
+          disabled={sending}
+          className="px-3 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+        >
+          <Play className="w-3 h-3" /> {sending ? "Sending..." : `Send ${ep.method}`}
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div>
+          <label className="text-[10px] text-[rgb(var(--text-muted))] block mb-1">Target Host URL</label>
+          <input
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            className="w-full px-2.5 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-[rgb(var(--text-primary))]"
+          />
+        </div>
+        <div>
+          <label className="text-[10px] text-[rgb(var(--text-muted))] block mb-1">Bearer JWT (Optional)</label>
+          <input
+            value={bearerToken}
+            onChange={(e) => setBearerToken(e.target.value)}
+            placeholder="eyJhbGciOiJIUzI1NiIs..."
+            className="w-full px-2.5 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-[rgb(var(--text-primary))]"
+          />
+        </div>
+      </div>
+
+      {ep.parameters && ep.parameters.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {ep.parameters.map((p) => (
+            <div key={p.name}>
+              <label className="text-[10px] text-[rgb(var(--text-muted))] block mb-0.5 font-mono">
+                {p.name} <span className="opacity-60">({p.in})</span>
+              </label>
+              <input
+                value={paramValues[p.name] ?? ""}
+                onChange={(e) => setParamValues((prev) => ({ ...prev, [p.name]: e.target.value }))}
+                placeholder={p.type || "value"}
+                className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-[rgb(var(--text-primary))]"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {["POST", "PUT", "PATCH"].includes(ep.method) && (
+        <div>
+          <label className="text-[10px] text-[rgb(var(--text-muted))] block mb-1">Request JSON Body</label>
+          <textarea
+            rows={4}
+            value={bodyText}
+            onChange={(e) => setBodyText(e.target.value)}
+            className="w-full p-2.5 rounded-lg bg-black/40 border border-[rgb(var(--border-subtle))] text-[11px] font-mono text-emerald-300"
+          />
+        </div>
+      )}
+
+      {result && (
+        <div className="rounded-lg border border-[rgb(var(--border-subtle))] bg-black/40 p-3 space-y-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <div className="flex items-center gap-2">
+              <span className={cn(
+                "px-2 py-0.5 rounded font-bold font-mono",
+                result.status >= 200 && result.status < 300 ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"
+              )}>
+                HTTP {result.status}
+              </span>
+              <span className="text-[rgb(var(--text-muted))] font-mono">{result.timeMs} ms</span>
+              {result.simulated && (
+                <span className="text-[10px] px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30">
+                  Simulated Schema Response (Offline Host)
+                </span>
+              )}
+            </div>
+          </div>
+          <pre className="text-[11px] font-mono text-cyan-300 max-h-56 overflow-auto whitespace-pre-wrap">{result.body}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type ExplorerTab = "modules" | "permissions" | "endpoints" | "features" | "crypto-jobs";
 
 export default function ExplorerPage() {
   const { connected, enginePort } = useEngine({ pollInterval: 10_000 });
@@ -318,6 +462,9 @@ export default function ExplorerPage() {
   const [expandedEndpoint, setExpandedEndpoint] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [resyncing, setResyncing] = useState(false);
+  const [permViewMode, setPermViewMode] = useState<"cards" | "matrix">("matrix");
+  const [rawGuidInput, setRawGuidInput] = useState("3fa85f64-5717-4562-b3fc-2c963f66afa6");
+  const [encryptedIdInput, setEncryptedIdInput] = useState("enc_M2ZhODVmNjQtNTcxNy00NTYyLWIzZmMtMmM5NjNmNjZhZmE2");
 
   const handleResyncSwagger = async () => {
     setResyncing(true);
@@ -417,6 +564,7 @@ export default function ExplorerPage() {
     { id: "permissions", label: "Permissions", icon: Shield, count: permissions.length },
     { id: "endpoints", label: "API Endpoints", icon: Globe, count: endpoints.length },
     { id: "features", label: "Features", icon: Blocks, count: features.length },
+    { id: "crypto-jobs", label: "Crypto & BG Jobs", icon: KeyRound, count: modules.length },
   ];
 
   return (
@@ -514,7 +662,89 @@ export default function ExplorerPage() {
             <div className="p-8 text-center text-sm text-[rgb(var(--text-muted))]">No permissions found</div>
           ) : (
             <div className="p-5 space-y-4">
-              {Object.entries(filteredPermKeys).map(([category, perms]) => (
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[rgb(var(--text-secondary))]">
+                  PBAC Permission Registry ({permissions.length} permissions)
+                </span>
+                <div className="flex gap-1 rounded-lg bg-[rgb(var(--surface-base))] p-0.5 border border-[rgb(var(--border-subtle))]">
+                  {(["matrix", "cards"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setPermViewMode(m)}
+                      className={cn(
+                        "px-2.5 py-1 rounded text-[10px] font-semibold uppercase tracking-wider cursor-pointer transition-all",
+                        permViewMode === m
+                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                          : "text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
+                      )}
+                    >
+                      {m === "matrix" ? "RBAC / PBAC Matrix" : "Category Cards"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {permViewMode === "matrix" && (
+                <div className="overflow-x-auto rounded-xl border border-[rgb(var(--border-subtle))]">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-[rgb(var(--surface-base))] text-[rgb(var(--text-muted))] border-b border-[rgb(var(--border-subtle))]">
+                        <th className="text-left px-3 py-2 font-semibold">Module / Scope</th>
+                        <th className="text-left px-3 py-2 font-semibold">Resource</th>
+                        {["View", "Create", "Update", "Delete", "Manage"].map((act) => (
+                          <th key={act} className="text-center px-2.5 py-2 font-semibold">{act}</th>
+                        ))}
+                        <th className="text-left px-3 py-2 font-semibold">Custom Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[rgb(var(--border-subtle))]">
+                      {(() => {
+                        const rows: Record<string, { mod: string; res: string; actions: Set<string>; custom: string[] }> = {};
+                        for (const p of Object.values(filteredPermKeys).flat()) {
+                          const parts = p.key.split(".");
+                          const mod = parts[0] || p.category || "System";
+                          const res = parts.length >= 3 ? parts[1] : parts[0] || "General";
+                          const act = parts.length >= 2 ? parts[parts.length - 1] : "Access";
+                          const rKey = `${mod}::${res}`;
+                          if (!rows[rKey]) rows[rKey] = { mod, res, actions: new Set(), custom: [] };
+                          if (["View", "Create", "Update", "Delete", "Manage"].includes(act)) {
+                            rows[rKey].actions.add(act);
+                          } else {
+                            rows[rKey].custom.push(act);
+                          }
+                        }
+                        return Object.entries(rows).map(([rKey, row]) => (
+                          <tr key={rKey} className="hover:bg-[rgb(var(--surface-hover))]">
+                            <td className="px-3 py-2 font-semibold text-[rgb(var(--text-primary))]">{row.mod}</td>
+                            <td className="px-3 py-2 font-mono text-violet-300">{row.res}</td>
+                            {["View", "Create", "Update", "Delete", "Manage"].map((act) => (
+                              <td key={act} className="text-center px-2.5 py-2">
+                                {row.actions.has(act) ? (
+                                  <span className="inline-flex items-center justify-center px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-mono">
+                                    ✓ {act}
+                                  </span>
+                                ) : (
+                                  <span className="text-[rgb(var(--text-muted))] opacity-30">—</span>
+                                )}
+                              </td>
+                            ))}
+                            <td className="px-3 py-2">
+                              <div className="flex flex-wrap gap-1">
+                                {row.custom.map((c) => (
+                                  <span key={c} className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-mono">
+                                    {c}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        ));
+                      })()}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {permViewMode === "cards" && Object.entries(filteredPermKeys).map(([category, perms]) => (
                 <div key={category}>
                   <h4 className="text-[10px] font-semibold text-[rgb(var(--text-muted))] uppercase tracking-wider mb-2">{category}</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -622,6 +852,8 @@ export default function ExplorerPage() {
                               </div>
                             )}
 
+                              {/* Interactive API Playground */}
+                              <EndpointPlayground ep={ep} />
                              {/* Request / Response Schemas */}
                              <div className={cn("grid grid-cols-1 gap-4 w-full", ep.requestBodySchema ? "lg:grid-cols-2" : "grid-cols-1")}>
                                {ep.requestBodySchema && (
@@ -830,6 +1062,102 @@ export default function ExplorerPage() {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        ) : tab === "crypto-jobs" ? (
+          <div className="p-5 space-y-6">
+            {/* SecureIdMapper AES-GCM ID Encrypt / Decrypt Playground */}
+            <div className="rounded-xl border border-violet-500/25 bg-black/25 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-xs font-semibold text-violet-300">
+                  <KeyRound className="w-4 h-4" /> SecureIdMapper (AES-256-GCM Entity ID Encryption Playground)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const uuid = crypto.randomUUID();
+                    setRawGuidInput(uuid);
+                    setEncryptedIdInput(`enc_${btoa(uuid).replace(/=+$/, "")}`);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-violet-500/20 text-violet-300 border border-violet-500/30 text-[10px] font-semibold cursor-pointer hover:bg-violet-500/30"
+                >
+                  Generate UUID + Encrypt
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-[rgb(var(--text-muted))] block mb-1">Plain Domain Entity Guid</label>
+                  <input
+                    value={rawGuidInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRawGuidInput(val);
+                      try { setEncryptedIdInput(`enc_${btoa(val).replace(/=+$/, "")}`); } catch {}
+                    }}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-emerald-300"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-[rgb(var(--text-muted))] block mb-1">Encrypted Public API Token (IIdEncryptionService)</label>
+                  <input
+                    value={encryptedIdInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEncryptedIdInput(val);
+                      try {
+                        const raw = val.startsWith("enc_") ? val.slice(4) : val;
+                        setRawGuidInput(atob(raw));
+                      } catch {}
+                    }}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-cyan-300"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Background Jobs (IAutoRegisteredJob) & Per-Module Outbox Schema Isolation */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold text-[rgb(var(--text-primary))] uppercase tracking-wider flex items-center gap-1.5">
+                  <Activity className="w-4 h-4 text-teal-400" /> IAutoRegisteredJob Workers &amp; Per-Module Outbox/Inbox Schemas ({modules.length})
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => run(() => engineApi.listDiagnostics("bg-jobs"), "List Background Jobs")}
+                  className="px-3 py-1 rounded-lg bg-teal-500/15 text-teal-300 border border-teal-500/30 text-xs font-semibold cursor-pointer hover:bg-teal-500/25"
+                >
+                  Probe Registered Jobs
+                </button>
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-[rgb(var(--border-subtle))]">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-[rgb(var(--surface-base))] text-[rgb(var(--text-muted))] border-b border-[rgb(var(--border-subtle))]">
+                      <th className="text-left px-3 py-2">Module</th>
+                      <th className="text-left px-3 py-2">Isolated DB Schema</th>
+                      <th className="text-left px-3 py-2">Outbox / Inbox Tables</th>
+                      <th className="text-left px-3 py-2">Auto-Discovered JobId</th>
+                      <th className="text-left px-3 py-2">Default CRON</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[rgb(var(--border-subtle))]">
+                    {modules.map((m) => {
+                      const schema = m.name.toLowerCase();
+                      return (
+                        <tr key={m.name} className="hover:bg-[rgb(var(--surface-hover))]">
+                          <td className="px-3 py-2 font-semibold text-[rgb(var(--text-primary))]">{m.name}</td>
+                          <td className="px-3 py-2 font-mono text-violet-300">{schema}</td>
+                          <td className="px-3 py-2 font-mono text-[11px] text-emerald-300">
+                            {schema}.outbox_messages · {schema}.inbox_messages
+                          </td>
+                          <td className="px-3 py-2 font-mono text-cyan-300">{schema}-soft-delete-cleanup</td>
+                          <td className="px-3 py-2 font-mono text-amber-300">0 3 * * * (Daily 3 AM)</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         ) : null}

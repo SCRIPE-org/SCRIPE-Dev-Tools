@@ -17,7 +17,7 @@
 
 import {
       splitPropertyParts, parseForeignKey, parseEnum,
-      parseConstraints, extractDefault, applyZodConstraints,
+      parseConstraints, extractDefault, applyZodConstraints, parseExtendedModifiers,
 } from './property-parser-helpers.js';
 
 export interface ParsedProperty {
@@ -49,6 +49,24 @@ export interface ParsedProperty {
       defaultValue?: string;
       /** Form input type hint */
       formInputType: string;
+
+      // ── PropertyBuilder 2.0 field options (all optional; undefined = generator default) ──
+      isUnique?: boolean;
+      isIndexed?: boolean;
+      precision?: number;
+      scale?: number;
+      /** PII: excluded from list DTO/columns, flagged in entity docs */
+      isPii?: boolean;
+      isSearchable?: boolean;
+      isFilterable?: boolean;
+      isSortable?: boolean;
+      format?: string;
+      uiWidget?: string;
+      showInList?: boolean;
+      showInForm?: boolean;
+      showInDetail?: boolean;
+      isReadOnly?: boolean;
+      relationshipType?: "intra-module-fk" | "cross-module-guid" | "one-to-many-collection";
 }
 
 export interface PropertyConstraint {
@@ -198,7 +216,10 @@ function parseOneProperty(definition: string): ParsedProperty {
             );
       }
 
+      const extended = parseExtendedModifiers(modifiers);
       const constraints = parseConstraints(modifiers);
+      if (extended.format === "email" && !constraints.some((c) => c.type === "email")) constraints.push({ type: "email" });
+      if (extended.format === "url" && !constraints.some((c) => c.type === "url")) constraints.push({ type: "url" });
       const isRequired = modifiers.some((m) => m.toLowerCase() === "required");
       const defaultValue = extractDefault(modifiers);
 
@@ -235,6 +256,7 @@ function parseOneProperty(definition: string): ParsedProperty {
             constraints,
             defaultValue,
             formInputType: isArray ? "tags" : mapping.formInputType,
+            ...extended,
       };
 }
 

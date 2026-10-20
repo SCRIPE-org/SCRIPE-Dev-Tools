@@ -21,6 +21,9 @@ import { registerStudioCommand } from "../src/commands/studio.js";
 import { infoCommand } from "../src/commands/info.js";
 import { doctorCommand } from "../src/commands/doctor.js";
 import { listCommand } from "../src/commands/list.js";
+import { undoCommand } from "../src/commands/undo.js";
+import { findProjectRoot } from "../src/config/scripe-config.js";
+import { isJournaledCommand, startJournal } from "../src/utils/journal.js";
 
 import {
   getActiveTheme,
@@ -48,6 +51,12 @@ program
 // ── Universal Pre-Action Hook: Centered Hero Banner & Execution Context Card ──
 program.hook("preAction", (_thisCommand, actionCommand) => {
   const opts = actionCommand.optsWithGlobals ? actionCommand.optsWithGlobals() : actionCommand.opts();
+
+  // Undo journal: record every file the mutating command touches (see `scripe undo`)
+  if (isJournaledCommand(actionCommand.name(), (opts ?? {}) as Record<string, unknown>)) {
+    try { startJournal(actionCommand.name(), findProjectRoot().rootDir); } catch { /* not inside a SCRIPE project */ }
+  }
+
   if (opts && opts.json) return;
 
   const cmdName = actionCommand.name();
@@ -101,8 +110,16 @@ program.command("info").description("Show platform information dashboard")
 
 program.command("doctor").description("Full prerequisite and health check")
   .option("--full", "Include connectivity tests and build checks")
+  .option("--fix", "Auto-heal missing configuration, environment files, and tools")
   .option("--json", "JSON output for CI")
   .action((opts) => doctorCommand(opts));
+
+program.command("undo").description("Revert the most recent generator/scaffold run (file changes only)")
+  .option("--list", "Show the undo journal")
+  .option("--id <id>", "Undo a specific journal entry")
+  .option("--dry-run", "Show what would be reverted")
+  .option("--force", "Also revert files that were edited after generation")
+  .action((opts) => undoCommand(opts));
 
 program.command("list").description("Discover resources (modules, routes, permissions, etc.)")
   .argument("<type>", "modules | features | routes | permissions | endpoints | events | seeders | middleware | bg-jobs")

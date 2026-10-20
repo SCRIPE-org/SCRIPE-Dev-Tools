@@ -2,9 +2,10 @@
 
 import { useTheme } from "next-themes";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Sun, Moon, Search, Wifi, WifiOff } from "lucide-react";
+import { Sun, Moon, Search, Wifi, WifiOff, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { engineApi } from "@/lib/engine-client";
+import { toast } from "sonner";
 
 const emptySubscribe = () => () => {};
 
@@ -80,6 +81,23 @@ export function Header() {
 
       {/* Right Side */}
       <div className="flex items-center gap-3">
+        {/* Global 1-Click Undo Last Scaffold */}
+        {connected && (
+          <button
+            onClick={() => {
+              engineApi
+                .executeCommand("scripe", ["undo", "--confirm"])
+                .then(() => toast.success("Rolled back last scaffold operation"))
+                .catch((err: Error) => toast.error(err.message || "Nothing to undo"));
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-amber-400 border border-amber-500/25 hover:bg-amber-500/10 transition-all cursor-pointer"
+            title="Rollback the most recent scripe scaffold transaction (.scripe/journal.json)"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Undo Last Scaffold</span>
+          </button>
+        )}
+
         {/* Connection Status */}
         <div
           className={cn(

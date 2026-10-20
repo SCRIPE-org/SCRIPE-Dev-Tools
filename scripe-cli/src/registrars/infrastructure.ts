@@ -155,6 +155,7 @@ export function registerInfraCommands(program: Command): void {
     .option("--export <format>", "Export report: docx, html, json")
     .option("-o, --output <path>", "Export output directory", "./reports")
     .option("--json", "Output raw JSON to stdout")
+    .option("--fix", "Automatically remediate architecture violations where possible")
     .action(async (opts) => { await archCheckCommand(opts); });
 
   const config = program.command("config").description("Platform and diagnostics configuration management")

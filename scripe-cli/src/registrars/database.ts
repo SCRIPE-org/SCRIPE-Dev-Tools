@@ -49,6 +49,7 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-p, --provider <provider>", "Specific provider (SqlServer, Oracle, PostgreSql)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .option("--confirm", "Required when targeting the Production environment")
+    .option("--no-build", "Use existing build outputs and skip EF's project build for a single module")
     .option("--show-errors", "Display detailed diagnostic cards and stack traces for failed modules")
     .option("-v, --verbose", "Enable verbose error logs and telemetry")
     .argument("[migration]", "Target migration name (optional)")
@@ -71,7 +72,8 @@ export function registerDatabaseCommands(program: Command): void {
           opts.env as string | undefined,
           opts.confirm as boolean | undefined,
           opts.showErrors as boolean | undefined,
-          opts.verbose as boolean | undefined
+          opts.verbose as boolean | undefined,
+          opts.noBuild === true || opts.build === false
         );
       }
     });
