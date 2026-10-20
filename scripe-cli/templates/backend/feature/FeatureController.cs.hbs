@@ -9,6 +9,9 @@ using Microsoft.AspNetCore.RateLimiting;
 using {{module.name}}.Application.Commands;
 using {{module.name}}.Application.DTOs;
 using {{module.name}}.Application.Queries;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace API.Controllers;
 

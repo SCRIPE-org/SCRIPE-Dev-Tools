@@ -27,13 +27,16 @@ describe("scripe db reset failure propagation", () => {
     process.exitCode = previousExitCode;
   });
 
-  it("does not migrate or seed when dropping the database fails", async () => {
+  it("rolls back only the selected module and stops when rollback fails", async () => {
     const execute = vi.spyOn(ui, "executeWithTelemetry")
       .mockResolvedValueOnce(failure(23));
 
     await dbResetCommand({ module: "Venue", confirm: true, env: "development" });
 
     expect(execute).toHaveBeenCalledTimes(1);
+    const rollbackCall = execute.mock.calls[0][0];
+    expect(rollbackCall.args).toEqual(expect.arrayContaining(["ef", "database", "update", "0"]));
+    expect(rollbackCall.args).not.toContain("drop");
     expect(process.exitCode).toBe(23);
   });
 
@@ -45,6 +48,49 @@ describe("scripe db reset failure propagation", () => {
     await dbResetCommand({ module: "Venue", confirm: true, env: "development" });
 
     expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[0][0].args).toEqual(expect.arrayContaining(["ef", "database", "update", "0"]));
+    expect(execute.mock.calls[1][0].args).toEqual(expect.arrayContaining(["ef", "database", "update"]));
+    expect(execute.mock.calls.flatMap(([options]) => options.args)).not.toContain("drop");
     expect(process.exitCode).toBe(17);
+  });
+
+  it("rolls back and reapplies the module before running its reset seeder", async () => {
+    const execute = vi.spyOn(ui, "executeWithTelemetry")
+      .mockResolvedValueOnce(success)
+      .mockResolvedValueOnce(success)
+      .mockResolvedValueOnce(success);
+
+    await dbResetCommand({ module: "Venue", confirm: true, env: "development" });
+
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(execute.mock.calls[0][0].args).toEqual(expect.arrayContaining(["ef", "database", "update", "0"]));
+    expect(execute.mock.calls[1][0].args).toEqual(expect.arrayContaining(["ef", "database", "update"]));
+    expect(execute.mock.calls[2][0].args).toContain("--seed-reset");
+    expect(execute.mock.calls.flatMap(([options]) => options.args)).not.toContain("drop");
+  });
+
+  it("refuses a confirmed production reset without launching a command", async () => {
+    const execute = vi.spyOn(ui, "executeWithTelemetry").mockResolvedValue(success);
+
+    await dbResetCommand({ module: "Venue", confirm: true, env: "production" });
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("resets every selected module through migrations without dropping the shared database", async () => {
+    const execute = vi.spyOn(ui, "executeWithTelemetry").mockResolvedValue(success);
+
+    await dbResetCommand({ all: true, confirm: true, env: "development" });
+
+    const calls = execute.mock.calls.map(([options]) => options.args);
+    const rollbacks = calls.filter(args => args.includes("0"));
+    const migrations = calls.filter(args =>
+      args.includes("database") && args.includes("update") && !args.includes("0"));
+
+    expect(rollbacks.length).toBeGreaterThan(1);
+    expect(migrations).toHaveLength(rollbacks.length);
+    expect(calls.flat()).not.toContain("drop");
+    expect(calls.at(-1)).toContain("--seed-reset");
   });
 });

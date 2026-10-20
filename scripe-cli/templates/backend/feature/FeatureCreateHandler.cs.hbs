@@ -6,6 +6,9 @@ using Core.Domain.Abstractions;
 using {{module.name}}.Application.Abstractions;
 using {{module.name}}.Domain.Entities;
 using {{module.name}}.Domain.Interfaces;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.Commands;
 
@@ -33,12 +36,11 @@ public sealed class Create{{entity.name}}CommandHandler : IRequestHandler<Create
 
     public async Task<Result<string>> Handle(Create{{entity.name}}Command request, CancellationToken ct)
     {
-        var entity = new {{entity.name}}
-        {
+        var entity = {{entity.name}}.Create(
             {{#each properties}}
-            {{name}} = request.{{name}},
+            request.{{name}}{{#unless @last}},{{/unless}}
             {{/each}}
-        };
+        );
 
         await _repository.AddAsync(entity, ct);
         await _unitOfWork.SaveChangesAsync(ct);

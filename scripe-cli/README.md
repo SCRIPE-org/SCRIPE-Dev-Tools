@@ -1938,9 +1938,11 @@ scripe db seed                                    # Production seeders
 scripe db seed --dev -m Identity                  # Dev seeders
 scripe db seed --reset                            # Truncate + re-seed
 scripe db status --all                            # Pending vs applied
-scripe db reset -m <Module> --confirm             # Drop + recreate
+scripe db reset -m <Module> --confirm             # Roll back/reapply selected module migrations, then reset seed data (development/local only)
 scripe db backup --all                            # Backup all databases
 ```
+
+`scripe db status` reports applied state only when EF Core can verify migration history. If the database is unreachable or EF cannot determine applied status, JSON reports `status: "unknown"` and `applied: null`, and the command exits nonzero.
 
 ### Build & Dev
 

@@ -15,9 +15,10 @@ import { generateFrontendFeature } from "../generators/frontend/feature-generato
 import { parseProperties } from "../parsers/property-parser.js";
 import { log } from "../utils/logger.js";
 import { toPascalCase } from "../utils/naming.js";
+import { runFeatureWizard } from "../prompts/feature-wizard.js";
 
 interface NewFeatureOptions {
-      properties: string;
+      properties?: string;
       backendOnly?: boolean;
       frontendOnly?: boolean;
       noController?: boolean;
@@ -32,13 +33,30 @@ interface NewFeatureOptions {
 }
 
 export async function newFeatureCommand(
-      module: string,
-      entity: string,
-      options: Record<string, unknown>
+      module?: string,
+      entity?: string,
+      options: Record<string, unknown> = {}
 ): Promise<void> {
+      let opts = options as unknown as NewFeatureOptions;
+
+      if (!opts?.properties || !module || !entity) {
+            if (process.stdout.isTTY && !process.env.CI) {
+                  const wizardResult = await runFeatureWizard(module, entity);
+                  if (!wizardResult) {
+                        return;
+                  }
+                  return newFeatureCommand(wizardResult.module, wizardResult.entity, {
+                        ...options,
+                        ...wizardResult,
+                  });
+            } else {
+                  log.error("Module, entity, and properties (-p, --properties) are required in non-interactive environments.");
+                  process.exit(1);
+            }
+      }
+
       const moduleName = toPascalCase(module);
       const entityName = toPascalCase(entity);
-      const opts = options as unknown as NewFeatureOptions;
       const config = loadConfig();
 
  log.header(`SCRIPE CLI New Feature: ${entityName} in ${moduleName}`);

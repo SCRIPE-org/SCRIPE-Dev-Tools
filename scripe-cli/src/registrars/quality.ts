@@ -16,16 +16,19 @@ export function registerQualityCommands(program: Command): void {
     .option("--verbose", "Verbose output")
     .action((target, opts) => runTestsCommand(target, opts));
 
-  program.command("lint").description("Lint code (ESLint + dotnet format)")
+  program.command("lint").description("Lint code (ESLint/OXC + dotnet format/Roslynator)")
     .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--fix", "Auto-fix issues")
     .option("--dry-run", "Preview what --fix would change")
+    .option("--oxc", "Use high-speed Rust-based oxlint for frontend")
+    .option("--roslynator", "Use Roslynator static analysis for backend")
     .action((target, opts) => lintCommand(target, opts));
 
-  program.command("format").description("Format code (Prettier + dotnet format)")
+  program.command("format").description("Format code (Prettier + CSharpier / dotnet format)")
     .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--check", "Verify-only mode (CI)")
     .option("--dry-run", "Same as --check with diff output")
+    .option("--csharpier", "Use CSharpier for deterministic C# formatting")
     .action((target, opts) => formatCommand(target, opts));
 
   program.command("analyze").description("Bundle and code analysis")

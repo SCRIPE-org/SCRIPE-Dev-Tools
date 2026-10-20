@@ -7,6 +7,9 @@ using {{module.name}}.Application.Commands;
 using {{module.name}}.Domain.Entities;
 using {{module.name}}.Domain.Interfaces;
 using {{module.name}}.Application.Abstractions;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.Tests.Commands;
 

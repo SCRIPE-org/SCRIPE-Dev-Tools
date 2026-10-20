@@ -91,7 +91,7 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action((opts) => dbSeedCommand({ ...opts, reset: true }));
 
-  db.command("reset").description("Drop + recreate + migrate + seed (destructive)")
+  db.command("reset").description("Reset selected module migrations and seed data (destructive)")
     .option("-m, --module <name>", "Single module")
     .option("--all", "All modules")
     .option("--confirm", "Skip confirmation prompt")

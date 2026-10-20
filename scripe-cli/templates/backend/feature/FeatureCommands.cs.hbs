@@ -6,6 +6,9 @@ using Core.Application.Caching;
 {{#if withWebhooks}}
 using Core.Application.Abstractions;
 {{/if}}
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.Commands;
 

@@ -251,6 +251,33 @@ export async function generateFrontendModule(
       // ── Presentation Layer ──
       const presentationDir = join(coreDir, "src", "presentation");
       createFrontendFile(
+            join(presentationDir, "schemas"),
+            `${entityNaming.name}Schema.ts`,
+            "frontend/module/EntitySchema.ts.hbs",
+            context,
+            templatesDir,
+            result,
+            dryRun
+      );
+      createFrontendFile(
+            join(presentationDir, "stores"),
+            `use${entityNaming.name}Store.ts`,
+            "frontend/module/EntityStore.ts.hbs",
+            context,
+            templatesDir,
+            result,
+            dryRun
+      );
+      createFrontendFile(
+            join(presentationDir, "viewmodels"),
+            `use${entityNaming.name}Queries.ts`,
+            "frontend/module/useEntityQueries.ts.hbs",
+            context,
+            templatesDir,
+            result,
+            dryRun
+      );
+      createFrontendFile(
             join(presentationDir, "viewmodels"),
             `use${entityNaming.name}ViewModel.ts`,
             "frontend/module/useEntityViewModel.ts.hbs",

@@ -58,9 +58,9 @@ export function registerScaffoldingCommands(program: Command): void {
 
   program.command("new-feature")
     .description("Generate full CRUD files for an entity (18 backend + 10 frontend files)")
-    .argument("<module>", "Module name (e.g., Products)")
-    .argument("<entity>", "Entity name in PascalCase (e.g., Invoice)")
-    .requiredOption("-p, --properties <props>", 'Property definitions (e.g., "Title:string:required:max(200),Amount:decimal:required")')
+    .argument("[module]", "Module name (e.g., Products)")
+    .argument("[entity]", "Entity name in PascalCase (e.g., Invoice)")
+    .option("-p, --properties <props>", 'Property definitions (e.g., "Title:string:required:max(200),Amount:decimal:required")')
     .option("--backend-only", "Generate only backend files")
     .option("--frontend-only", "Generate only frontend files")
     .option("--no-controller", "Skip controller generation")
@@ -72,7 +72,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--requires-platform-context", "Restrict menu item to platform context")
     .option("--feature-flag <flag>", "License gating feature flag for this menu item")
     .option("--dry-run", "Preview files without creating them")
-    .action(async (module: string, entity: string, opts: Record<string, unknown>) => {
+    .action(async (module?: string, entity?: string, opts: Record<string, unknown> = {}) => {
       await newFeatureCommand(module, entity, {
         ...opts,
         noCache: opts.cache === false,

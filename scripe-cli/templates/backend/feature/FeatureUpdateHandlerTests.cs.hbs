@@ -7,6 +7,9 @@ using {{module.name}}.Application.Commands;
 using {{module.name}}.Domain.Entities;
 using {{module.name}}.Domain.Interfaces;
 using {{module.name}}.Application.Abstractions;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.Tests.Commands;
 
@@ -31,7 +34,7 @@ public sealed class Update{{entity.name}}CommandHandlerTests
         // Arrange
         var command = new Update{{entity.name}}Command("encrypted-id"{{#each properties}}, default!{{/each}});
         var decryptedGuid = Guid.NewGuid();
-        var existingEntity = new Entity { Id = decryptedGuid };
+        var existingEntity = Entity.Create({{#each properties}}default!{{#unless @last}}, {{/unless}}{{/each}});
 
         _idEncryption.TryDecrypt(command.Id).Returns(decryptedGuid);
         _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns(existingEntity);

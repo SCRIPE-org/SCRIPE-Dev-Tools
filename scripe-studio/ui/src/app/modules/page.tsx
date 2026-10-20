@@ -10,6 +10,7 @@ import {
 import { cn } from "@/lib/utils";
 import { engineApi, getEnginePort, type ModuleInfo } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
+import { LucideIconPicker } from "@/components/IconPicker/LucideIconPicker";
 import { toast } from "sonner";
 
 export default function ModulesPage() {
@@ -31,6 +32,7 @@ export default function ModulesPage() {
   // Workspace & Tenancy parameters
   const [workspaceType, setWorkspaceType] = useState<"Module" | "Admin">("Module");
   const [contextScope, setContextScope] = useState<"TenantOnly" | "PlatformOnly" | "Both">("TenantOnly");
+  const [workspaceIcon, setWorkspaceIcon] = useState("Layers");
   const [featureFlag, setFeatureFlag] = useState("");
   const [colorHue, setColorHue] = useState("");
   const [homeRoute, setHomeRoute] = useState("");
@@ -256,6 +258,14 @@ export default function ModulesPage() {
             <div className="border-t border-[rgb(var(--border-subtle))] pt-4 space-y-4">
               <h4 className="text-xs font-semibold text-[rgb(var(--text-primary))]">Workspace &amp; Tenancy Context</h4>
               
+              <div>
+                <label className="text-[10px] text-[rgb(var(--text-muted))] mb-1.5 block">Workspace Navigation Icon</label>
+                <LucideIconPicker
+                  selectedIcon={workspaceIcon}
+                  onSelectIcon={(icon) => setWorkspaceIcon(icon)}
+                />
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Workspace Type */}
                 <div>

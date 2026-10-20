@@ -96,16 +96,22 @@ export async function dbResetCommand(opts: {
 
       if (opts.dryRun) {
             print.dryRunBanner();
-            console.log(`  Would reset database for: ${modules.join(", ")} (${resolved.label})`);
+            console.log(`  Would reset module-owned schemas for: ${modules.join(", ")} (${resolved.label})`);
             console.log(`  Steps:`);
-            console.log(`    1. Drop database`);
-            console.log(`    2. Apply all migrations`);
+            console.log(`    1. Roll back each selected module to migration 0`);
+            console.log(`    2. Reapply that module's migrations`);
             console.log(`    3. Run seeders`);
             return;
       }
 
+      if (resolved.aspnetEnv?.toLowerCase() === "production") {
+            print.error("Database reset is disabled for production environments.");
+            process.exitCode = 1;
+            return;
+      }
+
       if (!opts.confirm) {
-            print.warn("This will DROP and RECREATE the database! Use --confirm to proceed.");
+            print.warn("This will rebuild all migration-owned data for the selected module(s)! Use --confirm to proceed.");
             process.exit(1);
       }
 
@@ -117,12 +123,14 @@ export async function dbResetCommand(opts: {
 
             const contextName = `${provider}${mod}DbContext`;
 
-            // 1. Drop
-            const dropResult = await executeWithTelemetry({
-                  title: `Reset [Drop Database]: ${mod} (${provider})`,
+            // Roll back only this module's migration history. A physical database may contain
+            // multiple module schemas, so `dotnet ef database drop` here would erase unrelated
+            // modules whenever SCRIPE runs in single-database mode.
+            const rollbackResult = await executeWithTelemetry({
+                  title: `Reset [Roll Back Module Migrations]: ${mod} (${provider})`,
                   command: "dotnet",
                   args: [
-                        "ef", "database", "drop", "--force",
+                        "ef", "database", "update", "0",
                         "--project", infraDir,
                         "--startup-project", config.paths.backend.hostDir,
                         "--context", contextName
@@ -136,12 +144,12 @@ export async function dbResetCommand(opts: {
                   showSummary: false,
                   verbose: opts.verbose,
             });
-            if (!dropResult.ok) {
-                  process.exitCode = dropResult.exitCode || 1;
+            if (!rollbackResult.ok) {
+                  process.exitCode = rollbackResult.exitCode || 1;
                   return;
             }
 
-            // 2. Update (apply all migrations)
+            // Reapply the selected module's migrations after its own Down operations complete.
             const migrationResult = await executeWithTelemetry({
                   title: `Reset [Migrate Schema]: ${mod} (${provider})`,
                   command: "dotnet",
@@ -193,7 +201,13 @@ export async function dbStatusCommand(opts: {
       const apiProjectDir = config.paths.backend.hostDir;
       const provider = detectDatabaseProviderForEnv(apiProjectDir, opts.env);
 
-      const results: { module: string; migrations: { name: string; applied: boolean }[] }[] = [];
+      const results: {
+            module: string;
+            status: "verified" | "unknown";
+            error?: string;
+            migrations: { name: string; applied: boolean | null }[];
+      }[] = [];
+      let hasUnknownStatus = false;
 
       print.header("Migration Status", `[${resolved.label}]`);
 
@@ -212,28 +226,36 @@ export async function dbStatusCommand(opts: {
 
             if (!result.ok) {
                   console.log(chalk.red(`  ${mod}: Failed to list migrations`));
+                  results.push({
+                        module: mod,
+                        status: "unknown",
+                        error: "EF Core could not list migration status for this module.",
+                        migrations: [],
+                  });
+                  hasUnknownStatus = true;
                   continue;
             }
 
-            const lines = result.output.split("\n").filter((l) => l.trim());
-            const migrations = lines
-                  .filter((l) => !l.startsWith("Build") && !l.startsWith("Using") && !l.startsWith("Done"))
-                  .map((l) => {
-                        const pending = l.includes("(Pending)");
-                        const name = l.replace("(Pending)", "").trim();
-                        return { name, applied: !pending };
-                  });
-
-            results.push({ module: mod, migrations });
+            const parsed = parseMigrationStatusOutput(result.output);
+            const migrations = parsed.migrations;
+            results.push({
+                  module: mod,
+                  status: parsed.status,
+                  ...(parsed.error ? { error: parsed.error } : {}),
+                  migrations,
+            });
+            hasUnknownStatus ||= parsed.status === "unknown";
 
             if (!opts.json) {
                   const theme = getActiveTheme();
                   const appliedCount = migrations.filter((m) => m.applied).length;
-                  const title = `${chalk.bold(mod)} (${provider}) • ${appliedCount}/${migrations.length} Applied`;
+                  const title = `${chalk.bold(mod)} (${provider}) • ${parsed.status === "unknown" ? "status unavailable" : `${appliedCount}/${migrations.length} Applied`}`;
                   const tree = new StepTree(title, theme);
                   for (const m of migrations) {
-                        const status = m.applied ? "success" : "pending";
-                        const label = m.applied ? m.name : `${m.name} [PENDING APPLICATION]`;
+                        const status = m.applied === null ? "warn" : m.applied ? "success" : "pending";
+                        const label = m.applied === null
+                              ? `${m.name} [STATUS UNAVAILABLE]`
+                              : m.applied ? m.name : `${m.name} [PENDING APPLICATION]`;
                         tree.addStep(label, status);
                   }
                   console.log(tree.render());
@@ -242,34 +264,78 @@ export async function dbStatusCommand(opts: {
 
       if (opts.json) {
             console.log(JSON.stringify(results, null, 2));
+            if (hasUnknownStatus) process.exitCode = 1;
             return;
       }
 
       // Render Final Themed Audit Scorecard
       const theme = getActiveTheme();
       const allMigrations = results.flatMap((r) => r.migrations);
-      const totalPending = allMigrations.filter((m) => !m.applied).length;
+      const totalPending = allMigrations.filter((m) => m.applied === false).length;
       const totalApplied = allMigrations.filter((m) => m.applied).length;
+      const totalUnknown = allMigrations.filter((m) => m.applied === null).length;
 
       renderScorecard(
             {
                   command: `scripe db status ${opts.module || "--all"}`,
                   durationMs: 0,
-                  status: totalPending > 0 ? "warn" : "success",
-                  errorsCount: 0,
+                  status: hasUnknownStatus ? "error" : totalPending > 0 ? "warn" : "success",
+                  errorsCount: hasUnknownStatus ? Math.max(totalUnknown, results.filter((r) => r.status === "unknown" && r.migrations.length === 0).length) : 0,
                   warningsCount: totalPending,
                   env: resolved.label,
                   provider,
                   notes: [
                         `Analyzed Modules: ${results.length} persistence schemas`,
-                        `Migration Status: ${totalApplied} Applied • ${totalPending} Pending`,
-                        ...(totalPending > 0
+                        `Migration Status: ${totalApplied} Applied • ${totalPending} Pending • ${totalUnknown} Unknown`,
+                        ...(hasUnknownStatus
+                              ? ["Action Required: EF Core could not verify migration history for one or more modules; do not treat this status as a pass."]
+                              : totalPending > 0
                               ? ["Action Required: Run `scripe db update` to apply pending schema migrations"]
                               : ["100% Schema Parity: All database schemas are fully up to date"]),
                   ],
             },
             theme
       );
+}
+
+/**
+ * Parse only EF Core migration identifiers. EF can exit successfully while emitting a warning
+ * that applied/pending status could not be determined; such output must never be counted as a
+ * migration or reported as a verified schema pass.
+ */
+export function parseMigrationStatusOutput(output: string): {
+      status: "verified" | "unknown";
+      error?: string;
+      migrations: { name: string; applied: boolean | null }[];
+} {
+      const statusUnavailable = /pending status not shown|unable to determine which migrations have been applied|error occurred while accessing the database|error occurred using the connection to database/i.test(output);
+      const migrations = output
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .flatMap((line) => {
+                  const match = line.match(/^(\d{14}_[A-Za-z0-9_]+)(?:\s+\(Pending\))?$/i);
+                  if (!match) return [];
+                  const pending = /\(Pending\)$/i.test(line);
+                  return [{ name: match[1], applied: statusUnavailable ? null : !pending }];
+            });
+
+      if (statusUnavailable) {
+            return {
+                  status: "unknown",
+                  error: "EF Core could not determine which migrations are applied.",
+                  migrations,
+            };
+      }
+
+      if (migrations.length === 0) {
+            return {
+                  status: "unknown",
+                  error: "EF Core returned no recognizable migration identifiers.",
+                  migrations,
+            };
+      }
+
+      return { status: "verified", migrations };
 }
 
 // ── DB Backup (delegated) ──

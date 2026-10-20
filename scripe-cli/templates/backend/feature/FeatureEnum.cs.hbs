@@ -1,0 +1,11 @@
+namespace {{module.name}}.Domain.Enums;
+
+/// <summary>
+/// {{enumName}} domain enumeration for {{entity.name}}.
+/// </summary>
+public enum {{enumName}}
+{
+{{#each enumValues}}
+    {{this}} = {{@index}}{{#unless @last}},{{/unless}}
+{{/each}}
+}

@@ -4,7 +4,7 @@
 import type { Request, Response } from "express";
 import type { IController, ControllerContext } from "../interfaces/index.js";
 import { executeCommand } from "../services/cli-executor.js";
-import { sanitizeArg, validateIdentifier, validateTarget } from "../utils/sanitize.js";
+import { sanitizeArg, sanitizeProperties, sanitizeEnumValues, validateIdentifier, validateTarget } from "../utils/sanitize.js";
 
 export class GeneratorsController implements IController {
   readonly name = "Generators";
@@ -22,7 +22,7 @@ export class GeneratorsController implements IController {
 
     gen("event", (b) => {
       const a = ["new-event", validateIdentifier(b.module, "module"), sanitizeArg(b.name, "event name")];
-      if (b.properties) a.push("-p", `"${sanitizeArg(b.properties, "properties")}"`);
+      if (b.properties) a.push("-p", `"${sanitizeProperties(b.properties)}"`);
       return a;
     });
     gen("spec", (b) => {
@@ -32,10 +32,10 @@ export class GeneratorsController implements IController {
     });
     gen("validator", (b) => {
       const a = ["new-validator", validateIdentifier(b.module, "module"), sanitizeArg(b.command, "command")];
-      if (b.properties) a.push("-p", `"${sanitizeArg(b.properties, "properties")}"`);
+      if (b.properties) a.push("-p", `"${sanitizeProperties(b.properties)}"`);
       return a;
     });
-    gen("enum", (b) => ["new-enum", validateIdentifier(b.module, "module"), sanitizeArg(b.name, "enum name"), `"${sanitizeArg(b.values, "values")}"`]);
+    gen("enum", (b) => ["new-enum", validateIdentifier(b.module, "module"), sanitizeArg(b.name, "enum name"), `"${sanitizeEnumValues(b.values)}"`]);
     gen("middleware", (b) => {
       const a = ["new-middleware", sanitizeArg(b.name, "middleware name")];
       if (b.wire) a.push("--wire");
@@ -59,13 +59,13 @@ export class GeneratorsController implements IController {
     });
     gen("full-scaffold", (b) => {
       const a = ["scaffold", "full", sanitizeArg(b.module, "module"), sanitizeArg(b.entity, "entity")];
-      if (b.properties) a.push("-p", sanitizeArg(b.properties, "properties"));
+      if (b.properties) a.push("-p", `"${sanitizeProperties(b.properties)}"`);
       if (b.dryRun) a.push("--dry-run");
       return a;
     });
     gen("dto", (b) => {
       const a = ["new-dto", sanitizeArg(b.module, "module"), sanitizeArg(b.entity, "entity")];
-      if (b.properties) a.push("-p", sanitizeArg(b.properties, "properties"));
+      if (b.properties) a.push("-p", `"${sanitizeProperties(b.properties)}"`);
       if (b.dryRun) a.push("--dry-run");
       return a;
     });

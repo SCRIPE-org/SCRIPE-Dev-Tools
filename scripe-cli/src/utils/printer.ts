@@ -151,6 +151,14 @@ export function warn(msg: string): void {
 }
 
 /**
+ * Print an informational message
+ */
+export function info(msg: string): void {
+  const theme = getActiveTheme();
+  console.log(`  ${theme.colors.primary(theme.glyphs.info)} ${theme.colors.text(msg)}`);
+}
+
+/**
  * Print a dry-run banner
  */
 export function dryRunBanner(): void {

@@ -182,7 +182,7 @@ export async function newEnumCommand(
 
 export async function newMiddlewareCommand(
       name: string,
-      opts: { wire?: boolean; dryRun?: boolean }
+      opts: { wire?: boolean; stage?: string; dryRun?: boolean }
 ): Promise<void> {
       const config = loadConfig();
       const middlewareFile = join(config.paths.backend.hostDir, "Middleware", `${name}Middleware.cs`);
@@ -236,16 +236,49 @@ public static class ${name}MiddlewareExtensions
             const pipelinePath = join(config.paths.backend.hostDir, "Extensions", "MiddlewarePipeline.cs");
             if (existsSync(pipelinePath)) {
                   let pipelineContent = readFileSync(pipelinePath, "utf-8");
-                  const mapControllersLine = "        app.MapControllers();";
-                  if (pipelineContent.includes(mapControllersLine)) {
-                        pipelineContent = pipelineContent.replace(
-                              mapControllersLine,
-                              `        app.Use${name}();\r\n${mapControllersLine}`
-                        );
+                  if (pipelineContent.includes(`app.Use${name}()`)) {
+                        print.info(`app.Use${name}() is already registered in MiddlewarePipeline.cs`);
+                        return;
+                  }
+
+                  const stage = (opts.stage || "routing").toLowerCase();
+                  let stageRegex: RegExp;
+                  switch (stage) {
+                        case "early":
+                              stageRegex = /(\r?\n\s*app\.UseForwardedHeadersConfiguration\(\);)/;
+                              break;
+                        case "security":
+                              stageRegex = /(\r?\n\s*app\.UseSecurityConfiguration\([^)]*\);)/;
+                              break;
+                        case "tenant":
+                        case "auth":
+                              stageRegex = /(\r?\n\s*app\.UseAuthorization\(\);)/;
+                              break;
+                        case "ratelimiting":
+                        case "ratelimit":
+                              stageRegex = /(\r?\n\s*app\.UseRateLimiter\(\);|\r?\n\s*app\.UseRateLimiting\(\);)/;
+                              break;
+                        case "routing":
+                        default:
+                              stageRegex = /(\r?\n\s*app\.MapControllers\(\);)/;
+                              break;
+                  }
+
+                  const insertion = `\r\n        app.Use${name}();`;
+                  if (stageRegex.test(pipelineContent)) {
+                        pipelineContent = pipelineContent.replace(stageRegex, `${insertion}$1`);
                         writeFileSync(pipelinePath, pipelineContent, "utf-8");
-                        print.fileAction("MODIFY", pipelinePath, "added middleware to pipeline");
+                        print.fileAction("MODIFY", pipelinePath, `added middleware to pipeline (${stage} stage)`);
                   } else {
-                        print.warn("Could not find app.MapControllers() in MiddlewarePipeline.cs. Please wire manually.");
+                        // Fallback to MapControllers
+                        const fallbackRegex = /(\r?\n\s*app\.MapControllers\(\);)/;
+                        if (fallbackRegex.test(pipelineContent)) {
+                              pipelineContent = pipelineContent.replace(fallbackRegex, `${insertion}$1`);
+                              writeFileSync(pipelinePath, pipelineContent, "utf-8");
+                              print.fileAction("MODIFY", pipelinePath, "added middleware before MapControllers()");
+                        } else {
+                              print.warn("Could not find pipeline hook in MiddlewarePipeline.cs. Please wire manually.");
+                        }
                   }
             } else {
                   print.warn("MiddlewarePipeline.cs not found. Auto-wiring skipped.");

@@ -5,6 +5,9 @@ using AstraFlow.Mediator;
 using Core.Domain.Abstractions;
 using {{module.name}}.Application.Abstractions;
 using {{module.name}}.Domain.Interfaces;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.Commands;
 
@@ -47,9 +50,11 @@ public sealed class Update{{entity.name}}CommandHandler : IRequestHandler<Update
             return Error.NotFound(ErrorCodes.NotFound, _l.NotFound("{{entity.camelName}}"));
         }
 
-        {{#each properties}}
-        entity.{{name}} = request.{{name}};
-        {{/each}}
+        entity.UpdateDetails(
+            {{#each properties}}
+            request.{{name}}{{#unless @last}},{{/unless}}
+            {{/each}}
+        );
 
         await _unitOfWork.SaveChangesAsync(ct);
         return Result.Success();

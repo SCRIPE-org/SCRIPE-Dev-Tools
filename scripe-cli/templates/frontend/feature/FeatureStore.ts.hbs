@@ -1,0 +1,67 @@
+/**
+ * {{entity.name}} Zustand Store
+ *
+ * Client UI state management for {{entity.name}}:
+ * - Selection sets (single and bulk)
+ * - Modal and drawer visibility
+ * - Active tabs and filter state
+ */
+"use client";
+
+import { create } from "zustand";
+
+export interface {{entity.name}}StoreState {
+  selectedId: string | null;
+  selectedIds: Set<string>;
+  isCreateModalOpen: boolean;
+  isDetailDrawerOpen: boolean;
+  activeTab: string;
+  searchQuery: string;
+
+  // Actions
+  setSelectedId: (id: string | null) => void;
+  toggleSelection: (id: string) => void;
+  selectAll: (ids: string[]) => void;
+  clearSelection: () => void;
+  setCreateModalOpen: (isOpen: boolean) => void;
+  setDetailDrawerOpen: (isOpen: boolean) => void;
+  setActiveTab: (tab: string) => void;
+  setSearchQuery: (query: string) => void;
+  reset: () => void;
+}
+
+export const use{{entity.name}}Store = create<{{entity.name}}StoreState>((set) => ({
+  selectedId: null,
+  selectedIds: new Set<string>(),
+  isCreateModalOpen: false,
+  isDetailDrawerOpen: false,
+  activeTab: "overview",
+  searchQuery: "",
+
+  setSelectedId: (id) => set({ selectedId: id }),
+  toggleSelection: (id) =>
+    set((state) => {
+      const next = new Set(state.selectedIds);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return { selectedIds: next };
+    }),
+  selectAll: (ids) => set({ selectedIds: new Set(ids) }),
+  clearSelection: () => set({ selectedIds: new Set() }),
+  setCreateModalOpen: (isOpen) => set({ isCreateModalOpen: isOpen }),
+  setDetailDrawerOpen: (isOpen) => set({ isDetailDrawerOpen: isOpen }),
+  setActiveTab: (tab) => set({ activeTab: tab }),
+  setSearchQuery: (query) => set({ searchQuery: query }),
+  reset: () =>
+    set({
+      selectedId: null,
+      selectedIds: new Set(),
+      isCreateModalOpen: false,
+      isDetailDrawerOpen: false,
+      activeTab: "overview",
+      searchQuery: "",
+    }),
+}));

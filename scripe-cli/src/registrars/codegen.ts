@@ -35,6 +35,7 @@ export function registerCodegenCommands(program: Command): void {
   program.command("new-middleware").description("Generate ASP.NET Core middleware")
     .argument("<name>", "Middleware name (e.g., IpWhitelist)")
     .option("--wire", "Auto-add to Program.cs pipeline")
+    .option("--stage <stage>", "Pipeline stage: early | security | tenant | ratelimiting | routing (default: routing)")
     .option("--dry-run", "Preview files")
     .action((n, o) => newMiddlewareCommand(n, o));
 

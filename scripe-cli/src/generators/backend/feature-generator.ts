@@ -1,8 +1,8 @@
 import { join } from "path";
 import { existsSync } from "fs";
 import { createFile, normalizeEndings } from "../../utils/file-ops.js";
+import { createNamingContext, toCamelCase } from "../../utils/naming.js";
 import { renderTemplate } from "../../utils/template-engine.js";
-import { createNamingContext } from "../../utils/naming.js";
 import { log } from "../../utils/logger.js";
 import type { ResolvedConfig } from "../../config/scripe-config.js";
 import type { ParsedProperty } from "../../parsers/property-parser.js";
@@ -65,6 +65,7 @@ export async function generateBackendFeature(
             const enumCsharpType = p.isEnum ? `${entityNaming.name}${p.name}` : p.csharpType;
             return {
                   ...p,
+                  camelName: toCamelCase(p.name),
                   csharpType: p.isEnum ? enumCsharpType : p.csharpType,
                   csharpResponseType: p.isEnum ? "string" : p.csharpType,
             };
@@ -81,22 +82,52 @@ export async function generateBackendFeature(
             .filter((p) => !p.isForeignKey)
             .slice(0, 5);
 
+      const hasEnums = enrichedProperties.some((p) => p.isEnum);
+      const enumProperties = enrichedProperties.filter((p) => p.isEnum);
+
       const context = {
             module: moduleNaming,
             entity: entityNaming,
             properties: enrichedProperties,
             listProperties,
             firstSearchableProperty,
+            hasEnums,
             cacheable,
             withWebhooks,
             withCustomFields,
             entityTypeModulePrefix: moduleNaming.name.toLowerCase(),
+            isDdd: true,
       };
 
  log.header(`Feature: ${entityNaming.name} ${moduleNaming.name}`);
 
       // ── Domain Layer ──
       const domainDir = join(moduleDir, `${moduleNaming.name}.Domain`);
+
+      // Domain Events
+      await createFeatureFile(
+            join(domainDir, "Events"),
+            `${entityNaming.name}Events.cs`,
+            "backend/feature/FeatureDomainEvents.cs.hbs",
+            context, templatesDir, result, dryRun
+      );
+
+      // Domain Enums
+      for (const p of enumProperties) {
+            const enumName = `${entityNaming.name}${p.name}`;
+            const enumContext = {
+                  ...context,
+                  enumName,
+                  name: p.name,
+                  enumValues: p.enumValues || [],
+            };
+            await createFeatureFile(
+                  join(domainDir, "Enums"),
+                  `${enumName}.cs`,
+                  "backend/feature/FeatureEnum.cs.hbs",
+                  enumContext, templatesDir, result, dryRun
+            );
+      }
 
       await createFeatureFile(
             join(domainDir, "Entities"),

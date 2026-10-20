@@ -6,7 +6,7 @@ import type { IController, ControllerContext } from "../interfaces/index.js";
 import { scanModules, scanPermissions, scanEndpoints, scanAllFrontendModules, scanFeatures, scanRichEndpoints } from "../services/solution-scanner.js";
 import { executeCommand } from "../services/cli-executor.js";
 import { getPreference, setPreference } from "../services/database.js";
-import { sanitizeArg, sanitizeArgs, validateIdentifier, sanitizeOptional } from "../utils/sanitize.js";
+import { sanitizeArg, sanitizeArgs, validateIdentifier, sanitizeOptional, sanitizeProperties } from "../utils/sanitize.js";
 
 export class ModulesController implements IController {
   readonly name = "Modules";
@@ -181,7 +181,7 @@ export class ModulesController implements IController {
         } = req.body;
         const moduleName = validateIdentifier(String(req.params.name), "module name");
         const safeEntity = sanitizeArg(String(entity), "entity name");
-        const safeProps = sanitizeArg(String(properties), "properties");
+        const safeProps = sanitizeProperties(properties);
         const args = ["new-feature", moduleName, safeEntity, "-p", `"${safeProps}"`];
         if (backendOnly) args.push("--backend-only");
         if (frontendOnly) args.push("--frontend-only");

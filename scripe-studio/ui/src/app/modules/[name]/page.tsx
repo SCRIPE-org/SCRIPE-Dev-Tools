@@ -14,6 +14,9 @@ import { engineApi, type ModuleInfo, type FrontendModuleDetail, type FrontendMod
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
+import { PropertyBuilder, type PropertyItem } from "@/components/PropertyBuilder/PropertyBuilder";
+import { LucideIconPicker } from "@/components/IconPicker/LucideIconPicker";
+import { LiveIdePreview } from "@/components/LiveIdePreview/LiveIdePreview";
 import { toast } from "sonner";
 
 type DetailTab = "entities" | "frontend" | "actions";
@@ -31,6 +34,9 @@ export default function ModuleDetailPage() {
   const [showAddFeature, setShowAddFeature] = useState(false);
   const [featureEntity, setFeatureEntity] = useState("");
   const [featureProps, setFeatureProps] = useState("");
+  const [featureIcon, setFeatureIcon] = useState("Box");
+  const [featureParadigm, setFeatureParadigm] = useState<"ddd" | "standard">("ddd");
+  const [featureAstProps, setFeatureAstProps] = useState<PropertyItem[]>([]);
   const [featureWithWebhooks, setFeatureWithWebhooks] = useState(false);
   const [featureNoCustomFields, setFeatureNoCustomFields] = useState(false);
   const [addingFeature, setAddingFeature] = useState(false);
@@ -248,58 +254,112 @@ export default function ModuleDetailPage() {
       {/* Add Feature Form */}
       {showAddFeature && (
         <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-          className="glass-card p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">Add Feature to {name}</h3>
-            <button onClick={() => setShowAddFeature(false)} className="text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))]">
-              <X className="w-4 h-4" />
+          className="glass-card p-6 space-y-6">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border-subtle))] pb-4">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg bg-violet-500/10 border border-violet-500/20 flex items-center justify-center text-violet-400">
+                <Blocks className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[rgb(var(--text-primary))]">Scaffold New Feature to {name}</h3>
+                <p className="text-xs text-[rgb(var(--text-muted))]">Full-Stack CQRS, DDD AggregateRoot &amp; Sub-Module MVVM Stack</p>
+              </div>
+            </div>
+            <button onClick={() => setShowAddFeature(false)} className="p-1 rounded-lg hover:bg-[rgb(var(--surface-hover))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))] cursor-pointer">
+              <X className="w-5 h-5" />
             </button>
           </div>
-          <div className="space-y-3">
-            <div>
-              <label className="text-xs text-[rgb(var(--text-muted))] mb-1 block">Entity Name</label>
-              <input type="text" value={featureEntity} onChange={e => setFeatureEntity(e.target.value)}
-                placeholder="e.g. Invoice, Product, Report"
-                className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-sm text-[rgb(var(--text-primary))] outline-none focus:border-violet-500" />
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Left 7 Columns: Entity Definition Form */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-[rgb(var(--text-secondary))] mb-1 block">Entity Name (Singular)</label>
+                  <input type="text" value={featureEntity} onChange={e => setFeatureEntity(e.target.value)}
+                    placeholder="e.g. Invoice, Product, Report"
+                    className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-sm font-medium text-[rgb(var(--text-primary))] outline-none focus:border-violet-500 font-mono" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-[rgb(var(--text-secondary))] mb-1 block">Architecture Model</label>
+                  <select
+                    value={featureParadigm}
+                    onChange={e => setFeatureParadigm(e.target.value as "ddd" | "standard")}
+                    className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-sm text-[rgb(var(--text-primary))] outline-none focus:border-violet-500 cursor-pointer"
+                  >
+                    <option value="ddd">DDD AggregateRoot&lt;Guid&gt; (Encapsulated Factory &amp; Events)</option>
+                    <option value="standard">Standard AuditableEntity</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Navigation Menu Lucide Icon Picker */}
+              <div>
+                <label className="text-xs font-semibold text-[rgb(var(--text-secondary))] mb-1.5 block">
+                  Workspace &amp; Menu Icon
+                </label>
+                <LucideIconPicker
+                  selectedIcon={featureIcon}
+                  onSelectIcon={(icon) => setFeatureIcon(icon)}
+                />
+              </div>
+
+              {/* Property Builder Table */}
+              <div>
+                <label className="text-xs font-semibold text-[rgb(var(--text-secondary))] mb-1.5 block">
+                  Entity Attributes &amp; Fields
+                </label>
+                <PropertyBuilder
+                  onChange={(serialized, ast) => {
+                    setFeatureProps(serialized);
+                    setFeatureAstProps(ast);
+                  }}
+                />
+              </div>
+
+              {/* Advanced Configuration Checkboxes */}
+              <div className="p-3 rounded-xl bg-black/15 border border-[rgb(var(--border-subtle))] space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="feature-webhooks"
+                    checked={featureWithWebhooks}
+                    onChange={e => setFeatureWithWebhooks(e.target.checked)}
+                    className="w-4 h-4 rounded border-[rgb(var(--border-subtle))] accent-violet-500 cursor-pointer"
+                  />
+                  <label htmlFor="feature-webhooks" className="text-xs text-[rgb(var(--text-secondary))] cursor-pointer select-none">
+                    Enable Webhook Events <span className="text-[rgb(var(--text-muted))]">(IWebhookEmitter on CRUD commands)</span>
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="feature-no-custom-fields"
+                    checked={featureNoCustomFields}
+                    onChange={e => setFeatureNoCustomFields(e.target.checked)}
+                    className="w-4 h-4 rounded border-[rgb(var(--border-subtle))] accent-violet-500 cursor-pointer"
+                  />
+                  <label htmlFor="feature-no-custom-fields" className="text-xs text-[rgb(var(--text-secondary))] cursor-pointer select-none">
+                    Skip Custom Fields Catalog Registration
+                  </label>
+                </div>
+              </div>
+
+              <button onClick={handleAddFeature} disabled={addingFeature || !featureEntity.trim() || !featureProps.trim()}
+                className="w-full py-2.5 rounded-xl bg-violet-500 text-white text-sm font-semibold hover:bg-violet-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 shadow-lg shadow-violet-500/20 cursor-pointer">
+                {addingFeature ? <><Loader2 className="w-4 h-4 animate-spin" /> Scaffolding 28 Full-Stack Files...</> : `Scaffold ${featureEntity || "Feature"} (18 Backend + 10 Frontend)`}
+              </button>
             </div>
-            <div>
-              <label className="text-xs text-[rgb(var(--text-muted))] mb-1 block">Properties</label>
-              <textarea value={featureProps} onChange={e => setFeatureProps(e.target.value)}
-                placeholder={"Title:string:required:max(200),Amount:decimal:required:min(0),\nStatus:enum(Draft|Sent|Paid):required:default(Draft)"}
-                rows={3}
-                className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-sm text-[rgb(var(--text-primary))] outline-none focus:border-violet-500 font-mono resize-none" />
-              <p className="text-[10px] text-[rgb(var(--text-muted))] mt-1">
-                Format: Name:Type[:modifier] — Types: string, int, decimal, bool, datetime, guid, FK:Entity, enum(Val1|Val2)
-              </p>
-            </div>
-            <div className="flex items-center gap-2 py-1">
-              <input
-                type="checkbox"
-                id="feature-webhooks"
-                checked={featureWithWebhooks}
-                onChange={e => setFeatureWithWebhooks(e.target.checked)}
-                className="w-4 h-4 rounded border-[rgb(var(--border-subtle))] accent-violet-500 cursor-pointer"
+
+            {/* Right 5 Columns: Live IDE Monaco/Virtual Preview */}
+            <div className="lg:col-span-5">
+              <LiveIdePreview
+                moduleName={name || "Inventory"}
+                entityName={featureEntity || "Item"}
+                properties={featureAstProps}
+                paradigm={featureParadigm}
               />
-              <label htmlFor="feature-webhooks" className="text-xs text-[rgb(var(--text-secondary))] cursor-pointer select-none">
-                Enable Webhook Events <span className="text-[rgb(var(--text-muted))]">(IWebhookEmitter on CRUD commands)</span>
-              </label>
             </div>
-            <div className="flex items-center gap-2 py-1">
-              <input
-                type="checkbox"
-                id="feature-no-custom-fields"
-                checked={featureNoCustomFields}
-                onChange={e => setFeatureNoCustomFields(e.target.checked)}
-                className="w-4 h-4 rounded border-[rgb(var(--border-subtle))] accent-violet-500 cursor-pointer"
-              />
-              <label htmlFor="feature-no-custom-fields" className="text-xs text-[rgb(var(--text-secondary))] cursor-pointer select-none">
-                Skip Custom Fields Registration
-              </label>
-            </div>
-            <button onClick={handleAddFeature} disabled={addingFeature || !featureEntity.trim() || !featureProps.trim()}
-              className="w-full py-2 rounded-lg bg-violet-500 text-white text-sm font-medium hover:bg-violet-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2">
-              {addingFeature ? <><Loader2 className="w-4 h-4 animate-spin" /> Creating...</> : `Create ${featureEntity || "Feature"}`}
-            </button>
           </div>
         </motion.div>
       )}

@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using {{module.name}}.Domain.Entities;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Infrastructure.Persistence.Configurations;
 
@@ -10,21 +13,35 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
     {
         builder.HasKey(e => e.Id);
 
+        // AggregateRoot DomainEvents should not be mapped to EF database schema
+        builder.Ignore(e => e.DomainEvents);
+
         {{#each properties}}
-        {{#if isRequired}}
-        builder.Property(e => e.{{name}})
-            .IsRequired(){{#each constraints}}{{#if (eq type "max")}}
-            .HasMaxLength({{value}}){{/if}}{{/each}};
-        {{else if isForeignKey}}
+        {{#if isForeignKey}}
         builder.HasOne(e => e.{{fkEntity}}Navigation)
             .WithMany()
             .HasForeignKey(e => e.{{name}})
             .OnDelete(DeleteBehavior.Restrict);
+        {{/if}}
+        {{#if isEnum}}
+        builder.Property(e => e.{{name}})
+            .HasConversion<string>()
+            {{#if isRequired}}.IsRequired(){{/if}};
+        {{else if (eq csharpType "decimal")}}
+        builder.Property(e => e.{{name}})
+            .HasPrecision(18, 2)
+            {{#if isRequired}}.IsRequired(){{/if}};
+        {{else}}
+        {{#if isRequired}}
+        builder.Property(e => e.{{name}})
+            .IsRequired(){{#each constraints}}{{#if (eq type "max")}}
+            .HasMaxLength({{value}}){{/if}}{{/each}};
         {{else}}
         {{#each constraints}}{{#if (eq type "max")}}
         builder.Property(e => e.{{../name}})
             .HasMaxLength({{value}});
         {{/if}}{{/each}}
+        {{/if}}
         {{/if}}
         {{/each}}
     }

@@ -5,7 +5,7 @@
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { writeFileSync } from "fs";
+import { writeFileSync, readFileSync, existsSync } from "fs";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { ensureDir } from "./codegen-utils.js";
@@ -212,9 +212,30 @@ public class ${entity}Repository : BaseRepository<${entity}, ${module}DbContext>
   print.done(`Created I${entity}Repository interface + ${entity}Repository implementation`);
   print.fileAction("CREATE", interfaceFile);
   print.fileAction("CREATE", implFile);
-  print.warn(`Register in ${module}.Infrastructure/DependencyInjection.cs:`);
-  print.warn(`  services.AddScoped<I${entity}Repository, ${entity}Repository>();`);
-  print.warn(`If using UnitOfWork, inject I${module}UnitOfWork (not raw DbContext) in handlers.`);
+
+  // Auto-wire into {Module}.Infrastructure/DependencyInjection.cs
+  const infraDiFile = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "DependencyInjection.cs");
+  if (existsSync(infraDiFile)) {
+    let diContent = readFileSync(infraDiFile, "utf-8");
+    if (!diContent.includes(`I${entity}Repository`)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const repoLine = `\r\n        // Repository: ${entity}\r\n        services.AddScoped<I${entity}Repository, ${entity}Repository>();\r\n`;
+        diContent = diContent.replace(returnServicesRegex, `${repoLine}$1`);
+        if (!diContent.includes(`using ${module}.Domain.Interfaces;`)) {
+          diContent = `using ${module}.Domain.Interfaces;\r\n` + diContent;
+        }
+        if (!diContent.includes(`using ${module}.Infrastructure.Persistence.Repositories;`)) {
+          diContent = `using ${module}.Infrastructure.Persistence.Repositories;\r\n` + diContent;
+        }
+        writeFileSync(infraDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", infraDiFile, `auto-wired I${entity}Repository into DI`);
+      }
+    }
+  } else {
+    print.warn(`Register in ${module}.Infrastructure/DependencyInjection.cs:`);
+    print.warn(`  services.AddScoped<I${entity}Repository, ${entity}Repository>();`);
+  }
 }
 
 // ── Service Generator ──
@@ -267,7 +288,26 @@ public class ${name}Service : I${name}Service
   print.done(`Created ${name}Service + interface`);
   print.fileAction("CREATE", interfaceFile);
   print.fileAction("CREATE", implFile);
-  print.warn(`Register in DI: services.AddScoped<I${name}Service, ${name}Service>();`);
+
+  // Auto-wire into {Module}.Application/DependencyInjection.cs
+  const appDiFile = join(config.paths.backend.modulesDir, module, `${module}.Application`, "DependencyInjection.cs");
+  if (existsSync(appDiFile)) {
+    let diContent = readFileSync(appDiFile, "utf-8");
+    if (!diContent.includes(`I${name}Service`)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const srvLine = `\r\n        // Application Service: ${name}\r\n        services.AddScoped<I${name}Service, ${name}Service>();\r\n`;
+        diContent = diContent.replace(returnServicesRegex, `${srvLine}$1`);
+        if (!diContent.includes(`using ${module}.Application.Services;`)) {
+          diContent = `using ${module}.Application.Services;\r\n` + diContent;
+        }
+        writeFileSync(appDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", appDiFile, `auto-wired I${name}Service into DI`);
+      }
+    }
+  } else {
+    print.warn(`Register in DI: services.AddScoped<I${name}Service, ${name}Service>();`);
+  }
 }
 
 // ── Seeder Generator ──
@@ -321,7 +361,26 @@ public class ${name}Seeder
   writeFileSync(file, content, "utf-8");
   print.done(`Created ${name}Seeder`);
   print.fileAction("CREATE", file);
-  print.warn(`Wire into DatabaseSeeder.cs: await new ${name}Seeder(context, logger).SeedAsync();`);
+
+  // Auto-wire into {Module}.Infrastructure/DependencyInjection.cs
+  const infraDiFile = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "DependencyInjection.cs");
+  if (existsSync(infraDiFile)) {
+    let diContent = readFileSync(infraDiFile, "utf-8");
+    if (!diContent.includes(`${name}Seeder`)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const seederLine = `\r\n        // Seeder: ${name}\r\n        services.AddScoped<${name}Seeder>();\r\n`;
+        diContent = diContent.replace(returnServicesRegex, `${seederLine}$1`);
+        if (!diContent.includes(`using ${module}.Infrastructure.Persistence.Seeders;`)) {
+          diContent = `using ${module}.Infrastructure.Persistence.Seeders;\r\n` + diContent;
+        }
+        writeFileSync(infraDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", infraDiFile, `auto-wired ${name}Seeder into DI`);
+      }
+    }
+  } else {
+    print.warn(`Wire into DatabaseSeeder.cs: await new ${name}Seeder(context, logger).SeedAsync();`);
+  }
 }
 
 // ── Test Generator ──
@@ -561,9 +620,31 @@ public class ${name}Job : IAutoRegisteredJob
   writeFileSync(file, content, "utf-8");
   print.done(`Created ${name}Job implementing IAutoRegisteredJob (schedule: ${cron})`);
   print.fileAction("CREATE", file);
-  print.warn(`Register BOTH lines in ${module}.Infrastructure/DependencyInjection.cs:`);
-  print.warn(`  services.AddScoped<${name}Job>();`);
-  print.warn(`  services.AddScoped<IAutoRegisteredJob>(sp => sp.GetRequiredService<${name}Job>());`);
+
+  // Auto-wire BOTH lines in {Module}.Infrastructure/DependencyInjection.cs
+  const infraDiFile = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "DependencyInjection.cs");
+  if (existsSync(infraDiFile)) {
+    let diContent = readFileSync(infraDiFile, "utf-8");
+    if (!diContent.includes(`${name}Job`)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const diLines = `\r\n        // Auto-registered background job: ${name}Job\r\n        services.AddScoped<${name}Job>();\r\n        services.AddScoped<IAutoRegisteredJob>(sp => sp.GetRequiredService<${name}Job>());\r\n`;
+        diContent = diContent.replace(returnServicesRegex, `${diLines}$1`);
+        if (!diContent.includes(`using ${module}.Infrastructure.BackgroundJobs;`)) {
+          diContent = `using ${module}.Infrastructure.BackgroundJobs;\r\n` + diContent;
+        }
+        if (!diContent.includes("using Core.Infrastructure.BackgroundJobs;")) {
+          diContent = `using Core.Infrastructure.BackgroundJobs;\r\n` + diContent;
+        }
+        writeFileSync(infraDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", infraDiFile, `auto-wired ${name}Job into DI (concrete type + IAutoRegisteredJob delegate)`);
+      }
+    }
+  } else {
+    print.warn(`Register BOTH lines in ${module}.Infrastructure/DependencyInjection.cs:`);
+    print.warn(`  services.AddScoped<${name}Job>();`);
+    print.warn(`  services.AddScoped<IAutoRegisteredJob>(sp => sp.GetRequiredService<${name}Job>());`);
+  }
 }
 
 // ── Integration Test Generator ──

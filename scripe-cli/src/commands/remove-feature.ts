@@ -150,8 +150,17 @@ export async function removeFeatureCommand(
                   join(frontendModuleDir, "src", "data", "repositories", `${entity.name}Repository.ts`),
                   join(frontendModuleDir, "src", "data", "services", `${entity.name}Service.ts`),
                   // Presentation
+                  join(frontendModuleDir, "src", "presentation", "schemas", `${entity.name}Schema.ts`),
+                  join(frontendModuleDir, "src", "presentation", "stores", `use${entity.name}Store.ts`),
+                  join(frontendModuleDir, "src", "presentation", "viewmodels", `use${entity.name}Queries.ts`),
                   join(frontendModuleDir, "src", "presentation", "viewmodels", `use${entity.name}ViewModel.ts`),
                   join(frontendModuleDir, "src", "presentation", "views", `${entity.name}ListView.tsx`),
+                  // Submodule presentation
+                  join(frontendModuleDir, entity.kebabName, "src", "presentation", "schemas", `${entity.name}Schema.ts`),
+                  join(frontendModuleDir, entity.kebabName, "src", "presentation", "stores", `use${entity.name}Store.ts`),
+                  join(frontendModuleDir, entity.kebabName, "src", "presentation", "viewmodels", `use${entity.name}Queries.ts`),
+                  join(frontendModuleDir, entity.kebabName, "src", "presentation", "viewmodels", `use${entity.name}ViewModel.ts`),
+                  join(frontendModuleDir, entity.kebabName, "src", "presentation", "views", `${entity.name}ListView.tsx`),
             ].filter(f => existsSync(f));
 
             filesToDelete.push(...frontendEntityFiles);

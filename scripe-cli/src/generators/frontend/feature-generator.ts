@@ -163,6 +163,24 @@ export async function generateFrontendFeature(
       // ── Presentation Layer ──
       const presentationDir = join(featureDir, "src", "presentation");
       createFrontendFile(
+            join(presentationDir, "schemas"),
+            `${entityNaming.name}Schema.ts`,
+            "frontend/feature/FeatureSchema.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(presentationDir, "stores"),
+            `use${entityNaming.name}Store.ts`,
+            "frontend/feature/FeatureStore.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            join(presentationDir, "viewmodels"),
+            `use${entityNaming.name}Queries.ts`,
+            "frontend/feature/FeatureQuery.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
             join(presentationDir, "viewmodels"),
             `use${entityNaming.name}ViewModel.ts`,
             "frontend/feature/FeatureViewModel.ts.hbs",

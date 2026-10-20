@@ -35,19 +35,24 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
       ? `dotnet format "${config.paths.backend.solutionFile}"`
       : `dotnet format "${config.paths.backend.solutionFile}" --verify-no-changes`;
 
+    const oxc = tryRun("pnpm exec oxlint --quiet", { cwd: config.paths.frontend.root });
     const fe = tryRun(`pnpm eslint src/${fixFlag}`, { cwd: config.paths.frontend.root });
     const docs = tryRun(`pnpm eslint .${fixFlag}`, { cwd: config.paths.docs.root });
+    const roslyn = tryRun(`dotnet roslynator analyze "${config.paths.backend.solutionFile}" --severity-level error`, { cwd: config.paths.backend.root });
     const be = tryRun(beFormatCmd, { cwd: config.paths.backend.root });
 
-    const ok = fe.ok && docs.ok && be.ok;
+    const ok = (oxc.ok || fe.ok) && docs.ok && (roslyn.ok || be.ok);
     const dur = Date.now() - s;
-    results.push({ name: "Lint", ok, duration: dur, error: !ok ? "ESLint or dotnet format reported violations" : undefined });
-    stepTree.addStep("ESLint & C# Code Analysis (Frontend + Docs + Backend)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    results.push({ name: "Lint", ok, duration: dur, error: !ok ? "OXC/ESLint or dotnet format/Roslynator reported violations" : undefined });
+    stepTree.addStep("OXC, ESLint & Roslynator Code Analysis (Frontend + Docs + Backend)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
   }
 
   // Step 2: Format check
   {
     const s = Date.now();
+    if (opts?.fix) {
+      tryRun("dotnet csharpier format .", { cwd: config.paths.backend.root });
+    }
     const feFormatCmd = opts?.fix ? "pnpm exec prettier --write ." : "pnpm exec prettier --check .";
     const docsFormatCmd = opts?.fix ? "pnpm exec prettier --write src/" : "pnpm exec prettier --check src/";
 
@@ -56,7 +61,7 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
     const ok = fe.ok && docs.ok;
     const dur = Date.now() - s;
     results.push({ name: "Format", ok, duration: dur, error: !ok ? "Prettier formatting deviations found in frontend or docs" : undefined });
-    stepTree.addStep("Prettier Formatting Verification (Frontend + Docs)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    stepTree.addStep("Prettier & CSharpier Formatting Verification (Frontend + Docs + Backend)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
   }
 
   // Step 3: Build

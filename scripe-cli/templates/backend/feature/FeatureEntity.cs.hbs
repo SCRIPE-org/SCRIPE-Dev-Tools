@@ -1,17 +1,90 @@
+{{#if isDdd}}
 using Core.Domain.Primitives;
+using {{module.name}}.Domain.Events;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Domain.Entities;
 
 /// <summary>
-      /// {{entity.name}} entity
-      /// </summary>
-public class {{entity.name}} : AuditableEntity<Guid>
-      {
-      {{#each properties}}
-      public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
+/// {{entity.name}} DDD Aggregate Root
+/// </summary>
+public class {{entity.name}} : AggregateRoot<Guid>
+{
+    // Private parameterless constructor for EF Core materialization
+    private {{entity.name}}() { }
+
+    {{#each properties}}
+    public {{csharpType}} {{name}} { get; private set; }{{#if (eq csharpType "string")}} = string.Empty;{{/if}}
+    {{#if isForeignKey}}
+    public virtual {{fkEntity}} {{fkEntity}}Navigation { get; private set; } = null!;
+    {{/if}}
+    {{/each}}
+
+    /// <summary>
+    /// Factory method for creating a new {{entity.name}} aggregate instance.
+    /// </summary>
+    public static {{entity.name}} Create(
+        {{#each properties}}
+        {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
+        {{/each}}
+    )
+    {
+        var entity = new {{entity.name}}
+        {
+            Id = Guid.NewGuid(),
+            {{#each properties}}
+            {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}},
+            {{/each}}
+        };
+
+        entity.AddDomainEvent(new {{entity.name}}CreatedEvent(entity.Id));
+        return entity;
+    }
+
+    /// <summary>
+    /// Updates the details of {{entity.name}} and raises a domain update event.
+    /// </summary>
+    public void UpdateDetails(
+        {{#each properties}}
+        {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
+        {{/each}}
+    )
+    {
+        {{#each properties}}
+        {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}};
+        {{/each}}
+
+        AddDomainEvent(new {{entity.name}}UpdatedEvent(Id));
+    }
+    {{#each properties}}
+    {{#if isEnum}}
+
+    /// <summary>
+    /// Transitions {{../name}} {{name}} to a new state and registers domain event.
+    /// </summary>
+    public void Transition{{name}}({{csharpType}} new{{name}})
+    {
+        {{name}} = new{{name}};
+        AddDomainEvent(new {{../entity.name}}UpdatedEvent(Id));
+    }
+    {{/if}}
+    {{/each}}
+}
+{{else}}
+using Core.Domain.Entities;
+
+namespace {{module.name}}.Domain.Entities;
+
+public class {{entity.name}} : AuditableEntity
+{
+    {{#each properties}}
+    public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
       null!;{{/if}}
-      {{#if isForeignKey}}
-      public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;
-      {{/if}}
-      {{/each}}
-      }
+    {{#if isForeignKey}}
+    public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;
+    {{/if}}
+    {{/each}}
+}
+{{/if}}

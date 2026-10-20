@@ -43,7 +43,7 @@ export function parseEnum(name: string, valuesStr: string, modifiers: string[], 
   if (isNullable || !isRequired) zodType += ".optional()";
   return {
     name,
-    csharpType: `${name}Status`,
+    csharpType: name,
     isNullable,
     zodType,
     tsType: enumValues.map(v => `"${v}"`).join(" | "),
