@@ -1,4 +1,5 @@
 {{#if isDdd}}
+using Core.Domain.Abstractions;
 using Core.Domain.Primitives;
 using {{module.name}}.Domain.Events;
 {{#if hasEnums}}
@@ -10,13 +11,34 @@ namespace {{module.name}}.Domain.Entities;
 /// <summary>
 /// {{entity.name}} DDD Aggregate Root
 /// </summary>
-public class {{entity.name}} : AggregateRoot<Guid>
+{{#if gdprRetention}}
+[GdprRetention({{gdprRetention.days}}, AnonymizePii = {{#if gdprRetention.anonymizePii}}true{{else}}false{{/if}})]
+{{/if}}
+public class {{entity.name}} : AggregateRoot<Guid>{{#if optimisticConcurrency}}, IConcurrencyAwareEntity{{/if}}{{#if multiTenant}}, ITenantAwareEntity{{else if hasTenantScope}}, ITenantAwareEntity{{else if (eq rowFilter "TenantOnly")}}, ITenantAwareEntity{{else if (eq rowFilter "TenantAndOwner")}}, ITenantAwareEntity{{/if}}{{#if (or (eq rowFilter "OwnerOnly") (eq rowFilter "TenantAndOwner"))}}, IOwnerScopedEntity{{/if}}{{#if (or (eq rowFilter "Department") (eq rowFilter "DepartmentScoped"))}}, IDepartmentScopedEntity{{/if}}
 {
     // Private parameterless constructor for EF Core materialization
     private {{entity.name}}() { }
 
+    {{#if multiTenant}}
+    public Guid? TenantId { get; set; }
+    {{else if hasTenantScope}}
+    {{#if generateTenantIdProperty}}
+    public Guid? TenantId { get; set; }
+    {{/if}}
+    {{else if generateTenantIdProperty}}
+    public Guid? TenantId { get; set; }
+    {{/if}}
+    {{#if (or (eq rowFilter "Department") (eq rowFilter "DepartmentScoped"))}}
+    public Guid? DepartmentId { get; set; }
+    {{/if}}
+    {{#if optimisticConcurrency}}
+    public byte[]? RowVersion { get; private set; }
+    public void AdvanceRowVersion() => RowVersion = Guid.NewGuid().ToByteArray();
+    {{/if}}
+
     {{#each properties}}
     {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
+    [AuditRedacted]
     {{/if}}public {{csharpType}} {{name}} { get; private set; }{{#if (eq csharpType "string")}} = string.Empty;{{/if}}
     {{#if isPhysicalFk}}
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; private set; } = null!;
@@ -86,14 +108,38 @@ public class {{entity.name}} : AggregateRoot<Guid>
 {{{stateMachineCode}}}
 }
 {{else}}
-using Core.Domain.Entities;
+using Core.Domain.Abstractions;
+using Core.Domain.Primitives;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Domain.Entities;
 
-public class {{entity.name}} : AuditableEntity
+{{#if gdprRetention}}
+[GdprRetention({{gdprRetention.days}}, AnonymizePii = {{#if gdprRetention.anonymizePii}}true{{else}}false{{/if}})]
+{{/if}}
+public class {{entity.name}} : AuditableEntity<Guid>{{#if optimisticConcurrency}}, IConcurrencyAwareEntity{{/if}}{{#if multiTenant}}, ITenantAwareEntity{{else if hasTenantScope}}, ITenantAwareEntity{{else if (eq rowFilter "TenantOnly")}}, ITenantAwareEntity{{else if (eq rowFilter "TenantAndOwner")}}, ITenantAwareEntity{{/if}}{{#if (or (eq rowFilter "OwnerOnly") (eq rowFilter "TenantAndOwner"))}}, IOwnerScopedEntity{{/if}}{{#if (or (eq rowFilter "Department") (eq rowFilter "DepartmentScoped"))}}, IDepartmentScopedEntity{{/if}}
 {
+    {{#if multiTenant}}
+    public Guid? TenantId { get; set; }
+    {{else if hasTenantScope}}
+    {{#if generateTenantIdProperty}}
+    public Guid? TenantId { get; set; }
+    {{/if}}
+    {{else if generateTenantIdProperty}}
+    public Guid? TenantId { get; set; }
+    {{/if}}
+    {{#if (or (eq rowFilter "Department") (eq rowFilter "DepartmentScoped"))}}
+    public Guid? DepartmentId { get; set; }
+    {{/if}}
+    {{#if optimisticConcurrency}}
+    public byte[]? RowVersion { get; private set; }
+    public void AdvanceRowVersion() => RowVersion = Guid.NewGuid().ToByteArray();
+    {{/if}}
     {{#each properties}}
     {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
+    [AuditRedacted]
     {{/if}}public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
       null!;{{/if}}
     {{#if isPhysicalFk}}

@@ -19,6 +19,7 @@ import {
   validateBlueprint,
   renderModule,
   renderFeature,
+  renderArtifact,
   renderErd,
   applyWiringIntentToContent,
   getWiringIntentPath,
@@ -197,8 +198,16 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
             name: "PurchaseOrder",
             paradigm: "ddd",
             properties: [
-              { name: "PoNumber", type: "string", required: true, unique: true },
+              {
+                name: "PoNumber",
+                type: "string",
+                required: true,
+                unique: true,
+                autoSequencePattern: "PO-{YYYY}-{0000}",
+                ui: { pin: "left", searchable: true },
+              },
               { name: "Total", type: "decimal", required: true },
+              { name: "VendorTaxId", type: "string", isPii: true },
             ],
             enterprise: {
               outbox: true,
@@ -207,6 +216,39 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
               auditTrail: true,
               softDelete: true,
               multiTenant: true,
+              optimisticConcurrency: true,
+              gdprRetention: { days: 365, anonymizePii: true },
+              lookupProvider: {
+                enabled: true,
+                displayField: "PoNumber",
+                searchFields: ["PoNumber"],
+              },
+            },
+            security: {
+              rowFilter: "TenantAndOwner",
+              adminOnly: true,
+              distributedLock: true,
+              rateLimitPolicy: "mutation-api",
+              defaultRoleGrants: {
+                view: ["ProcurementViewer", "ProcurementManager"],
+                create: ["ProcurementManager"],
+              },
+            },
+            ui: {
+              viewModes: ["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"],
+              defaultView: "Kanban",
+              kanbanGroupField: "PoNumber",
+              formSurface: "SlideOverDrawer",
+              bulk: {
+                bulkDelete: true,
+                csvExport: true,
+                csvImport: true,
+                pdfPrint: true,
+              },
+            },
+            locales: {
+              en: { singular: "Purchase Order", plural: "Purchase Orders" },
+              ar: { singular: "أمر شراء", plural: "أوامر الشراء" },
             },
           },
         ],
@@ -230,6 +272,29 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
       log.error(`Validation failed for ${item.name}: ${errors.map(e => e.message).join("; ")}`);
       l1Failed = true;
     }
+  }
+
+  // Also validate any persisted .scripe/blueprints/*.blueprint.json files on disk
+  try {
+    const { existsSync, readdirSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const bpDir = join(config.rootDir, ".scripe", "blueprints");
+    if (existsSync(bpDir)) {
+      const files = readdirSync(bpDir).filter(f => f.endsWith(".blueprint.json"));
+      for (const file of files) {
+        const raw = JSON.parse(readFileSync(join(bpDir, file), "utf-8").replace(/^\uFEFF/, ""));
+        const upgraded = upgradeBlueprint(raw);
+        const diagnostics = validateBlueprint(upgraded);
+        const errors = diagnostics.filter((d: Diagnostic) => d.severity === "error");
+        if (errors.length > 0) {
+          log.error(`Disk blueprint validation failed for ${file}: ${errors.map(e => e.message).join("; ")}`);
+          l1Failed = true;
+        }
+      }
+    }
+  } catch (err) {
+    log.error(`Disk blueprint check failed: ${(err as Error).message}`);
+    l1Failed = true;
   }
 
   const l1Duration = ((Date.now() - l1Start) / 1000).toFixed(2);
@@ -279,6 +344,52 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
     }
   }
 
+  // Verify all 17 ArtifactSpec kinds via renderArtifact
+  const artifactSpecs: { id: string; args: Record<string, unknown> }[] = [
+    { id: "event", args: { module: "Orders", name: "OrderShipped", properties: "OrderId:guid:required" } },
+    { id: "spec", args: { module: "Orders", entity: "Order", filter: "search,status", asNoTracking: true } },
+    { id: "validator", args: { module: "Orders", command: "CreateOrder", rules: "OrderNumber:required:max(50)" } },
+    { id: "enum", args: { module: "Orders", name: "OrderPriority", values: "Low,Medium,High" } },
+    { id: "middleware", args: { name: "RequestCorrelation", registerInProgram: true } },
+    { id: "mapper", args: { module: "Orders", entity: "Order", properties: "OrderNumber:string:required" } },
+    { id: "repository", args: { module: "Orders", entity: "Order", cached: true } },
+    { id: "service", args: { module: "Orders", name: "OrderPricing", methods: "CalculateDiscountAsync:Task<decimal>" } },
+    { id: "seeder", args: { module: "Orders", entity: "Order", count: "5" } },
+    { id: "controller", args: { module: "Orders", entity: "Order", rateLimitPolicy: "per-user", adminOnly: true } },
+    { id: "job", args: { module: "Orders", name: "OrderCleanup", cron: "0 3 * * *" } },
+    { id: "contract", args: { module: "Orders", entity: "Order", properties: "OrderNumber:string:required" } },
+    { id: "state-machine", args: { module: "Orders", entity: "Order", spec: "Status:Submit=Draft~Submitted" } },
+    { id: "hook", args: { module: "Orders", name: "useOrderMetrics", entity: "Order" } },
+    { id: "component", args: { module: "Orders", name: "OrderSummaryCard", variant: "card" } },
+    { id: "page", args: { module: "Orders", route: "orders/analytics", permission: "Orders.Analytics.View" } },
+    { id: "test", args: { module: "Orders", entity: "Order", target: "unit" } },
+    { id: "test", args: { module: "Orders", entity: "Order", target: "integration" } },
+    { id: "test", args: { module: "Orders", entity: "Order", target: "e2e" } },
+    { id: "test", args: { module: "Orders", entity: "Order", target: "storybook" } },
+    { id: "test", args: { module: "Orders", entity: "Order", target: "all" } },
+  ];
+
+  for (const spec of artifactSpecs) {
+    try {
+      const out = renderArtifact(spec.id, spec.args, DEFAULT_LAYOUT);
+      if (out.files.length === 0) {
+        log.error(`Zero artifact files rendered for ${spec.id}`);
+        l2Failed = true;
+      }
+      totalFiles += out.files.length;
+      totalWiringIntents += out.wiring.length;
+      for (const f of out.files) {
+        if (f.content.includes("{{") || f.content.includes("}}")) {
+          log.error(`Template interpolation leak in artifact ${spec.id}: ${f.path}`);
+          l2Failed = true;
+        }
+      }
+    } catch (err) {
+      log.error(`Artifact render error for ${spec.id}: ${(err as Error).message}`);
+      l2Failed = true;
+    }
+  }
+
   const l2Duration = ((Date.now() - l2Start) / 1000).toFixed(2);
   stepTree.addStep(
     `Layer 2: Studio ↔ CLI Parity (${totalFiles} files, ${totalWiringIntents} wiring intents)`,
@@ -294,14 +405,19 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
     const beRes = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore`, {
       cwd: config.paths.backend.root,
     });
+    log.info("Verifying frontend TypeScript compilation...");
+    const feRes = tryRun(`npx tsc --noEmit`, {
+      cwd: config.paths.frontend.root,
+    });
 
     const l3Duration = ((Date.now() - l3Start) / 1000).toFixed(1);
+    const l3Ok = beRes.ok && feRes.ok;
     stepTree.addStep(
-      `Layer 3: Backend Compilation Gate (.NET 10 Solution)`,
-      beRes.ok ? "success" : "error",
+      `Layer 3: Compilation Gate (.NET 10 Solution + Next.js TypeScript)`,
+      l3Ok ? "success" : "error",
       `${l3Duration}s`
     );
-    if (!beRes.ok) hasFailure = true;
+    if (!l3Ok) hasFailure = true;
   } else {
     stepTree.addStep(
       `Layer 3: Compile Gate (Skipped in --quick mode)`,

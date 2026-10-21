@@ -8,7 +8,6 @@ import {
   MiniMap,
   useNodesState,
   useEdgesState,
-  addEdge,
   Connection,
   Edge,
   Node,
@@ -26,14 +25,10 @@ import {
   Check,
   FileCode,
   FileDown,
-  RefreshCw,
   Plus,
-  Trash2,
-  Maximize2,
-  Info,
 } from "lucide-react";
 import type { ModuleBlueprint, EntitySpec, RelationSpec } from "@scripe/codegen";
-import { renderErdMermaid, addRelation, removeRelation } from "@scripe/codegen";
+import { renderErdMermaid, addRelation, removeRelation, normalizeManyToMany } from "@scripe/codegen";
 import { EntityNode, type EntityNodeData } from "./EntityNode";
 import { CrowFootEdge, type CrowFootEdgeData } from "./CrowFootEdge";
 import { CrowFootMarkers } from "./CrowFootMarkers";
@@ -56,6 +51,7 @@ export interface RelationsCanvasProps {
   workspaceModules?: Record<string, ModuleBlueprint> | WorkspaceModuleEntity[];
   onSelectEntity?: (name: string) => void;
   onUpdateBlueprint?: (bp: ModuleBlueprint) => void;
+  onChange?: (bp: ModuleBlueprint) => void;
   readOnly?: boolean;
 }
 
@@ -64,11 +60,21 @@ function InnerRelationsCanvas({
   workspaceModules: propWorkspaceModules,
   onSelectEntity,
   onUpdateBlueprint,
+  onChange,
   readOnly = false,
 }: RelationsCanvasProps) {
   const store = useBlueprintStore();
   const blueprint = propBlueprint || store.blueprint;
   const workspaceModules = propWorkspaceModules || store.workspaceModules;
+
+  const emitBlueprint = useCallback(
+    (updatedBp: ModuleBlueprint) => {
+      store.setBlueprint(updatedBp);
+      if (onUpdateBlueprint) onUpdateBlueprint(updatedBp);
+      if (onChange) onChange(updatedBp);
+    },
+    [onUpdateBlueprint, onChange, store]
+  );
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -80,6 +86,18 @@ function InnerRelationsCanvas({
 
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const { fitView } = useReactFlow();
+
+  const resolveExternalEntitySpec = useCallback(
+    (modName: string | undefined, entName: string): EntitySpec => {
+      if (modName && workspaceModules && !Array.isArray(workspaceModules)) {
+        const modBp = workspaceModules[modName];
+        const found = modBp?.entities?.find((e) => e.name === entName);
+        if (found) return found;
+      }
+      return { name: entName, properties: [] };
+    },
+    [workspaceModules]
+  );
 
   // Convert blueprint to initial nodes and edges
   const rawNodesAndEdges = useMemo(() => {
@@ -96,6 +114,7 @@ function InnerRelationsCanvas({
         position: { x: 0, y: 0 },
         data: {
           entity,
+          moduleName: blueprint.module.name,
           isExternal: false,
           onSelectEntity,
         } as EntityNodeData,
@@ -104,7 +123,25 @@ function InnerRelationsCanvas({
       // Relations originating from this entity
       if (entity.relations) {
         for (const rel of entity.relations) {
-          const targetId = rel.target.entity;
+          const isCross = Boolean(rel.target.module && rel.target.module !== blueprint.module.name);
+          const targetId = isCross ? `${rel.target.module}.${rel.target.entity}` : rel.target.entity;
+
+          if (isCross && !initialNodes.some((n) => n.id === targetId)) {
+            initialNodes.push({
+              id: targetId,
+              type: "entityNode",
+              position: { x: 0, y: 0 },
+              data: {
+                entity: resolveExternalEntitySpec(rel.target.module, rel.target.entity),
+                moduleName: rel.target.module,
+                isExternal: true,
+                isGhost: true,
+                externalModule: rel.target.module,
+                onSelectEntity,
+              } as EntityNodeData,
+            });
+          }
+
           initialEdges.push({
             id: `${entity.name}->${rel.name}->${targetId}`,
             source: entity.name,
@@ -124,14 +161,17 @@ function InnerRelationsCanvas({
 
     // External dragged/added entities
     for (const ext of externalEntities) {
-      if (!initialNodes.some((n) => n.id === ext.entity.name)) {
+      const extNodeId = `${ext.module}.${ext.entity.name}`;
+      if (!initialNodes.some((n) => n.id === extNodeId || n.id === ext.entity.name)) {
         initialNodes.push({
-          id: ext.entity.name,
+          id: extNodeId,
           type: "entityNode",
           position: { x: 0, y: 0 },
           data: {
             entity: ext.entity,
+            moduleName: ext.module,
             isExternal: true,
+            isGhost: true,
             externalModule: ext.module,
             onSelectEntity,
           } as EntityNodeData,
@@ -140,7 +180,7 @@ function InnerRelationsCanvas({
     }
 
     return { initialNodes, initialEdges };
-  }, [blueprint, externalEntities, onSelectEntity]);
+  }, [blueprint, externalEntities, onSelectEntity, resolveExternalEntitySpec]);
 
   // Compute ELK layout
   const applyElkLayout = useCallback(async (nodesToLayout: Node[], edgesToLayout: Edge[]) => {
@@ -205,7 +245,7 @@ function InnerRelationsCanvas({
       setNodes([]);
       setEdges([]);
     }
-  }, [rawNodesAndEdges, applyElkLayout]);
+  }, [rawNodesAndEdges, applyElkLayout, setNodes, setEdges]);
 
   // Handle drag connect
   const onConnect = useCallback(
@@ -216,49 +256,43 @@ function InnerRelationsCanvas({
       const targetNode = nodes.find((n) => n.id === connection.target);
       if (!sourceNode || !targetNode) return;
 
-      const isCrossModule = (targetNode.data as any)?.isExternal;
+      const isCrossModule = Boolean((targetNode.data as any)?.isExternal);
       const targetModule = (targetNode.data as any)?.externalModule;
+      const targetEntityName = (targetNode.data as EntityNodeData)?.entity?.name || connection.target;
 
       const newRelation: RelationSpec = {
-        name: `${connection.target}Ref`,
+        name: `${targetEntityName}Ref`,
         kind: "ManyToOne",
         target: {
-          entity: connection.target,
+          entity: targetEntityName,
           module: isCrossModule ? targetModule : undefined,
         },
         sourceEntity: connection.source,
-        onDelete: isCrossModule ? "Restrict" : "Cascade",
+        onDelete: isCrossModule ? undefined : "Cascade",
       };
 
       if (blueprint) {
         const updated = addRelation(blueprint, connection.source, newRelation);
-        if (onUpdateBlueprint) {
-          onUpdateBlueprint(updated);
-        } else {
-          store.setBlueprint(updated);
-        }
+        emitBlueprint(updated);
       }
 
       setSelectedRelation(newRelation);
       setIsPopoverOpen(true);
     },
-    [nodes, readOnly, blueprint, onUpdateBlueprint, store]
+    [nodes, readOnly, blueprint, emitBlueprint]
   );
 
   // Update relation from popover
   const handleUpdateRelation = (updated: RelationSpec) => {
-    if (!blueprint || !updated.sourceEntity) return;
+    const srcEnt = selectedRelation?.sourceEntity || updated.sourceEntity;
+    if (!blueprint || !srcEnt) return;
 
-    // Remove existing, add updated
-    let bp = removeRelation(blueprint, updated.sourceEntity, updated.name);
-    bp = addRelation(bp, updated.sourceEntity, updated);
+    const oldName = selectedRelation?.name || updated.name;
+    let bp = removeRelation(blueprint, srcEnt, oldName);
+    bp = addRelation(bp, srcEnt, { ...updated, sourceEntity: srcEnt });
 
-    if (onUpdateBlueprint) {
-      onUpdateBlueprint(bp);
-    } else {
-      store.setBlueprint(bp);
-    }
-    setIsPopoverOpen(false);
+    emitBlueprint(bp);
+    setSelectedRelation({ ...selectedRelation, ...updated, sourceEntity: srcEnt });
   };
 
   // Delete relation
@@ -266,12 +300,25 @@ function InnerRelationsCanvas({
     if (!blueprint || !selectedRelation?.sourceEntity) return;
 
     const bp = removeRelation(blueprint, selectedRelation.sourceEntity, relationName);
-    if (onUpdateBlueprint) {
-      onUpdateBlueprint(bp);
-    } else {
-      store.setBlueprint(bp);
-    }
+    emitBlueprint(bp);
     setIsPopoverOpen(false);
+    setSelectedRelation(null);
+  };
+
+  // Normalize Many-to-Many into explicit join entity
+  const handleNormalizeM2M = (source: string, target: string, name?: string) => {
+    const srcEnt = source || selectedRelation?.sourceEntity;
+    if (!blueprint || !srcEnt) return;
+    let bp = blueprint;
+    if (name) {
+      bp = removeRelation(bp, srcEnt, name);
+    }
+    bp = normalizeManyToMany(bp, srcEnt, target, {
+      joinEntityName: `${srcEnt}${target}`,
+    });
+    emitBlueprint(bp);
+    setIsPopoverOpen(false);
+    setSelectedRelation(null);
   };
 
   // Export handlers
@@ -337,12 +384,9 @@ function InnerRelationsCanvas({
 
   // Add external entity from sidebar
   const handleAddExternalEntity = (module: string, entityName: string) => {
-    if (externalEntities.some((e) => e.entity.name === entityName)) return;
-    const dummyEntity: EntitySpec = {
-      name: entityName,
-      properties: [],
-    };
-    setExternalEntities((prev) => [...prev, { module, entity: dummyEntity }]);
+    if (externalEntities.some((e) => e.module === module && e.entity.name === entityName)) return;
+    const extEntity = resolveExternalEntitySpec(module, entityName);
+    setExternalEntities((prev) => [...prev, { module, entity: extEntity }]);
   };
 
   return (
@@ -421,27 +465,23 @@ function InnerRelationsCanvas({
               <span>JSON</span>
             </button>
 
-            {workspaceModules && Object.keys(workspaceModules).length > 0 && (
-              <>
-                <div className="w-px h-4 bg-slate-700" />
-                <button
-                  onClick={() => setIsSidebarOpen((prev) => !prev)}
-                  title="Cross-Module Entities Sidebar"
-                  className={`p-1.5 rounded transition flex items-center gap-1 text-xs ${
-                    isSidebarOpen ? "bg-amber-600/30 text-amber-300 border border-amber-500/50" : "hover:bg-slate-800 text-slate-300 hover:text-white"
-                  }`}
-                >
-                  <Plus className="w-4 h-4 text-amber-400" />
-                  <span>Workspace</span>
-                </button>
-              </>
-            )}
+            <div className="w-px h-4 bg-slate-700" />
+            <button
+              onClick={() => setIsSidebarOpen((prev) => !prev)}
+              title="Cross-Module Entities Sidebar"
+              className={`p-1.5 rounded transition flex items-center gap-1 text-xs ${
+                isSidebarOpen ? "bg-amber-600/30 text-amber-300 border border-amber-500/50" : "hover:bg-slate-800 text-slate-300 hover:text-white"
+              }`}
+            >
+              <Plus className="w-4 h-4 text-amber-400" />
+              <span>Workspace</span>
+            </button>
           </Panel>
         </ReactFlow>
       </div>
 
       {/* Cross Module Entities Sidebar */}
-      {isSidebarOpen && sidebarModules.length > 0 && (
+      {isSidebarOpen && (
         <WorkspaceEntitiesSidebar
           currentModule={blueprint?.module.name || ""}
           workspaceModules={sidebarModules}
@@ -457,6 +497,7 @@ function InnerRelationsCanvas({
         onClose={() => setIsPopoverOpen(false)}
         onUpdate={handleUpdateRelation}
         onDelete={handleDeleteRelation}
+        onNormalizeManyToMany={handleNormalizeM2M}
       />
     </div>
   );

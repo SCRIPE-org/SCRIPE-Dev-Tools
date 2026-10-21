@@ -37,6 +37,7 @@ export interface FrontendModuleOptions {
        * never registered anywhere (default: false).
        */
       withNoEntity?: boolean;
+      blueprint?: import("@scripe/codegen").BlueprintV1;
 }
 
 /**
@@ -119,11 +120,15 @@ export async function generateFrontendModule(
             filesModified: [],
       };
 
+      const bp = moduleOptions.blueprint;
+      const firstBpEntity = bp?.entities[0];
+
       const context = {
             module: moduleNaming,
-            entity: entityNaming,
+            entity: firstBpEntity ? createNamingContext(firstBpEntity.name) : entityNaming,
             properties: [], // Empty for stub generation
             withCustomFields,
+            entityLocales: firstBpEntity?.locales,
             // Cross-module entity-type key ("workmanagement.work-item"), consumed by the
             // Custom Fields extension via CrudConfig.entityTypeKey. Computed independently
             // here -- deliberately NOT imported from generators/backend/module-generator.ts

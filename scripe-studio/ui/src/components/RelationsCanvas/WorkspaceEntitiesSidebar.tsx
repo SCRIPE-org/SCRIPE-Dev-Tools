@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ChevronRight, ChevronLeft, Search, Layers, Box, ExternalLink } from "lucide-react";
+import { ChevronRight, Search, Layers, Box, ExternalLink } from "lucide-react";
 
 export interface WorkspaceModuleEntity {
   module: string;
@@ -19,8 +19,8 @@ export function WorkspaceEntitiesSidebar({
   currentModule,
   workspaceModules = [],
   onAddExternalEntity,
+  onClose,
 }: WorkspaceEntitiesSidebarProps) {
-  const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
 
   const otherModules = workspaceModules.filter((m) => m.module !== currentModule);
@@ -37,21 +37,7 @@ export function WorkspaceEntitiesSidebar({
     .filter((m) => m.entities.length > 0);
 
   return (
-    <div
-      className={`absolute right-0 top-0 bottom-0 z-20 flex transition-all duration-300 ${
-        isOpen ? "translate-x-0" : "translate-x-[calc(100%-36px)]"
-      }`}
-    >
-      {/* Toggle button */}
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className="h-10 w-9 bg-card border border-r-0 border-border rounded-l-md shadow-md flex items-center justify-center self-start mt-4 text-muted-foreground hover:text-foreground"
-        title={isOpen ? "Collapse Workspace Entities" : "Show Workspace Entities"}
-      >
-        {isOpen ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-      </button>
-
+    <div className="absolute right-0 top-0 bottom-0 z-20 flex">
       {/* Drawer content */}
       <div className="w-64 bg-card border-l border-border shadow-xl flex flex-col h-full">
         <div className="p-3 border-b border-border flex items-center justify-between">
@@ -59,7 +45,19 @@ export function WorkspaceEntitiesSidebar({
             <Layers className="w-4 h-4 text-primary" />
             <span>Workspace Entities</span>
           </div>
-          <span className="text-[10px] text-muted-foreground">Cross-module</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] text-muted-foreground">Cross-module</span>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                title="Close Workspace Entities"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="p-2 border-b border-border">

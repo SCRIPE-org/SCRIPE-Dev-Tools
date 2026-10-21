@@ -40,6 +40,7 @@ export interface EntitySpec {
   endpoints?: CustomEndpointSpec[];
   security?: SecuritySpec;
   enterprise?: EnterpriseSpec;
+  lookup?: boolean | LookupSpec;
   ui?: UiSpec;
   locales?: LocalesSpec;
   generation?: GenerationSpec;
@@ -80,6 +81,7 @@ export interface PropertySpec {
   min?: number;
   max?: number;
   pattern?: string;
+  autoSequencePattern?: string;
   precision?: [number, number];
   scale?: number;
   defaultValue?: string;
@@ -164,9 +166,24 @@ export type RateLimitPolicy =
 
 export interface SecuritySpec {
   rbac?: Record<string, string[]>;
+  defaultRoleGrants?: Record<string, string[]>;
   rateLimitPolicy?: RateLimitPolicy;
   distributedLock?: boolean;
-  rowFilter?: "None" | "TenantOnly" | "OwnerOnly" | "DepartmentScoped";
+  idempotent?: boolean;
+  adminOnly?: boolean;
+  rowFilter?: "None" | "TenantOnly" | "OwnerOnly" | "Department" | "DepartmentScoped" | "TenantAndOwner";
+}
+
+export interface GdprRetentionSpec {
+  days: number;
+  anonymizePii?: boolean;
+}
+
+export interface LookupSpec {
+  enabled?: boolean;
+  displayField?: string;
+  searchFields?: string[];
+  modulePrefix?: string;
 }
 
 export interface EnterpriseSpec {
@@ -178,12 +195,18 @@ export interface EnterpriseSpec {
   webhooks?: boolean;
   cache?: boolean;
   optimisticConcurrency?: boolean;
-  gdprRetention?: boolean;
+  gdprRetention?: boolean | GdprRetentionSpec;
+  lookupProvider?: boolean | LookupSpec;
 }
 
 export interface UiSpec {
   viewModes?: Array<"Table" | "Kanban" | "CardGrid" | "Calendar" | "SplitPane">;
+  defaultView?: "Table" | "Kanban" | "CardGrid" | "Calendar" | "SplitPane";
+  kanbanGroupField?: string;
+  calendarDateField?: string;
   formSurface?: "Modal" | "FullPage" | "SlideOverDrawer" | "Wizard";
+  listColumns?: string[];
+  searchableFields?: string[];
   bulk?: {
     bulkDelete?: boolean;
     csvExport?: boolean;

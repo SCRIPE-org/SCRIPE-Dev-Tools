@@ -30,7 +30,6 @@ export function renderArtifact(
   switch (id) {
     case "event": {
       const name = toPascalCase(s("name") || "CustomEvent");
-      const dispatchMode = s("dispatchMode") || "OutboxAsync";
       const props = parseProperties(s("properties"));
 
       const propList = props.map(p => `    ${p.csharpType} ${p.name}`).join(",\n");
@@ -42,7 +41,7 @@ export function renderArtifact(
 namespace ${modName}.Domain.Events;
 
 /// <summary>
-/// Domain event: ${name} (Dispatch: ${dispatchMode})
+/// Domain event contract: ${name}. This artifact does not wire a producer or consumer.
 /// </summary>
 public sealed record ${name}Event(
     Guid Id,
@@ -192,7 +191,24 @@ ${enumLines.join("\n")}
 
     case "middleware": {
       const name = toPascalCase(s("name") || "CustomMiddleware");
-      const order = s("order") || "BeforeAuth";
+      const orderRaw = s("order") || "BeforeAuth";
+      const orderNum = /^\d+$/.test(orderRaw)
+        ? parseInt(orderRaw, 10)
+        : orderRaw === "AfterAuth"
+        ? 200
+        : orderRaw === "BeforeEndpoints"
+        ? 300
+        : 100;
+      const order = (["BeforeAuth", "AfterAuth", "BeforeEndpoints"].includes(orderRaw) ? orderRaw : "BeforeAuth") as
+        | "BeforeAuth"
+        | "AfterAuth"
+        | "BeforeEndpoints";
+      const wire =
+        args.wire !== undefined
+          ? b("wire")
+          : args.registerInProgram !== undefined
+          ? b("registerInProgram")
+          : true;
       const file = `SCRIPE-Backend/src/Host/API/Middleware/${name}Middleware.cs`;
       const content = `using System.Diagnostics;
 using Microsoft.AspNetCore.Http;
@@ -201,10 +217,12 @@ using Microsoft.Extensions.Logging;
 namespace API.Middleware;
 
 /// <summary>
-/// Pipeline position: ${order}
+/// Pipeline position: ${order} (Order: ${orderNum})
 /// </summary>
 public class ${name}Middleware
 {
+    public const int Order = ${orderNum};
+
     private readonly RequestDelegate _next;
     private readonly ILogger<${name}Middleware> _logger;
 
@@ -217,11 +235,15 @@ public class ${name}Middleware
     public async Task InvokeAsync(HttpContext context)
     {
         using var activity = new Activity("${name}").Start();
+        _logger.LogDebug("Executing ${name}Middleware (${order}, Order={Order}) for {Path}", Order, context.Request.Path);
         await _next(context);
     }
 }
 `;
       files.push({ path: file, content, status: "NEW" });
+      if (wire) {
+        wiring.push({ kind: "program-middleware", name, order });
+      }
       break;
     }
 
@@ -256,7 +278,36 @@ public class ${name}Middleware
 
     case "mapper": {
       const entity = toPascalCase(s("entity") || "Item");
+      const props = parseProperties(s("properties"));
       const file = `${backendMod}/${modName}.Application/Mapping/${entity}MappingRule.cs`;
+      const responseAssigns = [
+        "        Id = entity.Id.ToString(),",
+        ...props.map(p =>
+          p.isEnum
+            ? `        ${p.name} = entity.${p.name}.ToString(),`
+            : `        ${p.name} = entity.${p.name},`
+        ),
+        "        CreatedAt = entity.CreatedAt,",
+        "        UpdatedAt = entity.UpdatedAt,",
+      ].join("\n");
+      const listAssigns = [
+        "        Id = entity.Id.ToString(),",
+        ...props
+          .filter(p => !p.isPii && p.showInList !== false)
+          .map(p =>
+            p.isEnum
+              ? `        ${p.name} = entity.${p.name}.ToString(),`
+              : `        ${p.name} = entity.${p.name},`
+          ),
+        "        CreatedAt = entity.CreatedAt,",
+      ].join("\n");
+      const entityAssigns = props
+        .map(p => `        ${p.name} = request.${p.name},`)
+        .join("\n");
+      const updateAssigns = props
+        .map(p => `        entity.${p.name} = request.${p.name};`)
+        .join("\n");
+
       const content = `using AstraFlow.Mapper;
 using ${modName}.Application.DTOs.${entity};
 using ${modName}.Domain.Entities;
@@ -276,13 +327,31 @@ public sealed class ${entity}MappingRule : IDeclaredObjectMappingRule
     public bool CanMap(Type sourceType, Type destinationType) =>
         MappingPairs.Any(pair => pair.SourceType == sourceType && pair.DestinationType == destinationType);
 
+    public static ${entity}Response ToResponse(${entity} entity) => new()
+    {
+${responseAssigns}
+    };
+
+    public static ${entity}ListResponse ToListResponse(${entity} entity) => new()
+    {
+${listAssigns}
+    };
+
+    public static ${entity} ToEntity(Create${entity}Request request) => new()
+    {
+${entityAssigns}
+    };
+
+    public static void UpdateEntity(${entity} entity, Update${entity}Request request)
+    {
+${updateAssigns || "        // No mutable properties specified"}
+    }
+
     public object? Map(object? source, Type destinationType, IMapper mapper)
     {
         if (source is not ${entity} entity) return null;
-        if (destinationType == typeof(${entity}Response))
-        {
-            return new ${entity}Response { Id = entity.Id.ToString() };
-        }
+        if (destinationType == typeof(${entity}Response)) return ToResponse(entity);
+        if (destinationType == typeof(${entity}ListResponse)) return ToListResponse(entity);
         return null;
     }
 }
@@ -352,13 +421,17 @@ public class Cached${entity}Repository : I${entity}Repository
         files.push({ path: cachedRepo, content: cachedContent, status: "NEW" });
       }
 
-      wiring.push({ kind: "infra-di-repo", module: modName, entity });
+      wiring.push({ kind: "infra-di-repo", module: modName, entity, cached: cached || undefined });
       break;
     }
 
     case "service": {
       const name = toPascalCase(s("name") || "CustomService");
-      const lifetime = s("lifetime") || "Scoped";
+      const rawLifetime = s("lifetime") || "Scoped";
+      const lifetime = (["Scoped", "Transient", "Singleton"].includes(rawLifetime) ? rawLifetime : "Scoped") as
+        | "Scoped"
+        | "Transient"
+        | "Singleton";
       const ifaceFile = `${backendMod}/${modName}.Application/Services/I${name}.cs`;
       const implFile = `${backendMod}/${modName}.Application/Services/${name}.cs`;
 
@@ -387,21 +460,48 @@ public class ${name} : I${name}
 
     public async Task ExecuteAsync(CancellationToken ct = default)
     {
-        _logger.LogInformation("Executing ${name}...");
+        _logger.LogInformation("Executing ${name} (${lifetime})...");
         await Task.CompletedTask;
     }
 }
 `;
       files.push({ path: ifaceFile, content: ifaceContent, status: "NEW" });
       files.push({ path: implFile, content: implContent, status: "NEW" });
+      wiring.push({ kind: "app-di-service", module: modName, name, lifetime });
       break;
     }
 
     case "seeder": {
-      const name = toPascalCase(s("name") || "CustomSeeder");
+      const name = toPascalCase(s("entity") || s("name") || "CustomSeeder").replace(/Seeder$/, "");
+      const entNaming = createNamingContext(name);
       const environment = s("environment") || "DevAndStaging";
+      const count = parseInt(s("count") || "5", 10) || 5;
+      const props = parseProperties(s("properties"));
       const file = `${backendMod}/${modName}.Infrastructure/Persistence/Seeding/${name}Seeder.cs`;
-      const content = `using Microsoft.Extensions.Logging;
+
+      const envGuard =
+        environment === "TestOnly"
+          ? `        if (!string.Equals(environmentName, "Test", StringComparison.OrdinalIgnoreCase) && !string.Equals(environmentName, "Testing", StringComparison.OrdinalIgnoreCase))\n            return;\n`
+          : environment === "AllEnvironments" || environment === "All"
+          ? `        // Target environment: ${environment} (runs in all environments)\n`
+          : environment === "Development" || environment === "Staging" || environment === "Production"
+          ? `        if (!string.Equals(environmentName, "${environment}", StringComparison.OrdinalIgnoreCase))\n            return;\n`
+          : `        if (!string.Equals(environmentName, "Development", StringComparison.OrdinalIgnoreCase) && !string.Equals(environmentName, "Staging", StringComparison.OrdinalIgnoreCase))\n            return;\n`;
+
+      const propInitializers = props.length > 0
+        ? props.map(p => {
+            if (p.csharpType.startsWith("int") || p.csharpType.startsWith("long")) return `                ${p.name} = i,`;
+            if (p.csharpType.startsWith("decimal")) return `                ${p.name} = 100.00m * i,`;
+            if (p.csharpType.startsWith("bool")) return `                ${p.name} = true,`;
+            if (p.csharpType.startsWith("DateTime")) return `                ${p.name} = DateTime.UtcNow,`;
+            if (p.csharpType.startsWith("Guid")) return `                ${p.name} = Guid.NewGuid(),`;
+            return `                ${p.name} = $"Sample ${p.name} {i}",`;
+          }).join("\n")
+        : `                // Default ${name} seed fields`;
+
+      const content = `using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using ${modName}.Domain.Entities;
 using ${modName}.Infrastructure.Persistence;
 
 namespace ${modName}.Infrastructure.Persistence.Seeding;
@@ -420,10 +520,21 @@ public class ${name}Seeder
         _logger = logger;
     }
 
-    public async Task SeedAsync(CancellationToken ct = default)
+    public async Task SeedAsync(string environmentName = "Development", CancellationToken ct = default)
     {
-        _logger.LogInformation("Seeding ${name} data for environment ${environment}...");
-        await Task.CompletedTask;
+${envGuard}        if (await _context.Set<${name}>().AnyAsync(ct))
+            return;
+
+        _logger.LogInformation("Seeding {Count} ${entNaming.namePlural} for environment ${environment}...", ${count});
+        for (var i = 1; i <= ${count}; i++)
+        {
+            var item = new ${name}
+            {
+${propInitializers}
+            };
+            await _context.Set<${name}>().AddAsync(item, ct);
+        }
+        await _context.SaveChangesAsync(ct);
     }
 }
 `;
@@ -433,9 +544,10 @@ public class ${name}Seeder
 
     case "controller": {
       const entity = toPascalCase(s("entity") || "Item");
+      const entNaming = createNamingContext(entity);
       const rateLimitPolicy = s("rateLimitPolicy") || "per-user";
       const adminOnly = b("adminOnly");
-      const file = `${layout.apiControllersPath(modName)}/${entity}Controller.cs`;
+      const file = `${layout.apiControllersPath(modName)}/${entNaming.namePlural}Controller.cs`;
 
       const content = `using Asp.Versioning;
 using Core.Application.Authorization;
@@ -443,6 +555,9 @@ using AstraFlow.Mediator;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using ${modName}.Application.Commands;
+using ${modName}.Application.DTOs;
+using ${modName}.Application.Queries;
 
 namespace API.Controllers.${modName};
 
@@ -451,13 +566,59 @@ namespace API.Controllers.${modName};
 [Route("api/v{version:apiVersion}/[controller]")]
 [Authorize]
 [EnableRateLimiting("${rateLimitPolicy}")]
-${adminOnly ? "[AdminOnly]\n" : ""}public class ${entity}Controller : ControllerBase
+${adminOnly ? "[AdminOnly]\n" : ""}public class ${entNaming.namePlural}Controller : ControllerBase
 {
     private readonly ISender _mediator;
 
-    public ${entity}Controller(ISender mediator)
+    public ${entNaming.namePlural}Controller(ISender mediator)
     {
         _mediator = mediator;
+    }
+
+    [HttpGet]
+    [PermissionRequired("${modName}.${entNaming.namePlural}.View")]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        CancellationToken ct = default)
+    {
+        pageSize = Math.Min(pageSize, 100);
+        var result = await _mediator.Send(new Get${entNaming.namePlural}Query(page, pageSize, search), ct);
+        return result.IsSuccess ? Ok(result.Value) : BadRequest(result.Error);
+    }
+
+    [HttpGet("{id:guid}")]
+    [PermissionRequired("${modName}.${entNaming.namePlural}.View")]
+    public async Task<IActionResult> GetById(Guid id, CancellationToken ct = default)
+    {
+        var result = await _mediator.Send(new Get${entity}ByIdQuery(id), ct);
+        return result.IsSuccess ? Ok(result.Value) : NotFound(result.Error);
+    }
+
+    [HttpPost]
+    [PermissionRequired("${modName}.${entNaming.namePlural}.Create")]
+    public async Task<IActionResult> Create([FromBody] Create${entity}Command command, CancellationToken ct = default)
+    {
+        var result = await _mediator.Send(command, ct);
+        return result.IsSuccess ? CreatedAtAction(nameof(GetById), new { id = result.Value }, new { id = result.Value }) : BadRequest(result.Error);
+    }
+
+    [HttpPut("{id:guid}")]
+    [PermissionRequired("${modName}.${entNaming.namePlural}.Update")]
+    public async Task<IActionResult> Update(Guid id, [FromBody] Update${entity}Command command, CancellationToken ct = default)
+    {
+        if (id != command.Id) return BadRequest("Route ID mismatch");
+        var result = await _mediator.Send(command, ct);
+        return result.IsSuccess ? Ok(result.Value) : BadRequest(result.Error);
+    }
+
+    [HttpDelete("{id:guid}")]
+    [PermissionRequired("${modName}.${entNaming.namePlural}.Delete")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct = default)
+    {
+        var result = await _mediator.Send(new Delete${entity}Command(id), ct);
+        return result.IsSuccess ? NoContent() : NotFound(result.Error);
     }
 }
 `;
@@ -467,25 +628,26 @@ ${adminOnly ? "[AdminOnly]\n" : ""}public class ${entity}Controller : Controller
 
     case "job": {
       const name = toPascalCase(s("name") || "BackgroundJob");
+      const jobClass = name.endsWith("Job") ? name : `${name}Job`;
       const schedule = s("schedule") || "0 3 * * *";
       const distributedLock = b("distributedLock");
-      const file = `${backendMod}/${modName}.Infrastructure/BackgroundJobs/${name}Job.cs`;
+      const file = `${backendMod}/${modName}.Infrastructure/BackgroundJobs/${jobClass}.cs`;
 
       const content = `using Core.Application.Abstractions;
 using Microsoft.Extensions.Logging;
 
 namespace ${modName}.Infrastructure.BackgroundJobs;
 
-public class ${name}Job : IAutoRegisteredJob
+public class ${jobClass} : IAutoRegisteredJob
 {
     public string JobId => "${toKebabCase(modName)}-${toKebabCase(name)}";
     public string CronExpression => "${schedule}";
     public bool Enabled => true;
 
-    private readonly ILogger<${name}Job> _logger;
+    private readonly ILogger<${jobClass}> _logger;
 ${distributedLock ? "    private readonly IDistributedLock _distributedLock;\n" : ""}
-    public ${name}Job(
-        ILogger<${name}Job> logger${distributedLock ? ",\n        IDistributedLock distributedLock" : ""})
+    public ${jobClass}(
+        ILogger<${jobClass}> logger${distributedLock ? ",\n        IDistributedLock distributedLock" : ""})
     {
         _logger = logger;
 ${distributedLock ? "        _distributedLock = distributedLock;\n" : ""}    }
@@ -499,19 +661,35 @@ ${distributedLock ? `        await using var @lock = await _distributedLock.Acqu
 }
 `;
       files.push({ path: file, content, status: "NEW" });
-      wiring.push({ kind: "cleanup-job-registration", module: modName });
+      wiring.push({ kind: "infra-di-job", module: modName, jobClass });
       break;
     }
 
     case "contract": {
       const name = toPascalCase(s("name") || "ModuleContract");
-      const file = `${backendMod}/${modName}.Domain/Contracts/I${name}Contract.cs`;
-      const content = `namespace ${modName}.Domain.Contracts;
+      const props = parseProperties(s("properties"));
+      const file = `${backendMod}/${modName}.Application/Contracts/I${name}Contract.cs`;
+      const summaryParams = props.length > 0
+        ? ["Guid Id", ...props.map(p => `${p.csharpType} ${p.name}`), "bool IsActive = true"].join(", ")
+        : "Guid Id, string DisplayName, bool IsActive = true";
 
+      const content = `namespace ${modName}.Application.Contracts;
+
+/// <summary>
+/// Cross-module read contract for ${name}. Other modules depend on this interface only —
+/// never on ${modName} entities or DbContext (no cross-module physical coupling).
+/// </summary>
 public interface I${name}Contract
 {
+    Task<${name}Summary?> GetByIdAsync(Guid id, CancellationToken ct = default);
+
+    Task<IReadOnlyList<${name}Summary>> GetByIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
+
     Task<bool> ExistsAsync(Guid id, CancellationToken ct = default);
 }
+
+/// <summary>Stable, minimal projection exposed to other modules.</summary>
+public sealed record ${name}Summary(${summaryParams});
 `;
       files.push({ path: file, content, status: "NEW" });
       break;
@@ -521,33 +699,112 @@ public interface I${name}Contract
       const entity = toPascalCase(s("entity") || "Order");
       const spec = s("spec") || "Status:Send=Draft~Sent";
       const sm = parseStateMachine(spec);
-      const file = `${backendMod}/${modName}.Domain/Entities/${entity}.StateMachine.cs`;
-      const code = renderStateMachineCsharp(sm, `${entity}${sm.field}`, entity);
+      const propsStr = s("properties");
+      if (propsStr) {
+        const parsedProps = parseProperties(propsStr);
+        const stateProp = parsedProps.find(p => p.name === sm.field);
+        if (!stateProp) {
+          throw new Error(`State machine field '${sm.field}' does not exist in --properties.`);
+        }
+        if (!stateProp.isEnum || !stateProp.enumValues?.length) {
+          throw new Error(`State machine field '${sm.field}' must be an enum property in --properties.`);
+        }
+        const allowed = new Set(stateProp.enumValues);
+        for (const t of sm.transitions) {
+          for (const f of t.from) {
+            if (!allowed.has(f)) {
+              throw new Error(`State machine transition '${t.action}' references unknown state '${f}'.`);
+            }
+          }
+          if (!allowed.has(t.to)) {
+            throw new Error(`State machine transition '${t.action}' references unknown target state '${t.to}'.`);
+          }
+        }
+      }
 
-      const content = `namespace ${modName}.Domain.Entities;
+      const enumType = `${entity}${sm.field}`;
+      const smClassName = `${entity}${sm.field}StateMachine`;
+      const rows = sm.transitions
+        .flatMap(t => t.from.map(f => `            [(${enumType}.${f}, "${t.action}")] = ${enumType}.${t.to},`))
+        .join("\n");
+      const code = renderStateMachineCsharp(sm, enumType, entity);
 
-public partial class ${entity}
+      const file = `${backendMod}/${modName}.Domain/StateMachines/${smClassName}.cs`;
+      const content = `using ${modName}.Domain.Enums;
+using ${modName}.Domain.Events;
+
+namespace ${modName}.Domain.StateMachines;
+
+/// <summary>
+/// Declarative ${entity}.${sm.field} state machine.
+/// </summary>
+public static class ${smClassName}
 {
+    private static readonly IReadOnlyDictionary<(${enumType} From, string Action), ${enumType}> Transitions =
+        new Dictionary<(${enumType}, string), ${enumType}>
+        {
+${rows}
+        };
+
+    public static bool CanApply(${enumType} current, string action) => Transitions.ContainsKey((current, action));
+
+    public static ${enumType} Apply(${enumType} current, string action) =>
+        Transitions.TryGetValue((current, action), out var next)
+            ? next
+            : throw new InvalidOperationException($"Action '{action}' is not allowed from state '{current}'.");
+
+    public static IReadOnlyList<string> AllowedActions(${enumType} current) =>
+        Transitions.Keys.Where(k => k.From.Equals(current)).Select(k => k.Action).Distinct().ToList();
+}
+
+namespace ${modName}.Domain.Entities
+{
+    public partial class ${entity}
+    {
 ${code}
+    }
 }
 `;
       files.push({ path: file, content, status: "NEW" });
-      break;
+
+      const first = sm.transitions[0];
+      if (first) {
+        const testFile = `SCRIPE-Backend/tests/${modName}.Application.Tests/Domain/${smClassName}Tests.cs`;
+        const testContent = `using AwesomeAssertions;
+using Xunit;
+using ${modName}.Domain.Enums;
+using ${modName}.Domain.StateMachines;
+
+namespace ${modName}.Application.Tests.Domain;
+
+public class ${smClassName}Tests
+{
+    [Fact]
+    public void Apply_AllowedTransition_ReturnsTargetState()
+    {
+        ${smClassName}.Apply(${enumType}.${first.from[0]}, "${first.action}").Should().Be(${enumType}.${first.to});
     }
 
-    case "evolve-entity": {
-      const entity = toPascalCase(s("entity") || "Entity");
-      const props = parseProperties(s("properties"));
-      const propLines = props.map(p => `    public ${p.csharpType} ${p.name} { get; set; }`).join("\n");
-      const file = `${backendMod}/${modName}.Domain/Entities/${entity}.Evolved.cs`;
-      const content = `namespace ${modName}.Domain.Entities;
-
-public partial class ${entity}
-{
-${propLines}
+    [Fact]
+    public void Apply_UnknownAction_ThrowsInvalidOperationException()
+    {
+        var act = () => ${smClassName}.Apply(${enumType}.${first.from[0]}, "InvalidAction");
+        act.Should().Throw<InvalidOperationException>();
+    }
+${sm.transitions
+  .map(
+    t => `
+    [Fact]
+    public void CanApply_${t.action}_OnlyFromDeclaredStates()
+    {
+${t.from.map(f => `        ${smClassName}.CanApply(${enumType}.${f}, "${t.action}").Should().BeTrue();`).join("\n")}
+    }`
+  )
+  .join("\n")}
 }
 `;
-      files.push({ path: file, content, status: "NEW" });
+        files.push({ path: testFile, content: testContent, status: "NEW" });
+      }
       break;
     }
 
@@ -555,7 +812,75 @@ ${propLines}
       const name = toCamelCase(s("name") || "useCustomData");
       const kind = s("kind") || "QueryAndMutation";
       const file = `${frontendMod}/src/presentation/hooks/${name}.ts`;
-      const content = `"use client";
+
+      let content: string;
+      if (kind === "InfiniteQuery") {
+        content = `"use client";
+
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+
+/// Pattern: InfiniteQuery
+export function ${name}() {
+  const queryClient = useQueryClient();
+
+  const infiniteQuery = useInfiniteQuery({
+    queryKey: ["${name}", "infinite"],
+    initialPageParam: 1,
+    queryFn: async ({ pageParam = 1 }) => ({
+      items: [] as unknown[],
+      nextPage: pageParam < 5 ? pageParam + 1 : undefined,
+    }),
+    getNextPageParam: (lastPage) => lastPage.nextPage,
+  });
+
+  const mutation = useMutation({
+    mutationFn: async (data: unknown) => data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["${name}"] }),
+  });
+
+  return { ...infiniteQuery, mutate: mutation.mutate };
+}
+`;
+      } else if (kind === "OptimisticMutation") {
+        content = `"use client";
+
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+
+/// Pattern: OptimisticMutation
+export function ${name}<TItem extends { id: string } = { id: string }>() {
+  const queryClient = useQueryClient();
+  const queryKey = ["${name}"] as const;
+
+  const query = useQuery<TItem[]>({
+    queryKey,
+    queryFn: async () => [],
+  });
+
+  const mutation = useMutation({
+    mutationFn: async (updated: TItem) => updated,
+    onMutate: async (updated) => {
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<TItem[]>(queryKey);
+      queryClient.setQueryData<TItem[]>(queryKey, (old = []) =>
+        old.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+      );
+      return { previous };
+    },
+    onError: (_err, _updated, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(queryKey, context.previous);
+      }
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
+  return { ...query, mutate: mutation.mutate, mutateAsync: mutation.mutateAsync };
+}
+`;
+      } else {
+        content = `"use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -576,38 +901,212 @@ export function ${name}() {
   return { ...query, mutate: mutation.mutate };
 }
 `;
+      }
       files.push({ path: file, content, status: "NEW" });
       break;
     }
 
     case "component": {
       const name = toPascalCase(s("name") || "CustomCard");
-      const type = s("type") || "ui";
-      const file = `${frontendMod}/src/presentation/components/${name}.tsx`;
-      const content = `"use client";
+      const type = s("type") || s("variant") || "ui";
+      const props = parseProperties(s("properties"));
+      const folder = type === "view" ? "views" : "components";
+      const file = `${frontendMod}/src/presentation/${folder}/${name}.tsx`;
+
+      const propTypes = props.map(p => `  ${toCamelCase(p.name)}?: ${p.tsType};`).join("\n");
+      const propDestructure = props.map(p => toCamelCase(p.name)).join(", ");
+      const formFields = props.length > 0
+        ? props.map(p => `        <div className="space-y-1.5">
+          <Label htmlFor="${toCamelCase(p.name)}">${p.name}</Label>
+          <Input id="${toCamelCase(p.name)}" name="${toCamelCase(p.name)}" placeholder="Enter ${p.name}" />
+        </div>`).join("\n")
+        : `        <div className="space-y-1.5">
+          <Label htmlFor="name">Name</Label>
+          <Input id="name" name="name" placeholder="Enter value" />
+        </div>`;
+      const propDisplayRows = props.length > 0
+        ? props.map(p => `          <div className="flex items-center justify-between py-1.5 text-sm">
+            <span className="font-medium text-muted-foreground">${p.name}</span>
+            <span>{String(${toCamelCase(p.name)} ?? "—")}</span>
+          </div>`).join("\n")
+        : `          <p className="text-sm text-muted-foreground">${name} (${type}) content</p>`;
+      const listItemColumns = props.length > 0
+        ? props.map(p => `            <span className="text-muted-foreground">{String(item.${toCamelCase(p.name)} ?? "")}</span>`).join("\n")
+        : "";
+
+      let content: string;
+      if (type === "form") {
+        content = `"use client";
 
 import React from "react";
+import { Button } from "@/core/ui/button";
+import { Input } from "@/core/ui/input";
+import { Label } from "@/core/ui/label";
+import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@/core/ui/card";
+
+/// Component Type: form
+export interface ${name}Props {
+${propTypes ? propTypes + "\n" : ""}  onSubmit?: (values: Record<string, unknown>) => void;
+  className?: string;
+}
+
+export function ${name}({ onSubmit, className }: ${name}Props) {
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>${name}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+${formFields}
+      </CardContent>
+      <CardFooter className="flex justify-end gap-2">
+        <Button type="button" onClick={() => onSubmit?.({})}>Save</Button>
+      </CardFooter>
+    </Card>
+  );
+}
+`;
+      } else if (type === "dialog") {
+        content = `"use client";
+
+import React from "react";
+import { Button } from "@/core/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/core/ui/dialog";
+
+/// Component Type: dialog
+export interface ${name}Props {
+${propTypes ? propTypes + "\n" : ""}  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title?: string;
+}
+
+export function ${name}({ open, onOpenChange, title = "${name}"${propDestructure ? `, ${propDestructure}` : ""} }: ${name}Props) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        <div className="py-4 divide-y">
+${propDisplayRows}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+`;
+      } else if (type === "list") {
+        content = `"use client";
+
+import React from "react";
+import { Badge } from "@/core/ui/badge";
+import { Card, CardHeader, CardTitle, CardContent } from "@/core/ui/card";
+
+/// Component Type: list
+export interface ${name}Item {
+  id: string;
+${propTypes}
+}
+
+export interface ${name}Props {
+  items?: ${name}Item[];
+  className?: string;
+}
+
+export function ${name}({ items = [], className }: ${name}Props) {
+  return (
+    <Card className={className}>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <CardTitle>${name}</CardTitle>
+        <Badge variant="secondary">{items.length}</Badge>
+      </CardHeader>
+      <CardContent className="divide-y">
+        {items.map((item) => (
+          <div key={item.id} className="py-2 text-sm flex items-center justify-between gap-4">
+            <span className="font-mono">{item.id}</span>
+${listItemColumns ? listItemColumns + "\n" : ""}          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+`;
+      } else if (type === "view") {
+        content = `"use client";
+
+import React from "react";
+import { Badge } from "@/core/ui/badge";
+import { Button } from "@/core/ui/button";
+import { Card, CardHeader, CardTitle, CardContent } from "@/core/ui/card";
+
+/// Component Type: view
+export interface ${name}Props {
+  title?: string;
+  className?: string;
+${propTypes}
+}
+
+export function ${name}({ title = "${name}", className${propDestructure ? `, ${propDestructure}` : ""} }: ${name}Props) {
+  return (
+    <div className="space-y-6" data-component-type="view">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+          <p className="text-sm text-muted-foreground">${modName} module view</p>
+        </div>
+        <Badge variant="outline">View</Badge>
+      </div>
+      <Card className={className}>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>{title} Details</CardTitle>
+          <Button variant="outline" size="sm">Refresh</Button>
+        </CardHeader>
+        <CardContent className="divide-y">
+${propDisplayRows}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+`;
+      } else {
+        content = `"use client";
+
+import React from "react";
+import { Badge } from "@/core/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/core/ui/card";
 
 /// Component Type: ${type}
 export interface ${name}Props {
   title?: string;
   className?: string;
+${propTypes}
 }
 
-export function ${name}({ title = "${name}", className }: ${name}Props) {
+export function ${name}({ title = "${name}", className${propDestructure ? `, ${propDestructure}` : ""} }: ${name}Props) {
   return (
-    <Card className={className}>
-      <CardHeader>
+    <Card className={className} data-component-type="${type}">
+      <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle>{title}</CardTitle>
+        <Badge variant="secondary">${type}</Badge>
       </CardHeader>
-      <CardContent>
-        <p className="text-sm text-muted-foreground">${name} component content</p>
+      <CardContent className="divide-y">
+${propDisplayRows}
       </CardContent>
     </Card>
   );
 }
 `;
+      }
       files.push({ path: file, content, status: "NEW" });
       break;
     }
@@ -616,20 +1115,61 @@ export function ${name}({ title = "${name}", className }: ${name}Props) {
       const route = s("route") || "custom-route";
       const permission = s("permission") || `${toPascalCase(route)}.View`;
       const pageLayout = s("layout") || "StandardHeader";
+      const pageName = `${toPascalCase(route.replace(/\//g, "-"))}Page`;
+      const title = toPascalCase(route);
       const file = `SCRIPE-Frontend/src/app/(modules)/${route}/page.tsx`;
+
+      let bodyContent: string;
+      let extraImports = "";
+      if (pageLayout === "SplitWorkspace") {
+        extraImports = `import { Card, CardHeader, CardTitle, CardContent } from "@/core/ui/card";\n`;
+        bodyContent = `      <div className="p-6 space-y-6" data-layout="SplitWorkspace">
+        <h1 className="text-2xl font-bold tracking-tight">${title}</h1>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <Card className="lg:col-span-4">
+            <CardHeader><CardTitle>Items</CardTitle></CardHeader>
+            <CardContent className="text-sm text-muted-foreground">Master list pane</CardContent>
+          </Card>
+          <Card className="lg:col-span-8">
+            <CardHeader><CardTitle>Details</CardTitle></CardHeader>
+            <CardContent className="text-sm text-muted-foreground">Split workspace detail pane</CardContent>
+          </Card>
+        </div>
+      </div>`;
+      } else if (pageLayout === "TabbedDashboard") {
+        extraImports = `import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/core/ui/tabs";\n`;
+        bodyContent = `      <div className="p-6 space-y-6" data-layout="TabbedDashboard">
+        <h1 className="text-2xl font-bold tracking-tight">${title}</h1>
+        <Tabs defaultValue="overview" className="space-y-4">
+          <TabsList>
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="activity">Activity</TabsTrigger>
+          </TabsList>
+          <TabsContent value="overview" className="text-sm text-muted-foreground">
+            Overview dashboard for ${route}
+          </TabsContent>
+          <TabsContent value="activity" className="text-sm text-muted-foreground">
+            Recent activity for ${route}
+          </TabsContent>
+        </Tabs>
+      </div>`;
+      } else {
+        bodyContent = `      <div className="p-6 space-y-6" data-layout="StandardHeader">
+        <h1 className="text-2xl font-bold tracking-tight">${title}</h1>
+        <p className="text-muted-foreground">Managed page for ${route}</p>
+      </div>`;
+      }
+
       const content = `"use client";
 
 import React from "react";
 import { PermissionGate } from "@/core/auth/permission-gate";
-
+${extraImports}
 /// Layout Pattern: ${pageLayout}
-export default function ${toPascalCase(route.replace(/\//g, "-"))}Page() {
+export default function ${pageName}() {
   return (
     <PermissionGate permission="${permission}">
-      <div className="p-6 space-y-6">
-        <h1 className="text-2xl font-bold tracking-tight">${toPascalCase(route)}</h1>
-        <p className="text-muted-foreground">Managed page for ${route}</p>
-      </div>
+${bodyContent}
     </PermissionGate>
   );
 }
@@ -722,23 +1262,138 @@ export const ArabicRtl: Story = {
 
     case "test": {
       const entity = toPascalCase(s("entity") || "Item");
-      const testType = s("type") || "unit";
-      const file = `SCRIPE-Backend/tests/${modName}.Application.Tests/Services/${entity}${toPascalCase(testType)}Tests.cs`;
-      const content = `using AwesomeAssertions;
+      const entNaming = createNamingContext(entity);
+      const testType = (s("type") || s("target") || "unit").toLowerCase();
+
+      const emitUnitTest = () => {
+        const file = `SCRIPE-Backend/tests/${modName}.Application.Tests/Services/${entity}UnitTests.cs`;
+        const content = `using AwesomeAssertions;
+using NSubstitute;
 using Xunit;
+using ${modName}.Domain.Entities;
+using ${modName}.Domain.Interfaces;
 
 namespace ${modName}.Application.Tests.Services;
 
-public class ${entity}${toPascalCase(testType)}Tests
+public class ${entity}UnitTests
 {
+    private readonly I${entity}Repository _repository = Substitute.For<I${entity}Repository>();
+
     [Fact]
-    public void Should_Pass_Baseline_Assertion()
+    public async Task GetByIdAsync_WhenEntityNotFound_ReturnsNull()
     {
-        true.Should().BeTrue();
+        // Arrange
+        var id = Guid.NewGuid();
+        _repository.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns((${entity}?)null);
+
+        // Act
+        var result = await _repository.GetByIdAsync(id, CancellationToken.None);
+
+        // Assert
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AddAsync_WhenValidEntity_PersistsViaRepository()
+    {
+        // Arrange
+        var entity = (${entity})Activator.CreateInstance(typeof(${entity}), nonPublic: true)!;
+
+        // Act
+        await _repository.AddAsync(entity, CancellationToken.None);
+
+        // Assert
+        await _repository.Received(1).AddAsync(entity, Arg.Any<CancellationToken>());
     }
 }
 `;
-      files.push({ path: file, content, status: "NEW" });
+        files.push({ path: file, content, status: "NEW" });
+      };
+
+      const emitIntegrationTest = () => {
+        const file = `SCRIPE-Backend/tests/${modName}.IntegrationTests/${entity}EndpointIntegrationTests.cs`;
+        const content = `using AwesomeAssertions;
+using NSubstitute;
+using Xunit;
+using ${modName}.Application.Queries;
+using ${modName}.Domain.Entities;
+using ${modName}.Domain.Interfaces;
+
+namespace ${modName}.IntegrationTests;
+
+public class ${entity}EndpointIntegrationTests
+{
+    private readonly I${entity}Repository _repository = Substitute.For<I${entity}Repository>();
+
+    [Fact]
+    public async Task Get${entity}ByIdQueryHandler_WhenEntityMissing_ReturnsNotFoundFailure()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        _repository.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns((${entity}?)null);
+        var handler = new Get${entity}ByIdQueryHandler(_repository);
+
+        // Act
+        var result = await handler.Handle(new Get${entity}ByIdQuery(id), CancellationToken.None);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        await _repository.Received(1).GetByIdAsync(id, Arg.Any<CancellationToken>());
+    }
+}
+`;
+        files.push({ path: file, content, status: "NEW" });
+      };
+
+      const emitE2eTest = () => {
+        const route = `${modName.toLowerCase()}/${entNaming.kebabName}`;
+        const file = `SCRIPE-Frontend/e2e/${entNaming.kebabName}.spec.ts`;
+        const content = `import { test, expect } from "@playwright/test";
+
+test.describe("${entNaming.namePlural} E2E", () => {
+  test("navigates to ${route} and renders heading", async ({ page }) => {
+    await page.goto("/${route}");
+    await expect(page.getByRole("heading", { name: /${entNaming.namePlural}/i }).first()).toBeVisible();
+  });
+});
+`;
+        files.push({ path: file, content, status: "NEW" });
+      };
+
+      const emitStorybookTest = () => {
+        const file = `${frontendMod}/src/presentation/views/${entity}ListView.stories.tsx`;
+        const content = `import type { Meta, StoryObj } from "@storybook/react";
+import { ${entity}ListView } from "./${entity}ListView";
+
+const meta: Meta<typeof ${entity}ListView> = {
+  title: "${modName}/${entity}ListView",
+  component: ${entity}ListView,
+};
+
+export default meta;
+type Story = StoryObj<typeof ${entity}ListView>;
+
+export const Default: Story = {
+  args: {},
+};
+`;
+        files.push({ path: file, content, status: "NEW" });
+      };
+
+      if (testType === "integration") {
+        emitIntegrationTest();
+      } else if (testType === "e2e") {
+        emitE2eTest();
+      } else if (testType === "storybook") {
+        emitStorybookTest();
+      } else if (testType === "all") {
+        emitUnitTest();
+        emitIntegrationTest();
+        emitE2eTest();
+        emitStorybookTest();
+      } else {
+        emitUnitTest();
+      }
       break;
     }
 

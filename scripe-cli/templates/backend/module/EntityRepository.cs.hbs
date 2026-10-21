@@ -40,6 +40,80 @@ public class {{entity.name}}Repository : Repository<Entity, Guid>, I{{entity.nam
 
                   return (items, totalCount);
                   }
+{{#if lookupProvider}}
+
+      public async Task<(IReadOnlyList<Entity> Items, int TotalCount, bool MayHaveMoreResults)> GetLookupPagedAsync(
+            int page, int pageSize, string? search, IReadOnlyList<Guid>? tenantIds,
+            bool includePlatformRows, CancellationToken ct = default)
+      {
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 100);
+            // The registry supplies the exact authorized tenant list. Bypass the ambient home-tenant
+            // filter for this lookup only, then restore soft-delete and scope predicates in SQL.
+            var query = Context.Set<Entity>()
+                  .IgnoreQueryFilters()
+                  .AsNoTracking()
+                  .Where(e => !e.IsDeleted);
+
+            if (tenantIds is not null)
+            {
+                  if (tenantIds.Count == 0) return (Array.Empty<Entity>(), 0, false);
+                  query = query.Where(e => e.TenantId.HasValue && tenantIds.Contains(e.TenantId.Value));
+            }
+            else if (includePlatformRows)
+            {
+                  query = query.Where(e => e.TenantId == null);
+            }
+            else
+            {
+                  return (Array.Empty<Entity>(), 0, false);
+            }
+
+            if (!string.IsNullOrWhiteSpace(search))
+                  query = query.Where(new {{entity.name}}LookupSearchSpec(search));
+
+            const int lookupCandidateLimit = 500;
+            var candidates = await query
+                  .OrderBy(e => e.Name)
+                  .ThenBy(e => e.Id)
+                  .Take(lookupCandidateLimit + 1)
+                  .ToListAsync(ct);
+            var mayHaveMoreResults = candidates.Count > lookupCandidateLimit;
+            if (mayHaveMoreResults) candidates.RemoveAt(lookupCandidateLimit);
+
+            var offset = (long)(page - 1) * pageSize;
+            var items = offset >= candidates.Count
+                  ? Array.Empty<Entity>()
+                  : candidates.Skip((int)offset).Take(pageSize).ToArray();
+            var totalCount = mayHaveMoreResults ? lookupCandidateLimit : candidates.Count;
+            return (items, totalCount, mayHaveMoreResults);
+      }
+
+      public async Task<Entity?> GetLookupByIdAsync(
+            Guid entityId, IReadOnlyList<Guid>? tenantIds, bool includePlatformRows, CancellationToken ct = default)
+      {
+            var query = Context.Set<Entity>()
+                  .IgnoreQueryFilters()
+                  .AsNoTracking()
+                  .Where(e => !e.IsDeleted);
+
+            if (tenantIds is not null)
+            {
+                  if (tenantIds.Count == 0) return null;
+                  query = query.Where(e => e.TenantId.HasValue && tenantIds.Contains(e.TenantId.Value));
+            }
+            else if (includePlatformRows)
+            {
+                  query = query.Where(e => e.TenantId == null);
+            }
+            else
+            {
+                  return null;
+            }
+
+            return await query.FirstOrDefaultAsync(e => e.Id == entityId, ct);
+      }
+{{/if}}
 
                   public async Task<bool> NameExistsAsync(
                         string name,

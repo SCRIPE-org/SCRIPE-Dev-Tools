@@ -1,22 +1,17 @@
-﻿"use client";
+"use client";
 
 import { motion } from "framer-motion";
-import { Package, ArrowUpCircle, Plus, RefreshCcw, WifiOff, Loader2, Trash2 } from "lucide-react";
+import { Package, ArrowUpCircle, Plus, RefreshCcw, WifiOff, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { engineApi, getEnginePort } from "@/lib/engine-client";
+import { engineApi } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";
 import { toast } from "sonner";
 import { useState } from "react";
 
-interface PackageInfo {
-  name: string;
-  version: string;
-}
-
 export default function PackagesPage() {
   const [tab, setTab] = useState<"frontend" | "backend">("frontend");
-  const { connected, retry, enginePort } = useEngine({ pollInterval: 10_000 });
+  const { connected, retry } = useEngine({ pollInterval: 10_000 });
   const { run } = useRunCommand();
   const [addInput, setAddInput] = useState("");
   const [isDev, setIsDev] = useState(false);

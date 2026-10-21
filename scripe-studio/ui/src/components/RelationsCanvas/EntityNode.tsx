@@ -7,6 +7,7 @@ import type { EntitySpec } from "@scripe/codegen";
 
 export interface EntityNodeData extends Record<string, unknown> {
   entity: EntitySpec;
+  moduleName?: string;
   isExternal?: boolean;
   externalModule?: string;
   selected?: boolean;
@@ -111,7 +112,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
 
         {/* Relations (as derived FK columns) */}
         {entity.relations?.map((rel) => {
-          const isCross = Boolean(rel.target.module && rel.target.module !== entity.name);
+          const isCross = Boolean(rel.target.module && rel.target.module !== (nodeData.moduleName || entity.name));
           return (
             <div key={rel.name} className="flex items-center justify-between text-blue-400/90 py-0.5">
               <div className="flex items-center gap-1 truncate">
@@ -119,7 +120,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
                 <span className="truncate">{rel.name}Id</span>
               </div>
               <span className={`text-[9px] px-1 rounded ${isCross ? "bg-amber-950/60 text-amber-300" : "bg-blue-950/60 text-blue-300"}`}>
-                FK → {rel.target.entity}
+                FK → {isCross ? `${rel.target.module}.${rel.target.entity}` : rel.target.entity}
               </span>
             </div>
           );

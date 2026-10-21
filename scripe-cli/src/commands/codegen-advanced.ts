@@ -403,7 +403,7 @@ const props = (required = false): CatalogField => ({ name: "properties", label: 
 export const GENERATOR_CATALOG: CatalogEntry[] = [
       { id: "module", command: "new-module", title: "Module", description: "Full-stack module skeleton (3 backend projects + frontend module)", group: "Scaffold", fields: [{ name: "name", label: "Module name", kind: "identifier", required: true, placeholder: "Billing" }], preview: "dry-run" },
       { id: "feature", command: "new-feature", title: "Feature (CRUD)", description: "Entity with 18 backend + 10 frontend files", group: "Scaffold", fields: [mod, ent, props(true)], preview: "dry-run" },
-      { id: "event", command: "new-event", title: "Domain Event", description: "Event record + notification handler + outbox/webhook hooks", group: "Backend", fields: [mod, { name: "name", label: "Event", kind: "identifier", required: true, placeholder: "InvoicePaid" }, props(), { name: "dispatchMode", label: "Dispatch Mode", kind: "select", options: ["OutboxAsync", "InProcess", "OutboxAndWebhook"] }], preview: "files" },
+      { id: "event", command: "new-event", title: "Domain Event Contract", description: "Domain event record + logging notification-handler scaffold; producer transaction, Outbox wiring and consumer dedup are module-owned", group: "Backend", fields: [mod, { name: "name", label: "Event", kind: "identifier", required: true, placeholder: "InvoicePaid" }, props()], preview: "files" },
       { id: "spec", command: "new-spec", title: "Specification", description: "Ardalis search specification with typed filters & projections", group: "Backend", fields: [mod, ent, { name: "filter", label: "Filters", kind: "text", placeholder: "search,status,dateRange" }, { name: "asNoTracking", label: "AsNoTracking (Read-Only)", kind: "boolean" }, { name: "splitQuery", label: "AsSplitQuery", kind: "boolean" }], preview: "files" },
       { id: "validator", command: "new-validator", title: "Validator", description: "FluentValidation validator with property & async DB rules", group: "Backend", fields: [mod, { name: "command", label: "Command", kind: "identifier", required: true, placeholder: "CreateInvoice" }, props(), { name: "asyncUniqueCheck", label: "Async DB Uniqueness Check", kind: "boolean" }], preview: "files" },
       { id: "enum", command: "new-enum", title: "Enum", description: "Domain enum with explicit integer values & JSON converter", group: "Backend", fields: [mod, { name: "name", label: "Name", kind: "identifier", required: true, placeholder: "InvoiceStatus" }, { name: "values", label: "Values", kind: "text", required: true, placeholder: "Draft,Sent,Paid" }, { name: "flagsAttribute", label: "[Flags] Bitmask Enum", kind: "boolean" }], preview: "files" },
@@ -413,7 +413,7 @@ export const GENERATOR_CATALOG: CatalogEntry[] = [
       { id: "repository", command: "new-repository", title: "Repository", description: "Repository interface + implementation (auto-wired)", group: "Backend", fields: [mod, ent, { name: "cached", label: "Redis Cache Decorator", kind: "boolean" }], preview: "files" },
       { id: "service", command: "new-service", title: "Service", description: "Application service with logging/timing wrapper", group: "Backend", fields: [mod, { name: "name", label: "Name", kind: "identifier", required: true, placeholder: "InvoiceExport" }, { name: "lifetime", label: "DI Lifetime", kind: "select", options: ["Scoped", "Transient", "Singleton"] }], preview: "files" },
       { id: "seeder", command: "new-seeder", title: "Seeder", description: "Idempotent database seeder with realistic sample rows", group: "Backend", fields: [mod, { name: "name", label: "Name", kind: "identifier", required: true, placeholder: "Invoice" }, props(), { name: "environment", label: "Target Environment", kind: "select", options: ["DevAndStaging", "AllEnvironments", "TestOnly"] }], preview: "files" },
-      { id: "controller", command: "new-controller", title: "Controller", description: "CRUD controller with PBAC, RateLimiting & ETag", group: "Backend", fields: [mod, ent, { name: "rateLimitPolicy", label: "Rate Limit Policy", kind: "select", options: ["per-user", "global", "strict"] }, { name: "adminOnly", label: "[AdminOnly] Guard", kind: "boolean" }], preview: "files" },
+      { id: "controller", command: "new-controller", title: "Controller", description: "CRUD controller with PBAC, RateLimiting & ETag", group: "Backend", fields: [mod, ent, { name: "rateLimitPolicy", label: "Rate Limit Policy", kind: "select", options: ["per-user", "login", "global"] }, { name: "adminOnly", label: "[AdminOnly] Guard", kind: "boolean" }], preview: "files" },
       { id: "job", command: "new-job", title: "Background job", description: "IAutoRegisteredJob with cron schedule & distributed lock", group: "Backend", fields: [mod, { name: "name", label: "Name", kind: "identifier", required: true, placeholder: "OverdueInvoiceReminder" }, { name: "schedule", label: "Cron", kind: "text", placeholder: "0 3 * * *" }, { name: "distributedLock", label: "Acquire Distributed Lock", kind: "boolean" }], preview: "files" },
       { id: "contract", command: "new-contract", title: "Module contract", description: "Cross-module read contract + summary record", group: "Backend", fields: [mod, { name: "name", label: "Name", kind: "identifier", required: true, placeholder: "Customer" }, props()], preview: "files" },
       { id: "state-machine", command: "new-state-machine", title: "State machine", description: "Declarative transition table + xUnit tests", group: "Backend", fields: [mod, ent, { name: "spec", label: "Spec", kind: "text", required: true, placeholder: "Status:Send=Draft~Sent/MarkPaid=Sent~Paid" }, props()], preview: "files" },
@@ -446,11 +446,23 @@ export async function runGenerator(id: string, a: Record<string, string | boolea
             } catch { /* ignore */ }
       }
 
-      const { renderArtifact } = await import("@scripe/codegen");
+      const { renderArtifact, getWiringIntentPath, applyWiringIntentToContent } = await import("@scripe/codegen");
       const output = renderArtifact(id, { ...a, entityContent, configContent });
       if (!dryRun) {
             for (const f of output.files) {
                   emitFile(f.path, f.content);
+            }
+            for (const intent of output.wiring) {
+                  try {
+                        const targetPath = getWiringIntentPath(intent);
+                        if (targetPath && existsSync(targetPath)) {
+                              const before = readFileSync(targetPath, "utf-8");
+                              const after = applyWiringIntentToContent(intent, before);
+                              if (after !== before) {
+                                    emitFile(targetPath, after);
+                              }
+                        }
+                  } catch { /* ignore wiring if target file does not exist */ }
             }
       }
 }

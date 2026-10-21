@@ -1,6 +1,7 @@
 using Core.Application.Abstractions;
 using Core.Application.Common;
 using Core.Application.Localization;
+using Core.Domain.Abstractions;
 using AwesomeAssertions;
 using NSubstitute;
 using {{module.name}}.Application.Commands;
@@ -21,11 +22,18 @@ public sealed class Update{{entity.name}}CommandHandlerTests
     private readonly IIdEncryptionService _idEncryption = Substitute.For<IIdEncryptionService>();
     private readonly I{{module.name}}UnitOfWork _unitOfWork = Substitute.For<I{{module.name}}UnitOfWork>();
     private readonly ILocalizer _l = Substitute.For<ILocalizer>();
+    {{#if distributedLock}}
+    private readonly IDistributedLock _lockProvider = Substitute.For<IDistributedLock>();
+    {{/if}}
     private readonly Update{{entity.name}}CommandHandler _handler;
 
     public Update{{entity.name}}CommandHandlerTests()
     {
-        _handler = new Update{{entity.name}}CommandHandler(_repository, _idEncryption, _unitOfWork, _l);
+        {{#if distributedLock}}
+        _lockProvider.TryAcquireAsync(Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(Substitute.For<IAsyncDisposable>());
+        {{/if}}
+        _handler = new Update{{entity.name}}CommandHandler(_repository, _idEncryption, _unitOfWork, _l{{#if distributedLock}}, _lockProvider{{/if}});
     }
 
     [Fact]
@@ -34,7 +42,11 @@ public sealed class Update{{entity.name}}CommandHandlerTests
         // Arrange
         var command = new Update{{entity.name}}Command("encrypted-id"{{#each properties}}, default!{{/each}});
         var decryptedGuid = Guid.NewGuid();
+        {{#if isDdd}}
         var existingEntity = Entity.Create({{#each properties}}default!{{#unless @last}}, {{/unless}}{{/each}});
+        {{else}}
+        var existingEntity = new Entity { Id = decryptedGuid };
+        {{/if}}
 
         _idEncryption.TryDecrypt(command.Id).Returns(decryptedGuid);
         _repository.GetByIdAsync(decryptedGuid, Arg.Any<CancellationToken>()).Returns(existingEntity);

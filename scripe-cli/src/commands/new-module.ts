@@ -21,6 +21,7 @@ import { selectPrompt, textPrompt } from "../utils/prompts.js";
 
 interface NewModuleOptions {
       fromBlueprint?: string;
+      blueprint?: import("@scripe/codegen").BlueprintV1;
       backendOnly?: boolean;
       frontendOnly?: boolean;
       noCache?: boolean;
@@ -29,6 +30,7 @@ interface NewModuleOptions {
       entity?: string;
       withNoEntity?: boolean;
       withWebhooks?: boolean;
+      lookupProvider?: boolean;
       workspaceType?: string;
       contextScope?: string;
       featureFlag?: string;
@@ -44,17 +46,35 @@ export async function newModuleCommand(
       name: string,
       options: NewModuleOptions
 ): Promise<void> {
+      if (options.blueprint?.entities.some((entity) => entity.security?.idempotent === true)) {
+            throw new Error(
+                  "Blueprint requests durable idempotency, but no module-owned receipt/fingerprint contract exists. " +
+                  "Generation is refused until operation identity, fingerprint/version, transaction/retention, replay authorization and side-effect policies are defined."
+            );
+      }
       if (options.fromBlueprint) {
+            if (options.lookupProvider) {
+                  log.error("Blueprint lookup fields are entity-owned. Generate the module without --lookup-provider, then add each provider with new-feature and explicit field selections.");
+                  process.exit(1);
+            }
             try {
                   const { readFileSync } = await import("node:fs");
                   const { upgradeBlueprint } = await import("@scripe/codegen");
-                  const content = readFileSync(options.fromBlueprint, "utf-8").replace(/^\uFEFF/, "");
+                  const cleanBlueprintPath = options.fromBlueprint.replace(/^["']|["']$/g, "");
+                  const content = readFileSync(cleanBlueprintPath, "utf-8").replace(/^\uFEFF/, "");
                   const raw = JSON.parse(content);
                   const bp = upgradeBlueprint(raw);
+                  if (bp.entities.some((entity) => entity.security?.idempotent === true)) {
+                        throw new Error(
+                              "Blueprint requests durable idempotency, but no module-owned receipt/fingerprint contract exists. " +
+                              "Generation is refused until operation identity, fingerprint/version, transaction/retention, replay authorization and side-effect policies are defined."
+                        );
+                  }
                   const bpModule = toPascalCase(name || bp.module.name);
                   const { fromBlueprint: _ignored, ...rest } = options;
                   await newModuleCommand(bpModule, {
                         ...rest,
+                        blueprint: bp,
                         workspaceType: options.workspaceType ?? (bp.module as any).workspaceType ?? "Module",
                         contextScope: options.contextScope ?? (bp.module as any).contextScope ?? "TenantOnly",
                         featureFlag: (options.featureFlag ?? bp.module.featureFlag) ?? undefined,
@@ -75,13 +95,14 @@ export async function newModuleCommand(
                         }).join(",");
                         await newFeatureCommand(bpModule, entity.name, {
                               properties: propDsl,
-                              fromBlueprint: options.fromBlueprint,
+                              fromBlueprint: cleanBlueprintPath,
                               backendOnly: options.backendOnly,
                               frontendOnly: options.frontendOnly,
                               noCache: options.noCache,
                               noCleanerBgService: options.noCleanerBgService,
                               noCustomFields: options.noCustomFields,
                               withWebhooks: options.withWebhooks,
+                              lookupProvider: options.lookupProvider,
                               paradigm: entity.paradigm === "anemic" ? "standard" : "ddd",
                               stateMachine: entity.stateMachine ? `${entity.stateMachine.field}:${entity.stateMachine.transitions.map((t: any) => `${t.action}=${t.from.join("|")}~${t.to}`).join("/")}` : undefined,
                               dryRun: options.dryRun,
@@ -129,7 +150,12 @@ export async function newModuleCommand(
                         return !isNaN(num) && num >= 0 && num <= 360 ? undefined : "Must be 0-360";
                   },
             });
-            if (!wt || !cs || !ff || !hue) {
+            const lookupChoice = hue && !options.withNoEntity ? await selectPrompt(
+                  "Will another module need to select this entity? Generate the Name picker only for a small reference catalog: substring search can scan its authorized rows. Tenant scope and field restrictions are enforced.",
+                  [{ value: "no", label: "No (recommended default)" }, { value: "yes", label: "Yes, generate Name lookup" }],
+                  "no"
+            ) : "no";
+            if (!wt || !cs || !ff || !hue || lookupChoice === null) {
                   log.warn("Cancelled — no files were created.");
                   return;
             }
@@ -138,6 +164,7 @@ export async function newModuleCommand(
             contextScope = cs;
             featureFlag = ff;
             colorHue = parseInt(hue, 10);
+            if (lookupChoice === "yes") options.lookupProvider = true;
       }
 
       log.header(`SCRIPE CLI New Module: ${moduleName}`);
@@ -155,6 +182,14 @@ export async function newModuleCommand(
       // generators/frontend/module-generator.ts), so it's hoisted above both
       // `if` blocks rather than declared inside the backend-only block.
       const withCustomFields = !options.noCustomFields;
+      if (options.lookupProvider && options.withNoEntity) {
+            log.error("--lookup-provider requires an initial entity. Omit --with-no-entity or add the provider with a later feature.");
+            process.exit(1);
+      }
+      if (options.lookupProvider && options.noCustomFields) {
+            log.error("--lookup-provider requires an entity-type catalog. Remove --no-custom-fields or add an explicit catalog registration.");
+            process.exit(1);
+      }
 
       // ── Backend ──
       if (!options.frontendOnly) {
@@ -168,6 +203,7 @@ export async function newModuleCommand(
                         withNoEntity: options.withNoEntity,
                         withWebhooks: options.withWebhooks,
                         withCustomFields,
+                        lookupProvider: options.lookupProvider,
                         workspaceType,
                         contextScope,
                         featureFlag,
@@ -175,6 +211,7 @@ export async function newModuleCommand(
                         homeRoute,
                         platformHomeRoute: platformHomeRoute || undefined,
                         requiredPermission: requiredPermission || undefined,
+                        blueprint: options.blueprint,
                   });
                   backendCount = result.filesCreated.length;
                   modifiedCount += result.filesModified.length;
@@ -195,6 +232,7 @@ export async function newModuleCommand(
                         withCustomFields,
                         entityName: options.entity,
                         withNoEntity: options.withNoEntity,
+                        blueprint: options.blueprint,
                   });
                   frontendCount = result.filesCreated.length;
                   modifiedCount += result.filesModified.length;
@@ -218,6 +256,63 @@ export async function newModuleCommand(
       log.summary(`Module "${moduleName}" generated successfully!`, summaryItems);
 
       if (!options.dryRun) {
+            try {
+                  const { writeFileSync, mkdirSync } = await import("node:fs");
+                  const { join } = await import("node:path");
+                  const blueprintDir = join(config.rootDir, ".scripe", "blueprints");
+                  mkdirSync(blueprintDir, { recursive: true });
+                  const bpPath = join(blueprintDir, `${moduleName}.blueprint.json`);
+                  const defaultEntityName = toPascalCase(options.entity || moduleName.replace(/s$/, ""));
+                  const persistedBp = options.blueprint
+                        ? {
+                              ...options.blueprint,
+                              module: {
+                                    ...options.blueprint.module,
+                                    name: moduleName,
+                              },
+                        }
+                        : {
+                              version: 1 as const,
+                              source: "cli" as const,
+                              module: {
+                                    name: moduleName,
+                                    stack: options.backendOnly ? ("backend" as const) : options.frontendOnly ? ("frontend" as const) : ("full" as const),
+                                    workspaceType: workspaceType === "Admin" ? ("Host" as const) : ("Module" as const),
+                                    contextScope: contextScope === "PlatformOnly" ? ("Global" as const) : contextScope === "Both" ? ("CrossTenant" as const) : ("TenantOnly" as const),
+                                    featureFlag: featureFlag || null,
+                                    colorHue,
+                                    homeRoute: homeRoute || null,
+                                    platformHomeRoute: platformHomeRoute || null,
+                                    requiredPermission: requiredPermission || null,
+                              },
+                              entities: options.withNoEntity
+                                    ? []
+                                    : [
+                                          {
+                                                name: defaultEntityName,
+                                                paradigm: "ddd" as const,
+                                                properties: [
+                                                      { name: "Name", type: "string" as const, required: true, maxLength: 200 },
+                                                      { name: "Description", type: "string" as const, required: false, maxLength: 1000 },
+                                                ],
+                                                relations: [],
+                                                enterprise: {
+                                                      multiTenant: contextScope !== "PlatformOnly",
+                                                      softDelete: !options.noCleanerBgService,
+                                                      auditTrail: true,
+                                                      customFields: withCustomFields,
+                                                      webhooks: !!options.withWebhooks,
+                                                      cache: !options.noCache,
+                                                      lookupProvider: options.lookupProvider ? { enabled: true, displayField: "Name", searchFields: ["Name"] } : undefined,
+                                                },
+                                          },
+                                    ],
+                        };
+                  writeFileSync(bpPath, JSON.stringify(persistedBp, null, 2) + "\n", "utf-8");
+            } catch {
+                  // Non-critical blueprint persistence failure
+            }
+
             log.info("Next steps:");
             console.log("  1. Review generated files");
             console.log(`  2. Add entities: scripe new-feature ${moduleName} <Entity> --properties "..."`);

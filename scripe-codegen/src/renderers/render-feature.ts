@@ -20,6 +20,12 @@ export function renderFeature(
   if (!entitySpec) {
     throw new Error(`Entity "${entityName}" not found in blueprint "${bp.module.name}".`);
   }
+  if (entitySpec.security?.idempotent === true) {
+    throw new Error(
+      `Entity "${entityName}" requests durable idempotency, but the current generator has no module-owned receipt/fingerprint contract. ` +
+      "Define operation identity, fingerprint/version, receipt transaction/retention, replay authorization and side-effect policy before generating this capability."
+    );
+  }
 
   const moduleNaming = createNamingContext(bp.module.name);
   const entityNaming = createNamingContext(entitySpec.name);
@@ -38,6 +44,7 @@ export function renderFeature(
   const rawProps: ParsedProperty[] = entitySpec.properties.map(p => propertySpecToParsedProperty(p, entitySpec.name));
 
   const enrichedProperties = rawProps.map(p => {
+    const bpProp = entitySpec.properties.find(bp => bp.name === p.name);
     const enumCsharpType = p.isEnum ? `${entityNaming.name}${p.name}` : p.csharpType;
     return {
       ...p,
@@ -45,6 +52,7 @@ export function renderFeature(
       csharpType: p.isEnum ? enumCsharpType : p.csharpType,
       csharpResponseType: p.isEnum ? "string" : p.csharpType,
       isPhysicalFk: p.isForeignKey && p.relationshipType !== "cross-module-guid",
+      auditRedacted: bpProp?.isPii ?? p.isPii ?? false,
       hasPrecision: p.precision !== undefined || p.scale !== undefined,
       precisionValue: p.precision ?? 18,
       scaleValue: p.scale ?? 2,
@@ -92,6 +100,42 @@ export function renderFeature(
     };
   });
 
+  const optimisticConcurrency = entitySpec.enterprise?.optimisticConcurrency === true;
+  const multiTenant = entitySpec.enterprise?.multiTenant !== false;
+  const rawGdpr = entitySpec.enterprise?.gdprRetention;
+  const gdprRetention = rawGdpr
+    ? typeof rawGdpr === "object"
+      ? { days: rawGdpr.days || 90, anonymizePii: Boolean(rawGdpr.anonymizePii) }
+      : { days: 90, anonymizePii: true }
+    : undefined;
+  const rowFilter = entitySpec.security?.rowFilter || (multiTenant ? "TenantOnly" : "None");
+  const hasTenantIdProperty = enrichedProperties.some(p => p.name.toLowerCase() === "tenantid");
+  const hasTenantScope = multiTenant || hasTenantIdProperty || ["TenantOnly", "TenantAndOwner"].includes(rowFilter);
+  const generateTenantIdProperty = (multiTenant || ["TenantOnly", "TenantAndOwner"].includes(rowFilter)) && !hasTenantIdProperty;
+  const adminOnly = entitySpec.security?.adminOnly === true;
+  const autoSequenceProperties = enrichedProperties.filter(p => Boolean(p.autoSequencePattern));
+  const hasAutoSequence = autoSequenceProperties.length > 0;
+
+  // Lookup provider resolution
+  const rawLookup = entitySpec.enterprise?.lookupProvider ?? entitySpec.lookup;
+  const lookupConfig = typeof rawLookup === "object" ? rawLookup : undefined;
+  const hasLookupProvider = rawLookup === true || Boolean(lookupConfig && lookupConfig.enabled !== false) || entitySpec.kind === "lookup";
+  const stringNonPiiProps = enrichedProperties.filter(p => p.csharpType.startsWith("string") && !p.isForeignKey && !p.isPii);
+  const lookupDisplayField = lookupConfig?.displayField || stringNonPiiProps[0]?.name || firstSearchableProperty;
+  const activeProperty = enrichedProperties.find(p => p.name.toLowerCase() === "isactive" && p.csharpType.replace(/\?$/, "") === "bool");
+  const lookupHasIsActive = Boolean(activeProperty);
+  const lookupIsActiveNullable = activeProperty?.csharpType.endsWith("?") === true || activeProperty?.isNullable === true;
+  const lookupSearchProperties = lookupConfig?.searchFields && lookupConfig.searchFields.length > 0
+    ? lookupConfig.searchFields.map(f => {
+        const match = enrichedProperties.find(p => p.name.toLowerCase() === f.toLowerCase());
+        return { name: match?.name || f, isNullable: match?.isNullable ?? false };
+      })
+    : (stringNonPiiProps.length > 0 ? stringNonPiiProps : [{ name: lookupDisplayField, isNullable: false }]).map(p => ({
+        name: p.name,
+        isNullable: p.isNullable ?? false,
+      }));
+  const entityTypeModulePrefix = (lookupConfig?.modulePrefix || moduleNaming.kebabName).toLowerCase();
+
   const templateContext: Record<string, unknown> = {
     module: moduleNaming,
     entity: entityNaming,
@@ -103,6 +147,28 @@ export function renderFeature(
     withWebhooks,
     withCustomFields,
     cleanerBgService,
+    optimisticConcurrency,
+    multiTenant,
+    hasTenantScope,
+    generateTenantIdProperty,
+    gdprRetention,
+    rowFilter,
+    adminOnly,
+    autoSequenceProperties,
+    hasAutoSequence,
+    lookupProvider: hasLookupProvider,
+    lookupDisplayField,
+    lookupHasIsActive,
+    lookupIsActiveNullable,
+    lookupRepositoryClass: `${entityNaming.name}Repository`,
+    lookupSearchProperties,
+    entityTypeModulePrefix,
+    ui: entitySpec.ui ? {
+      ...entitySpec.ui,
+      kanbanGroupField: entitySpec.ui.kanbanGroupField ? toCamelCase(entitySpec.ui.kanbanGroupField) : undefined,
+      calendarDateField: entitySpec.ui.calendarDateField ? toCamelCase(entitySpec.ui.calendarDateField) : undefined,
+    } : undefined,
+    entityLocales: entitySpec.locales,
     targetFramework: "net10.0",
     hasEnums,
     enumProperties,
@@ -167,6 +233,19 @@ export function renderFeature(
       content: renderBundledTemplate("backend/feature/FeatureSearchSpec.cs.hbs", templateContext),
       status: "NEW",
     });
+
+    if (hasLookupProvider) {
+      files.push({
+        path: `${backendModule}/${moduleNaming.name}.Domain/Specifications/${entityNaming.name}LookupSearchSpec.cs`,
+        content: renderBundledTemplate("backend/feature/FeatureLookupSearchSpec.cs.hbs", templateContext),
+        status: "NEW",
+      });
+      files.push({
+        path: `${backendModule}/${moduleNaming.name}.Application/Services/${entityNaming.name}EntityLookupProvider.cs`,
+        content: renderBundledTemplate("backend/feature/FeatureEntityLookupProvider.cs.hbs", templateContext),
+        status: "NEW",
+      });
+    }
 
     // 6. Commands & Handlers
     files.push({
@@ -277,6 +356,18 @@ export function renderFeature(
       content: renderBundledTemplate("backend/module/GetEntityByIdQueryHandlerTests.cs.hbs", templateContext),
       status: "NEW",
     });
+    if (hasLookupProvider) {
+      files.push({
+        path: `${testsDir}/Services/${entityNaming.name}EntityLookupProviderTests.cs`,
+        content: renderBundledTemplate("backend/feature/FeatureEntityLookupProviderTests.cs.hbs", templateContext),
+        status: "NEW",
+      });
+      files.push({
+        path: `${testsDir}/Persistence/${entityNaming.name}LookupRepositoryScopeTests.cs`,
+        content: renderBundledTemplate("backend/feature/FeatureLookupRepositoryScopeTests.cs.hbs", templateContext),
+        status: "NEW",
+      });
+    }
 
     // Wiring intents for Backend Feature
     wiring.push({
@@ -290,6 +381,13 @@ export function renderFeature(
       module: moduleNaming.name,
       entity: entityNaming.name,
     });
+    if (hasLookupProvider) {
+      wiring.push({
+        kind: "infra-di-lookup",
+        module: moduleNaming.name,
+        entity: entityNaming.name,
+      });
+    }
     wiring.push({
       kind: "app-di-mapper",
       module: moduleNaming.name,

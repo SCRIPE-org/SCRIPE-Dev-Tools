@@ -20,17 +20,24 @@ public sealed class Update{{entity.name}}CommandHandler : IRequestHandler<Update
     private readonly IIdEncryptionService _idEncryption;
     private readonly I{{module.name}}UnitOfWork _unitOfWork;
     private readonly ILocalizer _l;
+    {{#if distributedLock}}
+    private readonly IDistributedLock _distributedLock;
+    {{/if}}
 
     public Update{{entity.name}}CommandHandler(
         I{{entity.name}}Repository repository,
         IIdEncryptionService idEncryption,
         I{{module.name}}UnitOfWork unitOfWork,
-        ILocalizer localizer)
+        ILocalizer localizer{{#if distributedLock}},
+        IDistributedLock distributedLock{{/if}})
     {
         _repository = repository;
         _idEncryption = idEncryption;
         _unitOfWork = unitOfWork;
         _l = localizer;
+        {{#if distributedLock}}
+        _distributedLock = distributedLock;
+        {{/if}}
     }
 
     public async Task<Result> Handle(Update{{entity.name}}Command request, CancellationToken ct)
@@ -44,17 +51,42 @@ public sealed class Update{{entity.name}}CommandHandler : IRequestHandler<Update
         }
         var id = idDecrypted.Value;
 
+        {{#if distributedLock}}
+        await using var lockHandle = await _distributedLock.TryAcquireAsync($"{{module.kebabName}}:{{entity.kebabName}}:{id}", TimeSpan.FromSeconds(10), ct);
+        if (lockHandle is null)
+        {
+            return Error.Conflict("LockFailed", "Resource is currently locked by another operation.");
+        }
+        {{/if}}
+
         var entity = await _repository.GetByIdAsync(id, ct);
         if (entity == null || entity.IsDeleted)
         {
             return Error.NotFound(ErrorCodes.NotFound, _l.NotFound("{{entity.camelName}}"));
         }
 
+        {{#if optimisticConcurrency}}
+        if (!string.IsNullOrEmpty(request.RowVersion) && entity.RowVersion is not null)
+        {
+            var currentVersion = Convert.ToBase64String(entity.RowVersion);
+            if (!string.Equals(currentVersion, request.RowVersion, StringComparison.Ordinal))
+            {
+                return Error.Conflict("ConcurrencyConflict", "The record was modified by another user.");
+            }
+        }
+        {{/if}}
+
+        {{#if isDdd}}
         entity.UpdateDetails(
             {{#each properties}}
             request.{{name}}{{#unless @last}},{{/unless}}
             {{/each}}
         );
+        {{else}}
+        {{#each properties}}
+        entity.{{name}} = request.{{name}};
+        {{/each}}
+        {{/if}}
 
         await _unitOfWork.SaveChangesAsync(ct);
         return Result.Success();

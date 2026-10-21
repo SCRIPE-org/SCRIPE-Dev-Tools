@@ -37,7 +37,7 @@ export function parseForeignKey(name: string, parts: string[], _modifiers: strin
 // ─── Enum ─────────────────────────────────────────────────────────────────────
 
 export function parseEnum(name: string, valuesStr: string, modifiers: string[], isNullable: boolean): ParsedProperty {
-  const enumValues = valuesStr.split("|").map(v => v.trim());
+  const enumValues = valuesStr.split(/[|,]/).map(v => v.trim()).filter(Boolean);
   const isRequired = modifiers.some(m => m.toLowerCase() === "required");
   const defaultValue = extractDefault(modifiers);
   let zodType = `z.enum([${enumValues.map(v => `"${v}"`).join(", ")}])`;

@@ -14,7 +14,7 @@
     "./schema/blueprint.v1.json": "./schema/blueprint.v1.json"
   },
   "scripts": {
-    "bundle:templates": "tsx scripts/bundle-templates.ts",
+    "bundle:templates": "node scripts/bundle-templates.mjs",
     "prebuild": "npm run bundle:templates",
     "build": "tsc",
     "test": "vitest run",

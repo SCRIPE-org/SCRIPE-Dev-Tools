@@ -66,6 +66,10 @@ export interface ParsedProperty {
       showInForm?: boolean;
       showInDetail?: boolean;
       isReadOnly?: boolean;
+      /** Optional generated sequence policy supplied by blueprint/property modifiers. */
+      autoSequencePattern?: string;
+      /** Legacy frontend pin alias accepted while CLI and codegen schemas converge. */
+      pinColumn?: "left" | "right" | "none";
       relationshipType?: "intra-module-fk" | "cross-module-guid" | "one-to-many-collection";
 }
 
@@ -162,11 +166,26 @@ export function parseProperties(input: string): ParsedProperty[] {
 
       if (!cleaned) return [];
 
-      return cleaned
-            .split(",")
-            .map((p) => p.trim())
-            .filter(Boolean)
-            .map(parseOneProperty);
+      const tokens: string[] = [];
+      let current = "";
+      let depth = 0;
+      for (const ch of cleaned) {
+            if (ch === "(") {
+                  depth++;
+                  current += ch;
+            } else if (ch === ")") {
+                  depth = Math.max(0, depth - 1);
+                  current += ch;
+            } else if (ch === "," && depth === 0) {
+                  if (current.trim()) tokens.push(current.trim());
+                  current = "";
+            } else {
+                  current += ch;
+            }
+      }
+      if (current.trim()) tokens.push(current.trim());
+
+      return tokens.map(parseOneProperty);
 }
 
 /**

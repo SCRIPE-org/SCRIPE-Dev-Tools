@@ -21,26 +21,65 @@ public sealed class Create{{entity.name}}CommandHandler : IRequestHandler<Create
     private readonly IIdEncryptionService _idEncryption;
     private readonly I{{module.name}}UnitOfWork _unitOfWork;
     private readonly ILocalizer _l;
+    {{#if distributedLock}}
+    private readonly IDistributedLock _distributedLock;
+    {{/if}}
+    {{#if hasAutoSequence}}
+    private readonly ISequenceGenerator _sequenceGenerator;
+    {{/if}}
 
     public Create{{entity.name}}CommandHandler(
         I{{entity.name}}Repository repository,
         IIdEncryptionService idEncryption,
         I{{module.name}}UnitOfWork unitOfWork,
-        ILocalizer localizer)
+        ILocalizer localizer{{#if distributedLock}},
+        IDistributedLock distributedLock{{/if}}{{#if hasAutoSequence}},
+        ISequenceGenerator sequenceGenerator{{/if}})
     {
         _repository = repository;
         _idEncryption = idEncryption;
         _unitOfWork = unitOfWork;
         _l = localizer;
+        {{#if distributedLock}}
+        _distributedLock = distributedLock;
+        {{/if}}
+        {{#if hasAutoSequence}}
+        _sequenceGenerator = sequenceGenerator;
+        {{/if}}
     }
 
     public async Task<Result<string>> Handle(Create{{entity.name}}Command request, CancellationToken ct)
     {
+        {{#if distributedLock}}
+        await using var lockHandle = await _distributedLock.TryAcquireAsync("{{module.kebabName}}:{{entity.kebabName}}:create", TimeSpan.FromSeconds(10), ct);
+        if (lockHandle is null)
+        {
+            return Error.Conflict("LockFailed", "Resource is currently locked by another operation.");
+        }
+        {{/if}}
+        {{#each properties}}
+        {{#if autoSequencePattern}}
+        var seq{{name}} = string.IsNullOrWhiteSpace(request.{{name}})
+            ? await _sequenceGenerator.NextAsync("{{../module.name}}.{{../entity.name}}.{{name}}", "{{autoSequencePattern}}", ct)
+            : request.{{name}};
+        {{/if}}
+        {{/each}}
+
+        {{#if isDdd}}
         var entity = {{entity.name}}.Create(
             {{#each properties}}
-            request.{{name}}{{#unless @last}},{{/unless}}
+            {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}}{{#unless @last}},{{/unless}}
             {{/each}}
         );
+        {{else}}
+        var entity = new {{entity.name}}
+        {
+            Id = Guid.NewGuid(),
+            {{#each properties}}
+            {{name}} = {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}},
+            {{/each}}
+        };
+        {{/if}}
 
         await _repository.AddAsync(entity, ct);
         await _unitOfWork.SaveChangesAsync(ct);

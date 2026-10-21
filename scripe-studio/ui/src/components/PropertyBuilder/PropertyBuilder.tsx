@@ -24,7 +24,7 @@ import {
   Layers,
   Globe,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 
 export type PropertyType =
   | "string"
@@ -323,6 +323,8 @@ export function serializeProperties(properties: PropertyItem[]): string {
       if (p.isSortable === false) parts.push("nosort");
       else if (p.isSortable) parts.push("sortable");
       if (p.isReadOnly || p.isComputed || p.autoSequencePattern) parts.push("readonly");
+      if (p.autoSequencePattern) parts.push(`seq(${p.autoSequencePattern})`);
+      if (p.pinColumn && p.pinColumn !== "none") parts.push(`pin(${p.pinColumn})`);
       if (p.showInList === false) parts.push("hidelist");
       if (p.showInForm === false) parts.push("hideform");
       if (p.showInDetail === false) parts.push("hidedetail");

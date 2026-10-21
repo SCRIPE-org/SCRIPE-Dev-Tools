@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import {
   Search, LayoutDashboard, Blocks, FolderTree, Play, Wand2, Terminal,
   Database, Container, KeyRound, Package, ShieldCheck, FlaskConical,
-  Languages, Activity, Settings, ArrowRight, Zap, Command, Undo2,
+  Languages, Activity, Settings, ArrowRight, Zap, Undo2,
   Sparkles, BookOpen, Palette, Layers,
 } from "lucide-react";
 import { cn } from "@/lib/utils";

@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import {
   Database, Plus, RefreshCcw, Sprout, Trash2, ArrowUpCircle, WifiOff, HardDrive, RotateCcw,
-  History, Camera, GitCompare, UserX, Download, Upload, Cpu, ShieldCheck, Mail, Sparkles,
+  History, Camera, GitCompare, UserX, Download, Upload, Cpu, ShieldCheck, Mail,
 } from "lucide-react";
 import { engineApi, type ScripeConfig, type ModuleInfo } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";

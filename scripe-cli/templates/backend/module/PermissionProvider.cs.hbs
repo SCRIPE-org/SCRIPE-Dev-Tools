@@ -5,15 +5,8 @@ namespace {{module.name}}.Infrastructure.Providers;
 /// <summary>
 /// {{module.name}} module permission provider.
 ///
-/// Owns all CRUD permissions for {{entity.namePlural}} and supplies them
+/// Owns all CRUD permissions for {{module.name}} entities and supplies them
 /// to the global PermissionSeeder via the IModulePermissionProvider DI pattern.
-///
-/// ARCHITECTURE: Zero dependency on Identity's PermissionSeeder.cs.
-/// Adding new entities: append PermissionDefinition entries here.
-/// The DatabaseSeeder discovers all providers at startup via
-///   GetServices&lt;IModulePermissionProvider&gt;()
-///
-/// OWNED RESOURCES: {{entity.kebabNamePlural}}
 /// </summary>
 public sealed class {{module.name}}PermissionProvider : IModulePermissionProvider
 {
@@ -22,6 +15,21 @@ public sealed class {{module.name}}PermissionProvider : IModulePermissionProvide
     public IReadOnlyList<PermissionDefinition> GetPermissions() =>
         new List<PermissionDefinition>
         {
+            {{#if permissionEntries}}
+            {{#each permissionEntries}}
+            new(
+                Resource: "{{resource}}",
+                Action: "{{action}}",
+                DescriptionEn: "{{descriptionEn}}",
+                DescriptionAr: "{{descriptionAr}}",
+                NameEn: "{{nameEn}}",
+                NameAr: "{{nameAr}}",
+                Category: "{{category}}",
+                RequiredModule: "{{requiredModule}}"{{#if defaultRolesLiteral}},
+                DefaultRoles: [{{{defaultRolesLiteral}}}]{{/if}}
+            ),
+            {{/each}}
+            {{else if entity}}
             // ── {{entity.name}} Management ──
             new(
                 Resource: "{{entity.kebabNamePlural}}",
@@ -63,5 +71,6 @@ public sealed class {{module.name}}PermissionProvider : IModulePermissionProvide
                 Category: "{{module.name}} Management",
                 RequiredModule: "{{module.name}}"
             ),
+            {{/if}}
         }.AsReadOnly();
 }

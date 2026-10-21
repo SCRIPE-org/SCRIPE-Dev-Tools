@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Building2, Download, FileText, ChevronDown, ChevronRight, Filter,
-  AlertTriangle, CheckCircle2, Info, Search, RefreshCw, Layers, BarChart3,
+  AlertTriangle, Info, Search, RefreshCw, Layers, BarChart3,
   ArrowUpRight, ArrowDownRight, Minus, XCircle, Shield, Code2, Eye, EyeOff, Wand2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -40,7 +40,7 @@ function scoreLabel(score: number) {
   return "Critical";
 }
 function severityColor(s: string) {
-  return s === "critical" ? "text-red-400" : s === "warning" ? "text-amber-400" : "text-blue-400";
+  return s === 'critical' ? 'text-red-400' : s === 'warning' ? 'text-amber-400' : 'text-blue-400';
 }
 function severityBg(s: string) {
   return s === "critical" ? "bg-red-500/10 border-red-500/20 text-red-400"
@@ -241,7 +241,7 @@ export default function ArchitecturePage() {
   const toggleModule = (key: string) => {
     setExpandedModules(prev => {
       const next = new Set(prev);
-      next.has(key) ? next.delete(key) : next.add(key);
+      if (next.has(key)) next.delete(key); else next.add(key);
       return next;
     });
   };

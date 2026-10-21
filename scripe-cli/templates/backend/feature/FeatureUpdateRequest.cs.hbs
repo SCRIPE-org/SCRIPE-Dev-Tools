@@ -20,4 +20,7 @@ public sealed class Update{{entity.name}}Request
 public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} = null!;{{/if}}
 
 {{/each}}
+{{#if optimisticConcurrency}}
+public string? RowVersion { get; set; }
+{{/if}}
 }

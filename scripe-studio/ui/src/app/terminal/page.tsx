@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useState, useRef } from "react";
 import {
   Terminal as TerminalIcon, Plus, X, Play, Square, WifiOff, Trash2, Loader2,
 } from "lucide-react";
 import { cn, stripAnsi } from "@/lib/utils";
-import { engineApi, type RunningCommand, type CommandRecord } from "@/lib/engine-client";
+import { engineApi, type CommandRecord } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
 import { toast } from "sonner";
 
@@ -30,7 +29,7 @@ function classifyLine(line: string): string {
 }
 
 export default function TerminalPage() {
-  const { connected, socket, enginePort, onCommandOutput } = useEngine({ enableSocket: true, pollInterval: 5_000 });
+  const { connected, socket, enginePort } = useEngine({ enableSocket: true, pollInterval: 5_000 });
   const [tabs, setTabs] = useState<TerminalTab[]>([{
     id: "default",
     label: "Terminal 1",
@@ -54,7 +53,7 @@ export default function TerminalPage() {
         const running = await engineApi.getRunningCommands();
         if (running.length === 0) return;
 
-        const newTabs: TerminalTab[] = running.map((cmd, i) => ({
+        const newTabs: TerminalTab[] = running.map((cmd) => ({
           id: cmd.id,
           label: cmd.command.slice(0, 30),
           commandId: cmd.id,

@@ -39,6 +39,10 @@ export interface ParsedProperty {
   showInForm?: boolean;
   showInDetail?: boolean;
   isReadOnly?: boolean;
+  autoSequencePattern?: string;
+  ui?: {
+    pin?: "left" | "right" | "none";
+  };
   relationshipType?: "intra-module-fk" | "cross-module-guid" | "one-to-many-collection";
 }
 
@@ -134,11 +138,26 @@ export function parseProperties(input: string): ParsedProperty[] {
 
   if (!cleaned) return [];
 
-  return cleaned
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map(parseOneProperty);
+  const tokens: string[] = [];
+  let current = "";
+  let depth = 0;
+  for (const ch of cleaned) {
+    if (ch === "(") {
+      depth++;
+      current += ch;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+    } else if (ch === "," && depth === 0) {
+      if (current.trim()) tokens.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) tokens.push(current.trim());
+
+  return tokens.map(parseOneProperty);
 }
 
 function parseOneProperty(definition: string): ParsedProperty {
@@ -256,6 +275,7 @@ export function propertySpecToParsedProperty(spec: PropertySpec, entityName?: st
       showInDetail: spec.ui?.detail,
       isReadOnly: spec.ui?.readOnly,
       uiWidget: spec.ui?.widget,
+      ui: spec.ui?.pin ? { pin: spec.ui.pin } : undefined,
     };
   }
 
@@ -300,7 +320,9 @@ export function propertySpecToParsedProperty(spec: PropertySpec, entityName?: st
     showInList: spec.ui?.list,
     showInForm: spec.ui?.form,
     showInDetail: spec.ui?.detail,
-    isReadOnly: spec.ui?.readOnly,
+    isReadOnly: spec.ui?.readOnly || Boolean(spec.autoSequencePattern),
+    autoSequencePattern: spec.autoSequencePattern,
     uiWidget: spec.ui?.widget,
+    ui: spec.ui?.pin ? { pin: spec.ui.pin } : undefined,
   };
 }

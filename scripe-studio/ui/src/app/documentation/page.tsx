@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import {
-  BookOpen, RefreshCw, FileText, Globe, Heart,
+  BookOpen, RefreshCw, Globe, Heart,
   FolderTree, BarChart3, Languages, CheckCircle2, XCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
-import { LangSelect, TreeView, HealthBadge } from "./components";
+import { LangSelect, TreeView } from "./components";
 import { OverviewTab } from "./overview-tab";
 import { HealthTab } from "./health-tab";
 

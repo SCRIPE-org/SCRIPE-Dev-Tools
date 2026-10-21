@@ -107,19 +107,19 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     id: "enterprise.optimisticConcurrency",
     name: "Optimistic Concurrency (RowVersion)",
     category: "enterprise",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Only present in Venue module; deferred to Core Sub-Project F."
+    supported: true,
+    status: "supported",
+    evidence: "Core.Domain/Abstractions/IConcurrencyAwareEntity.cs and BaseDbContext.cs",
+    description: "Automatic RowVersion concurrency token generation and HTTP 409 Conflict checking."
   },
   "enterprise.gdprRetention": {
     id: "enterprise.gdprRetention",
     name: "Declarative GDPR Retention",
     category: "enterprise",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Declarative entity-level GDPR retention policies; deferred to Sub-Project F."
+    supported: true,
+    status: "supported",
+    evidence: "Core.Domain/Abstractions/GdprRetentionAttribute.cs and SoftDeleteCleanupJob.cs",
+    description: "Declarative entity-level GDPR retention policies enforced by SoftDeleteCleanupJob."
   },
   "property.isPii": {
     id: "property.isPii",
@@ -134,10 +134,10 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     id: "property.autoSequencePattern",
     name: "Auto-Numbering Sequences",
     category: "property",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Database-backed auto-number sequence generator; deferred to Sub-Project F."
+    supported: true,
+    status: "supported",
+    evidence: "Core.Application/Abstractions/ISequenceGenerator.cs and SequenceGenerator.cs",
+    description: "Distributed-lock-backed auto-number sequence generator with pattern tokens."
   },
   "relations.intraModule": {
     id: "relations.intraModule",
@@ -194,9 +194,9 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     name: "Idempotent Commands",
     category: "concurrency",
     supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Declarative [IdempotentEndpoint] filter; deferred to Sub-Project F."
+    status: "unsupported",
+    evidence: "Core.Infrastructure/Security/IdempotentEndpointAttribute.cs is cache-backed and has no durable module receipt/fingerprint contract.",
+    description: "Blueprint selection is refused until operation identity, canonical fingerprint/version, receipt transaction/retention and replay policy are module-owned."
   },
   "security.rowFilter.tenantOnly": {
     id: "security.rowFilter.tenantOnly",
@@ -210,19 +210,19 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     id: "security.rowFilter.ownerOrDept",
     name: "Owner / Department Row Scoping",
     category: "security",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Automated row-level ownership and department scoping; deferred to Sub-Project F."
+    supported: true,
+    status: "supported",
+    evidence: "Core.Domain/Abstractions/IDataScopedEntities.cs and BaseDbContext.ApplyRowSecurityFilters",
+    description: "Automated row-level ownership and department scoping in BaseDbContext."
   },
   "security.defaultRoleGrants": {
     id: "security.defaultRoleGrants",
     name: "Default Role Grants Map",
     category: "security",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Static role-to-permission grant mapping in Core seeder; deferred to Sub-Project F."
+    supported: true,
+    status: "supported",
+    evidence: "PermissionDefinition.DefaultRoles and RoleAndAdminSeeder.SyncDefaultRoleGrantsAsync",
+    description: "Declarative role-to-permission grant mapping in module permission providers."
   },
   "ui.viewMode.table": {
     id: "ui.viewMode.table",
@@ -236,10 +236,10 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     id: "ui.viewMode.extended",
     name: "Kanban / CardGrid / Calendar / SplitPane",
     category: "ui",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Extended view modes in GenericCrudView; deferred to Sub-Project F."
+    supported: true,
+    status: "supported",
+    evidence: "SCRIPE-Frontend/src/core/crud/components/generic-crud-view.tsx",
+    description: "Extended view modes (Kanban, CardGrid, Calendar, SplitPane) in GenericCrudView."
   },
   "ui.formSurface.modalOrPage": {
     id: "ui.formSurface.modalOrPage",
@@ -253,10 +253,10 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     id: "ui.formSurface.drawerOrWizard",
     name: "SlideOverDrawer / Wizard",
     category: "ui",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Per-entity drawer or step wizard; deferred to Sub-Project F."
+    supported: true,
+    status: "supported",
+    evidence: "SCRIPE-Frontend/src/core/crud/components/generic-modal.tsx",
+    description: "Per-entity slide-over drawer or multi-step wizard form surface in GenericModal."
   },
   "ui.bulkActions.delete": {
     id: "ui.bulkActions.delete",
@@ -270,19 +270,19 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     id: "ui.bulkActions.exportImportPrint",
     name: "Bulk CSV Export/Import & PDF Print",
     category: "ui",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Built-in CRUD export/import actions; deferred to Sub-Project F."
+    supported: true,
+    status: "supported",
+    evidence: "SCRIPE-Frontend/src/core/crud/components/generic-crud-view.tsx",
+    description: "Built-in CRUD CSV export/import and PDF print actions in GenericCrudView."
   },
   "ui.columnPinning": {
     id: "ui.columnPinning",
     name: "Column Pinning",
     category: "ui",
-    supported: false,
-    status: "deferred",
-    targetSubproject: "F",
-    description: "Left/right column pinning (only stickyActions supported currently); deferred to F."
+    supported: true,
+    status: "supported",
+    evidence: "SCRIPE-Frontend/src/core/crud/components/generic-table.tsx",
+    description: "Left/right column pinning via sticky CSS positioning in GenericTable."
   }
 };
 
@@ -294,87 +294,22 @@ export function isCapabilitySupported(id: string): boolean {
 export function getUnsupportedBlueprintDiagnostics(bp: BlueprintV1): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
-  for (const entity of bp.entities) {
-    if (entity.enterprise?.optimisticConcurrency) {
-      diagnostics.push({
-        code: "CAPABILITY_DEFERRED",
-        message: "Optimistic concurrency (RowVersion) is deferred to Core Sub-Project F.",
-        severity: "error",
-        capabilityId: "enterprise.optimisticConcurrency",
-        entity: entity.name,
-        path: `entities[${entity.name}].enterprise.optimisticConcurrency`
-      });
-    }
+  for (const [capId, cap] of Object.entries(PLATFORM_CAPABILITIES)) {
+    const isRequested = capId === "concurrency.idempotentCommand"
+      ? bp.entities.some((entity) => entity.security?.idempotent === true)
+      : false;
 
-    if (entity.enterprise?.gdprRetention) {
+    if (!cap.supported && isRequested) {
       diagnostics.push({
-        code: "CAPABILITY_DEFERRED",
-        message: "Declarative GDPR retention is deferred to Core Sub-Project F.",
+        code: "CAPABILITY_UNSUPPORTED",
+        message: `Capability '${cap.name}' (${capId}) is not supported.`,
         severity: "error",
-        capabilityId: "enterprise.gdprRetention",
-        entity: entity.name,
-        path: `entities[${entity.name}].enterprise.gdprRetention`
+        capabilityId: capId,
+        path: `capabilities[${capId}]`
       });
-    }
-
-    if (entity.security?.rowFilter && entity.security.rowFilter !== "None" && entity.security.rowFilter !== "TenantOnly") {
-      diagnostics.push({
-        code: "CAPABILITY_DEFERRED",
-        message: `Row filter '${entity.security.rowFilter}' is deferred to Sub-Project F. Only 'TenantOnly' or 'None' is currently supported.`,
-        severity: "error",
-        capabilityId: "security.rowFilter.ownerOrDept",
-        entity: entity.name,
-        path: `entities[${entity.name}].security.rowFilter`
-      });
-    }
-
-    if (entity.ui?.viewModes?.some(vm => vm !== "Table")) {
-      diagnostics.push({
-        code: "CAPABILITY_DEFERRED",
-        message: "Extended view modes (Kanban, CardGrid, Calendar, SplitPane) are deferred to Sub-Project F.",
-        severity: "error",
-        capabilityId: "ui.viewMode.extended",
-        entity: entity.name,
-        path: `entities[${entity.name}].ui.viewModes`
-      });
-    }
-
-    if (entity.ui?.formSurface && entity.ui.formSurface !== "Modal" && entity.ui.formSurface !== "FullPage") {
-      diagnostics.push({
-        code: "CAPABILITY_DEFERRED",
-        message: `Form surface '${entity.ui.formSurface}' is deferred to Sub-Project F. Use 'Modal' or 'FullPage'.`,
-        severity: "error",
-        capabilityId: "ui.formSurface.drawerOrWizard",
-        entity: entity.name,
-        path: `entities[${entity.name}].ui.formSurface`
-      });
-    }
-
-    if (entity.ui?.bulk?.csvExport || entity.ui?.bulk?.csvImport || entity.ui?.bulk?.pdfPrint) {
-      diagnostics.push({
-        code: "CAPABILITY_DEFERRED",
-        message: "Built-in CRUD CSV export/import and PDF print are deferred to Sub-Project F.",
-        severity: "error",
-        capabilityId: "ui.bulkActions.exportImportPrint",
-        entity: entity.name,
-        path: `entities[${entity.name}].ui.bulk`
-      });
-    }
-
-    for (const prop of entity.properties) {
-      if (prop.ui?.pin && prop.ui.pin !== "none") {
-        diagnostics.push({
-          code: "CAPABILITY_DEFERRED",
-          message: `Column pinning on property '${prop.name}' is deferred to Sub-Project F.`,
-          severity: "error",
-          capabilityId: "ui.columnPinning",
-          entity: entity.name,
-          property: prop.name,
-          path: `entities[${entity.name}].properties[${prop.name}].ui.pin`
-        });
-      }
     }
   }
 
+  void bp;
   return diagnostics;
 }

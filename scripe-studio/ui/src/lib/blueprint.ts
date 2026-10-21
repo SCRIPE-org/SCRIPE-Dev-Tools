@@ -1,9 +1,74 @@
 // Studio-side model for `.scripe-blueprint.json` (shared format with `scripe new-module --from-blueprint`).
-import {
-  serializeProperties,
-  type PropertyItem,
-  type PropertyType,
-} from "@/components/PropertyBuilder/PropertyBuilder";
+import type {
+  PropertyItem,
+  PropertyType,
+} from "../components/PropertyBuilder/PropertyBuilder";
+
+export function serializeProperties(properties: PropertyItem[]): string {
+  return properties
+    .filter((p) => p.name.trim().length > 0)
+    .map((p) => {
+      let typePart: string = p.type;
+      if (p.type === "enum") {
+        const vals =
+          p.enumValues && p.enumValues.length > 0
+            ? p.enumValues.join("|")
+            : "Default";
+        typePart = `enum(${vals})`;
+      } else if (p.type === "FK") {
+        typePart = `FK:${p.fkEntity || "Entity"}`;
+      }
+
+      const parts = [p.name.trim(), typePart];
+      if (p.isRequired && p.type !== "bool") parts.push("required");
+
+      if (p.type === "string") {
+        if (p.maxLength && p.maxLength !== 200) parts.push(`max(${p.maxLength})`);
+        if (p.minLength && p.minLength > 0) parts.push(`min(${p.minLength})`);
+        if (p.format && p.format !== "none") parts.push(`format(${p.format})`);
+      }
+
+      if (p.type === "int" || p.type === "decimal") {
+        if (p.minValue !== undefined && !Number.isNaN(p.minValue))
+          parts.push(`min(${p.minValue})`);
+        if (p.maxValue !== undefined && !Number.isNaN(p.maxValue))
+          parts.push(`max(${p.maxValue})`);
+      }
+
+      if (p.type === "decimal") {
+        if (p.precision && p.precision !== 18) parts.push(`precision(${p.precision})`);
+        if (p.scale !== undefined && p.scale !== 2) parts.push(`scale(${p.scale})`);
+        if (p.format && p.format !== "none") parts.push(`format(${p.format})`);
+      }
+
+      if (p.type === "FK" && p.relationshipType === "cross-module-guid") {
+        parts.push("rel(cross)");
+      }
+
+      if (p.isUnique) parts.push("unique");
+      else if (p.isIndexed) parts.push("index");
+
+      if (p.isEncryptedPii) parts.push("pii");
+      if (p.isSearchable) parts.push("searchable");
+      if (p.isFilterable) parts.push("filterable");
+      if (p.isSortable === false) parts.push("nosort");
+      else if (p.isSortable) parts.push("sortable");
+      if (p.isReadOnly || p.isComputed || p.autoSequencePattern) parts.push("readonly");
+      if (p.showInList === false) parts.push("hidelist");
+      if (p.showInForm === false) parts.push("hideform");
+      if (p.showInDetail === false) parts.push("hidedetail");
+      if (p.uiWidget && p.uiWidget !== "auto") parts.push(`widget(${p.uiWidget})`);
+      if (p.pinColumn && p.pinColumn !== "none") parts.push(`pin(${p.pinColumn})`);
+      if (p.autoSequencePattern) parts.push(`seq(${p.autoSequencePattern})`);
+
+      if (p.defaultValue && p.defaultValue.trim().length > 0) {
+        parts.push(`default(${p.defaultValue.trim()})`);
+      }
+
+      return parts.join(":");
+    })
+    .join(",");
+}
 
 export interface EnterpriseToggles {
   webhooks: boolean;
@@ -105,7 +170,9 @@ export const DEFAULT_ENTERPRISE: EnterpriseToggles = {
   outbox: true,
   optimisticConcurrency: true,
   distributedLock: false,
-  idempotencyKey: true,
+  // Idempotency is command-specific and requires module-owned receipt and
+  // fingerprint policy; never opt every generated entity in by default.
+  idempotencyKey: false,
 };
 
 export const DEFAULT_SECURITY_POLICY: SecurityGovernanceDef = {
@@ -145,6 +212,7 @@ export function prop(
   type: PropertyType,
   extra: Partial<PropertyItem> = {},
 ): PropertyItem {
+  const isPii = Boolean(extra.isEncryptedPii);
   return {
     id: newId("prop"),
     name,
@@ -153,10 +221,10 @@ export function prop(
     maxLength: type === "string" ? 200 : undefined,
     precision: type === "decimal" ? 18 : undefined,
     scale: type === "decimal" ? 2 : undefined,
-    isSearchable: type === "string",
+    isSearchable: isPii ? false : type === "string",
     isFilterable: type === "enum" || type === "bool" || type === "FK",
     isSortable: true,
-    showInList: true,
+    showInList: isPii ? false : true,
     showInForm: true,
     showInDetail: true,
     ...extra,
@@ -427,9 +495,9 @@ export function parsePropertyDsl(dsl: string): PropertyItem[] {
     const item = prop(name, type, { enumValues, fkEntity, relationshipType: rel, isRequired: false });
     for (const m of mods) {
       if (m === "required") item.isRequired = true;
-      else if (/^max\(/.test(m)) { const v = Number(m.slice(4, -1)); if (type === "string") item.maxLength = v; else item.maxValue = v; }
-      else if (/^min\(/.test(m)) { const v = Number(m.slice(4, -1)); if (type === "string") item.minLength = v; else item.minValue = v; }
-      else if (/^default\(/.test(m)) item.defaultValue = m.slice(8, -1);
+      else if (m.startsWith("max(")) { const v = Number(m.slice(4, -1)); if (type === "string") item.maxLength = v; else item.maxValue = v; }
+      else if (m.startsWith("min(")) { const v = Number(m.slice(4, -1)); if (type === "string") item.minLength = v; else item.minValue = v; }
+      else if (m.startsWith("default(")) item.defaultValue = m.slice(8, -1);
       else if (m === "unique") { item.isUnique = true; item.isIndexed = true; }
       else if (m === "index") item.isIndexed = true;
       else if (m === "pii") item.isEncryptedPii = true;
@@ -440,10 +508,12 @@ export function parsePropertyDsl(dsl: string): PropertyItem[] {
       else if (m === "hidelist") item.showInList = false;
       else if (m === "hideform") item.showInForm = false;
       else if (m === "hidedetail") item.showInDetail = false;
-      else if (/^precision\(/.test(m)) item.precision = Number(m.slice(10, -1));
-      else if (/^scale\(/.test(m)) item.scale = Number(m.slice(6, -1));
-      else if (/^format\(/.test(m)) item.format = m.slice(7, -1) as PropertyItem["format"];
-      else if (/^widget\(/.test(m)) item.uiWidget = m.slice(7, -1) as PropertyItem["uiWidget"];
+      else if (m.startsWith("precision(")) item.precision = Number(m.slice(10, -1));
+      else if (m.startsWith("scale(")) item.scale = Number(m.slice(6, -1));
+      else if (m.startsWith("format(")) item.format = m.slice(7, -1) as PropertyItem["format"];
+      else if (m.startsWith("widget(")) item.uiWidget = m.slice(7, -1) as PropertyItem["uiWidget"];
+      else if (m.startsWith("seq(")) { item.autoSequencePattern = m.slice(4, -1); item.isReadOnly = true; }
+      else if (m.startsWith("pin(")) item.pinColumn = m.slice(4, -1) as PropertyItem["pinColumn"];
       else if (m === "rel(cross)") item.relationshipType = "cross-module-guid";
     }
     return item;
@@ -464,7 +534,7 @@ export function fromBlueprintJson(raw: unknown): ModuleDraft {
     return makeEntity(e.name, props, {
       icon: e.icon ?? "Box",
       paradigm: e.paradigm === "standard" ? "standard" : "ddd",
-      enterprise: { ...DEFAULT_ENTERPRISE, ...(e.options ?? {}) },
+      enterprise: { ...DEFAULT_ENTERPRISE, ...e.options },
       stateMachine: e.stateMachine,
       compositeIndexes: Array.isArray(e.compositeIndexes) ? e.compositeIndexes : [],
       customEndpoints: Array.isArray(e.customEndpoints) ? e.customEndpoints : [],
@@ -495,7 +565,7 @@ export function downloadBlueprint(m: ModuleDraft): void {
 
 export const ENTITY_NAME_RE = /^[A-Z][A-Za-z0-9]*$/;
 
-import type { ModuleBlueprint as CodegenModuleBlueprint, EntitySpec as CodegenEntitySpec } from "@scripe/codegen";
+import type { BlueprintV1 as CodegenModuleBlueprint, EntitySpec as CodegenEntitySpec } from "@scripe/codegen";
 
 export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
   return {
@@ -503,72 +573,381 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
     version: 1,
     module: {
       name: m.module,
-      workspaceType: m.workspaceType === "Admin" ? "Core" : "Module",
+      stack: "full",
+      workspaceType: m.workspaceType === "Admin" ? "Host" : "Module",
+      contextScope:
+        m.contextScope === "PlatformOnly"
+          ? "Global"
+          : m.contextScope === "Both"
+            ? "CrossTenant"
+            : "TenantOnly",
+      featureFlag: m.featureFlag || null,
+      colorHue: m.colorHue ?? 220,
+      icon: m.icon || "Folder",
     },
-    entities: m.entities.map((e) => ({
-      name: e.name,
-      paradigm: e.paradigm === "standard" ? "anemic" : "ddd",
-      properties: e.properties.map((p) => ({
-        name: p.name,
-        type: (p.type === "FK" ? "guid" : p.type) as any,
-        required: p.isRequired !== false,
-        unique: Boolean(p.isUnique),
-        indexed: Boolean(p.isIndexed),
-        labelEn: p.labelEn,
-        labelAr: p.labelAr,
-        enumValues: p.enumValues,
-        defaultValue: p.defaultValue,
-        maxLength: p.maxLength,
-        minLength: p.minLength,
-        precision: p.precision ? [p.precision, p.scale ?? 2] : undefined,
-        scale: p.scale,
-        encrypted: Boolean(p.isEncryptedPii),
-      })),
-      relations: e.properties
-        .filter((p) => p.type === "FK" && p.fkEntity)
-        .map((p) => ({
-          name: p.name,
-          kind: p.relationshipType === "one-to-many-collection" ? ("OneToMany" as const) : ("ManyToOne" as const),
-          target: {
-            entity: p.fkEntity!,
-            module: p.relationshipType === "cross-module-guid" ? p.fkModule : undefined,
-          },
-          sourceEntity: e.name,
-          onDelete: p.relationshipType === "cross-module-guid" ? ("Restrict" as const) : ("Cascade" as const),
+    entities: m.entities.map((e) => {
+      // Invert rbacMatrix (role -> actions[]) into defaultRoleGrants (action -> roles[])
+      const defaultRoleGrants: Record<string, string[]> = {};
+      if (e.securityPolicy?.rbacMatrix) {
+        for (const [role, actions] of Object.entries(e.securityPolicy.rbacMatrix)) {
+          for (const act of actions) {
+            if (act === "View" || act === "Create" || act === "Update" || act === "Delete") {
+              if (!defaultRoleGrants[act]) defaultRoleGrants[act] = [];
+              if (!defaultRoleGrants[act].includes(role)) {
+                defaultRoleGrants[act].push(role);
+              }
+            }
+          }
+        }
+      }
+
+      const rowOwnership = e.securityPolicy?.rowOwnership ?? "TenantScoped";
+      const rowFilter: "OwnerOnly" | "DepartmentScoped" | "None" =
+        rowOwnership === "OwnerOnly"
+          ? "OwnerOnly"
+          : rowOwnership === "DepartmentScoped"
+            ? "DepartmentScoped"
+            : "None";
+
+      const formSurfaceMap: Record<string, "Modal" | "FullPage" | "SlideOverDrawer" | "Wizard"> = {
+        ModalDialog: "Modal",
+        SlideOverDrawer: "SlideOverDrawer",
+        FullPageWizard: "Wizard",
+      };
+
+      const rateLimitMap: Record<string, "per-user" | "mutation-api" | "read-api" | "Global"> = {
+        "per-user": "per-user",
+        "strict-write": "mutation-api",
+        "public-read": "read-api",
+        global: "Global",
+      };
+
+      return {
+        name: e.name,
+        icon: e.icon || "Box",
+        paradigm: e.paradigm === "standard" ? ("anemic" as const) : ("ddd" as const),
+        properties: e.properties
+          .filter((p) => !(p.type === "FK" && p.fkEntity))
+          .map((p) => ({
+            name: p.name,
+            type: (p.type === "FK" ? "guid" : p.type) as CodegenEntitySpec["properties"][number]["type"],
+            required: p.isRequired !== false,
+            unique: Boolean(p.isUnique),
+            indexed: Boolean(p.isIndexed || p.isUnique),
+            enumValues: p.enumValues,
+            defaultValue: p.defaultValue,
+            maxLength: p.maxLength,
+            minLength: p.minLength,
+            min: p.minValue,
+            max: p.maxValue,
+            pattern: p.regexPattern,
+            precision: p.precision !== undefined ? ([p.precision, p.scale ?? 2] as [number, number]) : undefined,
+            scale: p.scale,
+            isPii: Boolean(p.isEncryptedPii),
+            autoSequencePattern: p.autoSequencePattern || undefined,
+            labels:
+              p.labelEn || p.labelAr
+                ? {
+                    en: p.labelEn,
+                    ar: p.labelAr,
+                  }
+                : undefined,
+            ui: {
+              widget: p.uiWidget && p.uiWidget !== "auto" ? p.uiWidget : undefined,
+              colSpan: p.formColSpan,
+              pin: p.pinColumn,
+              list: p.isEncryptedPii ? false : p.showInList,
+              form: p.showInForm,
+              detail: p.showInDetail,
+              readOnly: p.isReadOnly,
+              searchable: p.isEncryptedPii ? false : p.isSearchable,
+              filterable: p.isFilterable,
+              sortable: p.isSortable,
+            },
+          })),
+        relations: e.properties
+          .filter((p) => p.type === "FK" && p.fkEntity)
+          .map((p) => {
+            const isCrossModule = Boolean(p.relationshipType === "cross-module-guid" || (p.fkModule && p.fkModule !== m.module));
+            const rawOnDelete = p.onDelete === "NoAction" ? "Restrict" : (p.onDelete ?? "Cascade");
+            return {
+              name: p.navigationName || p.fkEntity!,
+              kind:
+                p.cardinality === "OneToOne"
+                  ? ("OneToOne" as const)
+                  : p.relationshipType === "one-to-many-collection"
+                    ? ("OneToMany" as const)
+                    : ("ManyToOne" as const),
+              target: {
+                entity: p.fkEntity!,
+                module: isCrossModule ? (p.fkModule || "Identity") : undefined,
+              },
+              sourceEntity: e.name,
+              onDelete: isCrossModule ? undefined : (rawOnDelete as "Restrict" | "Cascade" | "SetNull"),
+              displayField: p.fkDisplayField,
+            };
+          }),
+        indexes: (e.compositeIndexes || [])
+          .filter((ix) => ix.columns && ix.columns.length > 0)
+          .map((ix) => ({
+            name: ix.name,
+            columns: ix.columns,
+            unique: Boolean(ix.isUnique),
+          })),
+        stateMachine: e.stateMachine,
+        endpoints: (e.customEndpoints || []).map((ep) => ({
+          name: ep.name,
+          method: ep.httpMethod,
+          route: ep.route,
+          emitsEvent: ep.emitsEvent || undefined,
         })),
-    })),
+        security: {
+          rateLimitPolicy: rateLimitMap[e.securityPolicy?.rateLimitPolicy ?? "per-user"] ?? "per-user",
+          adminOnly: m.workspaceType === "Admin",
+          rowFilter,
+          defaultRoleGrants,
+          distributedLock: Boolean(e.enterprise.distributedLock),
+          idempotent: Boolean(e.enterprise.idempotencyKey),
+        },
+        enterprise: {
+          webhooks: Boolean(e.enterprise.webhooks),
+          cache: e.enterprise.cache !== false,
+          customFields: e.enterprise.customFields !== false,
+          auditTrail: e.enterprise.auditTrail !== false,
+          softDelete: e.enterprise.softDelete !== false,
+          multiTenant: e.enterprise.multiTenant !== false,
+          outbox: e.enterprise.outbox !== false,
+          optimisticConcurrency: Boolean(e.enterprise.optimisticConcurrency),
+          gdprRetention: e.securityPolicy?.retentionDays
+            ? {
+                days: e.securityPolicy.retentionDays,
+                anonymizePii: Boolean(e.securityPolicy.gdprAnonymizePii),
+              }
+            : undefined,
+        },
+        ui: e.uiConfig
+          ? {
+              viewModes: e.uiConfig.viewModes,
+              defaultView: e.uiConfig.viewModes?.[0] ?? "Table",
+              kanbanGroupField: e.uiConfig.kanbanGroupByField || undefined,
+              calendarDateField: e.uiConfig.calendarDateField || undefined,
+              formSurface: formSurfaceMap[e.uiConfig.formSurface] ?? "SlideOverDrawer",
+              bulk: {
+                bulkDelete: Boolean(e.uiConfig.enableBulkDelete),
+                csvExport: Boolean(e.uiConfig.enableCsvExport),
+                csvImport: Boolean(e.uiConfig.enableCsvImport),
+                pdfPrint: Boolean(e.uiConfig.enablePdfPrint),
+              },
+            }
+          : undefined,
+        locales:
+          e.uiConfig?.titleEn || e.uiConfig?.titleAr
+            ? {
+                en: e.uiConfig?.titleEn
+                  ? { singular: e.uiConfig.titleEn, plural: `${e.uiConfig.titleEn}s` }
+                  : undefined,
+                ar: e.uiConfig?.titleAr
+                  ? { singular: e.uiConfig.titleAr, plural: e.uiConfig.titleAr }
+                  : undefined,
+              }
+            : undefined,
+      };
+    }),
   };
 }
 
 export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
   const entities: EntityDraft[] = bp.entities.map((e: CodegenEntitySpec) => {
-    const props: PropertyItem[] = e.properties.map((p: any) => ({
-      id: newId("prop"),
-      name: p.name,
-      type: (p.type === "guid" && e.relations?.some((r: any) => r.name === p.name) ? "FK" : p.type) as PropertyType,
-      isRequired: p.required !== false,
-      isUnique: Boolean(p.unique),
-      isIndexed: Boolean(p.indexed || p.unique),
-      labelEn: p.labelEn || p.name,
-      labelAr: p.labelAr,
-      enumValues: p.enumValues,
-      defaultValue: p.defaultValue,
-      maxLength: p.maxLength,
-      minLength: p.minLength,
-      precision: p.precision,
-      scale: p.scale,
-      isEncryptedPii: Boolean(p.encrypted),
-    }));
+    const props: PropertyItem[] = e.properties.map((p) => {
+      const rel = e.relations?.find((r) => `${r.name}Id` === p.name || r.name === p.name);
+      const isFk = Boolean(rel);
+      const isCross = Boolean(rel?.target.module && rel.target.module !== bp.module.name);
+      return {
+        id: newId("prop"),
+        name: p.name,
+        type: (isFk ? "FK" : p.type) as PropertyType,
+        isRequired: p.required !== false,
+        isUnique: Boolean(p.unique),
+        isIndexed: Boolean(p.indexed || p.unique),
+        fkEntity: rel?.target.entity,
+        fkModule: rel?.target.module,
+        cardinality: rel?.kind,
+        onDelete: rel?.onDelete,
+        fkDisplayField: rel?.displayField,
+        navigationName: rel?.name,
+        relationshipType: isFk
+          ? isCross
+            ? "cross-module-guid"
+            : rel?.kind === "OneToMany"
+              ? "one-to-many-collection"
+              : "intra-module-fk"
+          : undefined,
+        labelEn: p.labels?.en || p.name,
+        labelAr: p.labels?.ar,
+        enumValues: p.enumValues,
+        defaultValue: p.defaultValue,
+        maxLength: p.maxLength,
+        minLength: p.minLength,
+        minValue: p.min,
+        maxValue: p.max,
+        regexPattern: p.pattern,
+        precision: Array.isArray(p.precision) ? p.precision[0] : undefined,
+        scale: p.scale ?? (Array.isArray(p.precision) ? p.precision[1] : undefined),
+        isEncryptedPii: Boolean(p.isPii),
+        isSearchable: p.ui?.searchable,
+        isFilterable: p.ui?.filterable,
+        isSortable: p.ui?.sortable,
+        isReadOnly: p.ui?.readOnly,
+        showInList: p.ui?.list !== false,
+        showInForm: p.ui?.form !== false,
+        showInDetail: p.ui?.detail !== false,
+        uiWidget: p.ui?.widget as PropertyItem["uiWidget"],
+        formColSpan: p.ui?.colSpan === 2 ? 2 : 1,
+        pinColumn: p.ui?.pin,
+        autoSequencePattern: p.autoSequencePattern,
+      };
+    });
+
+    for (const rel of e.relations || []) {
+      const fkPropName = rel.name.endsWith("Id") ? rel.name : `${rel.name}Id`;
+      const alreadyExists = props.some(
+        (p) => p.name === fkPropName || p.name === rel.name || (p.type === "FK" && p.navigationName === rel.name),
+      );
+      if (!alreadyExists) {
+        const isCross = Boolean(rel.target.module && rel.target.module !== bp.module.name);
+        props.push({
+          id: newId("prop"),
+          name: fkPropName,
+          type: "FK",
+          isRequired: rel.required !== false,
+          isUnique: false,
+          isIndexed: true,
+          fkEntity: rel.target.entity,
+          fkModule: rel.target.module,
+          cardinality: rel.kind,
+          onDelete: rel.onDelete,
+          fkDisplayField: rel.displayField,
+          navigationName: rel.name,
+          relationshipType: isCross
+            ? "cross-module-guid"
+            : rel.kind === "OneToMany"
+              ? "one-to-many-collection"
+              : "intra-module-fk",
+          labelEn: rel.name,
+          isSearchable: false,
+          isFilterable: true,
+          isSortable: true,
+          showInList: true,
+          showInForm: true,
+          showInDetail: true,
+          formColSpan: 1,
+        });
+      }
+    }
+
+    // Reconstruct rbacMatrix from defaultRoleGrants if present
+    const rbacMatrix: Record<string, string[]> = { ...DEFAULT_SECURITY_POLICY.rbacMatrix };
+    if (e.security?.defaultRoleGrants && Object.keys(e.security.defaultRoleGrants).length > 0) {
+      for (const role of Object.keys(rbacMatrix)) {
+        rbacMatrix[role] = [];
+      }
+      for (const [action, roles] of Object.entries(e.security.defaultRoleGrants)) {
+        for (const r of roles || []) {
+          if (!rbacMatrix[r]) rbacMatrix[r] = [];
+          if (!rbacMatrix[r].includes(action)) rbacMatrix[r].push(action);
+        }
+      }
+    }
+
+    const rowFilter = e.security?.rowFilter ?? "None";
+    const rowOwnership: RowOwnershipPolicy =
+      rowFilter === "OwnerOnly" || rowFilter === "TenantAndOwner"
+        ? "OwnerOnly"
+        : rowFilter === "Department" || rowFilter === "DepartmentScoped"
+          ? "DepartmentScoped"
+          : "TenantScoped";
+
+    const surfaceReverseMap: Record<string, EntityUiConfigDef["formSurface"]> = {
+      Modal: "ModalDialog",
+      FullPage: "FullPageWizard",
+      Wizard: "FullPageWizard",
+      SlideOverDrawer: "SlideOverDrawer",
+    };
+
+    const gdprObj = typeof e.enterprise?.gdprRetention === "object" ? e.enterprise.gdprRetention : undefined;
 
     return makeEntity(e.name, props, {
+      icon: e.icon || "Box",
       paradigm: e.paradigm === "anemic" ? "standard" : "ddd",
+      enterprise: {
+        ...DEFAULT_ENTERPRISE,
+        webhooks: Boolean(e.enterprise?.webhooks),
+        cache: e.enterprise?.cache !== false,
+        customFields: e.enterprise?.customFields !== false,
+        auditTrail: e.enterprise?.auditTrail !== false,
+        softDelete: e.enterprise?.softDelete !== false,
+        multiTenant: e.enterprise?.multiTenant !== false,
+        outbox: e.enterprise?.outbox !== false,
+        optimisticConcurrency: Boolean(e.enterprise?.optimisticConcurrency),
+        distributedLock: Boolean(e.security?.distributedLock),
+        idempotencyKey: Boolean(e.security?.idempotent),
+      },
+      stateMachine: e.stateMachine,
+      compositeIndexes: (e.indexes || []).map((ix, idx) => ({
+        id: newId(`ix-${idx}`),
+        name: ix.name || `IX_${e.name}_${ix.columns.join("_")}`,
+        columns: ix.columns,
+        isUnique: Boolean(ix.unique),
+      })),
+      customEndpoints: (e.endpoints || []).map((ep, idx) => ({
+        id: newId(`ep-${idx}`),
+        name: ep.name,
+        httpMethod: (ep.method === "DELETE" ? "POST" : ep.method) as CustomEndpointDef["httpMethod"],
+        route: ep.route,
+        requestFields: "",
+        emitsEvent: ep.emitsEvent,
+      })),
+      securityPolicy: {
+        ...DEFAULT_SECURITY_POLICY,
+        rowOwnership,
+        rateLimitPolicy: (e.security?.rateLimitPolicy as RateLimitPolicyName) || "per-user",
+        retentionDays: gdprObj?.days ?? DEFAULT_SECURITY_POLICY.retentionDays,
+        gdprAnonymizePii: gdprObj?.anonymizePii ?? DEFAULT_SECURITY_POLICY.gdprAnonymizePii,
+        rbacMatrix,
+      },
+      uiConfig: {
+        ...DEFAULT_UI_CONFIG,
+        viewModes: (e.ui?.viewModes as EntityUiConfigDef["viewModes"]) ?? DEFAULT_UI_CONFIG.viewModes,
+        formSurface: surfaceReverseMap[e.ui?.formSurface || "SlideOverDrawer"] ?? "SlideOverDrawer",
+        kanbanGroupByField: e.ui?.kanbanGroupField,
+        calendarDateField: e.ui?.calendarDateField,
+        enableBulkDelete: e.ui?.bulk?.bulkDelete ?? DEFAULT_UI_CONFIG.enableBulkDelete,
+        enableCsvExport: e.ui?.bulk?.csvExport ?? DEFAULT_UI_CONFIG.enableCsvExport,
+        enableCsvImport: e.ui?.bulk?.csvImport ?? DEFAULT_UI_CONFIG.enableCsvImport,
+        enablePdfPrint: e.ui?.bulk?.pdfPrint ?? DEFAULT_UI_CONFIG.enablePdfPrint,
+        titleEn: e.locales?.en?.singular,
+        titleAr: e.locales?.ar?.singular,
+      },
     });
   });
 
   return {
     module: bp.module.name,
-    workspaceType: bp.module.workspaceType === "Core" ? "Admin" : "Module",
-    contextScope: "TenantOnly",
+    workspaceType: bp.module.workspaceType === "Host" ? "Admin" : "Module",
+    contextScope:
+      bp.module.contextScope === "Global"
+        ? "PlatformOnly"
+        : bp.module.contextScope === "CrossTenant"
+          ? "Both"
+          : "TenantOnly",
+    featureFlag: bp.module.featureFlag ?? undefined,
+    colorHue: bp.module.colorHue ?? undefined,
+    icon: bp.module.icon,
     entities,
   };
 }
+
+export function entitiesFromBlueprint(bp: CodegenModuleBlueprint): EntityDraft[] {
+  return fromModuleBlueprint(bp).entities;
+}
+

@@ -26,14 +26,78 @@ export function renderModule(
   const backendModule = layout.backendModulePath(moduleNaming.name);
   const frontendModule = layout.frontendModulePath(moduleNaming.name);
 
+  const permissionEntries: Array<Record<string, unknown>> = [];
+  for (const ent of bp.entities) {
+    const entNaming = createNamingContext(ent.name);
+    const roleGrantsMap = ent.security?.defaultRoleGrants || ent.security?.rbac || {};
+    const actions: Array<{ action: string; descEn: string; descAr: string; nameEn: string; nameAr: string }> = [
+      {
+        action: "view",
+        descEn: `View the list of ${entNaming.camelNamePlural} and their basic information.`,
+        descAr: `عرض قائمة ${entNaming.namePlural} ومعلوماتهم الأساسية.`,
+        nameEn: `View ${entNaming.namePlural}`,
+        nameAr: `عرض ${entNaming.namePlural}`,
+      },
+      {
+        action: "create",
+        descEn: `Create new ${entNaming.camelName} records.`,
+        descAr: `إنشاء سجلات ${entNaming.name} جديدة.`,
+        nameEn: `Create ${entNaming.name}`,
+        nameAr: `إنشاء ${entNaming.name}`,
+      },
+      {
+        action: "update",
+        descEn: `Modify existing ${entNaming.camelName} details.`,
+        descAr: `تعديل تفاصيل ${entNaming.name} الحالي.`,
+        nameEn: `Update ${entNaming.name}`,
+        nameAr: `تعديل ${entNaming.name}`,
+      },
+      {
+        action: "delete",
+        descEn: `Delete a ${entNaming.camelName} record (soft delete).`,
+        descAr: `حذف سجل ${entNaming.name} (حذف مؤقت).`,
+        nameEn: `Delete ${entNaming.name}`,
+        nameAr: `حذف ${entNaming.name}`,
+      },
+    ];
+
+    for (const act of actions) {
+      // Collect roles granted this action:
+      // Supports either action -> [roles] OR role -> [actions]
+      const grantedRoles = new Set<string>();
+      for (const [k, vals] of Object.entries(roleGrantsMap)) {
+        if (!Array.isArray(vals)) continue;
+        if (k.toLowerCase() === act.action) {
+          for (const r of vals) grantedRoles.add(r);
+        } else if (vals.some(v => v.toLowerCase() === act.action || v === "*")) {
+          grantedRoles.add(k);
+        }
+      }
+      const rolesArr = Array.from(grantedRoles);
+      permissionEntries.push({
+        resource: entNaming.kebabNamePlural,
+        action: act.action,
+        descriptionEn: act.descEn,
+        descriptionAr: act.descAr,
+        nameEn: act.nameEn,
+        nameAr: act.nameAr,
+        category: `${moduleNaming.name} Management`,
+        requiredModule: moduleNaming.name,
+        defaultRolesLiteral: rolesArr.length > 0 ? rolesArr.map(r => `"${r}"`).join(", ") : undefined,
+      });
+    }
+  }
+
   const context: Record<string, unknown> = {
     module: moduleNaming,
     entity: firstEntityNaming,
+    entityLocales: firstEntity?.locales,
+    permissionEntries: permissionEntries.length > 0 ? permissionEntries : undefined,
     targetFramework: "net10.0",
     workspaceType: bp.module.workspaceType || "Module",
     contextScope: bp.module.contextScope || "TenantOnly",
     featureFlag: bp.module.featureFlag,
-    colorHue: bp.module.colorHue,
+    colorHue: bp.module.colorHue ?? 220,
     homeRoute: bp.module.homeRoute,
     platformHomeRoute: bp.module.platformHomeRoute,
     requiredPermission: bp.module.requiredPermission,
@@ -103,6 +167,23 @@ export function renderModule(
     files.push({
       path: `${backendModule}/${moduleNaming.name}.Infrastructure/BackgroundJobs/${moduleNaming.name}SoftDeleteCleanupJob.cs`,
       content: renderBundledTemplate("backend/module/SoftDeleteCleanupJob.cs.hbs", context),
+      status: "NEW",
+    });
+
+    // 5b. Providers & Module Seeder
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Infrastructure/Providers/${moduleNaming.name}PermissionProvider.cs`,
+      content: renderBundledTemplate("backend/module/PermissionProvider.cs.hbs", context),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Infrastructure/Providers/${moduleNaming.name}MenuProvider.cs`,
+      content: renderBundledTemplate("backend/module/MenuProvider.cs.hbs", context),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Infrastructure/Persistence/${moduleNaming.name}ModuleSeeder.cs`,
+      content: renderBundledTemplate("backend/module/ModuleSeeder.cs.hbs", context),
       status: "NEW",
     });
 

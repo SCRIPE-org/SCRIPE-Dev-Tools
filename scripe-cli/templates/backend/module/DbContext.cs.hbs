@@ -45,5 +45,6 @@ public DbSet<{{entity.name}}> {{entity.namePlural}} => Set<{{entity.name}}>();
                 base.OnModelCreating(modelBuilder);
                 modelBuilder.ApplyConfigurationsFromAssembly(typeof({{module.name}}DbContext).Assembly);
                 ApplyTenantFilters(modelBuilder);
+                ApplyRowSecurityFilters(modelBuilder);
                 }
                 }

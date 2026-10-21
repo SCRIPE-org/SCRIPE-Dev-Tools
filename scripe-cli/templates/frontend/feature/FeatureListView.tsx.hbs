@@ -36,6 +36,9 @@ const config: CrudConfig<{{entity.name}}> = {
       {{#if (eq formInputType "switch")}}
       render: (value: boolean) => value ? "✓" : "✗",
       {{/if}}
+      {{#if (and ui.pin (neq ui.pin "none"))}}
+      pin: "{{ui.pin}}",
+      {{/if}}
       sortable: true,
       },
       {{/each}}
@@ -45,6 +48,34 @@ const config: CrudConfig<{{entity.name}}> = {
       render: (value: string) => value ? new Date(value).toLocaleDateString() : "-",
       },
       ],
+      {{#if ui.viewModes}}
+      viewModes: [{{#each ui.viewModes}}"{{this}}"{{#unless @last}}, {{/unless}}{{/each}}],
+      {{/if}}
+      {{#if ui.defaultView}}
+      defaultView: "{{ui.defaultView}}",
+      {{/if}}
+      {{#if ui.kanbanGroupField}}
+      kanbanGroupField: "{{ui.kanbanGroupField}}",
+      {{/if}}
+      {{#if ui.calendarDateField}}
+      calendarDateField: "{{ui.calendarDateField}}",
+      {{/if}}
+      {{#if ui.formSurface}}
+      formSurface: "{{ui.formSurface}}",
+      {{/if}}
+      {{#if ui.bulk}}
+      bulkOptions: {
+      {{#if ui.bulk.csvExport}}
+      enableCsvExport: true,
+      {{/if}}
+      {{#if ui.bulk.csvImport}}
+      enableCsvImport: true,
+      {{/if}}
+      {{#if ui.bulk.pdfPrint}}
+      enablePdfPrint: true,
+      {{/if}}
+      },
+      {{/if}}
       createFields: [
       {{#each formProperties}}
       {

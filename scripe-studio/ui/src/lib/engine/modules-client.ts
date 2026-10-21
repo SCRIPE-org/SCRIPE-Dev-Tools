@@ -1,4 +1,5 @@
 // ─── Modules Client ──────────────────────────────────────────────
+import type { BlueprintV1 } from "@scripe/codegen";
 import { request } from "./http";
 import type { ModuleInfo, FrontendModuleEntry, PermissionDef, EndpointInfo, FeatureDef } from "./types";
 
@@ -9,6 +10,7 @@ export const modulesClient = {
     entity?: string; dryRun?: boolean; noCache?: boolean; noCleanerBgService?: boolean; noCustomFields?: boolean;
     workspaceType?: string; contextScope?: string; featureFlag?: string; colorHue?: number | string;
     homeRoute?: string; platformHomeRoute?: string; requiredPermission?: string;
+    blueprint?: BlueprintV1;
     entities?: {
       name: string; properties: string; paradigm?: "ddd" | "standard";
       options?: Record<string, boolean>;
@@ -27,6 +29,7 @@ export const modulesClient = {
     requiresTenantContext?: boolean; requiresPlatformContext?: boolean; featureFlag?: string;
     paradigm?: "ddd" | "standard";
     stateMachine?: string | { field: string; transitions: { action: string; from: string[]; to: string }[] };
+    blueprint?: BlueprintV1;
   }) =>
     request<{ id: string }>(`/modules/${moduleName}/add-feature`, {
       method: "POST",

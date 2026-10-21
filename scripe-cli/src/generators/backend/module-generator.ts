@@ -34,6 +34,7 @@ export interface BackendModuleOptions {
       withNoEntity?: boolean;
       /** Whether to include IWebhookEmitter on generated CRUD commands */
       withWebhooks?: boolean;
+      lookupProvider?: boolean;
       /** Whether to register this module's entity with the cross-module entity-type catalog (default: true) */
       withCustomFields?: boolean;
       workspaceType?: string;
@@ -43,6 +44,7 @@ export interface BackendModuleOptions {
       homeRoute?: string;
       platformHomeRoute?: string;
       requiredPermission?: string;
+      blueprint?: import("@scripe/codegen").BlueprintV1;
 }
 
 /**
@@ -59,6 +61,12 @@ export async function generateBackendModule(
       // a single check here closes traversal/absolute-path injection for all of them.
       assertSafeName(moduleName, "module name");
       if (moduleOptions.entityName) assertSafeName(moduleOptions.entityName, "entity name");
+      if (moduleOptions.blueprint?.entities.some((entity) => entity.security?.idempotent === true)) {
+            throw new Error(
+                  "Blueprint requests durable idempotency, but the CLI has no module-owned receipt/fingerprint contract. " +
+                  "Define operation identity, fingerprint/version, receipt transaction/retention, replay authorization and side-effect policy before generation."
+            );
+      }
       const naming = createNamingContext(moduleName);
       const moduleDir = join(config.paths.backend.modulesDir, naming.name);
       const templatesDir = config.paths.cli.templatesDir;
@@ -66,6 +74,7 @@ export async function generateBackendModule(
       const cleanerBgService = moduleOptions.cleanerBgService !== false; // default true
       const withNoEntity = moduleOptions.withNoEntity === true;
       const withWebhooks = moduleOptions.withWebhooks === true; // default false
+      const lookupProvider = moduleOptions.lookupProvider === true;
       const withCustomFields = moduleOptions.withCustomFields !== false; // default true
 
       // Resolve entity naming:
@@ -102,6 +111,69 @@ export async function generateBackendModule(
             filesModified: [],
       };
 
+      const bp = moduleOptions.blueprint;
+      const hasRowFilter = bp?.entities.some((e) => e.security?.rowFilter && e.security.rowFilter !== "None") ?? false;
+      const permissionEntries: Array<Record<string, unknown>> = [];
+      if (bp) {
+            for (const ent of bp.entities) {
+                  const entNaming = createNamingContext(ent.name);
+                  const roleGrantsMap = ent.security?.defaultRoleGrants || ent.security?.rbac || {};
+                  const actions: Array<{ action: string; descEn: string; descAr: string; nameEn: string; nameAr: string }> = [
+                        {
+                              action: "view",
+                              descEn: `View the list of ${entNaming.camelNamePlural} and their basic information.`,
+                              descAr: `عرض قائمة ${entNaming.namePlural} ومعلوماتهم الأساسية.`,
+                              nameEn: `View ${entNaming.namePlural}`,
+                              nameAr: `عرض ${entNaming.namePlural}`,
+                        },
+                        {
+                              action: "create",
+                              descEn: `Create new ${entNaming.camelName} records.`,
+                              descAr: `إنشاء سجلات ${entNaming.name} جديدة.`,
+                              nameEn: `Create ${entNaming.name}`,
+                              nameAr: `إنشاء ${entNaming.name}`,
+                        },
+                        {
+                              action: "update",
+                              descEn: `Modify existing ${entNaming.camelName} details.`,
+                              descAr: `تعديل تفاصيل ${entNaming.name} الحالي.`,
+                              nameEn: `Update ${entNaming.name}`,
+                              nameAr: `تعديل ${entNaming.name}`,
+                        },
+                        {
+                              action: "delete",
+                              descEn: `Delete a ${entNaming.camelName} record (soft delete).`,
+                              descAr: `حذف سجل ${entNaming.name} (حذف مؤقت).`,
+                              nameEn: `Delete ${entNaming.name}`,
+                              nameAr: `حذف ${entNaming.name}`,
+                        },
+                  ];
+                  for (const act of actions) {
+                        const grantedRoles = new Set<string>();
+                        for (const [k, vals] of Object.entries(roleGrantsMap)) {
+                              if (!Array.isArray(vals)) continue;
+                              if (k.toLowerCase() === act.action) {
+                                    for (const r of vals) grantedRoles.add(r);
+                              } else if (vals.some((v) => v.toLowerCase() === act.action || v === "*")) {
+                                    grantedRoles.add(k);
+                              }
+                        }
+                        const rolesArr = Array.from(grantedRoles);
+                        permissionEntries.push({
+                              resource: entNaming.kebabNamePlural,
+                              action: act.action,
+                              descriptionEn: act.descEn,
+                              descriptionAr: act.descAr,
+                              nameEn: act.nameEn,
+                              nameAr: act.nameAr,
+                              category: `${naming.name} Management`,
+                              requiredModule: naming.name,
+                              defaultRolesLiteral: rolesArr.length > 0 ? rolesArr.map((r) => `"${r}"`).join(", ") : undefined,
+                        });
+                  }
+            }
+      }
+
       const templateContext: Record<string, unknown> = {
             module: naming,
             targetFramework: config.defaults.targetFramework,
@@ -109,6 +181,11 @@ export async function generateBackendModule(
             withNoEntity,
             withWebhooks,
             withCustomFields,
+            lookupProvider,
+            lookupDisplayField: "Name",
+            lookupHasIsActive: false,
+            lookupRepositoryClass: entityNaming ? `${entityNaming.name}Repository` : "EntityRepository",
+            lookupSearchProperties: [{ name: "Name", isNullable: false }],
             entityTypeModulePrefix: naming.name.toLowerCase(),
             workspaceType: moduleOptions.workspaceType || "Module",
             contextScope: moduleOptions.contextScope || "TenantOnly",
@@ -117,6 +194,8 @@ export async function generateBackendModule(
             homeRoute: moduleOptions.homeRoute || `/${naming.kebabName}`,
             platformHomeRoute: moduleOptions.platformHomeRoute || null,
             requiredPermission: moduleOptions.requiredPermission || null,
+            hasRowFilter,
+            permissionEntries: permissionEntries.length > 0 ? permissionEntries : undefined,
             ...(entityNaming ? { entity: entityNaming } : {}),
       };
 
@@ -149,6 +228,14 @@ export async function generateBackendModule(
                   "backend/module/EntitySearchSpec.cs.hbs",
                   templateContext, templatesDir, result, dryRun
             );
+            if (lookupProvider) {
+                  await createProjectFile(
+                        join(domainDir, "Specifications"),
+                        `${entityNaming.name}LookupSearchSpec.cs`,
+                        "backend/module/EntityLookupSearchSpec.cs.hbs",
+                        templateContext, templatesDir, result, dryRun
+                  );
+            }
       }
 
       // ── 2. Create Application Project ──
@@ -165,6 +252,16 @@ export async function generateBackendModule(
       if (withCustomFields && !withNoEntity && entityNaming) {
             await createProjectFile(appDir, `${naming.name}EntityTypeCatalog.cs`, "backend/module/EntityTypeCatalog.cs.hbs", templateContext, templatesDir, result, dryRun);
             await createProjectFile(join(appDir, "Services"), `${naming.name}EntityExistenceChecker.cs`, "backend/module/EntityExistenceChecker.cs.hbs", templateContext, templatesDir, result, dryRun);
+      }
+
+      // The opt-in provider uses the generated module entity's explicit Name field and Core FLS resolver.
+      if (lookupProvider && entityNaming && !withNoEntity) {
+            await createProjectFile(
+                  join(appDir, "Services"),
+                  `${entityNaming.name}EntityLookupProvider.cs`,
+                  "backend/feature/FeatureEntityLookupProvider.cs.hbs",
+                  templateContext, templatesDir, result, dryRun
+            );
       }
 
       // Module-Specific Unit of Work Interface (Abstractions)
@@ -359,6 +456,21 @@ export async function generateBackendModule(
                   "backend/module/GetEntityByIdQueryHandlerTests.cs.hbs",
                   templateContext, templatesDir, result, dryRun
             );
+            if (lookupProvider) {
+                  await createProjectFile(
+                        join(testsProjectDir, "Services"),
+                        `${entityNaming.name}EntityLookupProviderTests.cs`,
+                        "backend/feature/FeatureEntityLookupProviderTests.cs.hbs",
+                        templateContext, templatesDir, result, dryRun
+                  );
+                  await createProjectFile(
+                        join(testsProjectDir, "Persistence"),
+                        `${entityNaming.name}LookupRepositoryScopeTests.cs`,
+                        "backend/feature/FeatureLookupRepositoryScopeTests.cs.hbs",
+                        { ...templateContext, lookupRepositoryClass: `${entityNaming.name}Repository` },
+                        templatesDir, result, dryRun
+                  );
+            }
       }
 
       // ── 4. Create Controller in Host (skipped if --with-no-entity) ──

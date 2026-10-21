@@ -13,8 +13,14 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
     {
         builder.HasKey(e => e.Id);
 
+        {{#if isDdd}}
         // AggregateRoot DomainEvents should not be mapped to EF database schema
         builder.Ignore(e => e.DomainEvents);
+        {{/if}}
+
+        {{#if optimisticConcurrency}}
+        builder.Property(e => e.RowVersion).IsConcurrencyToken();
+        {{/if}}
 
         {{#each properties}}
         {{#if isPhysicalFk}}

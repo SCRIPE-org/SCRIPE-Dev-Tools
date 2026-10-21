@@ -7,9 +7,9 @@ import { scanModules, scanPermissions, scanEndpoints, scanAllFrontendModules, sc
 import { executeCommand } from "../services/cli-executor.js";
 import { getPreference, setPreference } from "../services/database.js";
 import { sanitizeArg, sanitizeArgs, validateIdentifier, sanitizeOptional, sanitizeProperties } from "../utils/sanitize.js";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export class ModulesController implements IController {
   readonly name = "Modules";
@@ -133,20 +133,37 @@ export class ModulesController implements IController {
     router.post("/modules/create", (req: Request, res: Response) => {
       const {
         name, backendOnly, frontendOnly, withNoEntity, withWebhooks, entity, dryRun, noCache, noCleanerBgService, noCustomFields,
-        workspaceType, contextScope, featureFlag, colorHue, homeRoute, platformHomeRoute, requiredPermission, entities
+        workspaceType, contextScope, featureFlag, colorHue, homeRoute, platformHomeRoute, requiredPermission, entities, blueprint
       } = req.body;
       if (!name || typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9]*$/.test(name)) {
         res.status(400).json({ error: "Module name must be alphanumeric and start with a letter" });
         return;
       }
-      // Multi-entity blueprint: entities[] = [{ name, properties }] → temp blueprint + --from-blueprint
+      // Multi-entity blueprint: accept full BlueprintV1 or entities[] array → temp blueprint + --from-blueprint
       let blueprintFile: string | undefined;
-      if (Array.isArray(entities) && entities.length > 0) {
+      const blueprintsDir = join(scripeRoot, ".scripe", "blueprints");
+      if (blueprint && typeof blueprint === "object" && Array.isArray(blueprint.entities) && blueprint.entities.length > 0) {
+        try {
+          if (!dryRun) {
+            mkdirSync(blueprintsDir, { recursive: true });
+            const persistedBpPath = join(blueprintsDir, `${name}.blueprint.json`);
+            writeFileSync(persistedBpPath, JSON.stringify(blueprint, null, 2) + "\n", "utf8");
+            blueprintFile = persistedBpPath;
+          } else {
+            const dir = mkdtempSync(join(tmpdir(), "scripe-bp-"));
+            blueprintFile = join(dir, ".scripe-blueprint.json");
+            writeFileSync(blueprintFile, JSON.stringify(blueprint, null, 2), "utf8");
+          }
+        } catch (err: any) {
+          res.status(400).json({ error: err.message });
+          return;
+        }
+      } else if (Array.isArray(entities) && entities.length > 0) {
         try {
           const bpEntities = entities.map((e: any, i: number) => ({
             name: validateIdentifier(String(e?.name ?? ""), `entity #${i + 1} name`),
-            properties: sanitizeProperties(e?.properties),
-            paradigm: e?.paradigm === "standard" ? "standard" : e?.paradigm === "ddd" ? "ddd" : undefined,
+            properties: Array.isArray(e?.properties) ? e.properties : sanitizeProperties(e?.properties),
+            paradigm: e?.paradigm === "standard" || e?.paradigm === "anemic" ? e.paradigm : e?.paradigm === "ddd" ? "ddd" : undefined,
             options: e?.options && typeof e.options === "object" ? e.options : undefined,
             stateMachine: e?.stateMachine && typeof e.stateMachine === "object" ? e.stateMachine : undefined,
             relations: Array.isArray(e?.relations) ? e.relations : undefined,
@@ -166,9 +183,16 @@ export class ModulesController implements IController {
             colorHue: colorHue !== undefined && colorHue !== "" ? Number(colorHue) : undefined,
             entities: bpEntities,
           };
-          const dir = mkdtempSync(join(tmpdir(), "scripe-bp-"));
-          blueprintFile = join(dir, ".scripe-blueprint.json");
-          writeFileSync(blueprintFile, JSON.stringify(bp, null, 2), "utf8");
+          if (!dryRun) {
+            mkdirSync(blueprintsDir, { recursive: true });
+            const persistedBpPath = join(blueprintsDir, `${name}.blueprint.json`);
+            writeFileSync(persistedBpPath, JSON.stringify(bp, null, 2) + "\n", "utf8");
+            blueprintFile = persistedBpPath;
+          } else {
+            const dir = mkdtempSync(join(tmpdir(), "scripe-bp-"));
+            blueprintFile = join(dir, ".scripe-blueprint.json");
+            writeFileSync(blueprintFile, JSON.stringify(bp, null, 2), "utf8");
+          }
         } catch (err: any) {
           res.status(400).json({ error: err.message });
           return;
@@ -216,12 +240,55 @@ export class ModulesController implements IController {
       try {
         const {
           entity, properties, withWebhooks, backendOnly, frontendOnly, noController, noCache, noCleanerBgService, noCustomFields, dryRun,
-          requiresTenantContext, requiresPlatformContext, featureFlag, paradigm, stateMachine
+          requiresTenantContext, requiresPlatformContext, featureFlag, paradigm, stateMachine, blueprint
         } = req.body;
         const moduleName = validateIdentifier(String(req.params.name), "module name");
         const safeEntity = sanitizeArg(String(entity), "entity name");
         const safeProps = sanitizeProperties(properties);
+
+        let blueprintFile: string | undefined;
+        if (blueprint && typeof blueprint === "object" && Array.isArray(blueprint.entities)) {
+          try {
+            if (!dryRun) {
+              const targetBpPath = join(backendRoot, "src", "Modules", moduleName, ".scripe-blueprint.json");
+              const centralBpDir = join(scripeRoot, ".scripe", "blueprints");
+              const centralBpPath = join(centralBpDir, `${moduleName}.blueprint.json`);
+              let finalBp = blueprint;
+              const existingSource = existsSync(centralBpPath) ? centralBpPath : existsSync(targetBpPath) ? targetBpPath : undefined;
+              if (existingSource) {
+                try {
+                  const existing = JSON.parse(readFileSync(existingSource, "utf8"));
+                  if (Array.isArray(existing.entities)) {
+                    const byName = new Map<string, any>();
+                    for (const ex of existing.entities) {
+                      if (ex?.name) byName.set(ex.name, ex);
+                    }
+                    for (const inc of blueprint.entities) {
+                      if (inc?.name) byName.set(inc.name, inc);
+                    }
+                    finalBp = { ...existing, ...blueprint, entities: Array.from(byName.values()) };
+                  }
+                } catch {
+                  // Overwrite if existing blueprint is unreadable
+                }
+              }
+              mkdirSync(dirname(targetBpPath), { recursive: true });
+              writeFileSync(targetBpPath, JSON.stringify(finalBp, null, 2), "utf8");
+              mkdirSync(centralBpDir, { recursive: true });
+              writeFileSync(centralBpPath, JSON.stringify(finalBp, null, 2) + "\n", "utf8");
+              blueprintFile = centralBpPath;
+            } else {
+              const dir = mkdtempSync(join(tmpdir(), "scripe-bp-"));
+              blueprintFile = join(dir, ".scripe-blueprint.json");
+              writeFileSync(blueprintFile, JSON.stringify(blueprint, null, 2), "utf8");
+            }
+          } catch {
+            // Non-fatal if directory doesn't exist yet
+          }
+        }
+
         const args = ["new-feature", moduleName, safeEntity, "-p", `"${safeProps}"`];
+        if (blueprintFile) args.push("--from-blueprint", `"${blueprintFile}"`);
         if (backendOnly) args.push("--backend-only");
         if (frontendOnly) args.push("--frontend-only");
         if (noController) args.push("--no-controller");

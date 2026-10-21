@@ -23,15 +23,16 @@ import {
   ENTITY_NAME_RE,
   downloadBlueprint,
   fromBlueprintJson,
+  fromModuleBlueprint,
   makeEntity,
   prop,
+  toModuleBlueprint,
   type EntityDraft,
 } from "@/lib/blueprint";
+import { useBlueprintStore } from "@/stores/use-blueprint-store";
 import { toast } from "sonner";
 
 type DetailTab = "entities" | "frontend" | "actions";
-type ViewMode = "Table" | "Kanban" | "CardGrid" | "Calendar" | "SplitPane";
-type FormSurface = "ModalDialog" | "SlideOverDrawer" | "FullPageWizard";
 
 const defaultEntities = (): EntityDraft[] => [
   makeEntity("Item", [
@@ -46,13 +47,15 @@ export default function ModuleDetailPage() {
   const router = useRouter();
   const { connected, enginePort } = useEngine({ pollInterval: 10_000 });
   const { run } = useRunCommand();
+  const setStoreBlueprint = useBlueprintStore((s) => s.setBlueprint);
+  const setStoreWorkspaceModules = useBlueprintStore((s) => s.setWorkspaceModules);
   const [module, setModule] = useState<ModuleInfo | null>(null);
   const [allModules, setAllModules] = useState<ModuleInfo[]>([]);
   const [allModuleNames, setAllModuleNames] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<DetailTab>("entities");
 
-  // Add Feature Studio 2.0 state
+  // Add Feature Studio 3.0 state
   const [showAddFeature, setShowAddFeature] = useState(false);
   const [featureEntities, setFeatureEntities] = useState<EntityDraft[]>(defaultEntities);
   const [featureScope, setFeatureScope] = useState<"full" | "backend" | "frontend">("full");
@@ -60,9 +63,6 @@ export default function ModuleDetailPage() {
   const [featureNoCleaner, setFeatureNoCleaner] = useState(false);
   const [featureDryRun, setFeatureDryRun] = useState(false);
   const [featureFlag, setFeatureFlag] = useState("");
-  const [viewModes, setViewModes] = useState<ViewMode[]>(["Table", "Kanban"]);
-  const [formSurface, setFormSurface] = useState<FormSurface>("SlideOverDrawer");
-  const [autoLocales, setAutoLocales] = useState(true);
   const [addingFeature, setAddingFeature] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -90,13 +90,18 @@ export default function ModuleDetailPage() {
     );
   };
 
-  const toggleViewMode = (vm: ViewMode) => {
-    setViewModes(prev =>
-      prev.includes(vm)
-        ? prev.length > 1 ? prev.filter(v => v !== vm) : prev
-        : [...prev, vm]
+  useEffect(() => {
+    if (!name) return;
+    setStoreBlueprint(
+      toModuleBlueprint({
+        module: name,
+        workspaceType: "Module",
+        contextScope: "TenantOnly",
+        featureFlag: featureFlag.trim() || undefined,
+        entities: featureEntities,
+      })
     );
-  };
+  }, [name, featureFlag, featureEntities, setStoreBlueprint]);
 
   const refreshAll = useCallback(async () => {
     if (!connected || !name) return;
@@ -111,7 +116,22 @@ export default function ModuleDetailPage() {
     setModule(m ?? null);
     setFrontendModules(feModules);
     setMappedFrontends(mapping.frontendModules);
-  }, [connected, name]);
+    engineApi.getBlueprints().then((res) => {
+      if (res?.modules) setStoreWorkspaceModules(res.modules);
+    }).catch(() => {});
+    engineApi.getBlueprint(name).then((res) => {
+      if (res?.blueprint) {
+        if (res.blueprint.module.featureFlag) {
+          setFeatureFlag(res.blueprint.module.featureFlag);
+        }
+        const draft = fromModuleBlueprint(res.blueprint);
+        if (draft.entities.length > 0) {
+          setFeatureEntities(draft.entities);
+        }
+        setStoreBlueprint(res.blueprint);
+      }
+    }).catch(() => {});
+  }, [connected, name, setStoreWorkspaceModules, setStoreBlueprint]);
 
   useEffect(() => {
     if (!connected || !name) { setLoading(false); return; }
@@ -210,6 +230,13 @@ export default function ModuleDetailPage() {
     }
     setAddingFeature(true);
     try {
+      const bp = toModuleBlueprint({
+        module: name,
+        workspaceType: "Module",
+        contextScope: "TenantOnly",
+        featureFlag: featureFlag.trim() || undefined,
+        entities: featureEntities,
+      });
       for (const e of featureEntities) {
         const propsDsl = serializeProperties(e.properties);
         await engineApi.addFeature(name, e.name.trim(), propsDsl, {
@@ -225,6 +252,7 @@ export default function ModuleDetailPage() {
           noCleanerBgService: featureNoCleaner || undefined,
           dryRun: featureDryRun || undefined,
           featureFlag: featureFlag.trim() || undefined,
+          blueprint: bp,
         });
       }
       toast.success(
@@ -365,6 +393,7 @@ export default function ModuleDetailPage() {
             <div className="lg:col-span-7 space-y-4 min-w-0">
               <div className="p-4 rounded-xl bg-black/10 border border-[rgb(var(--border-subtle))]">
                 <EntityConfigBuilder
+                  moduleName={name || "ActiveModule"}
                   entities={featureEntities}
                   onChange={setFeatureEntities}
                   availableModules={allModuleNames}
@@ -375,46 +404,7 @@ export default function ModuleDetailPage() {
 
               {/* Scope & Execution Flags */}
               <div className="p-3.5 rounded-xl bg-black/15 border border-[rgb(var(--border-subtle))] space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[10px] uppercase tracking-wider font-semibold text-[rgb(var(--text-muted))] mb-1.5 block">
-                      Default View Modes
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"] as ViewMode[]).map((vm) => (
-                        <button key={vm} type="button" onClick={() => toggleViewMode(vm)}
-                          className={cn(
-                            "px-2 py-1 rounded-lg text-[10px] font-medium border transition-all cursor-pointer",
-                            viewModes.includes(vm)
-                              ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
-                              : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--surface-hover))]"
-                          )}>
-                          {vm}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-[10px] uppercase tracking-wider font-semibold text-[rgb(var(--text-muted))] mb-1.5 block">
-                      Create / Edit Form Surface
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(["ModalDialog", "SlideOverDrawer", "FullPageWizard"] as FormSurface[]).map((fs) => (
-                        <button key={fs} type="button" onClick={() => setFormSurface(fs)}
-                          className={cn(
-                            "px-2 py-1 rounded-lg text-[10px] font-medium border transition-all cursor-pointer",
-                            formSurface === fs
-                              ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                              : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--surface-hover))]"
-                          )}>
-                          {fs}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[rgb(var(--border-subtle))]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="text-[10px] text-[rgb(var(--text-muted))] mb-1 block">Target Scope</label>
                     <div className="flex gap-1">
@@ -441,11 +431,6 @@ export default function ModuleDetailPage() {
                     />
                   </div>
                   <div className="flex flex-wrap items-end gap-1.5">
-                    <label className={cn("px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer",
-                      autoLocales ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))]")}>
-                      <input type="checkbox" className="sr-only" checked={autoLocales} onChange={e => setAutoLocales(e.target.checked)} />
-                      EN + AR Locales
-                    </label>
                     <label className={cn("px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer",
                       featureNoController ? "bg-amber-500/15 text-amber-300 border-amber-500/30" : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))]")}>
                       <input type="checkbox" className="sr-only" checked={featureNoController} onChange={e => setFeatureNoController(e.target.checked)} />
@@ -481,6 +466,8 @@ export default function ModuleDetailPage() {
                 properties={primaryEntity?.properties ?? []}
                 paradigm={primaryEntity?.paradigm ?? "ddd"}
                 entities={featureEntities}
+                onChange={setFeatureEntities}
+                workspaceModules={allModules.map((m) => ({ module: m.name, entities: m.entities }))}
               />
             </div>
           </div>

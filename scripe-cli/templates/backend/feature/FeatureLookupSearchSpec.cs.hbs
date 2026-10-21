@@ -1,0 +1,17 @@
+using System.Linq.Expressions;
+using Core.Domain.Abstractions;
+using {{module.name}}.Domain.Entities;
+
+namespace {{module.name}}.Domain.Specifications;
+
+/// <summary>Explicit, generator-selected allowlist for cross-module lookup search.</summary>
+public sealed class {{entity.name}}LookupSearchSpec : Specification<{{entity.name}}>
+{
+    private readonly string _search;
+
+    public {{entity.name}}LookupSearchSpec(string search) => _search = search.Trim().ToLowerInvariant();
+
+    public override Expression<Func<{{entity.name}}, bool>> ToExpression() =>
+        e => {{#each lookupSearchProperties}}{{#if isNullable}}(e.{{name}} != null && e.{{name}}.ToLower().Contains(_search)){{else}}e.{{name}}.ToLower().Contains(_search){{/if}}{{#unless @last}} ||
+            {{/unless}}{{/each}};
+}

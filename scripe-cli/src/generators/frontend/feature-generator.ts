@@ -16,6 +16,7 @@ import type { ResolvedConfig } from "../../config/scripe-config.js";
 import type { ParsedProperty } from "../../parsers/property-parser.js";
 import { wireDIContainer, wireEntityPermissions } from "./module-wirers.js";
 import { resolveFrontendModulePath } from "../../utils/scanner.js";
+import type { EntitySpec } from "@scripe/codegen";
 
 export interface FrontendFeatureResult {
       filesCreated: string[];
@@ -25,24 +26,12 @@ export interface FrontendFeatureResult {
 export interface FrontendFeatureOptions {
       /** Whether to set entityTypeKey on the generated CrudConfig (default: true) */
       withCustomFields?: boolean;
+      /** Optional BlueprintV1 EntitySpec when invoked via --from-blueprint */
+      blueprintEntity?: EntitySpec;
 }
 
 /**
  * Generate frontend CRUD files for a feature entity within an existing module.
- *
- * Creates a nested sub-module structure:
- *   module/
- * di.ts parent DI (modified)
- * feature-name/
- * src/
- * domain/entities/
- * domain/interfaces/
- * data/models/
- * data/mappers/
- * data/services/
- * data/repositories/
- * presentation/viewmodels/
- *               presentation/views/
  */
 export async function generateFrontendFeature(
       moduleName: string,
@@ -56,7 +45,10 @@ export async function generateFrontendFeature(
       const entityNaming = createNamingContext(entityName);
       const templatesDir = config.paths.cli.templatesDir;
       const moduleDir = resolveFrontendModulePath(config.paths.frontend.modulesDir, moduleNaming.kebabName);
-      const withCustomFields = featureOptions.withCustomFields !== false; // default true
+      const bpEntity = featureOptions.blueprintEntity;
+      const withCustomFields = bpEntity?.enterprise?.customFields !== undefined
+            ? bpEntity.enterprise.customFields
+            : featureOptions.withCustomFields !== false; // default true
 
       // Validate module exists
       if (!existsSync(moduleDir) && !dryRun) {
@@ -72,10 +64,35 @@ export async function generateFrontendFeature(
       };
 
       // Enrich properties with camelCase names for frontend
-      const enrichedProperties = properties.map((p) => ({
-            ...p,
-            camelName: toCamelCase(p.name),
-      }));
+      const enrichedProperties = properties.map((p) => {
+            const bpProp = bpEntity?.properties.find((bp) => bp.name.toLowerCase() === p.name.toLowerCase());
+            const resolvedPin = bpProp?.ui?.pin && bpProp.ui.pin !== "none"
+                  ? bpProp.ui.pin
+                  : p.pinColumn && p.pinColumn !== "none"
+                        ? p.pinColumn
+                        : undefined;
+            const resolvedRequired = bpProp ? bpProp.required !== false : p.isRequired;
+            const resolvedZodType = bpProp && resolvedRequired && !p.isNullable
+                  ? p.zodType.replace(/\.optional\(\)$/, "")
+                  : p.zodType;
+            return {
+                  ...p,
+                  camelName: toCamelCase(p.name),
+                  zodType: resolvedZodType,
+                  pin: resolvedPin,
+                  ui: {
+                        ...bpProp?.ui,
+                        ...(resolvedPin ? { pin: resolvedPin } : {}),
+                  },
+                  isPii: bpProp?.isPii ?? p.isPii,
+                  isRequired: resolvedRequired,
+                  showInList: bpProp?.ui?.list ?? p.showInList,
+                  showInForm: bpProp?.ui?.form ?? p.showInForm,
+                  showInDetail: bpProp?.ui?.detail ?? p.showInDetail,
+                  isReadOnly: (bpProp?.ui?.readOnly ?? p.isReadOnly) || Boolean(bpProp?.autoSequencePattern ?? p.autoSequencePattern),
+                  uiWidget: bpProp?.ui?.widget ?? p.uiWidget,
+            };
+      });
 
       // List properties = first 5 non-FK visible in lists (PII is never listed)
       const listProperties = enrichedProperties
@@ -89,6 +106,8 @@ export async function generateFrontendFeature(
       const firstDisplay = enrichedProperties.find((p) => p.csharpType === "string" && !p.isForeignKey && !p.isPii);
       const firstDisplayProperty = firstDisplay ? toCamelCase(firstDisplay.name) : "id";
 
+      const uiSpec = bpEntity?.ui;
+
       const context = {
             module: moduleNaming,
             entity: entityNaming,
@@ -97,6 +116,11 @@ export async function generateFrontendFeature(
             formProperties,
             firstDisplayProperty,
             withCustomFields,
+            ui: uiSpec ? {
+                  ...uiSpec,
+                  kanbanGroupField: uiSpec.kanbanGroupField ? toCamelCase(uiSpec.kanbanGroupField) : undefined,
+                  calendarDateField: uiSpec.calendarDateField ? toCamelCase(uiSpec.calendarDateField) : undefined,
+            } : undefined,
             // See the matching comment in generators/frontend/module-generator.ts: computed
             // independently (not imported from the backend generator), must stay
             // byte-identical to the backend's `${module.name.toLowerCase()}.${entity.kebabName}`
@@ -106,7 +130,7 @@ export async function generateFrontendFeature(
                   : {}),
       };
 
- log.header(`Frontend Feature: ${entityNaming.name} ${moduleNaming.kebabName}/${entityNaming.kebabName}`);
+      log.header(`Frontend Feature: ${entityNaming.name} ${moduleNaming.kebabName}/${entityNaming.kebabName}`);
 
       // ── Sub-module root ──
       // Feature lives as a nested sub-module: module/feature-name/src/
@@ -243,7 +267,7 @@ export async function generateFrontendFeature(
                               log.warn(`permission-constants.ts not found under ${moduleDir} skipping entity permission wiring`);
                         }
                   } else {
- log.warn("permissions.ts not found skipping permission wiring");
+                        log.warn("permissions.ts not found skipping permission wiring");
                   }
             } catch (e) {
                   log.warn(`Could not modify permissions.ts: ${(e as Error).message}`);

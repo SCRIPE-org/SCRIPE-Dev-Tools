@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   configShowCommand,
   configGetCommand,
@@ -12,17 +15,28 @@ import {
 } from "../src/config/scripe-config.js";
 
 describe("Configuration Command Suite (scripe config)", () => {
-  let originalWarningsVal: boolean | undefined;
+  let originalCwd: string;
+  let fixtureRoot: string;
 
   beforeEach(() => {
-    originalWarningsVal = getConfigValue("diagnostics.showWarnings");
+    originalCwd = process.cwd();
+    fixtureRoot = mkdtempSync(join(tmpdir(), "scripe-config-test-"));
+    writeFileSync(
+      join(fixtureRoot, "scripe.config.json"),
+      JSON.stringify({
+        backend: { root: "./backend", solutionFile: "backend.slnx", modulesDir: "src/Modules", hostDir: "src/Host/API", coreDir: "src/Core" },
+        frontend: { root: "./frontend", modulesDir: "src/modules", appDir: "src/app", coreDir: "src/core", localesDir: "src/locales" },
+        docs: { root: "./docs", contentDir: "src/data/content", localesDir: "src/locales" },
+        defaults: { targetFramework: "net10.0", languages: ["en", "ar"], provider: "PostgreSql", env: "Development" },
+        diagnostics: { showErrors: true, showWarnings: true, showInfo: true, showVulnerabilities: true, showSummary: true },
+      }, null, 2),
+    );
+    process.chdir(fixtureRoot);
   });
 
   afterEach(() => {
-    // Restore whatever value was there previously
-    if (originalWarningsVal !== undefined) {
-      setConfigValue("diagnostics.showWarnings", originalWarningsVal);
-    }
+    process.chdir(originalCwd);
+    rmSync(fixtureRoot, { recursive: true, force: true });
   });
 
   it("retrieves dot-notated configuration value via configGetCommand", async () => {

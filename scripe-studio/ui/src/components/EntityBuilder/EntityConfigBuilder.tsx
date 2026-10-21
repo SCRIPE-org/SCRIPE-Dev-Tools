@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
   Plus,
   Trash2,
@@ -22,6 +22,8 @@ import {
   Network,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Capability } from "@/components/Capability/Capability";
+import { useBlueprintStore } from "@/stores/use-blueprint-store";
 import { RelationsCanvas } from "@/components/RelationsCanvas";
 import {
   PropertyBuilder,
@@ -48,10 +50,12 @@ import {
   type RowOwnershipPolicy,
   type RateLimitPolicyName,
   toModuleBlueprint,
+  entitiesFromBlueprint,
 } from "@/lib/blueprint";
 import { toast } from "sonner";
 
 export interface EntityConfigBuilderProps {
+  moduleName?: string;
   entities: EntityDraft[];
   onChange: (next: EntityDraft[]) => void;
   availableModules?: string[];
@@ -73,17 +77,17 @@ const WORKBENCH_TABS: { id: WorkbenchTab; label: string; icon: typeof Database }
   { id: "all", label: "All-in-One", icon: Layers },
 ];
 
-const TOGGLES: { key: keyof EnterpriseToggles; label: string; hint: string }[] = [
-  { key: "outbox", label: "Transactional Outbox", hint: "Emit domain events via outbox_messages" },
-  { key: "webhooks", label: "Webhook Dispatcher", hint: "Dispatch signed outbound webhooks" },
-  { key: "cache", label: "Redis Cache + ETag", hint: "IInvalidatesCache & 304 ETag caching" },
-  { key: "customFields", label: "Custom Fields (JSONB)", hint: "Tenant-defined dynamic fields" },
-  { key: "softDelete", label: "Soft Delete + Cleanup", hint: "IsDeleted filter + IAutoRegisteredJob" },
-  { key: "multiTenant", label: "Multi-Tenant Scope", hint: "ITenantScoped + TenantId query filter" },
-  { key: "auditTrail", label: "Full Audit Trail", hint: "CreatedBy/At, UpdatedBy/At, DeletedBy/At" },
-  { key: "optimisticConcurrency", label: "RowVersion Concurrency", hint: "byte[] RowVersion -> 409 Conflict guard" },
-  { key: "distributedLock", label: "Distributed Lock", hint: "IDistributedLockProvider critical section" },
-  { key: "idempotencyKey", label: "Idempotency Key", hint: "X-Idempotency-Key deduplication on POST" },
+const TOGGLES: { key: keyof EnterpriseToggles; label: string; hint: string; capabilityId: string }[] = [
+  { key: "outbox", label: "Transactional Outbox", hint: "Emit domain events via outbox_messages", capabilityId: "enterprise.outboxEvents" },
+  { key: "webhooks", label: "Webhook Dispatcher", hint: "Dispatch signed outbound webhooks", capabilityId: "enterprise.webhooks" },
+  { key: "cache", label: "Redis Cache + ETag", hint: "IInvalidatesCache & 304 ETag caching", capabilityId: "enterprise.caching" },
+  { key: "customFields", label: "Custom Fields (JSONB)", hint: "Tenant-defined dynamic fields", capabilityId: "enterprise.customFields" },
+  { key: "softDelete", label: "Soft Delete + Cleanup", hint: "IsDeleted filter + IAutoRegisteredJob", capabilityId: "enterprise.softDelete" },
+  { key: "multiTenant", label: "Multi-Tenant Scope", hint: "ITenantScoped + TenantId query filter", capabilityId: "enterprise.multiTenant" },
+  { key: "auditTrail", label: "Full Audit Trail", hint: "CreatedBy/At, UpdatedBy/At, DeletedBy/At", capabilityId: "enterprise.auditTrail" },
+  { key: "optimisticConcurrency", label: "RowVersion Concurrency", hint: "byte[] RowVersion -> 409 Conflict guard", capabilityId: "enterprise.optimisticConcurrency" },
+  { key: "distributedLock", label: "Distributed Lock", hint: "IDistributedLockProvider critical section", capabilityId: "concurrency.distributedLock" },
+  { key: "idempotencyKey", label: "Idempotency Key", hint: "X-Idempotency-Key deduplication on POST", capabilityId: "concurrency.idempotentCommand" },
 ];
 
 const ROLES = ["SuperAdmin", "TenantAdmin", "Manager", "Operator", "Viewer"] as const;
@@ -93,6 +97,7 @@ const INPUT =
   "w-full px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] outline-none focus:border-violet-500";
 
 export function EntityConfigBuilder({
+  moduleName,
   entities,
   onChange,
   availableModules,
@@ -101,6 +106,7 @@ export function EntityConfigBuilder({
 }: EntityConfigBuilderProps) {
   const [activeIdx, setActiveIdx] = useState(0);
   const [activeTab, setActiveTab] = useState<WorkbenchTab>("schema");
+  const setStoreBlueprint = useBlueprintStore((s) => s.setBlueprint);
   const idx = Math.min(activeIdx, Math.max(0, entities.length - 1));
   const cur = entities[idx];
 
@@ -219,12 +225,16 @@ export function EntityConfigBuilder({
 
   const currentBlueprint = useMemo(() => {
     return toModuleBlueprint({
-      module: availableModules?.[0] || "ActiveModule",
+      module: moduleName?.trim() || availableModules?.[0] || "ActiveModule",
       workspaceType: "Module",
       contextScope: "TenantOnly",
       entities,
     });
-  }, [availableModules, entities]);
+  }, [moduleName, availableModules, entities]);
+
+  useEffect(() => {
+    setStoreBlueprint(currentBlueprint);
+  }, [currentBlueprint, setStoreBlueprint]);
 
   const showSection = (tab: WorkbenchTab) => activeTab === "all" || activeTab === tab;
 
@@ -539,6 +549,11 @@ export function EntityConfigBuilder({
             <div className="h-[550px] w-full">
               <RelationsCanvas
                 blueprint={currentBlueprint}
+                workspaceModules={workspaceModules}
+                onUpdateBlueprint={(updatedBp) => {
+                  onChange(entitiesFromBlueprint(updatedBp));
+                  setStoreBlueprint(updatedBp);
+                }}
                 onSelectEntity={(name) => {
                   const targetIdx = entities.findIndex((e) => e.name === name);
                   if (targetIdx >= 0) setActiveIdx(targetIdx);
@@ -833,31 +848,32 @@ export function EntityConfigBuilder({
               <span>Enterprise Architecture Capabilities</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {TOGGLES.map(({ key, label, hint }) => {
+              {TOGGLES.map(({ key, label, hint, capabilityId }) => {
                 const on = Boolean(cur.enterprise[key]);
                 return (
-                  <button
-                    key={key}
-                    type="button"
-                    title={hint}
-                    onClick={() =>
-                      patch(idx, {
-                        enterprise: { ...cur.enterprise, [key]: !on },
-                      })
-                    }
-                    className={cn(
-                      "px-2.5 py-2 rounded-lg text-[11px] font-medium border text-left transition-all cursor-pointer flex flex-col justify-between gap-1",
-                      on
-                        ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
-                        : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--surface-hover))]"
-                    )}
-                  >
-                    <div className="flex items-center justify-between w-full">
-                      <span className="font-semibold">{label}</span>
-                      {on && <Check className="w-3 h-3 text-emerald-400 shrink-0" />}
-                    </div>
-                    <span className="text-[9px] opacity-75 line-clamp-1">{hint}</span>
-                  </button>
+                  <Capability key={key} id={capabilityId} mode="hide">
+                    <button
+                      type="button"
+                      title={hint}
+                      onClick={() =>
+                        patch(idx, {
+                          enterprise: { ...cur.enterprise, [key]: !on },
+                        })
+                      }
+                      className={cn(
+                        "px-2.5 py-2 rounded-lg text-[11px] font-medium border text-left transition-all cursor-pointer flex flex-col justify-between gap-1 w-full",
+                        on
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                          : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--surface-hover))]"
+                      )}
+                    >
+                      <div className="flex items-center justify-between w-full">
+                        <span className="font-semibold">{label}</span>
+                        {on && <Check className="w-3 h-3 text-emerald-400 shrink-0" />}
+                      </div>
+                      <span className="text-[9px] opacity-75 line-clamp-1">{hint}</span>
+                    </button>
+                  </Capability>
                 );
               })}
             </div>

@@ -196,6 +196,9 @@
         "pattern": {
           "type": "string"
         },
+        "autoSequencePattern": {
+          "type": "string"
+        },
         "precision": {
           "type": "array",
           "items": { "type": "integer" },
@@ -247,6 +250,9 @@
       "type": "object",
       "required": ["name", "target", "kind"],
       "properties": {
+        "id": {
+          "type": "string"
+        },
         "name": {
           "type": "string",
           "pattern": "^[A-Z][a-zA-Z0-9]*$"
@@ -282,6 +288,15 @@
           "type": "string"
         },
         "inverse": {
+          "type": "string"
+        },
+        "sourceEntity": {
+          "type": "string"
+        },
+        "navigationProperty": {
+          "type": "string"
+        },
+        "inverseCollection": {
           "type": "string"
         }
       },
@@ -369,6 +384,13 @@
             "items": { "type": "string" }
           }
         },
+        "defaultRoleGrants": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
         "rateLimitPolicy": {
           "type": "string",
           "enum": ["per-user", "read-api", "mutation-api", "export-heavy", "PerIp", "Global", "Login", "webhook"]
@@ -377,9 +399,17 @@
           "type": "boolean",
           "default": false
         },
+        "idempotent": {
+          "type": "boolean",
+          "default": false
+        },
+        "adminOnly": {
+          "type": "boolean",
+          "default": false
+        },
         "rowFilter": {
           "type": "string",
-          "enum": ["None", "TenantOnly", "OwnerOnly", "DepartmentScoped"],
+          "enum": ["None", "TenantOnly", "OwnerOnly", "Department", "DepartmentScoped", "TenantAndOwner"],
           "default": "None"
         }
       },
@@ -396,7 +426,20 @@
         "webhooks": { "type": "boolean", "default": false },
         "cache": { "type": "boolean", "default": true },
         "optimisticConcurrency": { "type": "boolean", "default": false },
-        "gdprRetention": { "type": "boolean", "default": false }
+        "gdprRetention": {
+          "oneOf": [
+            { "type": "boolean", "default": false },
+            {
+              "type": "object",
+              "required": ["days"],
+              "properties": {
+                "days": { "type": "integer", "minimum": 1 },
+                "anonymizePii": { "type": "boolean", "default": false }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
       },
       "additionalProperties": false
     },
@@ -410,6 +453,17 @@
             "enum": ["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"]
           },
           "default": ["Table"]
+        },
+        "defaultView": {
+          "type": "string",
+          "enum": ["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"],
+          "default": "Table"
+        },
+        "kanbanGroupField": {
+          "type": "string"
+        },
+        "calendarDateField": {
+          "type": "string"
         },
         "formSurface": {
           "type": "string",

@@ -1,27 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   Palette,
-  Terminal,
   Check,
   Copy,
-  Sparkles,
-  Shield,
-  Layers,
-  Flame,
-  Zap,
-  Award,
-  Compass,
-  Code,
-  Eye,
-  CheckCircle2,
-  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { engineApi } from "@/lib/engine-client";
-import { useRunCommand } from "@/hooks/use-run-command";
 import { cn } from "@/lib/utils";
 
 export interface StudioThemeMeta {

@@ -45,7 +45,8 @@ public sealed record Update{{entity.name}}Command(
     string Id,
 {{#each properties}}
     {{csharpType}} {{name}}{{#unless @last}},{{/unless}}
-{{/each}}
+{{/each}}{{#if optimisticConcurrency}},
+    string? RowVersion = null{{/if}}
 {{#if cacheable}}
 ) : ICommand, IInvalidatesCache{{#if withWebhooks}}, IWebhookEmitter{{/if}}
 {

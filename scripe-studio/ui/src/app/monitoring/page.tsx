@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
-  Activity, Filter, Pause, Play, Trash2, CheckCircle2, XCircle, AlertTriangle, Zap, WifiOff, RefreshCcw,
+  Activity, Filter, Pause, Play, Trash2, CheckCircle2, XCircle, AlertTriangle, Zap, WifiOff,
   Gauge, BarChart3, HardDrive, Flame,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { engineApi, getEnginePort, type ActivityItem, type HealthScore } from "@/lib/engine-client";
+import { engineApi, type ActivityItem, type HealthScore } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";
 import { toast } from "sonner";

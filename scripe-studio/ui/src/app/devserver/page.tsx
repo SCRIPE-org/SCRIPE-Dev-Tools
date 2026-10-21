@@ -4,15 +4,15 @@ import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Server, Globe, PlayCircle, StopCircle, RotateCcw, Hammer, Terminal,
-  WifiOff, RefreshCcw, Activity, ExternalLink,
+  WifiOff, Activity, ExternalLink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { engineApi, getEnginePort, type ScripeConfig, type RunningCommand } from "@/lib/engine-client";
+import { engineApi, type ScripeConfig, type RunningCommand } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
 import { toast } from "sonner";
 
 // ─── Service Control Card (H2 — real tracking) ───────────────────
-function ServiceCard({ icon: Icon, title, subtitle, running, commandId, accent, delay = 0, openUrl, onStart, onStop, onRestart, onBuild }: {
+function ServiceCard({ icon: Icon, title, subtitle, running, commandId: _commandId, accent, delay = 0, openUrl, onStart, onStop, onRestart, onBuild }: {
   icon: any; title: string; subtitle: string; running: boolean; commandId?: string;
   accent: string; delay?: number; openUrl?: string;
   onStart: () => void; onStop: () => void; onRestart: () => void; onBuild: () => void;

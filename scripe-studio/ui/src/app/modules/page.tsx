@@ -20,10 +20,12 @@ import {
   fromBlueprintJson,
   makeEntity,
   prop,
+  toModuleBlueprint,
   type EntityDraft,
   type ModuleDraft,
 } from "@/lib/blueprint";
 import { serializeProperties } from "@/components/PropertyBuilder/PropertyBuilder";
+import { useBlueprintStore } from "@/stores/use-blueprint-store";
 import { toast } from "sonner";
 
 const INPUT = "w-full px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] outline-none focus:border-violet-500 transition-colors";
@@ -111,6 +113,21 @@ export default function ModulesPage() {
     entities: bareSkeleton ? [] : entities,
   });
 
+  const setStoreBlueprint = useBlueprintStore((s) => s.setBlueprint);
+  useEffect(() => {
+    setStoreBlueprint(
+      toModuleBlueprint({
+        module: newModuleName.trim() || "ActiveModule",
+        workspaceType,
+        contextScope,
+        featureFlag: featureFlag.trim() || undefined,
+        colorHue: colorHue.trim() ? Number(colorHue) : undefined,
+        icon: workspaceIcon,
+        entities: bareSkeleton ? [] : entities,
+      })
+    );
+  }, [newModuleName, workspaceType, contextScope, featureFlag, colorHue, workspaceIcon, bareSkeleton, entities, setStoreBlueprint]);
+
   const applyDraft = (d: ModuleDraft) => {
     setNewModuleName(d.module);
     setWorkspaceType(d.workspaceType);
@@ -148,11 +165,13 @@ export default function ModulesPage() {
     setCreating(true);
     try {
       const anyWebhooks = entities.some((e) => e.enterprise.webhooks);
+      const bp = bareSkeleton ? undefined : toModuleBlueprint(draft());
       await engineApi.createModule(name, {
         backendOnly: createOption === "backend",
         frontendOnly: createOption === "frontend",
         withNoEntity: bareSkeleton || undefined,
         withWebhooks: (!bareSkeleton && anyWebhooks) || undefined,
+        blueprint: bp,
         entities: bareSkeleton ? undefined : entities.map((e) => ({
           name: e.name, properties: serializeProperties(e.properties), paradigm: e.paradigm,
           options: { ...e.enterprise }, stateMachine: e.stateMachine && e.stateMachine.transitions.length ? e.stateMachine : undefined,
@@ -284,6 +303,7 @@ export default function ModulesPage() {
               {!bareSkeleton && (
                 <div className="p-4 rounded-xl bg-black/10 border border-[rgb(var(--border-subtle))]">
                   <EntityConfigBuilder
+                    moduleName={newModuleName || "ActiveModule"}
                     entities={entities}
                     onChange={setEntities}
                     availableModules={modules.map((m) => m.name)}
@@ -388,6 +408,8 @@ export default function ModulesPage() {
                 entities={bareSkeleton ? [] : entities}
                 entityName={entities[0]?.name}
                 properties={entities[0]?.properties}
+                onChange={setEntities}
+                workspaceModules={modules.map((m) => ({ module: m.name, entities: m.entities }))}
               />
             </div>
           </div>

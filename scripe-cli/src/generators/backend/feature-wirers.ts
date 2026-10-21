@@ -57,32 +57,40 @@ export function wireDbContext(infraDir: string, module: NamingContext, entity: N
 /**
  * Add repository registration to the existing module Infrastructure DI.
  */
-export function wireDI(infraDir: string, module: NamingContext, entity: NamingContext): void {
+export function wireDI(infraDir: string, module: NamingContext, entity: NamingContext, lookupProvider = false): void {
   const diPath = join(infraDir, "DependencyInjection.cs");
   let content = readFile(diPath);
 
   const registration = `        services.AddScoped<I${entity.name}Repository, ${entity.name}Repository>();`;
-  if (content.includes(`I${entity.name}Repository`)) return;
+  if (!content.includes(`I${entity.name}Repository`)) {
+    const repoPattern = /services\.AddScoped<I\w+Repository[^;]+;/g;
+    let lastRepoMatch: RegExpExecArray | null = null;
+    let m: RegExpExecArray | null;
+    while ((m = repoPattern.exec(content)) !== null) lastRepoMatch = m;
 
-  const repoPattern = /services\.AddScoped<I\w+Repository[^;]+;/g;
-  let lastRepoMatch: RegExpExecArray | null = null;
-  let m: RegExpExecArray | null;
-  while ((m = repoPattern.exec(content)) !== null) lastRepoMatch = m;
-
-  if (lastRepoMatch) {
-    const insertAt = lastRepoMatch.index + lastRepoMatch[0].length;
-    content = content.slice(0, insertAt) + "\r\n" + registration + content.slice(insertAt);
-  } else {
-    const returnIdx = content.indexOf("return services;");
-    if (returnIdx !== -1) {
-      content = content.slice(0, returnIdx) + registration + "\r\n\r\n        " + content.slice(returnIdx);
+    if (lastRepoMatch) {
+      const insertAt = lastRepoMatch.index + lastRepoMatch[0].length;
+      content = content.slice(0, insertAt) + "\r\n" + registration + content.slice(insertAt);
+    } else {
+      const returnIdx = content.indexOf("return services;");
+      if (returnIdx !== -1) {
+        content = content.slice(0, returnIdx) + registration + "\r\n\r\n        " + content.slice(returnIdx);
+      }
     }
+  }
+
+  if (lookupProvider && !content.includes(`${entity.name}EntityLookupProvider`)) {
+    const providerRegistration = `        services.AddScoped<Core.Application.Abstractions.IEntityLookupProvider, ${entity.name}EntityLookupProvider>();`;
+    const returnIdx = content.indexOf("return services;");
+    if (returnIdx !== -1) content = content.slice(0, returnIdx) + providerRegistration + "\r\n        " + content.slice(returnIdx);
   }
 
   const domainUsing = `using ${module.name}.Domain.Interfaces;`;
   const repoUsing = `using ${module.name}.Infrastructure.Persistence.Repositories;`;
   if (!content.includes(domainUsing)) content = domainUsing + "\r\n" + content;
   if (!content.includes(repoUsing)) content = repoUsing + "\r\n" + content;
+  const providerUsing = `using ${module.name}.Application.Services;`;
+  if (lookupProvider && !content.includes(providerUsing)) content = providerUsing + "\r\n" + content;
 
   writeFileSync(diPath, content, "utf-8");
 }

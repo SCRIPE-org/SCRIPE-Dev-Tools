@@ -19,7 +19,6 @@ export function RewrapJobMonitor({
 }: RewrapJobMonitorProps) {
   const hasRecords = totalRecords > 0;
   const percent = hasRecords ? Math.min(Math.round((rewrappedRecords / totalRecords) * 100), 100) : 0;
-  const isIdle = !hasRecords && !isRunning;
 
   return (
     <div className="glass-card p-6">

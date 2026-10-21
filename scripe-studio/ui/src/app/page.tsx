@@ -10,7 +10,7 @@ import {
   Search, Trash2, FileCode, Bug, Paintbrush,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { engineApi, getEnginePort, type ScripeConfig, type ModuleInfo, type ActivityItem, type RunningCommand, type HealthScore } from "@/lib/engine-client";
+import { engineApi, type ScripeConfig, type ModuleInfo, type ActivityItem, type RunningCommand, type HealthScore } from "@/lib/engine-client";
 import { toast } from "sonner";
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";

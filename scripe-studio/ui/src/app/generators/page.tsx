@@ -15,7 +15,7 @@ import { generatorsClient, type CatalogEntry, type CatalogField, type GeneratorP
 import { LiveIdePreview } from "@/components/LiveIdePreview/LiveIdePreview";
 import { EntityConfigBuilder } from "@/components/EntityBuilder/EntityConfigBuilder";
 import { PropertyBuilder, serializeProperties } from "@/components/PropertyBuilder/PropertyBuilder";
-import { makeEntity, parsePropertyDsl, prop, type EntityDraft } from "@/lib/blueprint";
+import { makeEntity, parsePropertyDsl, prop, toModuleBlueprint, type EntityDraft } from "@/lib/blueprint";
 
 const GROUPS: CatalogEntry["group"][] = ["Scaffold", "Backend", "Frontend", "Quality"];
 const INPUT = "w-full px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] outline-none focus:border-violet-500";
@@ -406,6 +406,48 @@ export default function GeneratorsPage() {
 
   const generate = (dryRun: boolean) => {
     if (!entry || missing) { toast.error(`Missing: ${missing}`); return; }
+    if (entry.id === "module" && blueprintEntities.length > 0) {
+      const modName = String(values.name ?? "").trim();
+      const bp = toModuleBlueprint({
+        module: modName,
+        workspaceType: "Module",
+        contextScope: "TenantOnly",
+        entities: blueprintEntities,
+      });
+      void run(
+        () => engineApi.createModule(modName, {
+          blueprint: bp,
+          withWebhooks: blueprintEntities.some((e) => e.enterprise.webhooks) || undefined,
+          dryRun: dryRun || undefined,
+        }),
+        `${entry.title}${dryRun ? " (dry run)" : ""}`
+      );
+      return;
+    }
+    if (entry.id === "feature" && blueprintEntities.length > 0) {
+      const modName = String(values.module ?? "").trim();
+      const primary = blueprintEntities[0];
+      const bp = toModuleBlueprint({
+        module: modName,
+        workspaceType: "Module",
+        contextScope: "TenantOnly",
+        entities: blueprintEntities,
+      });
+      void run(
+        () => engineApi.addFeature(modName, primary.name.trim(), serializeProperties(primary.properties), {
+          paradigm: primary.paradigm,
+          stateMachine: primary.stateMachine,
+          withWebhooks: primary.enterprise.webhooks || undefined,
+          noCache: !primary.enterprise.cache || undefined,
+          noCustomFields: !primary.enterprise.customFields || undefined,
+          requiresTenantContext: primary.enterprise.multiTenant || undefined,
+          dryRun: dryRun || undefined,
+          blueprint: bp,
+        }),
+        `${entry.title}${dryRun ? " (dry run)" : ""}`
+      );
+      return;
+    }
     void run(() => generatorsClient.runGenerator(entry.id, values, dryRun), `${entry.title}${dryRun ? " (dry run)" : ""}`);
   };
 

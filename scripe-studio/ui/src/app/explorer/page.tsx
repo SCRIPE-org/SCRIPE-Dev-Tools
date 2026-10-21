@@ -3,15 +3,15 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  FolderTree, ChevronRight, ChevronDown, Blocks, Shield, Globe, WifiOff, RefreshCcw, Search, Copy, Check, Info, Server, Eye, Settings, Play, FlaskConical, BarChart3, Database, KeyRound, Activity,
+  FolderTree, ChevronRight, ChevronDown, Blocks, Shield, Globe, WifiOff, RefreshCcw, Search, Copy, Check, Info, Settings, Play, KeyRound, Activity,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { engineApi, getEnginePort, type ModuleInfo, type EndpointInfo, type PermissionDef, type FeatureDef } from "@/lib/engine-client";
+import { engineApi, type ModuleInfo, type EndpointInfo, type PermissionDef, type FeatureDef } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";
 import { toast } from "sonner";
 
-function generateMockJson(schema: any, visited = new Set<string>()): any {
+function generateMockJson(schema: any): any {
   if (!schema) return null;
   if (schema.circular) return `[CircularReference: ${schema.className || "Object"}]`;
 
@@ -25,10 +25,10 @@ function generateMockJson(schema: any, visited = new Set<string>()): any {
       if (p.circular) {
         obj[key] = `[CircularReference: ${p.className || "Object"}]`;
       } else if (p.type === "object") {
-        obj[key] = generateMockJson(p, visited);
+        obj[key] = generateMockJson(p);
       } else if (p.type === "array") {
         if (p.items) {
-          obj[key] = [generateMockJson(p.items, visited)];
+          obj[key] = [generateMockJson(p.items)];
         } else {
           obj[key] = [];
         }
@@ -65,9 +65,9 @@ function generateMockJson(schema: any, visited = new Set<string>()): any {
 
     if (schema.additionalProperties) {
       const addPropSchema = schema.additionalProperties === true ? { type: "string" } : schema.additionalProperties;
-      obj["additionalProp1"] = generateMockJson(addPropSchema, visited);
-      obj["additionalProp2"] = generateMockJson(addPropSchema, visited);
-      obj["additionalProp3"] = generateMockJson(addPropSchema, visited);
+      obj["additionalProp1"] = generateMockJson(addPropSchema);
+      obj["additionalProp2"] = generateMockJson(addPropSchema);
+      obj["additionalProp3"] = generateMockJson(addPropSchema);
     }
 
     return obj;
@@ -75,7 +75,7 @@ function generateMockJson(schema: any, visited = new Set<string>()): any {
 
   if (type === "array") {
     if (schema.items) {
-      return [generateMockJson(schema.items, visited)];
+      return [generateMockJson(schema.items)];
     }
     return [];
   }
@@ -508,7 +508,7 @@ export default function ExplorerPage() {
   const toggleModule = (name: string) => {
     setExpandedModules(prev => {
       const next = new Set(prev);
-      next.has(name) ? next.delete(name) : next.add(name);
+      if (next.has(name)) next.delete(name); else next.add(name);
       return next;
     });
   };

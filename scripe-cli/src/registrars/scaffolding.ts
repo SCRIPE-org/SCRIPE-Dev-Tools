@@ -26,6 +26,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--no-cleaner-bg-service", "Skip soft-delete cleanup job generation")
     .option("--no-custom-fields", "Skip generating an entity-type-catalog registration for this entity")
     .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands")
+    .option("--lookup-provider", "Generate a tenant-scoped Name picker for a small reference catalog (substring search can scan authorized rows)")
     .option("--workspace-type <type>", "Workspace type: Admin | Module (default: Module)")
     .option("--context-scope <scope>", "Visibility context scope: Both | PlatformOnly | TenantOnly (default: TenantOnly)")
     .option("--feature-flag <flag>", "License gating feature flag (default: auto-generated {ModuleName}.Access)")
@@ -46,6 +47,7 @@ export function registerScaffoldingCommands(program: Command): void {
         entity: opts.entity as string | undefined,
         withNoEntity: opts.withNoEntity as boolean | undefined,
         withWebhooks: opts.withWebhooks as boolean | undefined,
+        lookupProvider: opts.lookupProvider as boolean | undefined,
         workspaceType: opts.workspaceType as string | undefined,
         contextScope: opts.contextScope as string | undefined,
         featureFlag: opts.featureFlag as string | undefined,
@@ -71,6 +73,9 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--no-cleaner-bg-service", "Skip soft-delete cleanup job check/append")
     .option("--no-custom-fields", "Skip generating an entity-type-catalog registration for this entity")
     .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands")
+    .option("--lookup-provider", "Generate a tenant-scoped IEntityLookupProvider for a small reference catalog (substring search can scan authorized rows)")
+    .option("--lookup-display-field <field>", "Explicit non-PII string field used as the lookup label")
+    .option("--lookup-search-fields <fields>", "Comma-separated explicit non-PII string fields used for lookup matching")
     .option("--requires-tenant-context", "Restrict menu item to tenant context")
     .option("--requires-platform-context", "Restrict menu item to platform context")
     .option("--feature-flag <flag>", "License gating feature flag for this menu item")
@@ -85,6 +90,9 @@ export function registerScaffoldingCommands(program: Command): void {
         noCleanerBgService: opts.cleanerBgService === false,
         noCustomFields: opts.customFields === false,
         withWebhooks: opts.withWebhooks as boolean | undefined,
+        lookupProvider: opts.lookupProvider as boolean | undefined,
+        lookupDisplayField: opts.lookupDisplayField as string | undefined,
+        lookupSearchFields: opts.lookupSearchFields as string | undefined,
         requiresTenantContext: opts.requiresTenantContext as boolean | undefined,
         requiresPlatformContext: opts.requiresPlatformContext as boolean | undefined,
         featureFlag: opts.featureFlag as string | undefined,

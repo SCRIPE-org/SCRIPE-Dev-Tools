@@ -10,6 +10,7 @@
 
 - [Installation](#installation)
 - [Configuration](#configuration)
+- [Shared Foundations generation](docs/shared-foundations-generation.md)
 - [Commands](#commands)
   - [Module & Feature Lifecycle](#module--feature-lifecycle)
   - [Granular Code Generators](#granular-code-generators)
@@ -61,6 +62,8 @@ scripe build cli       # or: cd tools/scripe-cli && npm run build
 ---
 
 ## Configuration
+
+Capability selection, fail-closed lookup scaffolding, current runtime limits and migration guidance are documented in [Shared Foundations generation](docs/shared-foundations-generation.md).
 
 The CLI discovers `scripe.config.json` by walking up from `cwd`. All paths are resolved relative to this file.
 

@@ -34,6 +34,7 @@ export const PropertySpecSchema = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
   pattern: z.string().optional(),
+  autoSequencePattern: z.string().optional(),
   precision: z.tuple([z.number().int(), z.number().int()]).optional(),
   scale: z.number().int().optional(),
   defaultValue: z.string().optional(),
@@ -47,6 +48,7 @@ export const PropertySpecSchema = z.object({
 });
 
 export const RelationSpecSchema = z.object({
+  id: z.string().optional(),
   name: z.string().regex(pascalCaseRegex, "Relation name must be PascalCase"),
   target: z.object({
     entity: z.string().regex(pascalCaseRegex, "Target entity must be PascalCase"),
@@ -58,6 +60,9 @@ export const RelationSpecSchema = z.object({
   onDelete: z.enum(["Restrict", "Cascade", "SetNull"]).optional(),
   displayField: z.string().optional(),
   inverse: z.string().optional(),
+  sourceEntity: z.string().optional(),
+  navigationProperty: z.string().optional(),
+  inverseCollection: z.string().optional(),
 });
 
 export const CompositeIndexSpecSchema = z.object({
@@ -92,12 +97,25 @@ export const CustomEndpointSpecSchema = z.object({
 
 export const SecuritySpecSchema = z.object({
   rbac: z.record(z.array(z.string())).optional(),
+  defaultRoleGrants: z.record(z.array(z.string())).optional(),
   rateLimitPolicy: z.enum([
     "per-user", "read-api", "mutation-api", "export-heavy", "PerIp", "Global", "Login", "webhook"
   ]).optional(),
   distributedLock: z.boolean().optional(),
-  rowFilter: z.enum(["None", "TenantOnly", "OwnerOnly", "DepartmentScoped"]).optional(),
+  idempotent: z.boolean().optional(),
+  adminOnly: z.boolean().optional(),
+  rowFilter: z.enum(["None", "TenantOnly", "OwnerOnly", "Department", "DepartmentScoped", "TenantAndOwner"]).optional(),
 }).optional();
+
+export const LookupSpecSchema = z.union([
+  z.boolean(),
+  z.object({
+    enabled: z.boolean().optional(),
+    displayField: z.string().optional(),
+    searchFields: z.array(z.string()).optional(),
+    modulePrefix: z.string().optional(),
+  }),
+]);
 
 export const EnterpriseSpecSchema = z.object({
   multiTenant: z.boolean().optional(),
@@ -108,12 +126,24 @@ export const EnterpriseSpecSchema = z.object({
   webhooks: z.boolean().optional(),
   cache: z.boolean().optional(),
   optimisticConcurrency: z.boolean().optional(),
-  gdprRetention: z.boolean().optional(),
+  gdprRetention: z.union([
+    z.boolean(),
+    z.object({
+      days: z.number().int().positive(),
+      anonymizePii: z.boolean().optional(),
+    }),
+  ]).optional(),
+  lookupProvider: LookupSpecSchema.optional(),
 }).optional();
 
 export const UiSpecSchema = z.object({
   viewModes: z.array(z.enum(["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"])).optional(),
+  defaultView: z.enum(["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"]).optional(),
+  kanbanGroupField: z.string().optional(),
+  calendarDateField: z.string().optional(),
   formSurface: z.enum(["Modal", "FullPage", "SlideOverDrawer", "Wizard"]).optional(),
+  listColumns: z.array(z.string()).optional(),
+  searchableFields: z.array(z.string()).optional(),
   bulk: z.object({
     bulkDelete: z.boolean().optional(),
     csvExport: z.boolean().optional(),
@@ -135,6 +165,7 @@ export const EntitySpecSchema = z.object({
   endpoints: z.array(CustomEndpointSpecSchema).optional(),
   security: SecuritySpecSchema,
   enterprise: EnterpriseSpecSchema,
+  lookup: LookupSpecSchema.optional(),
   ui: UiSpecSchema,
   locales: z.object({
     en: z.object({
@@ -175,12 +206,13 @@ export const BlueprintV1Schema = z.object({
     platformHomeRoute: z.string().nullable().optional(),
     requiredPermission: z.string().nullable().optional(),
   }),
-  entities: z.array(EntitySpecSchema).min(1, "At least one entity must be declared"),
+  entities: z.array(EntitySpecSchema),
 });
 
 export interface WorkspaceContext {
   existingEntities?: string[];
   existingModules?: string[];
+  knownModules?: string[];
 }
 
 /**
@@ -209,11 +241,23 @@ export function validateBlueprint(
 
   const blueprint = parseResult.data as BlueprintV1;
 
+  if (blueprint.entities.length === 0) {
+    diagnostics.push({
+      code: "EMPTY_MODULE_ENTITIES",
+      message: `Module "${blueprint.module.name}" has no entities defined (bare module skeleton).`,
+      severity: "warning",
+      path: "entities",
+    });
+  }
+
   // 2. Capabilities check
   diagnostics.push(...getUnsupportedBlueprintDiagnostics(blueprint));
 
   // 3. Entity-level semantic rules
   const entityNames = new Set<string>();
+  const knownModulesList = workspaceContext?.existingModules ?? workspaceContext?.knownModules;
+  const knownModulesSet = knownModulesList && knownModulesList.length > 0 ? new Set(knownModulesList) : null;
+  const existingEntitiesSet = new Set(workspaceContext?.existingEntities ?? []);
 
   for (const entity of blueprint.entities) {
     // Unique entity name
@@ -239,8 +283,11 @@ export function validateBlueprint(
       });
     }
 
-    // Property duplicate and relation collision check
+    // Property duplicate, PII safety, and relation collision check
     const propNames = new Set<string>();
+    const listColumnsSet = new Set(entity.ui?.listColumns ?? []);
+    const searchableFieldsSet = new Set(entity.ui?.searchableFields ?? []);
+
     for (const prop of entity.properties) {
       if (propNames.has(prop.name)) {
         diagnostics.push({
@@ -263,6 +310,29 @@ export function validateBlueprint(
           property: prop.name,
           path: `entities[${entity.name}].properties[${prop.name}].enumValues`,
         });
+      }
+
+      if (prop.isPii === true) {
+        if (prop.ui?.list === true || listColumnsSet.has(prop.name)) {
+          diagnostics.push({
+            code: "PII_LIST_EXPOSURE_FORBIDDEN",
+            message: `PII property '${prop.name}' on entity '${entity.name}' cannot be exposed in list views (ui.list=true or ui.listColumns).`,
+            severity: "error",
+            entity: entity.name,
+            property: prop.name,
+            path: `entities[${entity.name}].properties[${prop.name}].ui.list`,
+          });
+        }
+        if (prop.ui?.searchable === true || searchableFieldsSet.has(prop.name)) {
+          diagnostics.push({
+            code: "PII_SEARCHABLE_FORBIDDEN",
+            message: `PII property '${prop.name}' on entity '${entity.name}' cannot be marked searchable (ui.searchable=true or ui.searchableFields).`,
+            severity: "error",
+            entity: entity.name,
+            property: prop.name,
+            path: `entities[${entity.name}].properties[${prop.name}].ui.searchable`,
+          });
+        }
       }
     }
 
@@ -317,8 +387,23 @@ export function validateBlueprint(
           });
         }
 
-        // Rule: Intra-module relation target must exist in blueprint
-        if (!isCrossModule && !blueprint.entities.some(e => e.name === rel.target.entity)) {
+        // Rule: Cross-module target module must exist when knownModules/existingModules is provided
+        if (isCrossModule && knownModulesSet && rel.target.module && !knownModulesSet.has(rel.target.module)) {
+          diagnostics.push({
+            code: "RELATION_TARGET_MODULE_NOT_FOUND",
+            message: `Target module '${rel.target.module}' for cross-module relation '${rel.name}' does not exist in workspace.`,
+            severity: "warning",
+            entity: entity.name,
+            path: `entities[${entity.name}].relations[${rel.name}].target.module`,
+          });
+        }
+
+        // Rule: Intra-module relation target must exist in blueprint or existingEntities
+        if (
+          !isCrossModule &&
+          !blueprint.entities.some(e => e.name === rel.target.entity) &&
+          !existingEntitiesSet.has(rel.target.entity)
+        ) {
           diagnostics.push({
             code: "RELATION_TARGET_NOT_FOUND",
             message: `Target entity '${rel.target.entity}' for relation '${rel.name}' does not exist in blueprint.`,
@@ -400,7 +485,16 @@ export function validateBlueprint(
     // Custom endpoints collision check
     if (entity.endpoints) {
       const crudNames = new Set(["Create", "Update", "Delete", "GetById", "GetAll", "List"]);
+      const crudRoutes = new Set([
+        "GET:",
+        "GET:{id}",
+        "POST:",
+        "PUT:{id}",
+        "DELETE:{id}",
+      ]);
       const endpointNames = new Set<string>();
+      const endpointRoutes = new Set<string>();
+
       for (const ep of entity.endpoints) {
         if (endpointNames.has(ep.name)) {
           diagnostics.push({
@@ -421,6 +515,115 @@ export function validateBlueprint(
             entity: entity.name,
             path: `entities[${entity.name}].endpoints[${ep.name}]`,
           });
+        }
+
+        const normMethod = (ep.method || (ep as any).httpMethod || "POST").toUpperCase();
+        const normRoute = (ep.route || "").trim().replace(/^\/+|\/+$/g, "").toLowerCase();
+        const routeKey = `${normMethod}:${normRoute}`;
+
+        if (crudRoutes.has(routeKey) || endpointRoutes.has(routeKey)) {
+          diagnostics.push({
+            code: "DUPLICATE_ROUTE_ENDPOINT",
+            message: `Endpoint '${ep.name}' route '${normMethod} ${ep.route}' collides with an existing CRUD or custom endpoint route on entity '${entity.name}'.`,
+            severity: "error",
+            entity: entity.name,
+            path: `entities[${entity.name}].endpoints[${ep.name}].route`,
+          });
+        }
+        endpointRoutes.add(routeKey);
+      }
+    }
+
+    // Lookup provider validation (LookupValidation)
+    const rawLookup = entity.lookup ?? entity.enterprise?.lookupProvider;
+    const isLookupEnabled =
+      rawLookup === true || (typeof rawLookup === "object" && rawLookup !== null && rawLookup.enabled !== false);
+    if (isLookupEnabled) {
+      const lookupSpec = typeof rawLookup === "object" && rawLookup !== null ? rawLookup : {};
+      const rowFilter = entity.security?.rowFilter;
+      if (rowFilter && ["OwnerOnly", "Department", "DepartmentScoped"].includes(rowFilter)) {
+        diagnostics.push({
+          code: "LOOKUP_ROW_FILTER_INCOMPATIBLE",
+          message: `Lookup provider on entity '${entity.name}' requires tenant scope and is incompatible with security.rowFilter '${rowFilter}'.`,
+          severity: "error",
+          entity: entity.name,
+          path: `entities[${entity.name}].security.rowFilter`,
+        });
+      }
+
+      if (lookupSpec.displayField) {
+        const displayProp = entity.properties.find(
+          (p) => p.name.toLowerCase() === lookupSpec.displayField!.toLowerCase()
+        );
+        if (!displayProp) {
+          diagnostics.push({
+            code: "LOOKUP_DISPLAY_FIELD_NOT_FOUND",
+            message: `Lookup displayField '${lookupSpec.displayField}' does not exist on entity '${entity.name}'.`,
+            severity: "error",
+            entity: entity.name,
+            property: lookupSpec.displayField,
+            path: `entities[${entity.name}].lookup.displayField`,
+          });
+        } else {
+          if (displayProp.type !== "string") {
+            diagnostics.push({
+              code: "LOOKUP_DISPLAY_FIELD_INVALID",
+              message: `Lookup displayField '${displayProp.name}' on entity '${entity.name}' must be of type 'string'.`,
+              severity: "error",
+              entity: entity.name,
+              property: displayProp.name,
+              path: `entities[${entity.name}].lookup.displayField`,
+            });
+          }
+          if (displayProp.isPii === true) {
+            diagnostics.push({
+              code: "LOOKUP_DISPLAY_FIELD_PII_FORBIDDEN",
+              message: `Lookup displayField '${displayProp.name}' on entity '${entity.name}' is marked as PII and cannot be exposed in lookup results.`,
+              severity: "error",
+              entity: entity.name,
+              property: displayProp.name,
+              path: `entities[${entity.name}].lookup.displayField`,
+            });
+          }
+        }
+      }
+
+      if (Array.isArray(lookupSpec.searchFields)) {
+        for (const sf of lookupSpec.searchFields) {
+          const searchProp = entity.properties.find(
+            (p) => p.name.toLowerCase() === sf.toLowerCase()
+          );
+          if (!searchProp) {
+            diagnostics.push({
+              code: "LOOKUP_SEARCH_FIELD_NOT_FOUND",
+              message: `Lookup searchField '${sf}' does not exist on entity '${entity.name}'.`,
+              severity: "error",
+              entity: entity.name,
+              property: sf,
+              path: `entities[${entity.name}].lookup.searchFields`,
+            });
+          } else {
+            if (searchProp.type !== "string") {
+              diagnostics.push({
+                code: "LOOKUP_SEARCH_FIELD_INVALID",
+                message: `Lookup searchField '${searchProp.name}' on entity '${entity.name}' must be of type 'string'.`,
+                severity: "error",
+                entity: entity.name,
+                property: searchProp.name,
+                path: `entities[${entity.name}].lookup.searchFields`,
+              });
+            }
+            if (searchProp.isPii === true) {
+              diagnostics.push({
+                code: "LOOKUP_SEARCH_FIELD_PII_FORBIDDEN",
+                message: `Lookup searchField '${searchProp.name}' on entity '${entity.name}' is marked as PII and cannot be queried in lookup search.`,
+                severity: "error",
+                entity: entity.name,
+                property: searchProp.name,
+                path: `entities[${entity.name}].lookup.searchFields`,
+              });
+            }
+          }
         }
       }
     }

@@ -3,10 +3,10 @@
 import { motion } from "framer-motion";
 import {
   Container, ArrowUp, ArrowDown, Hammer, ScrollText, Activity, Trash2, RefreshCcw, WifiOff,
-  Play, Layers, Eye,
+  Layers, Eye,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { engineApi, getEnginePort, type ScripeConfig } from "@/lib/engine-client";
+import { engineApi, type ScripeConfig } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";

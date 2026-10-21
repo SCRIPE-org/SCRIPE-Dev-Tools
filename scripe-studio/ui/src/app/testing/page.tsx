@@ -7,8 +7,8 @@ import { useRunCommand } from "@/hooks/use-run-command";
 import {
   FlaskConical, Play, Eye,
   FileCode, MonitorPlay, BarChart3,
-  Search, CheckCircle2, XCircle, AlertTriangle,
-  RefreshCw, Layers, Shield, Check, Info, ChevronRight, Copy, Loader2
+  Search, XCircle, AlertTriangle,
+  RefreshCw, Layers, Shield, Check, ChevronRight, Copy, Loader2
 } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";

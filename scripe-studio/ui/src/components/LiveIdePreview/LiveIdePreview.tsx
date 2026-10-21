@@ -4,13 +4,15 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Code2, Copy, Check, GitCommit, Eye, Network, LayoutTemplate, FilePlus, FileEdit,
   FolderTree, Maximize2, Minimize2, Pin, Download, Upload, Trash2, Printer,
+  AlertTriangle, AlertCircle, Info, Terminal, ChevronUp, ChevronDown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { PropertyItem } from "../PropertyBuilder/PropertyBuilder";
+import { serializeProperties, type PropertyItem } from "../PropertyBuilder/PropertyBuilder";
 import type {
   CompositeIndexDef,
   CustomEndpointDef,
   EnterpriseToggles,
+  EntityDraft,
   EntityUiConfigDef,
   SecurityGovernanceDef,
   StateMachineDef,
@@ -20,14 +22,16 @@ import {
   DEFAULT_SECURITY_POLICY,
   DEFAULT_UI_CONFIG,
   toModuleBlueprint,
+  entitiesFromBlueprint,
 } from "@/lib/blueprint";
 import {
   renderModule,
   renderErdMermaid,
+  validateBlueprint,
   type ModuleBlueprint,
-  type EntitySpec,
-  type PropertySpec,
+  type Diagnostic,
 } from "@scripe/codegen";
+import { engineApi } from "@/lib/engine-client";
 import { RelationsCanvas } from "@/components/RelationsCanvas";
 
 export interface PreviewEntity {
@@ -111,6 +115,8 @@ export interface LiveIdePreviewProps {
   paradigm?: "ddd" | "standard";
   /** Multi-entity mode — takes precedence over entityName/properties */
   entities?: PreviewEntityInput[];
+  onChange?: (next: EntityDraft[]) => void;
+  workspaceModules?: { module: string; entities: string[] }[];
 }
 
 type Tab = "code" | "diff" | "diagram" | "mockup";
@@ -303,14 +309,26 @@ function MockupView({ entity }: { entity: PreviewEntity }) {
   );
 }
 
-export function LiveIdePreview({ moduleName, entityName, properties, paradigm = "ddd", entities }: LiveIdePreviewProps) {
+export function LiveIdePreview({
+  moduleName,
+  entityName,
+  properties,
+  paradigm = "ddd",
+  entities,
+  onChange,
+  workspaceModules,
+}: LiveIdePreviewProps) {
   const [activeTab, setActiveTab] = useState<Tab>("code");
   const [selectedFileId, setSelectedFileId] = useState("");
   const [diagramKind, setDiagramKind] = useState<"canvas" | "er" | "cqrs">("canvas");
   const [mockupEntity, setMockupEntity] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedCli, setCopiedCli] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [showProblems, setShowProblems] = useState(false);
   const [modifiedFiles, setModifiedFiles] = useState<VirtualFile[]>([]);
+  const [serverDiagnostics, setServerDiagnostics] = useState<Diagnostic[] | null>(null);
+  const [localOverrideBp, setLocalOverrideBp] = useState<ModuleBlueprint | null>(null);
 
   const mod = moduleName.trim() || "Inventory";
 
@@ -331,62 +349,65 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
     }));
   }, [entities, entityName, properties, paradigm]);
 
-  // Construct standard ModuleBlueprint for codegen
-  const blueprint: ModuleBlueprint = useMemo(() => {
-    return {
-      $schema: "https://scripe.dev/schemas/blueprint.v1.json",
-      version: 1,
-      module: {
-        name: mod,
-        stack: "full",
-      },
-      entities: model.map((e) => ({
-        name: e.name,
-        paradigm: e.paradigm === "standard" ? "anemic" : "ddd",
-        properties: e.properties.map((p) => ({
-          name: p.name,
-          type: (p.type === "FK" ? "guid" : p.type) as any,
-          required: p.isRequired !== false,
-          unique: Boolean(p.isUnique),
-          indexed: Boolean(p.isIndexed || p.isUnique),
-          labelEn: p.labelEn || p.name,
-          labelAr: p.labelAr,
-          enumValues: p.enumValues,
-          defaultValue: p.defaultValue,
-          maxLength: p.maxLength,
-          minLength: p.minLength,
-          precision: p.precision ? [p.precision, p.scale ?? 2] : undefined,
-          scale: p.scale,
-          encrypted: Boolean(p.isEncryptedPii),
-        })),
-        relations: e.properties
-          .filter((p) => p.type === "FK" && p.fkEntity)
-          .map((p) => ({
-            name: p.name,
-            kind: p.relationshipType === "one-to-many-collection" ? ("OneToMany" as const) : ("ManyToOne" as const),
-            target: {
-              entity: p.fkEntity!,
-              module: p.relationshipType === "cross-module-guid" ? p.fkModule : undefined,
-            },
-            sourceEntity: e.name,
-            onDelete: p.relationshipType === "cross-module-guid" ? ("Restrict" as const) : ("Cascade" as const),
-          })),
-      })),
-    };
+  useEffect(() => {
+    setLocalOverrideBp(null);
   }, [mod, model]);
+
+  // Construct complete ModuleBlueprint using toModuleBlueprint for 100% fidelity
+  const blueprint: ModuleBlueprint = useMemo(() => {
+    if (localOverrideBp) return localOverrideBp;
+    return toModuleBlueprint({
+      module: mod,
+      workspaceType: "Module",
+      contextScope: "TenantOnly",
+      entities: model.map((e, i) => ({
+        id: `preview-${i}`,
+        name: e.name,
+        icon: "Layers",
+        paradigm: e.paradigm,
+        properties: e.properties,
+        propsString: serializeProperties(e.properties),
+        enterprise: e.enterprise,
+        stateMachine: e.stateMachine,
+        compositeIndexes: e.compositeIndexes,
+        customEndpoints: e.customEndpoints,
+        securityPolicy: e.securityPolicy,
+        uiConfig: e.uiConfig,
+      })),
+    });
+  }, [mod, model, localOverrideBp]);
+
+  // Local synchronous validation diagnostics + merged server diagnostics
+  const diagnostics: Diagnostic[] = useMemo(() => {
+    const local = validateBlueprint(blueprint);
+    if (!serverDiagnostics || serverDiagnostics.length === 0) return local;
+    const seen = new Set(local.map((d) => `${d.code}:${d.path}`));
+    const merged = [...local];
+    for (const sd of serverDiagnostics) {
+      if (!seen.has(`${sd.code}:${sd.path}`)) {
+        merged.push(sd);
+      }
+    }
+    return merged;
+  }, [blueprint, serverDiagnostics]);
+
+  const errorCount = diagnostics.filter((d) => d.severity === "error").length;
+  const warnCount = diagnostics.filter((d) => d.severity === "warning").length;
 
   // Pure synchronous NEW files from @scripe/codegen
   const newFiles: VirtualFile[] = useMemo(() => {
     try {
       const rendered = renderModule(blueprint);
-      return rendered.files.map((file) => ({
-        id: file.path,
-        path: file.path,
-        name: file.path.split("/").pop() || file.path,
-        language: file.path.endsWith(".cs") ? "csharp" : file.path.endsWith(".ts") ? "typescript" : file.path.endsWith(".json") ? "json" : "diff",
-        status: file.status ?? "NEW",
-        content: file.content,
-      }));
+      return rendered.files
+        .filter((file) => (file.status ?? "NEW") === "NEW")
+        .map((file) => ({
+          id: file.path,
+          path: file.path,
+          name: file.path.split("/").pop() || file.path,
+          language: file.path.endsWith(".cs") ? "csharp" : file.path.endsWith(".ts") ? "typescript" : file.path.endsWith(".json") ? "json" : "diff",
+          status: "NEW" as const,
+          content: file.content,
+        }));
     } catch (err) {
       console.error("renderModule failed in LiveIdePreview", err);
       return [];
@@ -398,52 +419,53 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch("/api/codegen/preview", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ blueprint }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const data = await engineApi.previewBlueprint(blueprint);
         if (cancelled) return;
-
-        if (data.plan?.modifiedFiles) {
-          const fetched: VirtualFile[] = data.plan.modifiedFiles.map((m: any) => ({
-            id: m.path,
-            path: m.path,
-            name: m.path.split("/").pop() || m.path,
-            language: "diff",
-            status: "MODIFIED",
-            content: m.diff,
-          }));
-          setModifiedFiles(fetched);
-          return;
+        if (data.diagnostics) {
+          setServerDiagnostics(data.diagnostics);
+        }
+        if (Array.isArray(data.files)) {
+          const modList = data.files.filter((f) => f.status === "MODIFIED");
+          if (modList.length > 0) {
+            setModifiedFiles(
+              modList.map((m) => ({
+                id: m.path,
+                path: m.path,
+                name: m.path.split("/").pop() || m.path,
+                language: "diff",
+                status: "MODIFIED",
+                content: m.diff || m.content,
+              }))
+            );
+            return;
+          }
         }
       } catch {
-        // Fallback simulated diffs if engine is offline or running standalone
-        if (cancelled) return;
-        const M = mod.toLowerCase();
-        const dbSets = model.map((e) => `+    public DbSet<${e.name}> ${plural(e.name)} => Set<${e.name}>();`).join("\n");
-        const fallbackDiffs: VirtualFile[] = [
-          {
-            id: "dbcontext-diff",
-            path: `src/Modules/${mod}/${mod}.Infrastructure/Persistence/${mod}DbContext.cs`,
-            name: `${mod}DbContext.cs`,
-            language: "diff",
-            status: "MODIFIED",
-            content: `@@ -15,4 +15,${4 + model.length} @@ public class ${mod}DbContext : BaseDbContext\n     protected override string? ModuleName => "${mod}";\n     protected override string? Schema => base.Schema ?? "${M}";\n \n${dbSets}\n+\n     protected override void OnModelCreating(ModelBuilder modelBuilder)\n`,
-          },
-          {
-            id: "di-diff",
-            path: `src/modules/${M}/di.ts`,
-            name: "di.ts",
-            language: "diff",
-            status: "MODIFIED",
-            content: `@@ -8,4 +8,${4 + model.length * 2} @@ export interface ${mod}Container {\n${model.map((e) => `+  ${camel(e.name)}Repository: I${e.name}Repository;`).join("\n")}\n }\n \n export function get${mod}Container(): ${mod}Container {\n${model.map((e) => `+  const ${camel(e.name)}Repository = new ${e.name}Repository(new ${e.name}Service(apiService));`).join("\n")}\n`,
-          },
-        ];
-        setModifiedFiles(fallbackDiffs);
+        // Fallback simulated diffs if engine is offline or module not yet on disk
       }
+
+      if (cancelled) return;
+      const M = mod.toLowerCase();
+      const dbSets = model.map((e) => `+    public DbSet<${e.name}> ${plural(e.name)} => Set<${e.name}>();`).join("\n");
+      const fallbackDiffs: VirtualFile[] = [
+        {
+          id: "dbcontext-diff",
+          path: `src/Modules/${mod}/${mod}.Infrastructure/Persistence/${mod}DbContext.cs`,
+          name: `${mod}DbContext.cs`,
+          language: "diff",
+          status: "MODIFIED",
+          content: `@@ -15,4 +15,${4 + model.length} @@ public class ${mod}DbContext : BaseDbContext\n     protected override string? ModuleName => "${mod}";\n     protected override string? Schema => base.Schema ?? "${M}";\n \n${dbSets}\n+\n     protected override void OnModelCreating(ModelBuilder modelBuilder)\n`,
+        },
+        {
+          id: "di-diff",
+          path: `src/modules/${M}/di.ts`,
+          name: "di.ts",
+          language: "diff",
+          status: "MODIFIED",
+          content: `@@ -8,4 +8,${4 + model.length * 2} @@ export interface ${mod}Container {\n${model.map((e) => `+  ${camel(e.name)}Repository: I${e.name}Repository;`).join("\n")}\n }\n \n export function get${mod}Container(): ${mod}Container {\n${model.map((e) => `+  const ${camel(e.name)}Repository = new ${e.name}Repository(new ${e.name}Service(apiService));`).join("\n")}\n`,
+        },
+      ];
+      setModifiedFiles(fallbackDiffs);
     }, 400);
 
     return () => {
@@ -465,6 +487,26 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
     void navigator.clipboard.writeText(copySource);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const cliCommand = useMemo(() => {
+    return model
+      .map((e) => {
+        const dsl = serializeProperties(e.properties);
+        const flags: string[] = [];
+        if (e.paradigm === "ddd") flags.push("--paradigm ddd");
+        if (e.enterprise?.webhooks) flags.push("--with-webhooks");
+        if (e.enterprise && !e.enterprise.cache) flags.push("--no-cache");
+        if (e.enterprise?.multiTenant) flags.push("--requires-tenant-context");
+        return `scripe new-feature ${mod} ${e.name} -p "${dsl}"${flags.length ? " " + flags.join(" ") : ""}`;
+      })
+      .join(" && ");
+  }, [mod, model]);
+
+  const handleCopyCli = () => {
+    void navigator.clipboard.writeText(cliCommand);
+    setCopiedCli(true);
+    setTimeout(() => setCopiedCli(false), 2000);
   };
 
   return (
@@ -492,6 +534,15 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={handleCopyCli}
+            title={`Copy CLI command: ${cliCommand}`}
+            className="px-2 py-1 rounded-lg border border-[rgb(var(--border-subtle))] bg-[rgb(var(--surface-elevated))] text-[11px] font-mono flex items-center gap-1 cursor-pointer text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))]"
+          >
+            {copiedCli ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Terminal className="w-3.5 h-3.5 text-violet-400" />}
+            <span className="hidden sm:inline">CLI</span>
+          </button>
           {activeTab !== "mockup" && activeTab !== "diagram" && (
             <button type="button" onClick={handleCopy} title="Copy code"
               className="p-1.5 rounded-lg border border-[rgb(var(--border-subtle))] bg-[rgb(var(--surface-elevated))] text-xs flex items-center gap-1 cursor-pointer">
@@ -578,7 +629,18 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
           </div>
           <div className="flex-1 overflow-auto relative">
             {diagramKind === "canvas" ? (
-              <RelationsCanvas blueprint={blueprint} readOnly={false} />
+              <RelationsCanvas
+                blueprint={blueprint}
+                workspaceModules={workspaceModules}
+                onUpdateBlueprint={(updatedBp) => {
+                  if (onChange) {
+                    onChange(entitiesFromBlueprint(updatedBp));
+                  } else {
+                    setLocalOverrideBp(updatedBp);
+                  }
+                }}
+                readOnly={false}
+              />
             ) : (
               <MermaidView source={diagramKind === "er" ? er : cqrs} />
             )}
@@ -605,6 +667,59 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
           </p>
         </div>
       )}
+
+      {/* Collapsible Problems / Blueprint Diagnostics Drawer */}
+      <div className="border-t border-[rgb(var(--border-subtle))] bg-black/25">
+        <button
+          type="button"
+          onClick={() => setShowProblems((v) => !v)}
+          className="w-full px-3 py-1.5 flex items-center justify-between text-[11px] font-mono text-[rgb(var(--text-secondary))] hover:bg-white/5 cursor-pointer"
+        >
+          <div className="flex items-center gap-2">
+            <span>Problems</span>
+            <span className={cn(
+              "px-1.5 py-0.5 rounded text-[10px] flex items-center gap-1",
+              errorCount > 0 ? "bg-red-500/20 text-red-300" : "bg-white/5 text-[rgb(var(--text-muted))]"
+            )}>
+              <AlertCircle className="w-3 h-3" /> {errorCount}
+            </span>
+            <span className={cn(
+              "px-1.5 py-0.5 rounded text-[10px] flex items-center gap-1",
+              warnCount > 0 ? "bg-amber-500/20 text-amber-300" : "bg-white/5 text-[rgb(var(--text-muted))]"
+            )}>
+              <AlertTriangle className="w-3 h-3" /> {warnCount}
+            </span>
+          </div>
+          {showProblems ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+        </button>
+        {showProblems && (
+          <div className="max-h-36 overflow-y-auto border-t border-[rgb(var(--border-subtle))] p-2 space-y-1 text-[11px] font-mono">
+            {diagnostics.length === 0 ? (
+              <div className="text-emerald-400 px-2 py-1 flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5" /> 0 blueprint problems detected — schema, relations &amp; capabilities valid.
+              </div>
+            ) : (
+              diagnostics.map((d, i) => (
+                <div
+                  key={`${d.code}-${d.path}-${i}`}
+                  className="px-2 py-1 rounded bg-[rgb(var(--surface-base))] flex items-start gap-2"
+                >
+                  {d.severity === "error" ? (
+                    <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                  ) : d.severity === "warning" ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                  )}
+                  <span className="text-violet-300 shrink-0">[{d.code}]</span>
+                  <span className="text-[rgb(var(--text-primary))] flex-1">{d.message}</span>
+                  <span className="text-[rgb(var(--text-muted))] text-[10px] shrink-0">{d.path}</span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

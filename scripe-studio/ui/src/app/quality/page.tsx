@@ -5,12 +5,12 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   ShieldCheck, Wand2, FileCode, Stethoscope, CheckSquare, WifiOff,
   FlaskConical, BookOpen, Braces, Trash2, GitCompare, SearchCode, BarChart3, Layers,
-  Building2, Download, FileText, ChevronDown, ChevronUp, Filter, AlertTriangle,
+  Building2, Download, FileText, ChevronDown, ChevronUp, Filter,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  engineApi, getEnginePort,
-  type ModuleInfo, type ArchCheckReport, type ArchViolation, type ArchModuleScore,
+  engineApi,
+  type ModuleInfo, type ArchCheckReport,
 } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";
@@ -49,9 +49,6 @@ function scoreBg(score: number) {
   if (score >= 80) return "bg-emerald-500";
   if (score >= 50) return "bg-amber-500";
   return "bg-red-500";
-}
-function severityColor(s: string) {
-  return s === "critical" ? "text-red-400" : s === "warning" ? "text-amber-400" : "text-blue-400";
 }
 function severityBorder(s: string) {
   return s === "critical" ? "border-l-red-500" : s === "warning" ? "border-l-amber-500" : "border-l-blue-500";
@@ -117,7 +114,7 @@ function ArchCheckSection({ connected }: { connected: boolean }) {
   const toggleModule = (key: string) => {
     setExpandedModules(prev => {
       const next = new Set(prev);
-      next.has(key) ? next.delete(key) : next.add(key);
+      if (next.has(key)) next.delete(key); else next.add(key);
       return next;
     });
   };
@@ -233,7 +230,7 @@ function ArchCheckSection({ connected }: { connected: boolean }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {report.modules.map((m, i) => {
+                    {report.modules.map((m) => {
                       const key = `${m.module}-${m.target}`;
                       const expanded = expandedModules.has(key);
                       return (

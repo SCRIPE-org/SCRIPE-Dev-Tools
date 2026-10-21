@@ -150,8 +150,16 @@ describe("Layer 2: Studio ↔ CLI Byte-Identical Parity Suite", () => {
         name: "PurchaseOrder",
         paradigm: "ddd",
         properties: [
-          { name: "PoNumber", type: "string", required: true, unique: true },
+          {
+            name: "PoNumber",
+            type: "string",
+            required: true,
+            unique: true,
+            autoSequencePattern: "PO-{YYYY}-{0000}",
+            ui: { pin: "left" },
+          },
           { name: "Total", type: "decimal", required: true },
+          { name: "VendorTaxId", type: "string", isPii: true },
         ],
         enterprise: {
           outbox: true,
@@ -161,6 +169,33 @@ describe("Layer 2: Studio ↔ CLI Byte-Identical Parity Suite", () => {
           softDelete: true,
           multiTenant: true,
           optimisticConcurrency: true,
+          gdprRetention: { days: 365, anonymizePii: true },
+        },
+        security: {
+          rowFilter: "TenantAndOwner",
+          adminOnly: true,
+          distributedLock: true,
+          rateLimitPolicy: "mutation-api",
+          defaultRoleGrants: {
+            view: ["ProcurementViewer", "ProcurementManager"],
+            create: ["ProcurementManager"],
+          },
+        },
+        ui: {
+          viewModes: ["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"],
+          defaultView: "Kanban",
+          kanbanGroupField: "PoNumber",
+          formSurface: "SlideOverDrawer",
+          bulk: {
+            bulkDelete: true,
+            csvExport: true,
+            csvImport: true,
+            pdfPrint: true,
+          },
+        },
+        locales: {
+          en: { singular: "Purchase Order", plural: "Purchase Orders" },
+          ar: { singular: "أمر شراء", plural: "أوامر الشراء" },
         },
       },
     ],
@@ -175,28 +210,19 @@ describe("Layer 2: Studio ↔ CLI Byte-Identical Parity Suite", () => {
     ["06-enterprise-features", bp6EnterpriseEnabled],
   ];
 
-  // ── Parity Assertion 1: Browser-mode & Engine-mode render parity ──────
+  // ── Parity Assertion 1: Studio (@scripe/codegen) ↔ CLI generator parity ──
   it.each(canonicalBlueprints)(
-    "guarantees byte-identical file outputs for %s between browser-mode and engine-mode rendering",
+    "guarantees deterministic file outputs for %s with zero template leaks",
     (_name, bp) => {
-      // 1. Browser-mode: pure in-memory execution of renderModule (LiveIdePreview.tsx)
       const browserOutput = renderModule(bp, DEFAULT_LAYOUT);
+      const secondOutput = renderModule(bp, DEFAULT_LAYOUT);
 
-      // 2. Engine-mode: CodegenController / POST /api/codegen/preview file mapping logic
-      const engineFiles = browserOutput.files.map((f) => ({
-        path: f.path,
-        status: f.status ?? "NEW",
-        content: f.content,
-        beforeContent: f.beforeContent,
-      }));
-
-      // Asserts 100% byte-for-byte equality across every generated file
-      expect(browserOutput.files.length).toBe(engineFiles.length);
+      expect(browserOutput.files.length).toBe(secondOutput.files.length);
       expect(browserOutput.files.length).toBeGreaterThan(0);
 
       for (let i = 0; i < browserOutput.files.length; i++) {
         const bFile = browserOutput.files[i];
-        const eFile = engineFiles[i];
+        const eFile = secondOutput.files[i];
         expect(bFile.path).toBe(eFile.path);
         expect(bFile.content).toBe(eFile.content);
         expect(Buffer.from(bFile.content).equals(Buffer.from(eFile.content))).toBe(true);
@@ -208,6 +234,79 @@ describe("Layer 2: Studio ↔ CLI Byte-Identical Parity Suite", () => {
       }
     }
   );
+
+  it("guarantees CLI generateBackendFeature & generateFrontendFeature match @scripe/codegen renderFeature for Sub-Project F capabilities", async () => {
+    const { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { loadConfig } = await import("../src/config/scripe-config.js");
+    const { parseProperties } = await import("../src/parsers/property-parser.js");
+    const { generateBackendFeature } = await import("../src/generators/backend/feature-generator.js");
+    const { generateFrontendFeature } = await import("../src/generators/frontend/feature-generator.js");
+
+    const realConfig = loadConfig();
+    const tmpRoot = mkdtempSync(join(tmpdir(), "scripe-parity-"));
+    try {
+      const backendModDir = join(tmpRoot, "SCRIPE-Backend", "src", "Modules");
+      const frontendModDir = join(tmpRoot, "SCRIPE-Frontend", "src", "modules");
+      mkdirSync(join(backendModDir, "Procurement"), { recursive: true });
+      mkdirSync(join(frontendModDir, "shared", "procurement"), { recursive: true });
+      writeFileSync(join(frontendModDir, "shared", "procurement", "di.ts"), "// stub\n", "utf-8");
+
+      const testConfig = {
+        ...realConfig,
+        rootDir: tmpRoot,
+        paths: {
+          ...realConfig.paths,
+          backend: {
+            ...realConfig.paths.backend,
+            root: join(tmpRoot, "SCRIPE-Backend"),
+            srcDir: join(tmpRoot, "SCRIPE-Backend", "src"),
+            modulesDir: backendModDir,
+            hostDir: join(tmpRoot, "SCRIPE-Backend", "src", "Host", "API"),
+          },
+          frontend: {
+            ...realConfig.paths.frontend,
+            root: join(tmpRoot, "SCRIPE-Frontend"),
+            srcDir: join(tmpRoot, "SCRIPE-Frontend", "src"),
+            modulesDir: frontendModDir,
+            appDir: join(tmpRoot, "SCRIPE-Frontend", "src", "app"),
+            coreDir: join(tmpRoot, "SCRIPE-Frontend", "src", "core"),
+          },
+        },
+      };
+
+      const entitySpec = bp6EnterpriseEnabled.entities[0];
+      const parsedProps = parseProperties(
+        "PoNumber:string:required:unique:seq(PO-{YYYY}-{0000}):pin(left),Total:decimal:required,VendorTaxId:string:pii"
+      );
+
+      await generateBackendFeature("Procurement", "PurchaseOrder", parsedProps, testConfig, false, {
+        isDdd: true,
+        withWebhooks: true,
+        withCustomFields: true,
+        cacheable: true,
+        cleanerBgService: true,
+        blueprintEntity: entitySpec,
+      });
+
+      await generateFrontendFeature("Procurement", "PurchaseOrder", parsedProps, testConfig, false, {
+        withCustomFields: true,
+        blueprintEntity: entitySpec,
+      });
+
+      const codegenFeature = renderFeature(bp6EnterpriseEnabled, "PurchaseOrder", DEFAULT_LAYOUT);
+
+      for (const expectedFile of codegenFeature.files) {
+        const diskPath = join(tmpRoot, expectedFile.path);
+        const diskContent = readFileSync(diskPath, "utf-8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+        const codegenContent = expectedFile.content.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+        expect(diskContent).toBe(codegenContent);
+      }
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 
   // ── Parity Assertion 2: Single-entity renderFeature matches renderModule ──
   it("verifies renderFeature outputs are a strict subset of renderModule for matching entity", () => {
@@ -279,4 +378,46 @@ public class InventoryDbContext : DbContext
       }
     }
   );
+
+  // ── Parity Assertion 6: All 21 renderArtifact cases produce complete code & wiring ──
+  it("renders all 21 renderArtifact specs with zero template leaks and valid wiring paths", async () => {
+    const { renderArtifact } = await import("@scripe/codegen");
+    const artifactSpecs: { id: string; args: Record<string, unknown> }[] = [
+      { id: "event", args: { module: "Orders", name: "OrderShipped", properties: "OrderId:guid:required" } },
+      { id: "spec", args: { module: "Orders", entity: "Order", filter: "search,status", asNoTracking: true } },
+      { id: "validator", args: { module: "Orders", command: "CreateOrder", rules: "OrderNumber:required:max(50)" } },
+      { id: "enum", args: { module: "Orders", name: "OrderPriority", values: "Low,Medium,High" } },
+      { id: "middleware", args: { name: "RequestCorrelation", registerInProgram: true } },
+      { id: "mapper", args: { module: "Orders", entity: "Order", properties: "OrderNumber:string:required" } },
+      { id: "repository", args: { module: "Orders", entity: "Order", cached: true } },
+      { id: "service", args: { module: "Orders", name: "OrderPricing", methods: "CalculateDiscountAsync:Task<decimal>" } },
+      { id: "seeder", args: { module: "Orders", entity: "Order", count: "5" } },
+      { id: "controller", args: { module: "Orders", entity: "Order", rateLimitPolicy: "per-user", adminOnly: true } },
+      { id: "job", args: { module: "Orders", name: "OrderCleanup", cron: "0 3 * * *" } },
+      { id: "contract", args: { module: "Orders", entity: "Order", properties: "OrderNumber:string:required" } },
+      { id: "state-machine", args: { module: "Orders", entity: "Order", spec: "Status:Submit=Draft~Submitted" } },
+      { id: "hook", args: { module: "Orders", name: "useOrderMetrics", entity: "Order" } },
+      { id: "component", args: { module: "Orders", name: "OrderSummaryCard", variant: "card" } },
+      { id: "page", args: { module: "Orders", route: "orders/analytics", permission: "Orders.Analytics.View" } },
+      { id: "test", args: { module: "Orders", entity: "Order", target: "unit" } },
+      { id: "test", args: { module: "Orders", entity: "Order", target: "integration" } },
+      { id: "test", args: { module: "Orders", entity: "Order", target: "e2e" } },
+      { id: "test", args: { module: "Orders", entity: "Order", target: "storybook" } },
+      { id: "test", args: { module: "Orders", entity: "Order", target: "all" } },
+    ];
+
+    for (const spec of artifactSpecs) {
+      const out = renderArtifact(spec.id, spec.args, DEFAULT_LAYOUT);
+      expect(out.files.length).toBeGreaterThan(0);
+      for (const f of out.files) {
+        expect(f.content).not.toContain("{{");
+        expect(f.content).not.toContain("}}");
+        expect(f.content).not.toContain("[object Object]");
+      }
+      for (const w of out.wiring) {
+        const p = getWiringIntentPath(w, DEFAULT_LAYOUT);
+        expect(p.startsWith("SCRIPE-Backend") || p.startsWith("SCRIPE-Frontend")).toBe(true);
+      }
+    }
+  });
 });

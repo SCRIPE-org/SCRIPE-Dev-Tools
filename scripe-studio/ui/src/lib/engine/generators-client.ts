@@ -1,4 +1,5 @@
 // ─── Generators Client ───────────────────────────────────────────
+import type { BlueprintV1, Diagnostic, RenderedFile } from "@scripe/codegen";
 import { request } from "./http";
 
 export interface CatalogField { name: string; label: string; kind: "identifier" | "text" | "textarea" | "select" | "boolean"; required?: boolean; placeholder?: string; options?: string[] }
@@ -12,12 +13,56 @@ export type GeneratorPreview =
   | { mode: "files"; files: { path: string; content: string }[]; error?: string }
   | { mode: "dry-run"; output: string; ok: boolean };
 
+export interface CodegenPreviewResponse {
+  valid?: boolean;
+  files: (RenderedFile & { diff?: string })[];
+  diagnostics: Diagnostic[];
+  erdMermaid: string;
+  wiringIntents?: Array<{ targetFile: string; action: string; preview: string }>;
+}
+
+export interface CodegenApplyResponse {
+  success?: boolean;
+  id: string;
+  blueprintPath: string;
+  filesWritten?: string[];
+  filesModified?: string[];
+  appliedFiles: string[];
+  diagnostics: Diagnostic[];
+  message: string;
+}
+
 export const generatorsClient = {
   getCatalog: () => request<CatalogEntry[]>("/generators/catalog"),
   previewGenerator: (id: string, args: Record<string, unknown>) =>
     request<GeneratorPreview>("/generators/preview", { method: "POST", body: JSON.stringify({ id, args }) }),
   runGenerator: (id: string, args: Record<string, unknown>, dryRun = false) =>
     request<{ id: string }>("/generators/run", { method: "POST", body: JSON.stringify({ id, args, dryRun }) }),
+
+  // Codegen Blueprint API (/api/codegen/*)
+  previewBlueprint: (blueprint: BlueprintV1, targetEntity?: string) =>
+    request<CodegenPreviewResponse>("/codegen/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        blueprint,
+        targetEntity,
+        scope: targetEntity ? { kind: "feature", entity: targetEntity } : { kind: "module" },
+      }),
+    }),
+  applyBlueprint: (blueprint: BlueprintV1, dryRun = false, targetEntity?: string) =>
+    request<CodegenApplyResponse>("/codegen/apply", {
+      method: "POST",
+      body: JSON.stringify({
+        blueprint,
+        dryRun,
+        targetEntity,
+        scope: targetEntity ? { kind: "feature", entity: targetEntity } : { kind: "module" },
+      }),
+    }),
+  getBlueprints: () =>
+    request<{ modules: Record<string, BlueprintV1>; blueprints?: BlueprintV1[] }>("/codegen/blueprints"),
+  getBlueprint: (module: string) =>
+    request<{ blueprint: BlueprintV1; layout?: unknown }>(`/codegen/blueprints/${encodeURIComponent(module)}`),
 
   generateEvent: (module: string, name: string, properties?: string) =>
     request<{ id: string }>("/generators/event", { method: "POST", body: JSON.stringify({ module, name, properties }) }),
@@ -58,3 +103,4 @@ export const generatorsClient = {
   fullScaffold: (module: string, entity: string, opts?: { properties?: string; dryRun?: boolean }) =>
     request<{ id: string }>("/generators/full-scaffold", { method: "POST", body: JSON.stringify({ module, entity, ...opts }) }),
 };
+

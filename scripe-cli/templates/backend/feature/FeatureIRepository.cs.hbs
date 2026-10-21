@@ -16,4 +16,15 @@ public interface I{{entity.name}}Repository : IRepository<{{entity.name}}, Guid>
             int pageSize,
             string? search = null,
             CancellationToken ct = default);
+{{#if lookupProvider}}
+
+      /// <summary>Lookup page with authorized tenant scope applied before search, count and paging.</summary>
+      Task<(IReadOnlyList<{{entity.name}}> Items, int TotalCount, bool MayHaveMoreResults)> GetLookupPagedAsync(
+            int page, int pageSize, string? search, IReadOnlyList<Guid>? tenantIds,
+            bool includePlatformRows, CancellationToken ct = default);
+
+      /// <summary>Resolve one non-deleted row through the same authorized scope as lookup paging.</summary>
+      Task<{{entity.name}}?> GetLookupByIdAsync(Guid entityId, IReadOnlyList<Guid>? tenantIds,
+            bool includePlatformRows, CancellationToken ct = default);
+{{/if}}
             }

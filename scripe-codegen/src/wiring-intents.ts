@@ -6,8 +6,12 @@
 
 export type WiringIntent =
   | { kind: "db-context-dbset"; module: string; entity: string; pluralName: string }
-  | { kind: "infra-di-repo"; module: string; entity: string }
+  | { kind: "infra-di-repo"; module: string; entity: string; cached?: boolean }
+  | { kind: "infra-di-lookup"; module: string; entity: string }
+  | { kind: "infra-di-job"; module: string; jobClass: string }
   | { kind: "app-di-mapper"; module: string; entity: string }
+  | { kind: "app-di-service"; module: string; name: string; lifetime: "Scoped" | "Transient" | "Singleton" }
+  | { kind: "program-middleware"; name: string; order: "BeforeAuth" | "AfterAuth" | "BeforeEndpoints" }
   | { kind: "permission-seeder"; module: string; entity: string }
   | { kind: "webhook-catalog"; module: string; entity: string }
   | { kind: "webhook-registry"; module: string; entity: string }
@@ -61,7 +65,9 @@ export function applyWiringIntentToContent(intent: WiringIntent, content: string
     case "infra-di-repo": {
       if (content.includes(`I${intent.entity}Repository`)) return content;
       const marker = "// Repositories";
-      const repoLines = `        services.AddScoped<I${intent.entity}Repository, ${intent.entity}Repository>();`;
+      const repoLines = intent.cached
+        ? `        services.AddScoped<${intent.entity}Repository>();\n        services.AddScoped<I${intent.entity}Repository>(sp => new Cached${intent.entity}Repository(sp.GetRequiredService<${intent.entity}Repository>(), sp.GetRequiredService<Core.Application.Caching.ICacheService>()));`
+        : `        services.AddScoped<I${intent.entity}Repository, ${intent.entity}Repository>();`;
       if (content.includes(marker)) {
         return content.replace(marker, `${marker}\n${repoLines}`);
       }
@@ -70,6 +76,36 @@ export function applyWiringIntentToContent(intent: WiringIntent, content: string
         return content.replace(returnServices, `${repoLines}\n        ${returnServices}`);
       }
       return content;
+    }
+
+    case "infra-di-lookup": {
+      if (content.includes(`${intent.entity}EntityLookupProvider`)) return content;
+      let res = content;
+      const providerUsing = `using ${intent.module}.Application.Services;`;
+      if (!res.includes(providerUsing)) {
+        res = `${providerUsing}\n${res}`;
+      }
+      const lookupLine = `        services.AddScoped<Core.Application.Abstractions.IEntityLookupProvider, ${intent.entity}EntityLookupProvider>();`;
+      const returnServices = "return services;";
+      if (res.includes(returnServices)) {
+        return res.replace(returnServices, `${lookupLine}\n        ${returnServices}`);
+      }
+      return res;
+    }
+
+    case "infra-di-job": {
+      if (content.includes(`AddScoped<${intent.jobClass}>()`)) return content;
+      let res = content;
+      const jobUsing = `using ${intent.module}.Infrastructure.BackgroundJobs;`;
+      if (!res.includes(jobUsing)) {
+        res = `${jobUsing}\n${res}`;
+      }
+      const jobLines = `        services.AddScoped<${intent.jobClass}>();\n        services.AddScoped<Core.Application.Abstractions.IAutoRegisteredJob>(sp => sp.GetRequiredService<${intent.jobClass}>());`;
+      const returnServices = "return services;";
+      if (res.includes(returnServices)) {
+        return res.replace(returnServices, `${jobLines}\n        ${returnServices}`);
+      }
+      return res;
     }
 
     case "app-di-mapper": {
@@ -84,6 +120,36 @@ export function applyWiringIntentToContent(intent: WiringIntent, content: string
         return content.replace(returnServices, `${mapLine}\n        ${returnServices}`);
       }
       return content;
+    }
+
+    case "app-di-service": {
+      if (content.includes(`I${intent.name}`)) return content;
+      let res = content;
+      const svcUsing = `using ${intent.module}.Application.Services;`;
+      if (!res.includes(svcUsing)) {
+        res = `${svcUsing}\n${res}`;
+      }
+      const svcLine = `        services.Add${intent.lifetime}<I${intent.name}, ${intent.name}>();`;
+      const returnServices = "return services;";
+      if (res.includes(returnServices)) {
+        return res.replace(returnServices, `${svcLine}\n        ${returnServices}`);
+      }
+      return res;
+    }
+
+    case "program-middleware": {
+      const mwCall = `app.UseMiddleware<API.Middleware.${intent.name}Middleware>();`;
+      if (content.includes(mwCall) || content.includes(`UseMiddleware<${intent.name}Middleware>`)) return content;
+      if (intent.order === "BeforeAuth" && content.includes("app.UseAuthentication();")) {
+        return content.replace("app.UseAuthentication();", `${mwCall}\napp.UseAuthentication();`);
+      }
+      if (intent.order === "AfterAuth" && content.includes("app.UseAuthorization();")) {
+        return content.replace("app.UseAuthorization();", `app.UseAuthorization();\n${mwCall}`);
+      }
+      if (content.includes("app.MapControllers();")) {
+        return content.replace("app.MapControllers();", `${mwCall}\napp.MapControllers();`);
+      }
+      return `${content}\n${mwCall}\n`;
     }
 
     case "frontend-di-container": {
@@ -125,8 +191,11 @@ export function getWiringIntentPath(intent: WiringIntent, layout: RepoLayout = D
     case "db-context-dbset":
       return `${layout.backendModulePath(intent.module)}/${intent.module}.Infrastructure/Persistence/${intent.module}DbContext.cs`;
     case "infra-di-repo":
+    case "infra-di-lookup":
+    case "infra-di-job":
       return `${layout.backendModulePath(intent.module)}/${intent.module}.Infrastructure/DependencyInjection.cs`;
     case "app-di-mapper":
+    case "app-di-service":
       return `${layout.backendModulePath(intent.module)}/${intent.module}.Application/DependencyInjection.cs`;
     case "permission-seeder":
       return `SCRIPE-Backend/src/Modules/Identity/Identity.Infrastructure/Persistence/Seeding/PermissionSeeder.cs`;
@@ -137,6 +206,7 @@ export function getWiringIntentPath(intent: WiringIntent, layout: RepoLayout = D
     case "api-csproj-ref":
       return "SCRIPE-Backend/src/Host/API/API.csproj";
     case "module-registration":
+    case "program-middleware":
       return "SCRIPE-Backend/src/Host/API/Program.cs";
     case "appsettings-db":
       return "SCRIPE-Backend/src/Host/API/appsettings.json";
