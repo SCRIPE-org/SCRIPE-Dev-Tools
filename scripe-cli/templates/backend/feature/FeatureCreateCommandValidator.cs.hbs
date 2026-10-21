@@ -1,0 +1,100 @@
+using FluentValidation;
+
+namespace {{module.name}}.Application.Commands;
+
+/// <summary>
+/// Validator for Create{{entity.name}}Command
+/// </summary>
+public sealed class Create{{entity.name}}CommandValidator : AbstractValidator<Create{{entity.name}}Command>
+{
+    public Create{{entity.name}}CommandValidator()
+    {
+{{#if writeProperties}}
+{{#each writeProperties}}
+{{#if isRequired}}
+{{#if (or (eq csharpType "string") isString)}}
+        RuleFor(v => v.{{name}})
+            .NotEmpty().WithMessage("{{name}} is required"){{#if hasMinLength}}
+            .MinimumLength({{minLengthValue}}).WithMessage("{{name}} must be at least {{minLengthValue}} characters"){{/if}}{{#if hasMaxLength}}
+            .MaximumLength({{maxLengthValue}}).WithMessage("{{name}} must not exceed {{maxLengthValue}} characters"){{/if}}{{#if hasRegexPattern}}
+            .Matches(@"{{regexPattern}}").WithMessage("{{name}} format is invalid"){{/if}};
+{{else if (or (eq csharpType "int") (eq csharpType "decimal") (eq csharpType "long") (eq csharpType "double") (eq csharpType "float") isNumeric)}}
+        RuleFor(v => v.{{name}})
+            .NotEmpty().WithMessage("{{name}} is required"){{#if hasMinValue}}
+            .GreaterThanOrEqualTo({{minValue}}).WithMessage("{{name}} must be at least {{minValue}}"){{/if}}{{#if hasMaxValue}}
+            .LessThanOrEqualTo({{maxValue}}).WithMessage("{{name}} must not exceed {{maxValue}}"){{/if}};
+{{else}}
+        RuleFor(v => v.{{name}})
+            .NotEmpty().WithMessage("{{name}} is required");
+{{/if}}
+{{else}}
+{{#if (or (eq csharpType "string") isString)}}
+{{#if (or hasMinLength hasMaxLength hasRegexPattern)}}
+        When(v => !string.IsNullOrEmpty(v.{{name}}), () =>
+        {
+            RuleFor(v => v.{{name}}){{#if hasMinLength}}
+                .MinimumLength({{minLengthValue}}).WithMessage("{{name}} must be at least {{minLengthValue}} characters"){{/if}}{{#if hasMaxLength}}
+                .MaximumLength({{maxLengthValue}}).WithMessage("{{name}} must not exceed {{maxLengthValue}} characters"){{/if}}{{#if hasRegexPattern}}
+                .Matches(@"{{regexPattern}}").WithMessage("{{name}} format is invalid"){{/if}};
+        });
+{{/if}}
+{{else if (or (eq csharpType "int") (eq csharpType "decimal") (eq csharpType "long") (eq csharpType "double") (eq csharpType "float") isNumeric)}}
+{{#if (or hasMinValue hasMaxValue)}}
+        When(v => v.{{name}}.HasValue, () =>
+        {
+            RuleFor(v => v.{{name}}!.Value){{#if hasMinValue}}
+                .GreaterThanOrEqualTo({{minValue}}).WithMessage("{{name}} must be at least {{minValue}}"){{/if}}{{#if hasMaxValue}}
+                .LessThanOrEqualTo({{maxValue}}).WithMessage("{{name}} must not exceed {{maxValue}}"){{/if}};
+        });
+{{/if}}
+{{/if}}
+{{/if}}
+{{/each}}
+{{else}}
+{{#each properties}}
+{{#unless isComputed}}
+{{#unless formula}}
+{{#if isRequired}}
+{{#if (or (eq csharpType "string") isString)}}
+        RuleFor(v => v.{{name}})
+            .NotEmpty().WithMessage("{{name}} is required"){{#if hasMinLength}}
+            .MinimumLength({{minLengthValue}}).WithMessage("{{name}} must be at least {{minLengthValue}} characters"){{/if}}{{#if hasMaxLength}}
+            .MaximumLength({{maxLengthValue}}).WithMessage("{{name}} must not exceed {{maxLengthValue}} characters"){{/if}}{{#if hasRegexPattern}}
+            .Matches(@"{{regexPattern}}").WithMessage("{{name}} format is invalid"){{/if}};
+{{else if (or (eq csharpType "int") (eq csharpType "decimal") (eq csharpType "long") (eq csharpType "double") (eq csharpType "float") isNumeric)}}
+        RuleFor(v => v.{{name}})
+            .NotEmpty().WithMessage("{{name}} is required"){{#if hasMinValue}}
+            .GreaterThanOrEqualTo({{minValue}}).WithMessage("{{name}} must be at least {{minValue}}"){{/if}}{{#if hasMaxValue}}
+            .LessThanOrEqualTo({{maxValue}}).WithMessage("{{name}} must not exceed {{maxValue}}"){{/if}};
+{{else}}
+        RuleFor(v => v.{{name}})
+            .NotEmpty().WithMessage("{{name}} is required");
+{{/if}}
+{{else}}
+{{#if (or (eq csharpType "string") isString)}}
+{{#if (or hasMinLength hasMaxLength hasRegexPattern)}}
+        When(v => !string.IsNullOrEmpty(v.{{name}}), () =>
+        {
+            RuleFor(v => v.{{name}}){{#if hasMinLength}}
+                .MinimumLength({{minLengthValue}}).WithMessage("{{name}} must be at least {{minLengthValue}} characters"){{/if}}{{#if hasMaxLength}}
+                .MaximumLength({{maxLengthValue}}).WithMessage("{{name}} must not exceed {{maxLengthValue}} characters"){{/if}}{{#if hasRegexPattern}}
+                .Matches(@"{{regexPattern}}").WithMessage("{{name}} format is invalid"){{/if}};
+        });
+{{/if}}
+{{else if (or (eq csharpType "int") (eq csharpType "decimal") (eq csharpType "long") (eq csharpType "double") (eq csharpType "float") isNumeric)}}
+{{#if (or hasMinValue hasMaxValue)}}
+        When(v => v.{{name}}.HasValue, () =>
+        {
+            RuleFor(v => v.{{name}}!.Value){{#if hasMinValue}}
+                .GreaterThanOrEqualTo({{minValue}}).WithMessage("{{name}} must be at least {{minValue}}"){{/if}}{{#if hasMaxValue}}
+                .LessThanOrEqualTo({{maxValue}}).WithMessage("{{name}} must not exceed {{maxValue}}"){{/if}};
+        });
+{{/if}}
+{{/if}}
+{{/if}}
+{{/unless}}
+{{/unless}}
+{{/each}}
+{{/if}}
+    }
+}

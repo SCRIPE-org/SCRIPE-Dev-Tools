@@ -87,6 +87,8 @@ export interface PropertySpec {
   defaultValue?: string;
   isPii?: boolean;
   enumValues?: string[];
+  isFlags?: boolean;
+  formula?: string;
   labels?: {
     en?: string;
     ar?: string;

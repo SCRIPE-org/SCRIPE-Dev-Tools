@@ -40,6 +40,14 @@ export interface ParsedProperty {
   showInDetail?: boolean;
   isReadOnly?: boolean;
   autoSequencePattern?: string;
+  formula?: string;
+  isComputed?: boolean;
+  isFlags?: boolean;
+  pattern?: string;
+  minLength?: number;
+  maxLength?: number;
+  minValue?: number;
+  maxValue?: number;
   ui?: {
     pin?: "left" | "right" | "none";
   };
@@ -260,6 +268,7 @@ export function propertySpecToParsedProperty(spec: PropertySpec, entityName?: st
       isForeignKey: false,
       isEnum: true,
       enumValues,
+      isFlags: spec.isFlags,
       isArray: false,
       constraints: [],
       defaultValue: spec.defaultValue ?? enumValues[0],
@@ -293,6 +302,7 @@ export function propertySpecToParsedProperty(spec: PropertySpec, entityName?: st
   if (spec.minLength !== undefined) constraints.push({ type: "minLength", value: spec.minLength });
   if (spec.max !== undefined) constraints.push({ type: "max", value: spec.max });
   if (spec.min !== undefined) constraints.push({ type: "min", value: spec.min });
+  if (spec.pattern !== undefined) constraints.push({ type: "regex", pattern: spec.pattern });
 
   zodType = applyZodConstraints(zodType, constraints, spec.type.toLowerCase());
 
@@ -320,8 +330,15 @@ export function propertySpecToParsedProperty(spec: PropertySpec, entityName?: st
     showInList: spec.ui?.list,
     showInForm: spec.ui?.form,
     showInDetail: spec.ui?.detail,
-    isReadOnly: spec.ui?.readOnly || Boolean(spec.autoSequencePattern),
+    isReadOnly: spec.ui?.readOnly || Boolean(spec.autoSequencePattern) || Boolean(spec.formula),
     autoSequencePattern: spec.autoSequencePattern,
+    formula: spec.formula,
+    isComputed: Boolean(spec.formula),
+    pattern: spec.pattern,
+    minLength: spec.minLength,
+    maxLength: spec.maxLength,
+    minValue: spec.min,
+    maxValue: spec.max,
     uiWidget: spec.ui?.widget,
     ui: spec.ui?.pin ? { pin: spec.ui.pin } : undefined,
   };

@@ -56,11 +56,37 @@ export function renderFeature(
       hasPrecision: p.precision !== undefined || p.scale !== undefined,
       precisionValue: p.precision ?? 18,
       scaleValue: p.scale ?? 2,
-      maxLengthValue: p.csharpType.startsWith("string")
-        ? p.constraints.find(c => c.type === "max" || c.type === "maxLength")?.value
+      isString: ["string"].some(t => p.csharpType.startsWith(t)),
+      isNumeric: ["int", "decimal", "long", "double", "float"].some(t => p.csharpType.startsWith(t)),
+      minLengthValue: p.csharpType.startsWith("string")
+        ? (p.constraints.find(c => c.type === "min" || c.type === "minLength")?.value ?? bpProp?.minLength ?? p.minLength)
         : undefined,
+      maxLengthValue: p.csharpType.startsWith("string")
+        ? (p.constraints.find(c => c.type === "max" || c.type === "maxLength")?.value ?? bpProp?.maxLength ?? p.maxLength)
+        : undefined,
+      hasMinLength: p.csharpType.startsWith("string") &&
+        (p.constraints.find(c => c.type === "min" || c.type === "minLength")?.value ?? bpProp?.minLength ?? p.minLength) !== undefined,
+      hasMaxLength: p.csharpType.startsWith("string") &&
+        (p.constraints.find(c => c.type === "max" || c.type === "maxLength")?.value ?? bpProp?.maxLength ?? p.maxLength) !== undefined,
+      regexPattern: p.constraints.find(c => c.type === "regex")?.pattern ?? bpProp?.pattern ?? p.pattern,
+      hasRegexPattern: Boolean(p.constraints.find(c => c.type === "regex")?.pattern ?? bpProp?.pattern ?? p.pattern),
+      minValue: ["int", "decimal", "long", "double", "float"].some(t => p.csharpType.startsWith(t))
+        ? (p.constraints.find(c => c.type === "min")?.value ?? bpProp?.min ?? p.minValue)
+        : undefined,
+      maxValue: ["int", "decimal", "long", "double", "float"].some(t => p.csharpType.startsWith(t))
+        ? (p.constraints.find(c => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue)
+        : undefined,
+      hasMinValue: ["int", "decimal", "long", "double", "float"].some(t => p.csharpType.startsWith(t)) &&
+        (p.constraints.find(c => c.type === "min")?.value ?? bpProp?.min ?? p.minValue) !== undefined,
+      hasMaxValue: ["int", "decimal", "long", "double", "float"].some(t => p.csharpType.startsWith(t)) &&
+        (p.constraints.find(c => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue) !== undefined,
+      isFlags: bpProp?.isFlags ?? p.isFlags ?? false,
+      formula: bpProp?.formula ?? p.formula,
+      isComputed: Boolean(bpProp?.formula ?? p.formula),
     };
   });
+
+  const writeProperties = enrichedProperties.filter(p => !p.isComputed && !p.formula);
 
   const explicitSearchable = rawProps.filter(p => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey);
   const firstSearchable = rawProps.find(p => p.csharpType === "string" && !p.isForeignKey);
@@ -141,6 +167,7 @@ export function renderFeature(
     entity: entityNaming,
     isDdd,
     properties: enrichedProperties,
+    writeProperties,
     relations: enrichedRelations,
     indexes: entitySpec.indexes || [],
     cacheable,
@@ -201,13 +228,21 @@ export function renderFeature(
     // 2. Enums
     for (const p of enumProperties) {
       const enumName = `${entityNaming.name}${p.name}`;
+      const isFlags = p.isFlags === true;
+      const enumValues = p.enumValues || [];
+      const nonNoneValues = enumValues.filter(v => v.toLowerCase() !== "none");
+      const enumEntries = isFlags
+        ? [{ name: "None", value: 0 }, ...nonNoneValues.map((v, i) => ({ name: v, value: 1 << i }))]
+        : enumValues.map((v, i) => ({ name: v, value: i }));
       files.push({
         path: `${backendModule}/${moduleNaming.name}.Domain/Enums/${enumName}.cs`,
         content: renderBundledTemplate("backend/feature/FeatureEnum.cs.hbs", {
           ...templateContext,
           enumName,
           name: p.name,
-          enumValues: p.enumValues || [],
+          enumValues,
+          enumEntries,
+          isFlags,
         }),
         status: "NEW",
       });
@@ -266,6 +301,16 @@ export function renderFeature(
     files.push({
       path: `${backendModule}/${moduleNaming.name}.Application/Commands/Delete${entityNaming.name}CommandHandler.cs`,
       content: renderBundledTemplate("backend/feature/FeatureDeleteHandler.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Commands/Create${entityNaming.name}CommandValidator.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureCreateCommandValidator.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Commands/Update${entityNaming.name}CommandValidator.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureUpdateCommandValidator.cs.hbs", templateContext),
       status: "NEW",
     });
 
@@ -487,6 +532,22 @@ export function renderFeature(
     files.push({
       path: `SCRIPE-Frontend/src/app/(modules)/${moduleNaming.kebabName}/${entityNaming.kebabNamePlural}/page.tsx`,
       content: renderBundledTemplate("frontend/feature/FeaturePage.tsx.hbs", templateContext),
+      status: "NEW",
+    });
+    const localesDir = `${featureDir}/locales`;
+    files.push({
+      path: `${localesDir}/${entityNaming.kebabName}.en.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureLocalesEn.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${localesDir}/${entityNaming.kebabName}.ar.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureLocalesAr.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${localesDir}/index.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureLocalesIndex.ts.hbs", templateContext),
       status: "NEW",
     });
 

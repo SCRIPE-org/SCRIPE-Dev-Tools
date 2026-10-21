@@ -22,9 +22,15 @@ export function serializeProperties(properties: PropertyItem[]): string {
       const parts = [p.name.trim(), typePart];
       if (p.isRequired && p.type !== "bool") parts.push("required");
 
+      if (p.type === "enum" && p.isFlags) {
+        parts.push("flags");
+      }
+
       if (p.type === "string") {
         if (p.maxLength && p.maxLength !== 200) parts.push(`max(${p.maxLength})`);
         if (p.minLength && p.minLength > 0) parts.push(`min(${p.minLength})`);
+        const pat = p.regexPattern || p.pattern;
+        if (pat && pat.trim().length > 0) parts.push(`regex(${pat.trim()})`);
         if (p.format && p.format !== "none") parts.push(`format(${p.format})`);
       }
 
@@ -60,6 +66,8 @@ export function serializeProperties(properties: PropertyItem[]): string {
       if (p.uiWidget && p.uiWidget !== "auto") parts.push(`widget(${p.uiWidget})`);
       if (p.pinColumn && p.pinColumn !== "none") parts.push(`pin(${p.pinColumn})`);
       if (p.autoSequencePattern) parts.push(`seq(${p.autoSequencePattern})`);
+      const formExpr = p.computedExpression || p.formula;
+      if (formExpr && formExpr.trim().length > 0) parts.push(`formula(${formExpr.trim()})`);
 
       if (p.defaultValue && p.defaultValue.trim().length > 0) {
         parts.push(`default(${p.defaultValue.trim()})`);
@@ -495,8 +503,12 @@ export function parsePropertyDsl(dsl: string): PropertyItem[] {
     const item = prop(name, type, { enumValues, fkEntity, relationshipType: rel, isRequired: false });
     for (const m of mods) {
       if (m === "required") item.isRequired = true;
+      else if (m === "flags") item.isFlags = true;
       else if (m.startsWith("max(")) { const v = Number(m.slice(4, -1)); if (type === "string") item.maxLength = v; else item.maxValue = v; }
       else if (m.startsWith("min(")) { const v = Number(m.slice(4, -1)); if (type === "string") item.minLength = v; else item.minValue = v; }
+      else if (m.startsWith("regex(")) { item.regexPattern = m.slice(6, -1); item.pattern = m.slice(6, -1); }
+      else if (m.startsWith("pattern(")) { item.regexPattern = m.slice(8, -1); item.pattern = m.slice(8, -1); }
+      else if (m.startsWith("formula(")) { item.computedExpression = m.slice(8, -1); item.formula = m.slice(8, -1); item.isComputed = true; }
       else if (m.startsWith("default(")) item.defaultValue = m.slice(8, -1);
       else if (m === "unique") { item.isUnique = true; item.isIndexed = true; }
       else if (m === "index") item.isIndexed = true;
@@ -644,6 +656,8 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
             precision: p.precision !== undefined ? ([p.precision, p.scale ?? 2] as [number, number]) : undefined,
             scale: p.scale,
             isPii: Boolean(p.isEncryptedPii),
+            isFlags: Boolean(p.isFlags),
+            formula: p.computedExpression || p.formula,
             autoSequencePattern: p.autoSequencePattern || undefined,
             labels:
               p.labelEn || p.labelAr
@@ -785,12 +799,17 @@ export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
         labelEn: p.labels?.en || p.name,
         labelAr: p.labels?.ar,
         enumValues: p.enumValues,
+        isFlags: Boolean(p.isFlags),
         defaultValue: p.defaultValue,
         maxLength: p.maxLength,
         minLength: p.minLength,
         minValue: p.min,
         maxValue: p.max,
         regexPattern: p.pattern,
+        pattern: p.pattern,
+        formula: p.formula,
+        computedExpression: p.formula,
+        isComputed: Boolean(p.formula),
         precision: Array.isArray(p.precision) ? p.precision[0] : undefined,
         scale: p.scale ?? (Array.isArray(p.precision) ? p.precision[1] : undefined),
         isEncryptedPii: Boolean(p.isPii),

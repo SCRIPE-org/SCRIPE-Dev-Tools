@@ -40,10 +40,10 @@ public sealed class Update{{entity.name}}CommandHandlerTests
     public async Task Handle_ShouldReturnSuccess_WhenEntityIsUpdatedSuccessfully()
     {
         // Arrange
-        var command = new Update{{entity.name}}Command("encrypted-id"{{#each properties}}, default!{{/each}});
+        var command = new Update{{entity.name}}Command("encrypted-id"{{#if writeProperties}}{{#each writeProperties}}, default!{{/each}}{{else}}{{#each properties}}, default!{{/each}}{{/if}});
         var decryptedGuid = Guid.NewGuid();
         {{#if isDdd}}
-        var existingEntity = Entity.Create({{#each properties}}default!{{#unless @last}}, {{/unless}}{{/each}});
+        var existingEntity = Entity.Create({{#if writeProperties}}{{#each writeProperties}}default!{{#unless @last}}, {{/unless}}{{/each}}{{else}}{{#each properties}}default!{{#unless @last}}, {{/unless}}{{/each}}{{/if}});
         {{else}}
         var existingEntity = new Entity { Id = decryptedGuid };
         {{/if}}
@@ -56,9 +56,15 @@ public sealed class Update{{entity.name}}CommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeTrue();
+        {{#if writeProperties}}
+        {{#each writeProperties}}
+        existingEntity.{{name}}.Should().Be(command.{{name}});
+        {{/each}}
+        {{else}}
         {{#each properties}}
         existingEntity.{{name}}.Should().Be(command.{{name}});
         {{/each}}
+        {{/if}}
 
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
@@ -67,7 +73,7 @@ public sealed class Update{{entity.name}}CommandHandlerTests
     public async Task Handle_ShouldReturnNotFound_WhenIdIsInvalid()
     {
         // Arrange
-        var command = new Update{{entity.name}}Command("invalid-id"{{#each properties}}, default!{{/each}});
+        var command = new Update{{entity.name}}Command("invalid-id"{{#if writeProperties}}{{#each writeProperties}}, default!{{/each}}{{else}}{{#each properties}}, default!{{/each}}{{/if}});
         _idEncryption.TryDecrypt(command.Id).Returns((Guid?)null);
 
         // Act
@@ -84,7 +90,7 @@ public sealed class Update{{entity.name}}CommandHandlerTests
     public async Task Handle_ShouldReturnNotFound_WhenEntityDoesNotExist()
     {
         // Arrange
-        var command = new Update{{entity.name}}Command("encrypted-id"{{#each properties}}, default!{{/each}});
+        var command = new Update{{entity.name}}Command("encrypted-id"{{#if writeProperties}}{{#each writeProperties}}, default!{{/each}}{{else}}{{#each properties}}, default!{{/each}}{{/if}});
         var decryptedGuid = Guid.NewGuid();
 
         _idEncryption.TryDecrypt(command.Id).Returns(decryptedGuid);

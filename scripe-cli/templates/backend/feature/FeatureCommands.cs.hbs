@@ -16,9 +16,15 @@ namespace {{module.name}}.Application.Commands;
 /// Create a new {{entity.camelName}}
 /// </summary>
 public sealed record Create{{entity.name}}Command(
+{{#if writeProperties}}
+{{#each writeProperties}}
+{{csharpType}} {{name}}{{#unless @last}},{{/unless}}
+{{/each}}
+{{else}}
 {{#each properties}}
 {{csharpType}} {{name}}{{#unless @last}},{{/unless}}
 {{/each}}
+{{/if}}
 {{#if cacheable}}
 ) : ICommand<string>, IInvalidatesCache{{#if withWebhooks}}, IWebhookEmitter{{/if}}
 {
@@ -43,9 +49,15 @@ public sealed record Create{{entity.name}}Command(
 /// </summary>
 public sealed record Update{{entity.name}}Command(
     string Id,
+{{#if writeProperties}}
+{{#each writeProperties}}
+    {{csharpType}} {{name}}{{#unless @last}},{{/unless}}
+{{/each}}
+{{else}}
 {{#each properties}}
     {{csharpType}} {{name}}{{#unless @last}},{{/unless}}
-{{/each}}{{#if optimisticConcurrency}},
+{{/each}}
+{{/if}}{{#if optimisticConcurrency}},
     string? RowVersion = null{{/if}}
 {{#if cacheable}}
 ) : ICommand, IInvalidatesCache{{#if withWebhooks}}, IWebhookEmitter{{/if}}

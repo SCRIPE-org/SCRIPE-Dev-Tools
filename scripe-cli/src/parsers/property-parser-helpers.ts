@@ -39,6 +39,7 @@ export function parseForeignKey(name: string, parts: string[], _modifiers: strin
 export function parseEnum(name: string, valuesStr: string, modifiers: string[], isNullable: boolean): ParsedProperty {
   const enumValues = valuesStr.split(/[|,]/).map(v => v.trim()).filter(Boolean);
   const isRequired = modifiers.some(m => m.toLowerCase() === "required");
+  const isFlags = modifiers.some(m => m.toLowerCase() === "flags");
   const defaultValue = extractDefault(modifiers);
   let zodType = `z.enum([${enumValues.map(v => `"${v}"`).join(", ")}])`;
   if (isNullable || !isRequired) zodType += ".optional()";
@@ -52,6 +53,7 @@ export function parseEnum(name: string, valuesStr: string, modifiers: string[], 
     isForeignKey: false,
     isEnum: true,
     enumValues,
+    isFlags: isFlags || undefined,
     isArray: false,
     constraints: parseConstraints(modifiers),
     defaultValue: defaultValue ?? enumValues[0],
@@ -87,14 +89,16 @@ export function parseConstraints(modifiers: string[]): PropertyConstraint[] {
   const constraints: PropertyConstraint[] = [];
   for (const mod of modifiers) {
     const lower = mod.toLowerCase();
-    const maxMatch = lower.match(/^max\((\d+)\)$/);
-    if (maxMatch) { constraints.push({ type: "max", value: parseInt(maxMatch[1]) }); continue; }
-    const minMatch = lower.match(/^min\((\d+)\)$/);
-    if (minMatch) { constraints.push({ type: "min", value: parseInt(minMatch[1]) }); continue; }
+    const maxMatch = lower.match(/^max\((-?\d+(?:\.\d+)?)\)$/);
+    if (maxMatch) { constraints.push({ type: "max", value: parseFloat(maxMatch[1]) }); continue; }
+    const minMatch = lower.match(/^min\((-?\d+(?:\.\d+)?)\)$/);
+    if (minMatch) { constraints.push({ type: "min", value: parseFloat(minMatch[1]) }); continue; }
     const maxLenMatch = lower.match(/^maxlength\((\d+)\)$/);
-    if (maxLenMatch) { constraints.push({ type: "maxLength", value: parseInt(maxLenMatch[1]) }); continue; }
+    if (maxLenMatch) { constraints.push({ type: "maxLength", value: parseInt(maxLenMatch[1], 10) }); continue; }
     const minLenMatch = lower.match(/^minlength\((\d+)\)$/);
-    if (minLenMatch) { constraints.push({ type: "minLength", value: parseInt(minLenMatch[1]) }); continue; }
+    if (minLenMatch) { constraints.push({ type: "minLength", value: parseInt(minLenMatch[1], 10) }); continue; }
+    const regMatch = mod.match(/^(?:regex|pattern)\(([^)]+)\)$/i);
+    if (regMatch) { constraints.push({ type: "regex", pattern: regMatch[1] }); continue; }
     if (lower === "email") { constraints.push({ type: "email" }); continue; }
     if (lower === "url") { constraints.push({ type: "url" }); continue; }
   }
@@ -117,8 +121,8 @@ const SMART_FORMATS = ["none", "email", "url", "phone", "slug", "money", "addres
 
 /**
  * Parse the 2.0 field options:
- *   unique, index, pii, searchable, filterable, sortable, readonly,
- *   hidelist, hideform, hidedetail, precision(N), scale(N),
+ *   unique, index, pii, searchable, filterable, sortable, readonly, flags,
+ *   hidelist, hideform, hidedetail, precision(N), scale(N), seq(pattern),
  *   format(email|url|phone|slug|money|…), widget(Name), rel(cross|intra|collection)
  */
 export function parseExtendedModifiers(modifiers: string[]): Partial<ParsedProperty> {
@@ -133,6 +137,7 @@ export function parseExtendedModifiers(modifiers: string[]): Partial<ParsedPrope
       case "filterable": out.isFilterable = true; continue;
       case "sortable": out.isSortable = true; continue;
       case "readonly": out.isReadOnly = true; continue;
+      case "flags": out.isFlags = true; continue;
       case "hidelist": out.showInList = false; continue;
       case "hideform": out.showInForm = false; continue;
       case "hidedetail": out.showInDetail = false; continue;
@@ -141,6 +146,12 @@ export function parseExtendedModifiers(modifiers: string[]): Partial<ParsedPrope
     if (m) { out.precision = parseInt(m[1], 10); continue; }
     m = mod.match(/^scale\((\d+)\)$/i);
     if (m) { out.scale = parseInt(m[1], 10); continue; }
+    m = mod.match(/^(?:seq|sequence)\(([^)]+)\)$/i);
+    if (m) { out.autoSequencePattern = m[1]; out.isReadOnly = true; continue; }
+    m = mod.match(/^(?:regex|pattern)\(([^)]+)\)$/i);
+    if (m) { out.pattern = m[1]; continue; }
+    m = mod.match(/^formula\(([^)]+)\)$/i);
+    if (m) { out.formula = m[1]; out.isComputed = true; out.isReadOnly = true; continue; }
     m = mod.match(/^format\((\w+)\)$/i);
     if (m) {
       const fmt = SMART_FORMATS.find((f) => f.toLowerCase() === m![1].toLowerCase());
@@ -166,25 +177,59 @@ export function parseExtendedModifiers(modifiers: string[]): Partial<ParsedPrope
 // ─── Zod Constraint Application ───────────────────────────────────────────────
 
 export function applyZodConstraints(zodType: string, constraints: PropertyConstraint[], baseType: string): string {
+  const isString = baseType === "string";
+  const isNumber = ["int", "long", "decimal", "double", "float", "number"].includes(baseType.toLowerCase());
+
+  // Extract any trailing modifier suffixes so constraints are placed immediately on the base schema
+  let suffix = "";
+  if (zodType.endsWith(".optional().nullable()")) {
+    suffix = ".optional().nullable()";
+    zodType = zodType.slice(0, -".optional().nullable()".length);
+  } else if (zodType.endsWith(".optional()")) {
+    suffix = ".optional()";
+    zodType = zodType.slice(0, -".optional()".length);
+  } else if (zodType.endsWith(".nullable()")) {
+    suffix = ".nullable()";
+    zodType = zodType.slice(0, -".nullable()".length);
+  }
+
+  const methods: string[] = [];
+  let minAdded = false;
+  let maxAdded = false;
+
   for (const c of constraints) {
     switch (c.type) {
-      case "max":
-        zodType = baseType === "string"
-          ? zodType.replace("z.string()", `z.string().max(${c.value})`)
-          : zodType.replace(/z\.number\(\)/, `z.number().max(${c.value})`);
-        break;
       case "min":
-        zodType = baseType === "string"
-          ? zodType.replace("z.string()", `z.string().min(${c.value})`)
-          : zodType.replace(/z\.number\(\)/, `z.number().min(${c.value})`);
+      case "minLength":
+        if ((isString || isNumber) && c.value !== undefined && !minAdded) {
+          methods.push(`.min(${c.value})`);
+          minAdded = true;
+        }
+        break;
+      case "max":
+      case "maxLength":
+        if ((isString || isNumber) && c.value !== undefined && !maxAdded) {
+          methods.push(`.max(${c.value})`);
+          maxAdded = true;
+        }
+        break;
+      case "regex":
+        if (isString && c.pattern) {
+          methods.push(`.regex(/${c.pattern}/)`);
+        }
         break;
       case "email":
-        zodType = zodType.replace("z.string()", "z.string().email()");
+        if (isString && !methods.includes(".email()")) {
+          methods.push(".email()");
+        }
         break;
       case "url":
-        zodType = zodType.replace("z.string()", "z.string().url()");
+        if (isString && !methods.includes(".url()")) {
+          methods.push(".url()");
+        }
         break;
     }
   }
-  return zodType;
+
+  return zodType + methods.join("") + suffix;
 }

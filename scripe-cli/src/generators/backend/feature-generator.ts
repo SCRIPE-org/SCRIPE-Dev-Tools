@@ -169,9 +169,33 @@ export async function generateBackendFeature(
                   hasPrecision: resolvedPrecision !== undefined || resolvedScale !== undefined,
                   precisionValue: resolvedPrecision ?? 18,
                   scaleValue: resolvedScale ?? 2,
-                  maxLengthValue: bpProp?.maxLength ?? (p.csharpType.startsWith("string")
-                        ? p.constraints.find((c) => c.type === "max" || c.type === "maxLength")?.value
-                        : undefined),
+                  isString: ["string"].some((t) => p.csharpType.startsWith(t)),
+                  isNumeric: ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t)),
+                  minLengthValue: p.csharpType.startsWith("string")
+                        ? (p.constraints.find((c) => c.type === "min" || c.type === "minLength")?.value ?? bpProp?.minLength ?? p.minLength)
+                        : undefined,
+                  maxLengthValue: p.csharpType.startsWith("string")
+                        ? (p.constraints.find((c) => c.type === "max" || c.type === "maxLength")?.value ?? bpProp?.maxLength ?? p.maxLength)
+                        : undefined,
+                  hasMinLength: p.csharpType.startsWith("string") &&
+                        (p.constraints.find((c) => c.type === "min" || c.type === "minLength")?.value ?? bpProp?.minLength ?? p.minLength) !== undefined,
+                  hasMaxLength: p.csharpType.startsWith("string") &&
+                        (p.constraints.find((c) => c.type === "max" || c.type === "maxLength")?.value ?? bpProp?.maxLength ?? p.maxLength) !== undefined,
+                  regexPattern: p.constraints.find((c) => c.type === "regex")?.pattern ?? bpProp?.pattern ?? p.pattern,
+                  hasRegexPattern: Boolean(p.constraints.find((c) => c.type === "regex")?.pattern ?? bpProp?.pattern ?? p.pattern),
+                  minValue: ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t))
+                        ? (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue)
+                        : undefined,
+                  maxValue: ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t))
+                        ? (p.constraints.find((c) => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue)
+                        : undefined,
+                  hasMinValue: ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t)) &&
+                        (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue) !== undefined,
+                  hasMaxValue: ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t)) &&
+                        (p.constraints.find((c) => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue) !== undefined,
+                  isFlags: bpProp?.isFlags ?? p.isFlags ?? false,
+                  formula: bpProp?.formula ?? p.formula,
+                  isComputed: Boolean(bpProp?.formula ?? p.formula),
                   auditRedacted: bpProp?.isPii ?? p.isPii ?? false,
                   autoSequencePattern: bpProp?.autoSequencePattern ?? p.autoSequencePattern,
                   isPii: bpProp?.isPii ?? p.isPii,
@@ -179,6 +203,8 @@ export async function generateBackendFeature(
                   showInList: bpProp?.ui?.list ?? p.showInList,
             };
       });
+
+      const writeProperties = enrichedProperties.filter((p) => !p.isComputed && !p.formula);
 
       const autoSequenceProperties = enrichedProperties.filter((p) => Boolean(p.autoSequencePattern));
       const hasAutoSequence = autoSequenceProperties.length > 0;
@@ -241,6 +267,7 @@ export async function generateBackendFeature(
             module: moduleNaming,
             entity: entityNaming,
             properties: enrichedProperties,
+            writeProperties,
             relations: enrichedRelations,
             indexes: bpEntity?.indexes || [],
             listProperties,
@@ -298,11 +325,19 @@ export async function generateBackendFeature(
       // Domain Enums
       for (const p of enumProperties) {
             const enumName = `${entityNaming.name}${p.name}`;
+            const isFlags = p.isFlags === true;
+            const enumValues = p.enumValues || [];
+            const nonNoneValues = enumValues.filter((v) => v.toLowerCase() !== "none");
+            const enumEntries = isFlags
+                  ? [{ name: "None", value: 0 }, ...nonNoneValues.map((v, i) => ({ name: v, value: 1 << i }))]
+                  : enumValues.map((v, i) => ({ name: v, value: i }));
             const enumContext = {
                   ...context,
                   enumName,
                   name: p.name,
-                  enumValues: p.enumValues || [],
+                  enumValues,
+                  enumEntries,
+                  isFlags,
             };
             await createFeatureFile(
                   join(domainDir, "Enums"),
@@ -350,6 +385,8 @@ export async function generateBackendFeature(
       await createFeatureFile(commandsDir, `Create${entityNaming.name}CommandHandler.cs`, "backend/feature/FeatureCreateHandler.cs.hbs", context, templatesDir, result, dryRun);
       await createFeatureFile(commandsDir, `Update${entityNaming.name}CommandHandler.cs`, "backend/feature/FeatureUpdateHandler.cs.hbs", context, templatesDir, result, dryRun);
       await createFeatureFile(commandsDir, `Delete${entityNaming.name}CommandHandler.cs`, "backend/feature/FeatureDeleteHandler.cs.hbs", context, templatesDir, result, dryRun);
+      await createFeatureFile(commandsDir, `Create${entityNaming.name}CommandValidator.cs`, "backend/feature/FeatureCreateCommandValidator.cs.hbs", context, templatesDir, result, dryRun);
+      await createFeatureFile(commandsDir, `Update${entityNaming.name}CommandValidator.cs`, "backend/feature/FeatureUpdateCommandValidator.cs.hbs", context, templatesDir, result, dryRun);
 
       // Queries
       const queriesDir = join(appDir, "Queries");

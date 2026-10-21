@@ -1,0 +1,20 @@
+export const ar = {
+  {{entity.camelName}}: {
+    title: "{{entity.namePlural}}",
+    singular: "{{entity.name}}",
+    create: "إنشاء {{entity.name}}",
+    edit: "تعديل {{entity.name}}",
+    delete: "حذف {{entity.name}}",
+    details: "تفاصيل {{entity.name}}",
+    created: "تم إنشاء {{entity.name}} بنجاح",
+    updated: "تم تحديث {{entity.name}} بنجاح",
+    deleted: "تم حذف {{entity.name}} بنجاح",
+    deleteConfirm: "هل أنت متأكد من حذف هذا السجل؟",
+    empty: "لا توجد عناصر",
+    fields: {
+{{#each properties}}
+      {{name}}: "{{name}}",
+{{/each}}
+    },
+  },
+};

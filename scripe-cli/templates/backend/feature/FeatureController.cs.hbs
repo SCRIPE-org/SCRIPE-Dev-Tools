@@ -83,9 +83,15 @@ public class {{entity.namePlural}}Controller : ControllerBase
         CancellationToken ct = default)
     {
         var command = new Create{{entity.name}}Command(
+            {{#if writeProperties}}
+            {{#each writeProperties}}
+            request.{{name}}{{#unless @last}},{{/unless}}
+            {{/each}}
+            {{else}}
             {{#each properties}}
             request.{{name}}{{#unless @last}},{{/unless}}
             {{/each}}
+            {{/if}}
         );
         var result = await _mediator.Send(command, ct);
 
@@ -113,9 +119,15 @@ public class {{entity.namePlural}}Controller : ControllerBase
     {
         var command = new Update{{entity.name}}Command(
             id,
+            {{#if writeProperties}}
+            {{#each writeProperties}}
+            request.{{name}}{{#unless @last}},{{/unless}}
+            {{/each}}
+            {{else}}
             {{#each properties}}
             request.{{name}}{{#unless @last}},{{/unless}}
-            {{/each}}{{#if optimisticConcurrency}},
+            {{/each}}
+            {{/if}}{{#if optimisticConcurrency}},
             request.RowVersion{{/if}}
         );
         var result = await _mediator.Send(command, ct);

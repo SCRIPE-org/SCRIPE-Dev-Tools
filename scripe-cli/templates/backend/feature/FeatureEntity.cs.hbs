@@ -37,11 +37,15 @@ public class {{entity.name}} : AggregateRoot<Guid>{{#if optimisticConcurrency}},
     {{/if}}
 
     {{#each properties}}
+    {{#if formula}}
+    public {{csharpType}} {{name}} => {{formula}};
+    {{else}}
     {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
     [AuditRedacted]
     {{/if}}public {{csharpType}} {{name}} { get; private set; }{{#if (eq csharpType "string")}} = string.Empty;{{/if}}
     {{#if isPhysicalFk}}
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; private set; } = null!;
+    {{/if}}
     {{/if}}
     {{/each}}
     {{#each relations}}
@@ -60,17 +64,33 @@ public class {{entity.name}} : AggregateRoot<Guid>{{#if optimisticConcurrency}},
     /// Factory method for creating a new {{entity.name}} aggregate instance.
     /// </summary>
     public static {{entity.name}} Create(
-        {{#each properties}}
+        {{#if writeProperties}}
+        {{#each writeProperties}}
         {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
         {{/each}}
+        {{else}}
+        {{#each properties}}
+        {{#unless formula}}
+        {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
+        {{/unless}}
+        {{/each}}
+        {{/if}}
     )
     {
         var entity = new {{entity.name}}
         {
             Id = Guid.NewGuid(),
-            {{#each properties}}
+            {{#if writeProperties}}
+            {{#each writeProperties}}
             {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}},
             {{/each}}
+            {{else}}
+            {{#each properties}}
+            {{#unless formula}}
+            {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}},
+            {{/unless}}
+            {{/each}}
+            {{/if}}
         };
 
         entity.AddDomainEvent(new {{entity.name}}CreatedEvent(entity.Id));
@@ -81,14 +101,30 @@ public class {{entity.name}} : AggregateRoot<Guid>{{#if optimisticConcurrency}},
     /// Updates the details of {{entity.name}} and raises a domain update event.
     /// </summary>
     public void UpdateDetails(
-        {{#each properties}}
+        {{#if writeProperties}}
+        {{#each writeProperties}}
         {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
         {{/each}}
+        {{else}}
+        {{#each properties}}
+        {{#unless formula}}
+        {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
+        {{/unless}}
+        {{/each}}
+        {{/if}}
     )
     {
-        {{#each properties}}
+        {{#if writeProperties}}
+        {{#each writeProperties}}
         {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}};
         {{/each}}
+        {{else}}
+        {{#each properties}}
+        {{#unless formula}}
+        {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}};
+        {{/unless}}
+        {{/each}}
+        {{/if}}
 
         AddDomainEvent(new {{entity.name}}UpdatedEvent(Id));
     }
@@ -138,12 +174,16 @@ public class {{entity.name}} : AuditableEntity<Guid>{{#if optimisticConcurrency}
     public void AdvanceRowVersion() => RowVersion = Guid.NewGuid().ToByteArray();
     {{/if}}
     {{#each properties}}
+    {{#if formula}}
+    public {{csharpType}} {{name}} => {{formula}};
+    {{else}}
     {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
     [AuditRedacted]
     {{/if}}public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
       null!;{{/if}}
     {{#if isPhysicalFk}}
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;
+    {{/if}}
     {{/if}}
     {{/each}}
     {{#each relations}}

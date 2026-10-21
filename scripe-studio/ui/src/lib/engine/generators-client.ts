@@ -63,6 +63,14 @@ export const generatorsClient = {
     request<{ modules: Record<string, BlueprintV1>; blueprints?: BlueprintV1[] }>("/codegen/blueprints"),
   getBlueprint: (module: string) =>
     request<{ blueprint: BlueprintV1; layout?: unknown }>(`/codegen/blueprints/${encodeURIComponent(module)}`),
+  getEntity: (module: string, entity: string) =>
+    request<{
+      module: string;
+      entity: { name: string; paradigm?: string; properties: any[] };
+      properties: any[];
+      sourceCode: string;
+      configurationCode: string;
+    }>(`/codegen/entities/${encodeURIComponent(module)}/${encodeURIComponent(entity)}`),
 
   generateEvent: (module: string, name: string, properties?: string) =>
     request<{ id: string }>("/generators/event", { method: "POST", body: JSON.stringify({ module, name, properties }) }),

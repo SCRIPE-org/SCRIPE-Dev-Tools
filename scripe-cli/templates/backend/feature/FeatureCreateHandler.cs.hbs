@@ -57,6 +57,31 @@ public sealed class Create{{entity.name}}CommandHandler : IRequestHandler<Create
             return Error.Conflict("LockFailed", "Resource is currently locked by another operation.");
         }
         {{/if}}
+        {{#if writeProperties}}
+        {{#each writeProperties}}
+        {{#if autoSequencePattern}}
+        var seq{{name}} = string.IsNullOrWhiteSpace(request.{{name}})
+            ? await _sequenceGenerator.NextAsync("{{../module.name}}.{{../entity.name}}.{{name}}", "{{autoSequencePattern}}", ct)
+            : request.{{name}};
+        {{/if}}
+        {{/each}}
+
+        {{#if isDdd}}
+        var entity = {{entity.name}}.Create(
+            {{#each writeProperties}}
+            {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}}{{#unless @last}},{{/unless}}
+            {{/each}}
+        );
+        {{else}}
+        var entity = new {{entity.name}}
+        {
+            Id = Guid.NewGuid(),
+            {{#each writeProperties}}
+            {{name}} = {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}},
+            {{/each}}
+        };
+        {{/if}}
+        {{else}}
         {{#each properties}}
         {{#if autoSequencePattern}}
         var seq{{name}} = string.IsNullOrWhiteSpace(request.{{name}})
@@ -79,6 +104,7 @@ public sealed class Create{{entity.name}}CommandHandler : IRequestHandler<Create
             {{name}} = {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}},
             {{/each}}
         };
+        {{/if}}
         {{/if}}
 
         await _repository.AddAsync(entity, ct);

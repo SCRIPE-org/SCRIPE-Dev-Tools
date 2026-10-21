@@ -48,9 +48,15 @@ public sealed class Create{{entity.name}}CommandHandlerTests
     {
         // Arrange
         var command = new Create{{entity.name}}Command(
+            {{#if writeProperties}}
+            {{#each writeProperties}}
+            default!{{#unless @last}},{{/unless}}
+            {{/each}}
+            {{else}}
             {{#each properties}}
             default!{{#unless @last}},{{/unless}}
             {{/each}}
+            {{/if}}
         );
         _idEncryption.Encrypt(Arg.Any<Guid>()).Returns("encrypted-id");
 

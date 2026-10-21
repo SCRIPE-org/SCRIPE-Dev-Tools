@@ -3,9 +3,19 @@ namespace {{module.name}}.Domain.Enums;
 /// <summary>
 /// {{enumName}} domain enumeration for {{entity.name}}.
 /// </summary>
+{{#if isFlags}}
+[Flags]
+public enum {{enumName}}
+{
+{{#each enumEntries}}
+    {{name}} = {{value}}{{#unless @last}},{{/unless}}
+{{/each}}
+}
+{{else}}
 public enum {{enumName}}
 {
 {{#each enumValues}}
     {{this}} = {{@index}}{{#unless @last}},{{/unless}}
 {{/each}}
 }
+{{/if}}

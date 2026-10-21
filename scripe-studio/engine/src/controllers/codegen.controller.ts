@@ -15,6 +15,8 @@ import {
   DEFAULT_LAYOUT,
   type BlueprintV1,
   type Diagnostic,
+  type PropertyType,
+  type PropertySpec,
 } from "@scripe/codegen";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -238,6 +240,43 @@ export class CodegenController implements IController {
         return null;
       }
 
+      // Inspect Enums in module
+      const enumsMap: Map<string, { isFlags: boolean; values: string[] }> = new Map();
+      const enumSearchDirs = [
+        join(modDir, `${modName}.Domain`, "Enums"),
+        join(modDir, `${modName}.Domain`, "Entities"),
+      ];
+      for (const dir of enumSearchDirs) {
+        if (!existsSync(dir)) continue;
+        const csFiles = readdirSync(dir).filter((f) => f.endsWith(".cs"));
+        for (const file of csFiles) {
+          try {
+            const content = readFileSync(join(dir, file), "utf-8");
+            const enumMatches = content.matchAll(/(?:\[Flags\]\s*)?public\s+enum\s+(\w+)\s*\{([^}]+)\}/gs);
+            for (const em of enumMatches) {
+              const fullDecl = em[0];
+              const enumName = em[1];
+              const enumBody = em[2];
+              const isFlags = fullDecl.includes("[Flags]");
+              const values: string[] = [];
+              for (const line of enumBody.split("\n")) {
+                const cleaned = line.replace(/\/\/.*$/, "").replace(/\/\*.*?\*\//g, "").trim();
+                const m = cleaned.match(/^([A-Za-z_]\w*)\s*(?:=\s*[^,]+)?(?:,|$)/);
+                if (m) {
+                  if (isFlags && m[1] === "None") continue;
+                  values.push(m[1]);
+                }
+              }
+              if (values.length > 0) {
+                enumsMap.set(enumName, { isFlags, values });
+              }
+            }
+          } catch {
+            // Ignore parse errors
+          }
+        }
+      }
+
       const entitiesDir = join(modDir, `${modName}.Domain`, "Entities");
       const baseFields = new Set([
         "Id",
@@ -262,7 +301,24 @@ export class CodegenController implements IController {
           const entityName = csFile.replace(/\.cs$/, "");
           const src = readFileSync(join(entitiesDir, csFile), "utf-8");
           const isDdd = /:\s*AggregateRoot\b/.test(src);
-          const properties: BlueprintV1["entities"][number]["properties"] = [];
+          const properties: PropertySpec[] = [];
+
+          const configPath = join(
+            modDir,
+            `${modName}.Infrastructure`,
+            "Persistence",
+            "Configurations",
+            `${entityName}Configuration.cs`
+          );
+          let configSrc = "";
+          if (existsSync(configPath)) {
+            try {
+              configSrc = readFileSync(configPath, "utf-8");
+            } catch {
+              configSrc = "";
+            }
+          }
+
           const propRegex = /public\s+(?!virtual\b|static\b|const\b|override\b)([\w<>?]+)\s+(\w+)\s*\{\s*get;/g;
           for (const match of src.matchAll(propRegex)) {
             const rawType = match[1].replace(/\?$/, "");
@@ -277,8 +333,12 @@ export class CodegenController implements IController {
             ) {
               continue;
             }
-            const mappedType =
-              rawType === "string"
+
+            const knownEnum = enumsMap.get(rawType);
+            const mappedType: PropertyType =
+              knownEnum
+                ? "enum"
+                : rawType === "string"
                 ? "string"
                 : rawType === "int" || rawType === "long" || rawType === "short"
                 ? "int"
@@ -291,11 +351,54 @@ export class CodegenController implements IController {
                 : rawType === "Guid"
                 ? "guid"
                 : "string";
+
+            let maxLength: number | undefined;
+            let precision: [number, number] | undefined;
+            let unique: boolean | undefined;
+            let requiredFromConfig: boolean | undefined;
+
+            if (configSrc) {
+              const propPattern = new RegExp(`builder\\.Property\\(\\s*\\w+\\s*=>\\s*\\w+\\.${propName}\\s*\\)([^;]+);`, "s");
+              const propMatch = configSrc.match(propPattern);
+              if (propMatch) {
+                const chain = propMatch[1];
+                const maxMatch = chain.match(/\\.HasMaxLength\\((\\d+)\\)/);
+                if (maxMatch) maxLength = parseInt(maxMatch[1], 10);
+
+                const precMatch = chain.match(/\\.HasPrecision\\((\\d+)(?:,\\s*(\\d+))?\\)/);
+                if (precMatch) {
+                  precision = [parseInt(precMatch[1], 10), precMatch[2] ? parseInt(precMatch[2], 10) : 2];
+                }
+
+                if (chain.includes(".IsRequired(")) {
+                  const reqArg = chain.match(/\\.IsRequired\\((\\w+)?\\)/);
+                  if (!reqArg || reqArg[1] === undefined || reqArg[1] === "true") {
+                    requiredFromConfig = true;
+                  } else if (reqArg[1] === "false") {
+                    requiredFromConfig = false;
+                  }
+                } else if (chain.includes(".IsRequired()")) {
+                  requiredFromConfig = true;
+                }
+              }
+
+              const uniqueIndexRegex = new RegExp(`builder\\.HasIndex\\([^)]*\\b${propName}\\b[^)]*\\)[^;]*\\.IsUnique\\(\\)`, "s");
+              if (uniqueIndexRegex.test(configSrc)) {
+                unique = true;
+              }
+            }
+
+            const isReq = requiredFromConfig !== undefined ? requiredFromConfig : !isNullable;
+
             properties.push({
               name: propName,
               type: mappedType,
-              required: !isNullable,
-              isNullable,
+              required: isReq,
+              isNullable: !isReq,
+              ...(maxLength !== undefined ? { maxLength } : {}),
+              ...(precision ? { precision } : {}),
+              ...(unique ? { unique: true, indexed: true } : {}),
+              ...(knownEnum ? { enumValues: knownEnum.values, isFlags: knownEnum.isFlags } : {}),
             });
           }
 
@@ -394,6 +497,66 @@ export class CodegenController implements IController {
         }
 
         res.json({ blueprint, layout });
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
+      }
+    });
+
+    // GET /api/codegen/entities/:module/:entity
+    router.get("/codegen/entities/:module/:entity", (req: Request, res: Response) => {
+      try {
+        const modName = String(req.params.module ?? "");
+        const entityName = String(req.params.entity ?? "");
+
+        const blueprint = loadOrSynthesizeBlueprint(modName);
+        if (!blueprint) {
+          res.status(404).json({ error: `Module "${modName}" not found.` });
+          return;
+        }
+
+        const entitySpec = blueprint.entities.find(
+          (e) => e.name.toLowerCase() === entityName.toLowerCase()
+        );
+        if (!entitySpec) {
+          res.status(404).json({ error: `Entity "${entityName}" not found in module "${modName}".` });
+          return;
+        }
+
+        const modDir = join(scripeRoot, "SCRIPE-Backend", "src", "Modules", modName);
+        const entityFilePath = join(modDir, `${modName}.Domain`, "Entities", `${entitySpec.name}.cs`);
+        const configFilePath = join(
+          modDir,
+          `${modName}.Infrastructure`,
+          "Persistence",
+          "Configurations",
+          `${entitySpec.name}Configuration.cs`
+        );
+
+        let entitySource = "";
+        if (existsSync(entityFilePath)) {
+          try {
+            entitySource = readFileSync(entityFilePath, "utf-8");
+          } catch {
+            entitySource = "";
+          }
+        }
+
+        let configurationSource = "";
+        if (existsSync(configFilePath)) {
+          try {
+            configurationSource = readFileSync(configFilePath, "utf-8");
+          } catch {
+            configurationSource = "";
+          }
+        }
+
+        res.json({
+          module: modName,
+          entity: entitySpec,
+          properties: entitySpec.properties,
+          sourceCode: entitySource,
+          configurationCode: configurationSource,
+        });
       } catch (err) {
         res.status(500).json({ error: (err as Error).message });
       }

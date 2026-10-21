@@ -23,6 +23,9 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
         {{/if}}
 
         {{#each properties}}
+        {{#if formula}}
+        builder.Ignore(e => e.{{name}});
+        {{else}}
         {{#if isPhysicalFk}}
         builder.HasOne(e => e.{{fkEntity}}Navigation)
             .WithMany()
@@ -53,6 +56,7 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
         builder.HasIndex(e => e.{{name}}).IsUnique();
         {{else if isIndexed}}
         builder.HasIndex(e => e.{{name}});
+        {{/if}}
         {{/if}}
         {{/each}}
 

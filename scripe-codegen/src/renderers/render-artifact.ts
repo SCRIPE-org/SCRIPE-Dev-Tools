@@ -1447,15 +1447,32 @@ test.describe("${entity} CRUD Flow", () => {
         const fresh = props.filter((p) => !existing.has(p.name));
         if (fresh.length > 0) {
           const eol = entitySource.includes("\r\n") ? "\r\n" : "\n";
+          const isAnemic = !entitySource.includes("private set") && entitySource.includes("{ get; set; }");
+          const setter = isAnemic ? "{ get; set; }" : "{ get; private set; }";
+          const block = fresh.map((p) => {
+            const type = p.isEnum ? `${entity}${p.name}` : p.csharpType;
+            const init = type === "string" ? " = string.Empty;" : "";
+            return `    public ${type} ${p.name} ${setter}${init}`;
+          }).join(eol) + eol;
+
           const ctorIdx = entitySource.search(new RegExp(`private\\s+${entity}\\s*\\(\\s*\\)`));
+          let evolvedEntity: string | null = null;
           if (ctorIdx >= 0) {
             const lineStart = entitySource.lastIndexOf("\n", ctorIdx) + 1;
-            const block = fresh.map((p) => {
-              const type = p.isEnum ? `${entity}${p.name}` : p.csharpType;
-              const init = type === "string" ? " = string.Empty;" : "";
-              return `    public ${type} ${p.name} { get; private set; }${init}`;
-            }).join(eol) + eol + eol;
-            const evolvedEntity = entitySource.slice(0, lineStart) + block + entitySource.slice(lineStart);
+            evolvedEntity = entitySource.slice(0, lineStart) + block + eol + entitySource.slice(lineStart);
+          } else {
+            const lastBraceIdx = entitySource.lastIndexOf("}");
+            if (lastBraceIdx >= 0) {
+              const isFileScoped = /namespace\s+[\w.]+;/.test(entitySource);
+              const targetIdx = isFileScoped
+                ? lastBraceIdx
+                : entitySource.lastIndexOf("}", lastBraceIdx - 1);
+              const insertAt = targetIdx >= 0 ? targetIdx : lastBraceIdx;
+              const lineStart = entitySource.lastIndexOf("\n", insertAt) + 1;
+              evolvedEntity = entitySource.slice(0, lineStart) + block + entitySource.slice(lineStart);
+            }
+          }
+          if (evolvedEntity) {
             files.push({ path: entFile, content: evolvedEntity, status: "MODIFIED", beforeContent: entitySource });
           }
           const endIdx = configSource.lastIndexOf("}");

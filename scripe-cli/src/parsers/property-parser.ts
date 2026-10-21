@@ -68,6 +68,14 @@ export interface ParsedProperty {
       isReadOnly?: boolean;
       /** Optional generated sequence policy supplied by blueprint/property modifiers. */
       autoSequencePattern?: string;
+      formula?: string;
+      isComputed?: boolean;
+      isFlags?: boolean;
+      pattern?: string;
+      minLength?: number;
+      maxLength?: number;
+      minValue?: number;
+      maxValue?: number;
       /** Legacy frontend pin alias accepted while CLI and codegen schemas converge. */
       pinColumn?: "left" | "right" | "none";
       relationshipType?: "intra-module-fk" | "cross-module-guid" | "one-to-many-collection";
@@ -262,6 +270,12 @@ function parseOneProperty(definition: string): ParsedProperty {
       // Add Zod constraints
       zodType = applyZodConstraints(zodType, constraints, typeLower);
 
+      const minLengthConstraint = constraints.find((c) => c.type === "minLength" || (typeLower === "string" && c.type === "min"));
+      const maxLengthConstraint = constraints.find((c) => c.type === "maxLength" || (typeLower === "string" && c.type === "max"));
+      const minConstraint = constraints.find((c) => c.type === "min");
+      const maxConstraint = constraints.find((c) => c.type === "max");
+      const regexConstraint = constraints.find((c) => c.type === "regex");
+
       return {
             name,
             csharpType,
@@ -275,6 +289,11 @@ function parseOneProperty(definition: string): ParsedProperty {
             constraints,
             defaultValue,
             formInputType: isArray ? "tags" : mapping.formInputType,
+            minLength: minLengthConstraint?.value,
+            maxLength: maxLengthConstraint?.value,
+            minValue: typeLower !== "string" ? minConstraint?.value : undefined,
+            maxValue: typeLower !== "string" ? maxConstraint?.value : undefined,
+            pattern: regexConstraint?.pattern,
             ...extended,
       };
 }

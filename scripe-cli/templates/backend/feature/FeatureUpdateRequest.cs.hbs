@@ -10,7 +10,8 @@ namespace {{module.name}}.Application.DTOs;
       /// </summary>
 public sealed class Update{{entity.name}}Request
 {
-{{#each properties}}
+{{#if writeProperties}}
+{{#each writeProperties}}
 {{#if isRequired}}
 [Required]
 {{/if}}
@@ -20,6 +21,22 @@ public sealed class Update{{entity.name}}Request
 public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} = null!;{{/if}}
 
 {{/each}}
+{{else}}
+{{#each properties}}
+{{#unless isComputed}}
+{{#unless formula}}
+{{#if isRequired}}
+[Required]
+{{/if}}
+{{#each constraints}}{{#if (eq type "max")}}
+[MaxLength({{value}})]
+{{/if}}{{/each}}
+public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} = null!;{{/if}}
+
+{{/unless}}
+{{/unless}}
+{{/each}}
+{{/if}}
 {{#if optimisticConcurrency}}
 public string? RowVersion { get; set; }
 {{/if}}

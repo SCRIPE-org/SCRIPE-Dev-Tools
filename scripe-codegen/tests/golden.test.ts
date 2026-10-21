@@ -4,12 +4,13 @@ import { renderArtifact } from "../src/renderers/render-artifact.js";
 import { renderErd } from "../src/erd/render-erd.js";
 import type { BlueprintV1 } from "../src/types.js";
 
+// Helper to extract file content by partial path match
+const findContent = (files: { path: string; content: string }[], pattern: string): string => {
+  const file = files.find((f) => f.path.replace(/\\/g, "/").includes(pattern));
+  return file?.content ?? "";
+};
+
 describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () => {
-  // Helper to extract file content by partial path match
-  const findContent = (files: { path: string; content: string }[], pattern: string): string => {
-    const file = files.find((f) => f.path.replace(/\\/g, "/").includes(pattern));
-    return file?.content ?? "";
-  };
 
   it("renders an event contract without claiming transactional producer or consumer wiring", () => {
     const output = renderArtifact("event", {
@@ -496,6 +497,138 @@ describe("renderArtifact comprehensive generator coverage", () => {
     const intOut = renderArtifact("test", { module: "Orders", entity: "Order", type: "integration" });
     expect(unitOut.files[0].content).toContain("AddAsync_WhenValidEntity_PersistsViaRepository");
     expect(intOut.files[0].content).toContain("GetOrderByIdQueryHandler_WhenEntityMissing_ReturnsNotFoundFailure");
+  });
+
+  it("renders Create and Update Command Validators with FluentValidation rules and checks min/max/pattern", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "Billing" },
+      entities: [
+        {
+          name: "Invoice",
+          properties: [
+            { name: "Title", type: "string", required: true, minLength: 3, maxLength: 200, pattern: "^[A-Z]{3}-\\d+$" },
+            { name: "Amount", type: "decimal", required: true, min: 1, max: 10000 },
+            { name: "Notes", type: "string", required: false, maxLength: 500 },
+          ],
+        },
+      ],
+    };
+
+    const res = renderModule(bp);
+    const createVal = findContent(res.files, "CreateInvoiceCommandValidator.cs");
+    const updateVal = findContent(res.files, "UpdateInvoiceCommandValidator.cs");
+
+    expect(createVal).toBeTruthy();
+    expect(createVal).toContain("public sealed class CreateInvoiceCommandValidator : AbstractValidator<CreateInvoiceCommand>");
+    expect(createVal).toContain("RuleFor(v => v.Title)");
+    expect(createVal).toContain(".MinimumLength(3)");
+    expect(createVal).toContain(".MaximumLength(200)");
+    expect(createVal).toContain('.Matches(@"^[A-Z]{3}-\\d+$")');
+    expect(createVal).toContain("RuleFor(v => v.Amount)");
+    expect(createVal).toContain(".GreaterThanOrEqualTo(1)");
+    expect(createVal).toContain(".LessThanOrEqualTo(10000)");
+    expect(createVal).toContain("When(v => !string.IsNullOrEmpty(v.Notes)");
+
+    expect(updateVal).toBeTruthy();
+    expect(updateVal).toContain("public sealed class UpdateInvoiceCommandValidator : AbstractValidator<UpdateInvoiceCommand>");
+    expect(updateVal).toContain("RuleFor(v => v.Id)");
+    expect(updateVal).toContain(".NotEmpty().WithMessage(\"Id is required\")");
+    expect(updateVal).toContain("RuleFor(v => v.Title)");
+  });
+
+  it("renders [Flags] bitwise enums with None = 0 and powers of 2", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "Identity" },
+      entities: [
+        {
+          name: "User",
+          properties: [
+            {
+              name: "Providers",
+              type: "enum",
+              isFlags: true,
+              enumValues: ["Local", "Google", "Facebook", "Apple"],
+            },
+            {
+              name: "Status",
+              type: "enum",
+              isFlags: false,
+              enumValues: ["Pending", "Active", "Suspended"],
+            },
+          ],
+        },
+      ],
+    };
+
+    const res = renderModule(bp);
+    const providersEnum = findContent(res.files, "Enums/UserProviders.cs");
+    const statusEnum = findContent(res.files, "Enums/UserStatus.cs");
+
+    expect(providersEnum).toContain("[Flags]");
+    expect(providersEnum).toContain("None = 0,");
+    expect(providersEnum).toContain("Local = 1,");
+    expect(providersEnum).toContain("Google = 2,");
+    expect(providersEnum).toContain("Facebook = 4,");
+    expect(providersEnum).toContain("Apple = 8");
+
+    expect(statusEnum).not.toContain("[Flags]");
+    expect(statusEnum).toContain("Pending = 0,");
+    expect(statusEnum).toContain("Active = 1,");
+    expect(statusEnum).toContain("Suspended = 2");
+  });
+
+  it("renders frontend sub-module locales for each entity", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "Billing" },
+      entities: [
+        {
+          name: "Invoice",
+          properties: [
+            { name: "Title", type: "string", required: true },
+            { name: "Amount", type: "decimal", required: true },
+          ],
+        },
+      ],
+    };
+
+    const res = renderModule(bp);
+    const enFile = findContent(res.files, "invoice/locales/invoice.en.ts");
+    const arFile = findContent(res.files, "invoice/locales/invoice.ar.ts");
+    const idxFile = findContent(res.files, "invoice/locales/index.ts");
+
+    expect(enFile).toBeTruthy();
+    expect(enFile).toContain('title: "Invoices"');
+    expect(enFile).toContain('Title: "Title"');
+    expect(arFile).toBeTruthy();
+    expect(arFile).toContain('title: "Invoices"');
+    expect(idxFile).toBeTruthy();
+    expect(idxFile).toContain('export { en } from "./invoice.en";');
+    expect(idxFile).toContain('export { ar } from "./invoice.ar";');
+  });
+
+  it("evolves anemic entity without private parameterless constructor correctly", () => {
+    const anemicEntityContent = `namespace CatalogPricing.Domain.Entities;\n\npublic class CatalogItem : AuditableEntity<Guid>\n{\n    public Guid? TenantId { get; set; }\n    public string Name { get; set; } = null!;\n    public string Code { get; set; } = null!;\n}\n`;
+    const configContent = `namespace CatalogPricing.Infrastructure.Persistence.Configurations;\n\npublic class CatalogItemConfiguration : IEntityTypeConfiguration<CatalogItem>\n{\n    public void Configure(EntityTypeBuilder<CatalogItem> builder)\n    {\n        builder.HasKey(e => e.Id);\n        builder.Property(e => e.Name).IsRequired().HasMaxLength(200);\n    }\n}\n`;
+
+    const output = renderArtifact("evolve-entity", {
+      module: "CatalogPricing",
+      entity: "CatalogItem",
+      properties: "Sku:string:required:max(50),UnitPrice:decimal:min(0)",
+      entityContent: anemicEntityContent,
+      configContent,
+    });
+
+    const entity = findContent(output.files, "CatalogItem.cs");
+    const config = findContent(output.files, "CatalogItemConfiguration.cs");
+
+    expect(entity).toBeTruthy();
+    expect(entity).toContain("public string Sku { get; set; } = string.Empty;");
+    expect(entity).toContain("public decimal UnitPrice { get; set; }");
+    expect(config).toBeTruthy();
+    expect(config).toContain("builder.Property(e => e.Sku).IsRequired().HasMaxLength(50);");
   });
 });
 

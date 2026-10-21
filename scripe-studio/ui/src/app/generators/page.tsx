@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Wand2, Search, Loader2, FileCode, Play, Eye, Copy, Check, AlertCircle, WifiOff,
-  Sliders, Code2, Clock, Workflow, Sparkles, PanelLeftClose, PanelLeftOpen,
+  Sliders, Code2, Clock, Workflow, Sparkles, PanelLeftClose, PanelLeftOpen, Database,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -71,7 +71,9 @@ function defaultValuesForEntry(entry: CatalogEntry, modules: ModuleInfo[]): Reco
         out[f.name] = f.placeholder?.split(",")[0]?.replace(/^e\.g\.\s*/i, "").trim() || `${firstEntity}Item`;
         break;
       case "properties":
-        out[f.name] = f.placeholder || "Title:string:required,Amount:decimal:min(0)";
+        out[f.name] = entry.id === "evolve-entity"
+          ? "Notes:string?:max(500)"
+          : (f.placeholder || "Title:string:required,Amount:decimal:min(0)");
         break;
       case "filter":
         out[f.name] = f.placeholder || "Title:contains,Status:eq";
@@ -139,7 +141,10 @@ function Field({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <label className="text-[11px] font-medium text-[rgb(var(--text-secondary))]">
-            {field.label}{field.required && <span className="text-red-400"> *</span>}
+            {entryId === "evolve-entity" ? "New Properties to Add" : field.label}{field.required && <span className="text-red-400"> *</span>}
+            {entryId === "evolve-entity" && (
+              <span className="ml-1.5 text-[10px] text-emerald-300 font-mono">(Appended non-destructively to existing entity)</span>
+            )}
             {!isEntityContext && (
               <span className="ml-1.5 text-[10px] text-cyan-300 font-mono">(Payload / Schema Fields)</span>
             )}
@@ -306,6 +311,14 @@ export default function GeneratorsPage() {
   const [blueprintEntities, setBlueprintEntities] = useState<EntityDraft[]>(() => [
     makeEntity("Item", [prop("Title", "string"), prop("Amount", "decimal", { minValue: 0, format: "money", uiWidget: "CurrencyInput" })]),
   ]);
+  const [inspectedEntity, setInspectedEntity] = useState<{
+    module: string;
+    entity: any;
+    properties: any[];
+    sourceCode: string;
+    configurationCode: string;
+  } | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -363,6 +376,43 @@ export default function GeneratorsPage() {
       };
     });
   }, [isFullWorkbench, blueprintEntities]);
+
+  // When in Evolve Entity mode, dynamically inspect and load real entity properties from workspace
+  useEffect(() => {
+    if (selectedId !== "evolve-entity" || !connected) {
+      setInspectedEntity(null);
+      return;
+    }
+    const targetModule = String(values.module ?? "");
+    const targetEntity = String(values.entity ?? "");
+    if (!targetModule || !targetEntity) return;
+
+    let cancelled = false;
+    setInspectLoading(true);
+    generatorsClient.getEntity(targetModule, targetEntity)
+      .then((data) => {
+        if (cancelled) return;
+        setInspectedEntity(data);
+        setValues((prev) => {
+          const currentProps = String(prev.properties ?? "");
+          if (!currentProps || currentProps.includes("Title:string:required")) {
+            return {
+              ...prev,
+              properties: "Notes:string:max(500)",
+            };
+          }
+          return prev;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setInspectedEntity(null);
+      })
+      .finally(() => {
+        if (!cancelled) setInspectLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [selectedId, values.module, values.entity, connected]);
 
   const missing = entry ? requiredMissing(entry, values) : "n/a";
 
@@ -596,17 +646,69 @@ export default function GeneratorsPage() {
                 </div>
               </div>
             ) : (
-              entry.fields.map((f) => (
-                <Field
-                  key={f.name}
-                  field={f}
-                  entryId={entry.id}
-                  value={values[f.name]}
-                  onChange={(v) => set(f.name, v)}
-                  modules={modules}
-                  selectedModuleName={String(values.module ?? "")}
-                />
-              ))
+              <>
+                {entry.id === "evolve-entity" && (
+                  <div className="space-y-2">
+                    {inspectLoading && (
+                      <div className="flex items-center gap-2 p-3 rounded-xl bg-violet-500/10 border border-violet-500/20 text-xs text-violet-300 animate-pulse">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
+                        <span>Inspecting workspace entity <strong className="text-white">{String(values.entity || "")}</strong> in module <strong className="text-white">{String(values.module || "")}</strong>...</span>
+                      </div>
+                    )}
+                    {inspectedEntity && (
+                      <div className="p-3.5 rounded-xl bg-violet-500/10 border border-violet-500/25 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <Database className="w-4 h-4 text-violet-400" />
+                            <span className="text-xs font-semibold text-[rgb(var(--text-primary))]">
+                              Existing Entity: <span className="font-mono text-violet-300">{inspectedEntity.entity?.name || inspectedEntity.module}</span>
+                            </span>
+                            {inspectedEntity.entity?.paradigm && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] uppercase font-mono font-bold bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                                {inspectedEntity.entity.paradigm}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-[rgb(var(--text-muted))]">
+                            {inspectedEntity.properties?.length ?? 0} existing properties
+                          </span>
+                        </div>
+
+                        {inspectedEntity.properties && inspectedEntity.properties.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {inspectedEntity.properties.map((p: any, idx: number) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono bg-black/20 border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))]"
+                              >
+                                <span className="font-semibold text-white/90">{p.name}</span>
+                                <span className="text-violet-400">:{p.type}</span>
+                                {p.isFlags && <span className="text-[9px] text-amber-400 font-bold">[Flags]</span>}
+                                {p.required && <span className="text-[9px] text-red-400">*</span>}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <p className="text-[11px] text-[rgb(var(--text-muted))] border-t border-violet-500/20 pt-2">
+                          💡 <strong>Note:</strong> Specify below only the <em>NEW</em> properties to add. Existing properties and configurations are preserved.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {entry.fields.map((f) => (
+                  <Field
+                    key={f.name}
+                    field={f}
+                    entryId={entry.id}
+                    value={values[f.name]}
+                    onChange={(v) => set(f.name, v)}
+                    modules={modules}
+                    selectedModuleName={String(values.module ?? "")}
+                  />
+                ))}
+              </>
             )}
 
             <div className="flex gap-2 pt-2">

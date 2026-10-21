@@ -76,6 +76,19 @@ public sealed class Update{{entity.name}}CommandHandler : IRequestHandler<Update
         }
         {{/if}}
 
+        {{#if writeProperties}}
+        {{#if isDdd}}
+        entity.UpdateDetails(
+            {{#each writeProperties}}
+            request.{{name}}{{#unless @last}},{{/unless}}
+            {{/each}}
+        );
+        {{else}}
+        {{#each writeProperties}}
+        entity.{{name}} = request.{{name}};
+        {{/each}}
+        {{/if}}
+        {{else}}
         {{#if isDdd}}
         entity.UpdateDetails(
             {{#each properties}}
@@ -86,6 +99,7 @@ public sealed class Update{{entity.name}}CommandHandler : IRequestHandler<Update
         {{#each properties}}
         entity.{{name}} = request.{{name}};
         {{/each}}
+        {{/if}}
         {{/if}}
 
         await _unitOfWork.SaveChangesAsync(ct);

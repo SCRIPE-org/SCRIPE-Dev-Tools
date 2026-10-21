@@ -91,8 +91,12 @@ export async function generateFrontendFeature(
                   showInDetail: bpProp?.ui?.detail ?? p.showInDetail,
                   isReadOnly: (bpProp?.ui?.readOnly ?? p.isReadOnly) || Boolean(bpProp?.autoSequencePattern ?? p.autoSequencePattern),
                   uiWidget: bpProp?.ui?.widget ?? p.uiWidget,
+                  formula: bpProp?.formula ?? p.formula,
+                  isComputed: Boolean(bpProp?.formula ?? p.formula),
             };
       });
+
+      const writeProperties = enrichedProperties.filter((p) => !p.isComputed && !p.formula);
 
       // List properties = first 5 non-FK visible in lists (PII is never listed)
       const listProperties = enrichedProperties
@@ -112,6 +116,7 @@ export async function generateFrontendFeature(
             module: moduleNaming,
             entity: entityNaming,
             properties: enrichedProperties,
+            writeProperties,
             listProperties,
             formProperties,
             firstDisplayProperty,
@@ -234,6 +239,27 @@ export async function generateFrontendFeature(
             routeDir,
             "page.tsx",
             "frontend/feature/FeaturePage.tsx.hbs",
+            context, templatesDir, result, dryRun
+      );
+
+      // ── Sub-module Locales ──
+      const localesDir = join(featureDir, "locales");
+      createFrontendFile(
+            localesDir,
+            `${entityNaming.kebabName}.en.ts`,
+            "frontend/feature/FeatureLocalesEn.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            localesDir,
+            `${entityNaming.kebabName}.ar.ts`,
+            "frontend/feature/FeatureLocalesAr.ts.hbs",
+            context, templatesDir, result, dryRun
+      );
+      createFrontendFile(
+            localesDir,
+            "index.ts",
+            "frontend/feature/FeatureLocalesIndex.ts.hbs",
             context, templatesDir, result, dryRun
       );
 

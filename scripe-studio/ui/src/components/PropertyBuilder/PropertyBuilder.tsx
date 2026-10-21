@@ -120,8 +120,11 @@ export interface PropertyItem {
   // Studio 3.0 Superpowers: Computed, Auto-Sequence, Validation & Grid Layout
   isComputed?: boolean;
   computedExpression?: string;
+  formula?: string;
   autoSequencePattern?: string;
   regexPattern?: string;
+  pattern?: string;
+  isFlags?: boolean;
   greaterThanField?: string;
   validationMessage?: string;
   pinColumn?: "none" | "left" | "right";
@@ -291,9 +294,15 @@ export function serializeProperties(properties: PropertyItem[]): string {
       const parts = [p.name.trim(), typePart];
       if (p.isRequired && p.type !== "bool") parts.push("required");
 
+      if (p.type === "enum" && p.isFlags) {
+        parts.push("flags");
+      }
+
       if (p.type === "string") {
         if (p.maxLength && p.maxLength !== 200) parts.push(`max(${p.maxLength})`);
         if (p.minLength && p.minLength > 0) parts.push(`min(${p.minLength})`);
+        const pat = p.regexPattern || p.pattern;
+        if (pat && pat.trim().length > 0) parts.push(`regex(${pat.trim()})`);
         if (p.format && p.format !== "none") parts.push(`format(${p.format})`);
       }
 
@@ -324,6 +333,8 @@ export function serializeProperties(properties: PropertyItem[]): string {
       else if (p.isSortable) parts.push("sortable");
       if (p.isReadOnly || p.isComputed || p.autoSequencePattern) parts.push("readonly");
       if (p.autoSequencePattern) parts.push(`seq(${p.autoSequencePattern})`);
+      const formExpr = p.computedExpression || p.formula;
+      if (formExpr && formExpr.trim().length > 0) parts.push(`formula(${formExpr.trim()})`);
       if (p.pinColumn && p.pinColumn !== "none") parts.push(`pin(${p.pinColumn})`);
       if (p.showInList === false) parts.push("hidelist");
       if (p.showInForm === false) parts.push("hideform");
@@ -337,6 +348,156 @@ export function serializeProperties(properties: PropertyItem[]): string {
       return parts.join(":");
     })
     .join(",");
+}
+
+// ─── Rich Enum Choice Manager with [Flags] Bitwise Support ────────
+function EnumChoicesManager({
+  prop,
+  onUpdate,
+}: {
+  prop: PropertyItem;
+  onUpdate: (updates: Partial<PropertyItem>) => void;
+}) {
+  const [newChoice, setNewChoice] = useState("");
+  const choices = prop.enumValues && prop.enumValues.length > 0 ? prop.enumValues : ["Draft", "Active", "Archived"];
+  const isFlags = Boolean(prop.isFlags);
+
+  // Compute powers of 2 for [Flags] or 0, 1, 2... for standard enums
+  let nonNoneCount = 0;
+  const choicesWithValues = choices.map((choice) => {
+    let value: number;
+    if (isFlags) {
+      if (choice.toLowerCase() === "none") {
+        value = 0;
+      } else {
+        value = 1 << nonNoneCount;
+        nonNoneCount++;
+      }
+    } else {
+      value = nonNoneCount;
+      nonNoneCount++;
+    }
+    return { name: choice, value };
+  });
+
+  const handleAddChoice = () => {
+    const trimmed = newChoice.trim();
+    if (!trimmed) return;
+    if (choices.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      setNewChoice("");
+      return;
+    }
+    const next = [...choices, trimmed];
+    onUpdate({ enumValues: next });
+    setNewChoice("");
+  };
+
+  const handleRemoveChoice = (idxToRemove: number) => {
+    const next = choices.filter((_, idx) => idx !== idxToRemove);
+    onUpdate({ enumValues: next.length > 0 ? next : ["Default"] });
+  };
+
+  const handleToggleFlags = () => {
+    onUpdate({ isFlags: !isFlags });
+  };
+
+  const handleAddNone = () => {
+    if (!choices.some((c) => c.toLowerCase() === "none")) {
+      onUpdate({ enumValues: ["None", ...choices] });
+    }
+  };
+
+  return (
+    <div className="w-full space-y-2 pt-1">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <List className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+          <span className="text-[11px] font-semibold text-[rgb(var(--text-secondary))]">
+            Enum Choices ({choices.length}):
+          </span>
+          <button
+            type="button"
+            onClick={handleToggleFlags}
+            className={cn(
+              "px-2 py-0.5 rounded text-[10px] font-mono border transition-all cursor-pointer flex items-center gap-1",
+              isFlags
+                ? "bg-indigo-500/25 text-indigo-300 border-indigo-500/50 shadow-sm shadow-indigo-500/20"
+                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
+            )}
+            title="Toggle between single-choice enum (0, 1, 2...) and bitwise [Flags] multi-choice enum (1, 2, 4, 8... with None = 0)"
+          >
+            {isFlags ? (
+              <>
+                <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" />
+                [Flags] Multi-Choice (Bitwise)
+              </>
+            ) : (
+              "Single Choice (Sequential 0, 1, 2...)"
+            )}
+          </button>
+        </div>
+
+        {isFlags && !choices.some((c) => c.toLowerCase() === "none") && (
+          <button
+            type="button"
+            onClick={handleAddNone}
+            className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 transition-colors cursor-pointer"
+            title="Add standard 'None = 0' choice for bitmask enums"
+          >
+            + Add None (0)
+          </button>
+        )}
+      </div>
+
+      {/* Choice Chips List with Values & Remove buttons */}
+      <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] min-h-[38px]">
+        {choicesWithValues.map(({ name, value }, idx) => (
+          <span
+            key={name + idx}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-indigo-500/15 border border-indigo-500/30 text-indigo-200"
+          >
+            <span>{name}</span>
+            <span className="text-[10px] px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-semibold">
+              = {value}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleRemoveChoice(idx)}
+              className="text-indigo-400 hover:text-red-400 transition-colors ml-0.5 cursor-pointer text-xs leading-none"
+              title={`Remove ${name}`}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+
+        {/* Quick Add Input inside the chip container */}
+        <div className="inline-flex items-center gap-1 ml-auto">
+          <input
+            type="text"
+            value={newChoice}
+            placeholder="+ Add choice (e.g. Suspended)..."
+            onChange={(e) => setNewChoice(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleAddChoice();
+              }
+            }}
+            className="w-44 px-2 py-0.5 rounded bg-black/30 border border-indigo-500/20 text-[11px] font-mono text-[rgb(var(--text-primary))] placeholder:text-[rgb(var(--text-muted))]"
+          />
+          <button
+            type="button"
+            onClick={handleAddChoice}
+            disabled={!newChoice.trim()}
+            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-500 text-white hover:bg-indigo-600 disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            Add
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 // ─── Searchable Grouped Entity Combobox for Foreign Keys ─────────
@@ -1188,6 +1349,20 @@ export function PropertyBuilder({
                   {prop.type === "string" && (
                     <>
                       <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-[rgb(var(--text-muted))]">Min:</span>
+                        <input
+                          type="number"
+                          value={prop.minLength ?? ""}
+                          placeholder="0"
+                          onChange={(e) =>
+                            updateProperty(prop.id, {
+                              minLength: e.target.value === "" ? undefined : parseInt(e.target.value) || 0,
+                            })
+                          }
+                          className="w-16 px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-[rgb(var(--text-primary))]"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
                         <span className="text-[11px] text-[rgb(var(--text-muted))]">Max:</span>
                         <input
                           type="number"
@@ -1197,7 +1372,7 @@ export function PropertyBuilder({
                               maxLength: parseInt(e.target.value) || 200,
                             })
                           }
-                          className="w-20 px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-[rgb(var(--text-primary))]"
+                          className="w-16 px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-[rgb(var(--text-primary))]"
                         />
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -1277,26 +1452,10 @@ export function PropertyBuilder({
                   )}
 
                   {prop.type === "enum" && (
-                    <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                      <List className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                      <span className="text-[11px] text-[rgb(var(--text-muted))] shrink-0">
-                        Choices:
-                      </span>
-                      <input
-                        type="text"
-                        value={(prop.enumValues || []).join(", ")}
-                        onChange={(e) =>
-                          updateProperty(prop.id, {
-                            enumValues: e.target.value
-                              .split(",")
-                              .map((v) => v.trim())
-                              .filter(Boolean),
-                          })
-                        }
-                        placeholder="Draft, Active, Archived"
-                        className="flex-1 px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-indigo-500/30 text-xs font-mono text-[rgb(var(--text-primary))]"
-                      />
-                    </div>
+                    <EnumChoicesManager
+                      prop={prop}
+                      onUpdate={(updates) => updateProperty(prop.id, updates)}
+                    />
                   )}
 
                   {/* ── Studio 3.0 Searchable FK & Relation Builder ─────────────── */}
@@ -1429,221 +1588,303 @@ export function PropertyBuilder({
 
                 {/* Row 3: Studio 3.0 Deep Property Configuration Drawer */}
                 {prop.isExpanded && (
-                  <div className="mt-2 pt-3 border-t border-[rgb(var(--border-subtle))] pl-6 grid grid-cols-1 md:grid-cols-4 gap-3 bg-black/20 p-3 rounded-lg">
-                    {/* Col 1: Database & Persistence */}
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-400 flex items-center gap-1">
-                        <Database className="w-3 h-3" /> Database &amp; Security
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { isUnique: !prop.isUnique, isIndexed: !prop.isUnique ? true : prop.isIndexed })}
-                          className={cn(
-                            "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
-                            prop.isUnique
-                              ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          Unique Index
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { isIndexed: !prop.isIndexed })}
-                          className={cn(
-                            "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
-                            prop.isIndexed
-                              ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          DB Index (IX)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { isEncryptedPii: !prop.isEncryptedPii })}
-                          className={cn(
-                            "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer flex items-center gap-1",
-                            prop.isEncryptedPii
-                              ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          <Lock className="w-2.5 h-2.5" /> AES PII Mask
-                        </button>
-                      </div>
-                      <div className="pt-1">
-                        <input
-                          type="text"
-                          value={prop.defaultValue ?? ""}
-                          placeholder="Default value (e.g. 0, Draft)"
-                          onChange={(e) => updateProperty(prop.id, { defaultValue: e.target.value })}
-                          className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-[11px] font-mono text-[rgb(var(--text-primary))]"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Col 2: Query Specification & Validation */}
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-400 flex items-center gap-1">
-                        <Search className="w-3 h-3" /> Query &amp; Validation
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { isSearchable: !prop.isSearchable })}
-                          className={cn(
-                            "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
-                            prop.isSearchable
-                              ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          Global Search
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { isFilterable: !prop.isFilterable })}
-                          className={cn(
-                            "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
-                            prop.isFilterable
-                              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          Filter Chip
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { isSortable: !(prop.isSortable ?? true) })}
-                          className={cn(
-                            "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
-                            prop.isSortable ?? true
-                              ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          Sortable Column
-                        </button>
-                      </div>
-                      {prop.type === "string" && (
-                        <input
-                          type="text"
-                          value={prop.regexPattern ?? ""}
-                          placeholder="Regex (e.g. ^[A-Z]{3}-\d+$)"
-                          onChange={(e) => updateProperty(prop.id, { regexPattern: e.target.value })}
-                          className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-[11px] font-mono text-[rgb(var(--text-primary))]"
-                        />
-                      )}
-                    </div>
-
-                    {/* Col 3: Computed / Formula & Auto-Sequence */}
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-fuchsia-400 flex items-center gap-1">
-                        <Calculator className="w-3 h-3" /> Formula &amp; Sequence
-                      </div>
+                  <div className="mt-2 pt-3 border-t border-[rgb(var(--border-subtle))] pl-6 space-y-3 bg-black/20 p-3.5 rounded-xl">
+                    {/* Top Row: 3-column Grid for Database & Security, Query & Validation, UI Widget */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {/* Col 1: Database & Persistence */}
                       <div className="space-y-1.5">
-                        <div className="flex items-center gap-1">
-                          <Hash className="w-3 h-3 text-cyan-400 shrink-0" />
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-400 flex items-center gap-1">
+                          <Database className="w-3 h-3" /> Database &amp; Security
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { isUnique: !prop.isUnique, isIndexed: !prop.isUnique ? true : prop.isIndexed })}
+                            className={cn(
+                              "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
+                              prop.isUnique
+                                ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            Unique Index
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { isIndexed: !prop.isIndexed })}
+                            className={cn(
+                              "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
+                              prop.isIndexed
+                                ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            DB Index (IX)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { isEncryptedPii: !prop.isEncryptedPii })}
+                            className={cn(
+                              "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer flex items-center gap-1",
+                              prop.isEncryptedPii
+                                ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            <Lock className="w-2.5 h-2.5" /> AES PII Mask
+                          </button>
+                        </div>
+                        <div className="pt-1">
+                          <input
+                            type="text"
+                            value={prop.defaultValue ?? ""}
+                            placeholder="Default value (e.g. 0, Draft)"
+                            onChange={(e) => updateProperty(prop.id, { defaultValue: e.target.value })}
+                            className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-[11px] font-mono text-[rgb(var(--text-primary))]"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Col 2: Query Specification & Validation */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-400 flex items-center gap-1">
+                          <Search className="w-3 h-3" /> Query &amp; Validation
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { isSearchable: !prop.isSearchable })}
+                            className={cn(
+                              "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
+                              prop.isSearchable
+                                ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            Global Search
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { isFilterable: !prop.isFilterable })}
+                            className={cn(
+                              "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
+                              prop.isFilterable
+                                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            Filter Chip
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { isSortable: !(prop.isSortable ?? true) })}
+                            className={cn(
+                              "px-2 py-1 rounded text-[10px] font-medium border cursor-pointer",
+                              prop.isSortable ?? true
+                                ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            Sortable Column
+                          </button>
+                        </div>
+                        {prop.type === "string" && (
+                          <input
+                            type="text"
+                            value={prop.regexPattern ?? prop.pattern ?? ""}
+                            placeholder="Regex (e.g. ^[A-Z]{3}-\d+$)"
+                            onChange={(e) => updateProperty(prop.id, { regexPattern: e.target.value, pattern: e.target.value })}
+                            className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-[11px] font-mono text-[rgb(var(--text-primary))]"
+                          />
+                        )}
+                      </div>
+
+                      {/* Col 3: Frontend UI Widget & Visibility */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1">
+                          <Eye className="w-3 h-3" /> UI Widget &amp; Surface
+                        </div>
+                        <select
+                          value={prop.uiWidget || "auto"}
+                          onChange={(e) => updateProperty(prop.id, { uiWidget: e.target.value as UiWidgetType })}
+                          className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-[11px] text-[rgb(var(--text-primary))]"
+                        >
+                          {UI_WIDGETS.map((w) => (
+                            <option key={w.value} value={w.value}>
+                              {w.label}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { showInList: !(prop.showInList ?? true) })}
+                            className={cn(
+                              "px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer",
+                              prop.showInList ?? true
+                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            Table
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { showInForm: !(prop.showInForm ?? true) })}
+                            className={cn(
+                              "px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer",
+                              prop.showInForm ?? true
+                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            Form
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { isReadOnly: !prop.isReadOnly })}
+                            className={cn(
+                              "px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer",
+                              prop.isReadOnly
+                                ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                          >
+                            ReadOnly
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateProperty(prop.id, { formColSpan: prop.formColSpan === 2 ? 1 : 2 })}
+                            className={cn(
+                              "px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer",
+                              prop.formColSpan === 2
+                                ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            )}
+                            title="Toggle 1-column vs 2-column full-row width in Create/Edit Form"
+                          >
+                            {prop.formColSpan === 2 ? "Span: Full" : "Span: 1/2"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Bottom Row: Full-Width Formula & Sequence Superpowers */}
+                    <div className="pt-2.5 border-t border-[rgb(var(--border-subtle))]/70">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-fuchsia-400 flex items-center justify-between mb-2">
+                        <span className="flex items-center gap-1.5">
+                          <Calculator className="w-3.5 h-3.5 text-fuchsia-400" />
+                          Formula &amp; Sequence Superpowers
+                        </span>
+                        <span className="text-[10px] text-[rgb(var(--text-muted))] font-normal">
+                          Auto-generated formatted sequence codes &amp; computed C# expressions
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 bg-black/25 p-3 rounded-lg border border-fuchsia-500/20">
+                        {/* Auto-Sequence */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="flex items-center gap-1 font-medium text-cyan-300" title="Auto-Sequence generates formatted unique identifiers upon creation (e.g. INV-2026-000001)">
+                              <Hash className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                              Auto-Sequence Pattern:
+                            </span>
+                            <span className="text-[10px] font-mono text-[rgb(var(--text-muted))]">e.g. INV-{'{YYYY}'}-{'{SEQ:6}'}</span>
+                          </div>
                           <input
                             type="text"
                             value={prop.autoSequencePattern ?? ""}
-                            placeholder="Auto-Seq (e.g. INV-{YYYY}-{SEQ:6})"
+                            placeholder="e.g. INV-{YYYY}-{SEQ:6}"
                             onChange={(e) =>
                               updateProperty(prop.id, {
                                 autoSequencePattern: e.target.value || undefined,
                                 isReadOnly: Boolean(e.target.value) || prop.isReadOnly,
                               })
                             }
-                            className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-[11px] font-mono text-[rgb(var(--text-primary))]"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-cyan-500/30 text-xs font-mono text-[rgb(var(--text-primary))]"
                           />
+                          {/* Token Chips */}
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            <span className="text-[10px] text-[rgb(var(--text-muted))] mr-0.5">Tokens:</span>
+                            {[
+                              { token: "{YYYY}", label: "YYYY", tip: "4-digit year (e.g. 2026)" },
+                              { token: "{YY}", label: "YY", tip: "2-digit year (e.g. 26)" },
+                              { token: "{MM}", label: "MM", tip: "2-digit month (01-12)" },
+                              { token: "{DD}", label: "DD", tip: "2-digit day (01-31)" },
+                              { token: "{SEQ:6}", label: "SEQ:6", tip: "6-digit padded sequential counter" },
+                              { token: "{RAND:4}", label: "RAND:4", tip: "4-character random alphanumeric code" },
+                            ].map(({ token, label, tip }) => (
+                              <button
+                                key={token}
+                                type="button"
+                                title={tip}
+                                onClick={() => {
+                                  const current = prop.autoSequencePattern ?? "";
+                                  const prefix = current || `${(prop.name || "CODE").toUpperCase().slice(0, 3)}`;
+                                  updateProperty(prop.id, {
+                                    autoSequencePattern: current ? `${current}-${token}` : `${prefix}-${token}`,
+                                    isReadOnly: true,
+                                  });
+                                }}
+                                className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-500/10 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 transition-colors cursor-pointer"
+                              >
+                                +{label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1">
-                          <Calculator className="w-3 h-3 text-fuchsia-400 shrink-0" />
+
+                        {/* C# Formula */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="flex items-center gap-1 font-medium text-fuchsia-300" title="C# Computed Expression creates a read-only getter or expression-bodied property calculated on the fly">
+                              <Calculator className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
+                              C# Computed Formula:
+                            </span>
+                            <span className="text-[10px] font-mono text-[rgb(var(--text-muted))]">e.g. Price * Quantity</span>
+                          </div>
                           <input
                             type="text"
-                            value={prop.computedExpression ?? ""}
-                            placeholder="C# Formula (e.g. Qty * UnitPrice)"
+                            value={prop.computedExpression ?? prop.formula ?? ""}
+                            placeholder="e.g. Price * Quantity"
                             onChange={(e) =>
                               updateProperty(prop.id, {
                                 isComputed: Boolean(e.target.value.trim()),
                                 computedExpression: e.target.value || undefined,
+                                formula: e.target.value || undefined,
                                 isReadOnly: Boolean(e.target.value.trim()) || prop.isReadOnly,
                               })
                             }
-                            className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-[11px] font-mono text-[rgb(var(--text-primary))]"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-fuchsia-500/30 text-xs font-mono text-[rgb(var(--text-primary))]"
                           />
+                          {/* Formula Presets */}
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            <span className="text-[10px] text-[rgb(var(--text-muted))] mr-0.5">Presets:</span>
+                            {[
+                              "Price * Quantity",
+                              "TotalAmount - Discount",
+                              "SubTotal * 0.15m",
+                              "Count + 1",
+                            ].map((f) => (
+                              <button
+                                key={f}
+                                type="button"
+                                title={`Insert formula: ${f}`}
+                                onClick={() =>
+                                  updateProperty(prop.id, {
+                                    isComputed: true,
+                                    computedExpression: f,
+                                    formula: f,
+                                    isReadOnly: true,
+                                  })
+                                }
+                                className="px-2 py-0.5 rounded text-[10px] font-mono bg-fuchsia-500/10 hover:bg-fuchsia-500/25 text-fuchsia-300 border border-fuchsia-500/30 transition-colors cursor-pointer"
+                              >
+                                {f}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    </div>
-
-                    {/* Col 4: Frontend UI Widget & Visibility */}
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1">
-                        <Eye className="w-3 h-3" /> UI Widget &amp; Surface
-                      </div>
-                      <select
-                        value={prop.uiWidget || "auto"}
-                        onChange={(e) => updateProperty(prop.id, { uiWidget: e.target.value as UiWidgetType })}
-                        className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-[11px] text-[rgb(var(--text-primary))]"
-                      >
-                        {UI_WIDGETS.map((w) => (
-                          <option key={w.value} value={w.value}>
-                            {w.label}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { showInList: !(prop.showInList ?? true) })}
-                          className={cn(
-                            "px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer",
-                            prop.showInList ?? true
-                              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          Table
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { showInForm: !(prop.showInForm ?? true) })}
-                          className={cn(
-                            "px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer",
-                            prop.showInForm ?? true
-                              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          Form
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { isReadOnly: !prop.isReadOnly })}
-                          className={cn(
-                            "px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer",
-                            prop.isReadOnly
-                              ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                        >
-                          ReadOnly
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateProperty(prop.id, { formColSpan: prop.formColSpan === 2 ? 1 : 2 })}
-                          className={cn(
-                            "px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer",
-                            prop.formColSpan === 2
-                              ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
-                              : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                          )}
-                          title="Toggle 1-column vs 2-column full-row width in Create/Edit Form"
-                        >
-                          {prop.formColSpan === 2 ? "Span: Full" : "Span: 1/2"}
-                        </button>
                       </div>
                     </div>
                   </div>
