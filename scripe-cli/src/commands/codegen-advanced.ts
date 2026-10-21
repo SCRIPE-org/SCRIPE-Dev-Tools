@@ -431,36 +431,27 @@ export const GENERATOR_CATALOG: CatalogEntry[] = [
 
 /** Positional/option mapping used by `gen-preview` and the registrar. */
 export async function runGenerator(id: string, a: Record<string, string | boolean | undefined>, dryRun = false): Promise<void> {
-      const s = (k: string) => String(a[k] ?? "");
-      const { newEventCommand, newSpecCommand, newValidatorCommand, newEnumCommand, newMiddlewareCommand, newHookCommand, newComponentCommand, newPageCommand } = await import("./codegen.js");
-      const x = await import("./codegen-extended.js");
-      const o = { dryRun };
-      switch (id) {
-            case "event": return newEventCommand(s("module"), s("name"), { properties: s("properties") || undefined, ...o } as never);
-            case "spec": return newSpecCommand(s("module"), s("entity"), { filter: s("filter") || undefined, ...o });
-            case "validator": return newValidatorCommand(s("module"), s("command"), { properties: s("properties") || undefined, ...o } as never);
-            case "enum": return newEnumCommand(s("module"), s("name"), s("values"), o as never);
-            case "middleware": return newMiddlewareCommand(s("name"), { wire: Boolean(a.wire), ...o } as never);
-            case "hook": return newHookCommand(s("module"), s("name"), o);
-            case "component": return newComponentCommand(s("module"), s("name"), { type: (s("type") || "ui") as never, ...o });
-            case "page": return newPageCommand(s("route"), { permission: s("permission") || undefined, ...o });
-            case "dto": return x.newDtoCommand(s("module"), s("entity"), { properties: s("properties") || undefined, ...o } as never);
-            case "mapper": return x.newMapperCommand(s("module"), s("entity"), o);
-            case "repository": return x.newRepositoryCommand(s("module"), s("entity"), o);
-            case "service": return x.newServiceCommand(s("module"), s("name"), o);
-            case "seeder": return x.newSeederCommand(s("module"), s("name"), o);
-            case "test": return x.newTestCommand(s("module"), s("entity"), { type: s("type") || "unit", ...o });
-            case "controller": return x.newControllerCommand(s("module"), s("entity"), o);
-            case "job": return x.newJobCommand(s("module"), s("name"), { schedule: s("schedule") || "0 3 * * *", ...o } as never);
-            case "integration-test": return x.newIntegrationTestCommand(s("module"), o);
-            case "zod-schema": return newZodSchemaCommand(s("module"), s("entity"), { properties: s("properties"), ...o });
-            case "zustand-store": return newZustandStoreCommand(s("module"), s("name"), o);
-            case "contract": return newContractCommand(s("module"), s("name"), o);
-            case "state-machine": return newStateMachineCommand(s("module"), s("entity"), { spec: s("spec"), properties: s("properties") || undefined, ...o });
-            case "storybook": return newStorybookCommand(s("module"), s("component"), o);
-            case "e2e-spec": return newE2eSpecCommand(s("module"), s("entity"), o);
-            case "evolve-entity": return evolveEntityCommand(s("module"), s("entity"), { properties: s("properties"), ...o });
-            default: throw new Error(`Unknown or non-previewable generator '${id}'`);
+      let entityContent: string | undefined;
+      let configContent: string | undefined;
+      if (id === "evolve-entity") {
+            try {
+                  const config = loadConfig();
+                  const mod = String(a.module ?? "");
+                  const entity = toPascalCase(String(a.entity ?? ""));
+                  const infra = join(config.paths.backend.modulesDir, mod);
+                  const entityFile = join(infra, `${mod}.Domain`, "Entities", `${entity}.cs`);
+                  const configFile = join(infra, `${mod}.Infrastructure`, "Persistence", "Configurations", `${entity}Configuration.cs`);
+                  if (existsSync(entityFile)) entityContent = readFileSync(entityFile, "utf-8");
+                  if (existsSync(configFile)) configContent = readFileSync(configFile, "utf-8");
+            } catch { /* ignore */ }
+      }
+
+      const { renderArtifact } = await import("@scripe/codegen");
+      const output = renderArtifact(id, { ...a, entityContent, configContent });
+      if (!dryRun) {
+            for (const f of output.files) {
+                  emitFile(f.path, f.content);
+            }
       }
 }
 

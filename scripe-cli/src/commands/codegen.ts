@@ -110,12 +110,12 @@ export async function newSpecCommand(
       }
       const filterLogic = filterBlocks.join("\n\n");
 
-      const content = `using Ardalis.Specification;
+      const content = `using Core.Domain.Specifications;
 using ${module}.Domain.Entities;
 
 namespace ${module}.Domain.Specifications;
 
-public class ${entity}SearchSpec : Specification<${entity}>
+public class ${entity}SearchSpec : QuerySpecification<${entity}>
 {
     public ${entity}SearchSpec(${specParams.join(", ")})
     {

@@ -1,0 +1,130 @@
+"use client";
+
+import React, { memo } from "react";
+import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Box, Key, Link2, ExternalLink } from "lucide-react";
+import type { EntitySpec } from "@scripe/codegen";
+
+export interface EntityNodeData extends Record<string, unknown> {
+  entity: EntitySpec;
+  isExternal?: boolean;
+  externalModule?: string;
+  selected?: boolean;
+  onSelectEntity?: (name: string) => void;
+}
+
+export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps) {
+  const nodeData = data as unknown as EntityNodeData;
+  const entity = nodeData.entity;
+  const isExternal = Boolean(nodeData.isExternal);
+  const isJoin = entity.kind === "join";
+  const isAggregate = entity.paradigm !== "anemic" && !isJoin && !isExternal;
+
+  return (
+    <div
+      onClick={() => nodeData.onSelectEntity?.(entity.name)}
+      className={`min-w-[220px] rounded-lg border shadow-md bg-card transition-all text-card-foreground select-none ${
+        isExternal
+          ? "border-dashed border-amber-600/70 bg-amber-950/20"
+          : selected
+          ? "border-blue-500 ring-2 ring-blue-500/20 shadow-blue-500/10"
+          : "border-border hover:border-slate-500"
+      }`}
+    >
+      {/* Target handle (left) */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="w-2.5 h-2.5 !bg-slate-400 border-2 !border-background hover:!bg-blue-500"
+      />
+      {/* Source handle (right) */}
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="w-2.5 h-2.5 !bg-slate-400 border-2 !border-background hover:!bg-blue-500"
+      />
+
+      {/* Header */}
+      <div
+        className={`px-3 py-2 border-b flex items-center justify-between gap-2 rounded-t-lg ${
+          isExternal
+            ? "bg-amber-900/30 border-amber-800/40"
+            : isJoin
+            ? "bg-purple-950/40 border-purple-800/40"
+            : "bg-muted/50 border-border"
+        }`}
+      >
+        <div className="flex items-center gap-1.5 overflow-hidden">
+          {isExternal ? (
+            <ExternalLink className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          ) : (
+            <Box className="w-3.5 h-3.5 text-primary shrink-0" />
+          )}
+          <span className="font-semibold text-xs tracking-tight truncate">{entity.name}</span>
+        </div>
+        <span
+          className={`text-[9px] px-1.5 py-0.5 rounded font-mono uppercase tracking-wider shrink-0 ${
+            isExternal
+              ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+              : isJoin
+              ? "bg-purple-500/20 text-purple-300 border border-purple-500/30"
+              : isAggregate
+              ? "bg-blue-500/20 text-blue-300 border border-blue-500/30"
+              : "bg-muted text-muted-foreground"
+          }`}
+        >
+          {isExternal
+            ? `Ext · ${nodeData.externalModule ?? "Module"}`
+            : isJoin
+            ? "Join"
+            : isAggregate
+            ? "Aggregate"
+            : "Entity"}
+        </span>
+      </div>
+
+      {/* Fields */}
+      <div className="p-2 space-y-1 text-[11px] font-mono">
+        {/* PK row */}
+        <div className="flex items-center justify-between text-amber-400/90 py-0.5">
+          <div className="flex items-center gap-1">
+            <Key className="w-3 h-3 text-amber-400 shrink-0" />
+            <span className="font-semibold">Id</span>
+          </div>
+          <span className="text-[10px] text-muted-foreground">guid (PK)</span>
+        </div>
+
+        {/* Regular properties */}
+        {entity.properties.map((prop) => (
+          <div key={prop.name} className="flex items-center justify-between text-foreground/80 py-0.5">
+            <div className="flex items-center gap-1 truncate">
+              <span className="w-3 shrink-0" />
+              <span className="truncate">{prop.name}</span>
+              {prop.required && <span className="text-red-400 font-bold text-[10px]">*</span>}
+            </div>
+            <div className="flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">
+              {prop.unique && <span className="text-emerald-400 font-sans text-[9px] uppercase">UK</span>}
+              <span>{prop.type}</span>
+            </div>
+          </div>
+        ))}
+
+        {/* Relations (as derived FK columns) */}
+        {entity.relations?.map((rel) => {
+          const isCross = Boolean(rel.target.module && rel.target.module !== entity.name);
+          return (
+            <div key={rel.name} className="flex items-center justify-between text-blue-400/90 py-0.5">
+              <div className="flex items-center gap-1 truncate">
+                <Link2 className="w-3 h-3 text-blue-400 shrink-0" />
+                <span className="truncate">{rel.name}Id</span>
+              </div>
+              <span className={`text-[9px] px-1 rounded ${isCross ? "bg-amber-950/60 text-amber-300" : "bg-blue-950/60 text-blue-300"}`}>
+                FK → {rel.target.entity}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});

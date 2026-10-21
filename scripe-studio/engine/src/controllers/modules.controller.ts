@@ -149,6 +149,13 @@ export class ModulesController implements IController {
             paradigm: e?.paradigm === "standard" ? "standard" : e?.paradigm === "ddd" ? "ddd" : undefined,
             options: e?.options && typeof e.options === "object" ? e.options : undefined,
             stateMachine: e?.stateMachine && typeof e.stateMachine === "object" ? e.stateMachine : undefined,
+            relations: Array.isArray(e?.relations) ? e.relations : undefined,
+            indexes: Array.isArray(e?.indexes) ? e.indexes : undefined,
+            endpoints: Array.isArray(e?.endpoints) ? e.endpoints : undefined,
+            security: e?.security && typeof e.security === "object" ? e.security : undefined,
+            enterprise: e?.enterprise && typeof e.enterprise === "object" ? e.enterprise : undefined,
+            ui: e?.ui && typeof e.ui === "object" ? e.ui : undefined,
+            locales: e?.locales && typeof e.locales === "object" ? e.locales : undefined,
           }));
           const bp = {
             version: 1,

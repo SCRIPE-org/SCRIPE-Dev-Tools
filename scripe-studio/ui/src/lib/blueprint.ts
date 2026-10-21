@@ -494,3 +494,81 @@ export function downloadBlueprint(m: ModuleDraft): void {
 }
 
 export const ENTITY_NAME_RE = /^[A-Z][A-Za-z0-9]*$/;
+
+import type { ModuleBlueprint as CodegenModuleBlueprint, EntitySpec as CodegenEntitySpec } from "@scripe/codegen";
+
+export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
+  return {
+    $schema: "https://scripe.dev/schemas/blueprint.v1.json",
+    version: 1,
+    module: {
+      name: m.module,
+      workspaceType: m.workspaceType === "Admin" ? "Core" : "Module",
+    },
+    entities: m.entities.map((e) => ({
+      name: e.name,
+      paradigm: e.paradigm === "standard" ? "anemic" : "ddd",
+      properties: e.properties.map((p) => ({
+        name: p.name,
+        type: (p.type === "FK" ? "guid" : p.type) as any,
+        required: p.isRequired !== false,
+        unique: Boolean(p.isUnique),
+        indexed: Boolean(p.isIndexed),
+        labelEn: p.labelEn,
+        labelAr: p.labelAr,
+        enumValues: p.enumValues,
+        defaultValue: p.defaultValue,
+        maxLength: p.maxLength,
+        minLength: p.minLength,
+        precision: p.precision ? [p.precision, p.scale ?? 2] : undefined,
+        scale: p.scale,
+        encrypted: Boolean(p.isEncryptedPii),
+      })),
+      relations: e.properties
+        .filter((p) => p.type === "FK" && p.fkEntity)
+        .map((p) => ({
+          name: p.name,
+          kind: p.relationshipType === "one-to-many-collection" ? ("OneToMany" as const) : ("ManyToOne" as const),
+          target: {
+            entity: p.fkEntity!,
+            module: p.relationshipType === "cross-module-guid" ? p.fkModule : undefined,
+          },
+          sourceEntity: e.name,
+          onDelete: p.relationshipType === "cross-module-guid" ? ("Restrict" as const) : ("Cascade" as const),
+        })),
+    })),
+  };
+}
+
+export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
+  const entities: EntityDraft[] = bp.entities.map((e: CodegenEntitySpec) => {
+    const props: PropertyItem[] = e.properties.map((p: any) => ({
+      id: newId("prop"),
+      name: p.name,
+      type: (p.type === "guid" && e.relations?.some((r: any) => r.name === p.name) ? "FK" : p.type) as PropertyType,
+      isRequired: p.required !== false,
+      isUnique: Boolean(p.unique),
+      isIndexed: Boolean(p.indexed || p.unique),
+      labelEn: p.labelEn || p.name,
+      labelAr: p.labelAr,
+      enumValues: p.enumValues,
+      defaultValue: p.defaultValue,
+      maxLength: p.maxLength,
+      minLength: p.minLength,
+      precision: p.precision,
+      scale: p.scale,
+      isEncryptedPii: Boolean(p.encrypted),
+    }));
+
+    return makeEntity(e.name, props, {
+      paradigm: e.paradigm === "anemic" ? "standard" : "ddd",
+    });
+  });
+
+  return {
+    module: bp.module.name,
+    workspaceType: bp.module.workspaceType === "Core" ? "Admin" : "Module",
+    contextScope: "TenantOnly",
+    entities,
+  };
+}

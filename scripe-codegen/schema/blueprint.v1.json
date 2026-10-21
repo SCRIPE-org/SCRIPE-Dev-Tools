@@ -1,0 +1,480 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scripe.dev/schema/blueprint.v1.json",
+  "title": "SCRIPE Blueprint v1",
+  "description": "Versioned, authoritative contract defining a SCRIPE module and its entities for code generation.",
+  "type": "object",
+  "required": ["version", "module", "entities"],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Blueprint schema version"
+    },
+    "source": {
+      "type": "string",
+      "enum": ["studio", "cli", "ai", "imported"],
+      "default": "studio"
+    },
+    "module": {
+      "$ref": "#/$defs/ModuleSpec"
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EntitySpec"
+      },
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ModuleSpec": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][a-zA-Z0-9]*$"
+        },
+        "stack": {
+          "type": "string",
+          "enum": ["full", "backend", "frontend"],
+          "default": "full"
+        },
+        "workspaceType": {
+          "type": "string",
+          "enum": ["Module", "Core", "Host"],
+          "default": "Module"
+        },
+        "contextScope": {
+          "type": "string",
+          "enum": ["TenantOnly", "Global", "CrossTenant"],
+          "default": "TenantOnly"
+        },
+        "icon": {
+          "type": "string",
+          "default": "Folder"
+        },
+        "featureFlag": {
+          "type": ["string", "null"]
+        },
+        "colorHue": {
+          "type": ["number", "null"]
+        },
+        "homeRoute": {
+          "type": ["string", "null"]
+        },
+        "platformHomeRoute": {
+          "type": ["string", "null"]
+        },
+        "requiredPermission": {
+          "type": ["string", "null"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "EntitySpec": {
+      "type": "object",
+      "required": ["name", "properties"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][a-zA-Z0-9]*$"
+        },
+        "pluralName": {
+          "type": "string",
+          "pattern": "^[A-Z][a-zA-Z0-9]*$"
+        },
+        "icon": {
+          "type": "string",
+          "default": "FileText"
+        },
+        "paradigm": {
+          "type": "string",
+          "enum": ["ddd", "anemic"],
+          "default": "anemic"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["entity", "join", "lookup", "aggregate-root"],
+          "default": "entity"
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PropertySpec"
+          }
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelationSpec"
+          },
+          "default": []
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CompositeIndexSpec"
+          },
+          "default": []
+        },
+        "stateMachine": {
+          "$ref": "#/$defs/StateMachineSpec"
+        },
+        "endpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CustomEndpointSpec"
+          },
+          "default": []
+        },
+        "security": {
+          "$ref": "#/$defs/SecuritySpec"
+        },
+        "enterprise": {
+          "$ref": "#/$defs/EnterpriseSpec"
+        },
+        "ui": {
+          "$ref": "#/$defs/UiSpec"
+        },
+        "locales": {
+          "$ref": "#/$defs/LocalesSpec"
+        },
+        "generation": {
+          "$ref": "#/$defs/GenerationSpec"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PropertySpec": {
+      "type": "object",
+      "required": ["name", "type"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][a-zA-Z0-9]*$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["string", "int", "decimal", "bool", "datetime", "guid", "enum", "json"]
+        },
+        "required": {
+          "type": "boolean",
+          "default": true
+        },
+        "isNullable": {
+          "type": "boolean",
+          "default": false
+        },
+        "unique": {
+          "type": "boolean",
+          "default": false
+        },
+        "indexed": {
+          "type": "boolean",
+          "default": false
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "precision": {
+          "type": "array",
+          "items": { "type": "integer" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale": {
+          "type": "integer"
+        },
+        "defaultValue": {
+          "type": "string"
+        },
+        "isPii": {
+          "type": "boolean",
+          "default": false
+        },
+        "enumValues": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "labels": {
+          "type": "object",
+          "properties": {
+            "en": { "type": "string" },
+            "ar": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "ui": {
+          "type": "object",
+          "properties": {
+            "list": { "type": "boolean", "default": true },
+            "form": { "type": "boolean", "default": true },
+            "detail": { "type": "boolean", "default": true },
+            "pin": { "type": "string", "enum": ["left", "right", "none"], "default": "none" },
+            "colSpan": { "type": "integer", "default": 1 },
+            "widget": { "type": "string" },
+            "sortable": { "type": "boolean", "default": true },
+            "filterable": { "type": "boolean", "default": true },
+            "searchable": { "type": "boolean", "default": false },
+            "readOnly": { "type": "boolean", "default": false }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "RelationSpec": {
+      "type": "object",
+      "required": ["name", "target", "kind"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][a-zA-Z0-9]*$"
+        },
+        "target": {
+          "type": "object",
+          "required": ["entity"],
+          "properties": {
+            "entity": { "type": "string", "pattern": "^[A-Z][a-zA-Z0-9]*$" },
+            "module": { "type": "string", "pattern": "^[A-Z][a-zA-Z0-9]*$" }
+          },
+          "additionalProperties": false
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["ManyToOne", "OneToMany", "OneToOne", "ManyToMany"],
+          "default": "ManyToOne"
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["intra-module", "cross-module"]
+        },
+        "required": {
+          "type": "boolean",
+          "default": true
+        },
+        "onDelete": {
+          "type": "string",
+          "enum": ["Restrict", "Cascade", "SetNull"],
+          "default": "Restrict"
+        },
+        "displayField": {
+          "type": "string"
+        },
+        "inverse": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CompositeIndexSpec": {
+      "type": "object",
+      "required": ["columns"],
+      "properties": {
+        "name": { "type": "string" },
+        "columns": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 2
+        },
+        "unique": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "StateMachineSpec": {
+      "type": "object",
+      "required": ["field", "transitions"],
+      "properties": {
+        "field": { "type": "string" },
+        "initial": { "type": "string" },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["action", "from", "to"],
+            "properties": {
+              "action": { "type": "string" },
+              "from": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 1
+              },
+              "to": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "CustomEndpointSpec": {
+      "type": "object",
+      "required": ["name", "method", "route"],
+      "properties": {
+        "name": { "type": "string" },
+        "method": {
+          "type": "string",
+          "enum": ["GET", "POST", "PUT", "DELETE", "PATCH"]
+        },
+        "route": { "type": "string" },
+        "summary": { "type": "string" },
+        "request": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "type": "string" },
+              "type": { "type": "string" },
+              "required": { "type": "boolean", "default": true }
+            },
+            "additionalProperties": false
+          }
+        },
+        "responseType": { "type": "string" },
+        "emitsEvent": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "SecuritySpec": {
+      "type": "object",
+      "properties": {
+        "rbac": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "rateLimitPolicy": {
+          "type": "string",
+          "enum": ["per-user", "read-api", "mutation-api", "export-heavy", "PerIp", "Global", "Login", "webhook"]
+        },
+        "distributedLock": {
+          "type": "boolean",
+          "default": false
+        },
+        "rowFilter": {
+          "type": "string",
+          "enum": ["None", "TenantOnly", "OwnerOnly", "DepartmentScoped"],
+          "default": "None"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EnterpriseSpec": {
+      "type": "object",
+      "properties": {
+        "multiTenant": { "type": "boolean", "default": true },
+        "softDelete": { "type": "boolean", "default": true },
+        "auditTrail": { "type": "boolean", "default": true },
+        "customFields": { "type": "boolean", "default": true },
+        "outbox": { "type": "boolean", "default": true },
+        "webhooks": { "type": "boolean", "default": false },
+        "cache": { "type": "boolean", "default": true },
+        "optimisticConcurrency": { "type": "boolean", "default": false },
+        "gdprRetention": { "type": "boolean", "default": false }
+      },
+      "additionalProperties": false
+    },
+    "UiSpec": {
+      "type": "object",
+      "properties": {
+        "viewModes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"]
+          },
+          "default": ["Table"]
+        },
+        "formSurface": {
+          "type": "string",
+          "enum": ["Modal", "FullPage", "SlideOverDrawer", "Wizard"],
+          "default": "Modal"
+        },
+        "bulk": {
+          "type": "object",
+          "properties": {
+            "bulkDelete": { "type": "boolean", "default": true },
+            "csvExport": { "type": "boolean", "default": false },
+            "csvImport": { "type": "boolean", "default": false },
+            "pdfPrint": { "type": "boolean", "default": false }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "LocalesSpec": {
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "object",
+          "properties": {
+            "singular": { "type": "string" },
+            "plural": { "type": "string" },
+            "fields": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "ar": {
+          "type": "object",
+          "properties": {
+            "singular": { "type": "string" },
+            "plural": { "type": "string" },
+            "fields": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "GenerationSpec": {
+      "type": "object",
+      "properties": {
+        "seedRows": { "type": "integer", "default": 0 },
+        "tests": {
+          "type": "object",
+          "properties": {
+            "unit": { "type": "boolean", "default": true },
+            "integration": { "type": "boolean", "default": false },
+            "e2e": { "type": "boolean", "default": false },
+            "storybook": { "type": "boolean", "default": false }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

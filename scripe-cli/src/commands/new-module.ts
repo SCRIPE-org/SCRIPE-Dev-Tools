@@ -45,40 +45,53 @@ export async function newModuleCommand(
       options: NewModuleOptions
 ): Promise<void> {
       if (options.fromBlueprint) {
-            let blueprint;
             try {
-                  blueprint = loadBlueprint(options.fromBlueprint);
+                  const { readFileSync } = await import("node:fs");
+                  const { upgradeBlueprint } = await import("@scripe/codegen");
+                  const content = readFileSync(options.fromBlueprint, "utf-8").replace(/^\uFEFF/, "");
+                  const raw = JSON.parse(content);
+                  const bp = upgradeBlueprint(raw);
+                  const bpModule = toPascalCase(name || bp.module.name);
+                  const { fromBlueprint: _ignored, ...rest } = options;
+                  await newModuleCommand(bpModule, {
+                        ...rest,
+                        workspaceType: options.workspaceType ?? (bp.module as any).workspaceType ?? "Module",
+                        contextScope: options.contextScope ?? (bp.module as any).contextScope ?? "TenantOnly",
+                        featureFlag: (options.featureFlag ?? bp.module.featureFlag) ?? undefined,
+                        colorHue: (options.colorHue ?? bp.module.colorHue) ?? undefined,
+                        withNoEntity: true,
+                  });
+                  for (const entity of bp.entities) {
+                        const propDsl = entity.properties.map((p: any) => {
+                              const parts = [toPascalCase(p.name), p.type];
+                              if (p.required) parts.push("required");
+                              if (p.type === "enum" && p.enumValues?.length) parts.push(`enum(${p.enumValues.join("|")})`);
+                              if (p.maxLength) parts.push(`max(${p.maxLength})`);
+                              if (p.minLength) parts.push(`min(${p.minLength})`);
+                              if (p.pattern) parts.push(`pattern(${p.pattern})`);
+                              if (p.unique) parts.push("unique");
+                              if (p.indexed) parts.push("indexed");
+                              return parts.join(":");
+                        }).join(",");
+                        await newFeatureCommand(bpModule, entity.name, {
+                              properties: propDsl,
+                              fromBlueprint: options.fromBlueprint,
+                              backendOnly: options.backendOnly,
+                              frontendOnly: options.frontendOnly,
+                              noCache: options.noCache,
+                              noCleanerBgService: options.noCleanerBgService,
+                              noCustomFields: options.noCustomFields,
+                              withWebhooks: options.withWebhooks,
+                              paradigm: entity.paradigm === "anemic" ? "standard" : "ddd",
+                              stateMachine: entity.stateMachine ? `${entity.stateMachine.field}:${entity.stateMachine.transitions.map((t: any) => `${t.action}=${t.from.join("|")}~${t.to}`).join("/")}` : undefined,
+                              dryRun: options.dryRun,
+                        });
+                  }
+                  return;
             } catch (error) {
                   log.error((error as Error).message);
                   process.exit(1);
             }
-            const { fromBlueprint: _ignored, ...rest } = options;
-            const bpModule = toPascalCase(name || blueprint.module);
-            await newModuleCommand(bpModule, {
-                  ...rest,
-                  workspaceType: options.workspaceType ?? blueprint.workspaceType ?? "Module",
-                  contextScope: options.contextScope ?? blueprint.contextScope ?? "TenantOnly",
-                  featureFlag: options.featureFlag ?? blueprint.featureFlag,
-                  colorHue: options.colorHue ?? blueprint.colorHue,
-                  withNoEntity: true,
-            });
-            for (const entity of blueprint.entities) {
-                  const perEntity = entityToFeatureOptions(entity);
-                  await newFeatureCommand(bpModule, entity.name, {
-                        properties: entity.properties,
-                        backendOnly: options.backendOnly,
-                        frontendOnly: options.frontendOnly,
-                        noCache: options.noCache || perEntity.noCache,
-                        noCleanerBgService: options.noCleanerBgService,
-                        noCustomFields: options.noCustomFields || perEntity.noCustomFields,
-                        withWebhooks: options.withWebhooks || perEntity.withWebhooks,
-                        requiresTenantContext: perEntity.requiresTenantContext,
-                        paradigm: perEntity.paradigm,
-                        stateMachine: perEntity.stateMachine,
-                        dryRun: options.dryRun,
-                  });
-            }
-            return;
       }
 
       const moduleName = toPascalCase(name);

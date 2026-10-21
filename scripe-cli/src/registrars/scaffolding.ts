@@ -62,6 +62,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .description("Generate full CRUD files for an entity (18 backend + 10 frontend files)")
     .argument("[module]", "Module name (e.g., Products)")
     .argument("[entity]", "Entity name in PascalCase (e.g., Invoice)")
+    .option("--from-blueprint <file>", "Generate entity from a blueprint file")
     .option("-p, --properties <props>", 'Property definitions (e.g., "Title:string:required:max(200),Amount:decimal:required")')
     .option("--backend-only", "Generate only backend files")
     .option("--frontend-only", "Generate only frontend files")
@@ -79,6 +80,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .action(async (module?: string, entity?: string, opts: Record<string, unknown> = {}) => {
       await newFeatureCommand(module, entity, {
         ...opts,
+        fromBlueprint: opts.fromBlueprint as string | undefined,
         noCache: opts.cache === false,
         noCleanerBgService: opts.cleanerBgService === false,
         noCustomFields: opts.customFields === false,
@@ -176,4 +178,33 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("-p, --properties <props>", "Comma-separated Name:Type pairs")
     .option("--dry-run", "Preview files")
     .action((mod: string, entity: string, opts: Record<string, unknown>) => scaffoldFullCommand(mod, entity, opts));
+
+  const bp = program.command("blueprint").description("Manage and validate SCRIPE blueprints");
+
+  bp.command("validate")
+    .description("Validate a blueprint file against schema and architectural rules")
+    .argument("[file]", "Path to blueprint JSON file")
+    .option("--all", "Validate all blueprints in .scripe/blueprints/")
+    .action(async (file?: string, opts: Record<string, unknown> = {}) => {
+      const { blueprintValidateCommand } = await import("../commands/blueprint-command.js");
+      await blueprintValidateCommand(file, { all: opts.all as boolean | undefined });
+    });
+
+  bp.command("init")
+    .description("Reverse-engineer an existing backend module into a .blueprint.json file")
+    .requiredOption("-m, --module <module>", "Module name (e.g. Products)")
+    .action(async (opts: Record<string, unknown>) => {
+      const { blueprintInitCommand } = await import("../commands/blueprint-command.js");
+      await blueprintInitCommand(opts.module as string);
+    });
+
+  program.command("verify-codegen")
+    .description("Three-layer verification gate for code generation and canonical blueprints")
+    .option("--quick", "Skip full compilation checks (in-memory validation & rendering only)")
+    .action(async (opts: Record<string, unknown> = {}) => {
+      const { verifyCodegenCommand } = await import("../commands/verify-codegen.js");
+      await verifyCodegenCommand({ quick: opts.quick as boolean | undefined });
+    });
 }
+
+

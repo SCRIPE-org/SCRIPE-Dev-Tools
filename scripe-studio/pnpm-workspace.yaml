@@ -1,6 +1,7 @@
 packages:
   - "engine"
   - "ui"
+  - "../scripe-codegen"
 
 allowBuilds:
   better-sqlite3: true

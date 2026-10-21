@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
   Plus,
   Trash2,
@@ -19,8 +19,10 @@ import {
   Table2,
   FlaskConical,
   Languages,
+  Network,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { RelationsCanvas } from "@/components/RelationsCanvas";
 import {
   PropertyBuilder,
   serializeProperties,
@@ -45,6 +47,7 @@ import {
   type CustomEndpointDef,
   type RowOwnershipPolicy,
   type RateLimitPolicyName,
+  toModuleBlueprint,
 } from "@/lib/blueprint";
 import { toast } from "sonner";
 
@@ -58,14 +61,15 @@ export interface EntityConfigBuilderProps {
   existingModuleEntities?: string[];
 }
 
-type WorkbenchTab = "schema" | "workflow" | "security" | "ui" | "locales" | "all";
+type WorkbenchTab = "schema" | "relations" | "workflow" | "security" | "ui" | "locales" | "all";
 
 const WORKBENCH_TABS: { id: WorkbenchTab; label: string; icon: typeof Database }[] = [
   { id: "schema", label: "1. Schema & Indexes", icon: Database },
-  { id: "workflow", label: "2. Workflow & API", icon: Workflow },
-  { id: "security", label: "3. Security & RBAC", icon: Shield },
-  { id: "ui", label: "4. UI Table & Form", icon: Layout },
-  { id: "locales", label: "5. Locales & Tests", icon: Globe },
+  { id: "relations", label: "2. Relations & ERD", icon: Network },
+  { id: "workflow", label: "3. Workflow & API", icon: Workflow },
+  { id: "security", label: "4. Security & RBAC", icon: Shield },
+  { id: "ui", label: "5. UI Table & Form", icon: Layout },
+  { id: "locales", label: "6. Locales & Tests", icon: Globe },
   { id: "all", label: "All-in-One", icon: Layers },
 ];
 
@@ -212,6 +216,15 @@ export function EntityConfigBuilder({
     ...(sm?.transitions.map((t) => t.action).filter(Boolean) ?? []),
     ...customEndpoints.map((ep) => ep.name).filter(Boolean),
   ];
+
+  const currentBlueprint = useMemo(() => {
+    return toModuleBlueprint({
+      module: availableModules?.[0] || "ActiveModule",
+      workspaceType: "Module",
+      contextScope: "TenantOnly",
+      entities,
+    });
+  }, [availableModules, entities]);
 
   const showSection = (tab: WorkbenchTab) => activeTab === "all" || activeTab === tab;
 
@@ -509,7 +522,35 @@ export function EntityConfigBuilder({
       )}
 
       {/* ══════════════════════════════════════════════════════════════
-          TAB 2: WORKFLOW STATE MACHINE & CUSTOM ACTION ENDPOINTS
+          TAB 2: RELATIONS & ERD VISUALIZER
+         ══════════════════════════════════════════════════════════════ */}
+      {showSection("relations") && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[rgb(var(--border-subtle))] bg-black/15 p-3.5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[rgb(var(--text-primary))]">
+                <Network className="w-4 h-4 text-blue-400" />
+                <span>Interactive Crow's Foot Relations &amp; ERD Visualizer</span>
+              </div>
+              <span className="text-[10px] text-[rgb(var(--text-muted))]">
+                Drag handles to link entities. Auto-layout with ELK layered algorithm.
+              </span>
+            </div>
+            <div className="h-[550px] w-full">
+              <RelationsCanvas
+                blueprint={currentBlueprint}
+                onSelectEntity={(name) => {
+                  const targetIdx = entities.findIndex((e) => e.name === name);
+                  if (targetIdx >= 0) setActiveIdx(targetIdx);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════
+          TAB 3: WORKFLOW STATE MACHINE & CUSTOM ACTION ENDPOINTS
          ══════════════════════════════════════════════════════════════ */}
       {showSection("workflow") && (
         <div className="space-y-4">

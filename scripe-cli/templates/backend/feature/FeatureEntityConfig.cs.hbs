@@ -49,5 +49,27 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
         builder.HasIndex(e => e.{{name}});
         {{/if}}
         {{/each}}
+
+        {{#each relations}}
+        {{#unless isCrossModule}}
+        {{#if (eq kind "ManyToOne")}}
+        builder.HasOne(e => e.{{name}}Navigation)
+            .WithMany({{#if inverse}}e => e.{{inverse}}{{/if}})
+            .HasForeignKey(e => e.{{name}}Id)
+            .OnDelete(DeleteBehavior.{{#if onDelete}}{{onDelete}}{{else}}Restrict{{/if}});
+        builder.HasIndex(e => e.{{name}}Id);
+        {{else if (eq kind "OneToOne")}}
+        builder.HasOne(e => e.{{name}}Navigation)
+            .WithOne({{#if inverse}}e => e.{{inverse}}{{/if}})
+            .HasForeignKey<{{../entity.name}}>(e => e.{{name}}Id)
+            .OnDelete(DeleteBehavior.{{#if onDelete}}{{onDelete}}{{else}}Restrict{{/if}});
+        builder.HasIndex(e => e.{{name}}Id).IsUnique();
+        {{/if}}
+        {{/unless}}
+        {{/each}}
+
+        {{#each indexes}}
+        builder.HasIndex(e => new { {{#each columns}}e.{{this}}{{#unless @last}}, {{/unless}}{{/each}} }){{#if unique}}.IsUnique(){{/if}};
+        {{/each}}
     }
 }

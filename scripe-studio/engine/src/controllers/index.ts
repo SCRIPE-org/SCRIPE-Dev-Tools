@@ -21,6 +21,7 @@ import { DocsController } from "./docs.controller.js";
 import { SecurityController } from "./security.controller.js";
 import { EnterpriseController } from "./enterprise.controller.js";
 import { LocaleController } from "./locale.controller.js";
+import { CodegenController } from "./codegen.controller.js";
 
 /**
  * Creates all controllers and registers their routes onto a single router.
@@ -48,6 +49,7 @@ export function createRoutes(io: StudioIO, scripeRoot: string): Router {
     new SecurityController(),
     new EnterpriseController(),
     new LocaleController(),
+    new CodegenController(),
   ];
 
   // Register each controller's routes

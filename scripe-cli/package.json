@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.8.1",
+    "@scripe/codegen": "file:../scripe-codegen",
     "@types/marked": "^5.0.2",
     "chalk": "^5.4.1",
     "commander": "^13.1.0",

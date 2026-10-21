@@ -1,0 +1,414 @@
+/**
+ * Pure Feature Renderer for SCRIPE
+ * Zero Node I/O: produces rendered files and wiring intents completely in memory.
+ */
+
+import type { BlueprintV1, RepoLayout, RenderOutput, RenderedFile, EntitySpec } from "../types.js";
+import { DEFAULT_LAYOUT } from "../types.js";
+import type { WiringIntent } from "../wiring-intents.js";
+import { createNamingContext, toCamelCase } from "../utils/naming.js";
+import { propertySpecToParsedProperty, type ParsedProperty } from "../utils/property-parser.js";
+import { renderStateMachineCsharp } from "../utils/state-machine.js";
+import { renderBundledTemplate } from "../template-engine.js";
+
+export function renderFeature(
+  bp: BlueprintV1,
+  entityName: string,
+  layout: RepoLayout = DEFAULT_LAYOUT
+): RenderOutput {
+  const entitySpec = bp.entities.find(e => e.name === entityName);
+  if (!entitySpec) {
+    throw new Error(`Entity "${entityName}" not found in blueprint "${bp.module.name}".`);
+  }
+
+  const moduleNaming = createNamingContext(bp.module.name);
+  const entityNaming = createNamingContext(entitySpec.name);
+
+  const files: RenderedFile[] = [];
+  const wiring: WiringIntent[] = [];
+
+  const isDdd = entitySpec.paradigm !== "anemic";
+  const cacheable = entitySpec.enterprise?.cache !== false;
+  const withWebhooks = entitySpec.enterprise?.webhooks === true;
+  const withCustomFields = entitySpec.enterprise?.customFields !== false;
+  const cleanerBgService = entitySpec.enterprise?.softDelete !== false;
+  const stack = bp.module.stack || "full";
+
+  // Parse properties and map them
+  const rawProps: ParsedProperty[] = entitySpec.properties.map(p => propertySpecToParsedProperty(p, entitySpec.name));
+
+  const enrichedProperties = rawProps.map(p => {
+    const enumCsharpType = p.isEnum ? `${entityNaming.name}${p.name}` : p.csharpType;
+    return {
+      ...p,
+      camelName: toCamelCase(p.name),
+      csharpType: p.isEnum ? enumCsharpType : p.csharpType,
+      csharpResponseType: p.isEnum ? "string" : p.csharpType,
+      isPhysicalFk: p.isForeignKey && p.relationshipType !== "cross-module-guid",
+      hasPrecision: p.precision !== undefined || p.scale !== undefined,
+      precisionValue: p.precision ?? 18,
+      scaleValue: p.scale ?? 2,
+      maxLengthValue: p.csharpType.startsWith("string")
+        ? p.constraints.find(c => c.type === "max" || c.type === "maxLength")?.value
+        : undefined,
+    };
+  });
+
+  const explicitSearchable = rawProps.filter(p => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey);
+  const firstSearchable = rawProps.find(p => p.csharpType === "string" && !p.isForeignKey);
+  const searchProperties = (explicitSearchable.length > 0 ? explicitSearchable : firstSearchable ? [firstSearchable] : [])
+    .map(p => ({ name: p.name }));
+  const firstSearchableProperty = searchProperties[0]?.name ?? "Name";
+
+  const listProperties = enrichedProperties
+    .filter(p => !p.isForeignKey && p.showInList !== false && !p.isPii)
+    .slice(0, 5);
+
+  const formProperties = enrichedProperties.filter(p => p.showInForm !== false && !p.isReadOnly);
+  const firstDisplay = enrichedProperties.find(p => p.csharpType === "string" && !p.isForeignKey && !p.isPii);
+  const firstDisplayProperty = firstDisplay ? toCamelCase(firstDisplay.name) : "id";
+
+  const hasEnums = enrichedProperties.some(p => p.isEnum);
+  const enumProperties = enrichedProperties.filter(p => p.isEnum);
+
+  let stateMachineCode = "";
+  if (entitySpec.stateMachine && isDdd) {
+    const enumType = `${entityNaming.name}${entitySpec.stateMachine.field}`;
+    stateMachineCode = renderStateMachineCsharp(
+      entitySpec.stateMachine,
+      enumType,
+      entityNaming.name
+    );
+  }
+
+  // Relations context
+  const enrichedRelations = (entitySpec.relations || []).map(r => {
+    const isCross = !!(r.target.module && r.target.module !== bp.module.name);
+    return {
+      ...r,
+      isCrossModule: isCross,
+      required: r.required !== false,
+      onDelete: r.onDelete || "Restrict",
+    };
+  });
+
+  const templateContext: Record<string, unknown> = {
+    module: moduleNaming,
+    entity: entityNaming,
+    isDdd,
+    properties: enrichedProperties,
+    relations: enrichedRelations,
+    indexes: entitySpec.indexes || [],
+    cacheable,
+    withWebhooks,
+    withCustomFields,
+    cleanerBgService,
+    targetFramework: "net10.0",
+    hasEnums,
+    enumProperties,
+    searchProperties,
+    firstSearchableProperty,
+    listProperties,
+    formProperties,
+    firstDisplayProperty,
+    stateMachineCode,
+    rateLimitPolicy: entitySpec.security?.rateLimitPolicy || "per-user",
+    distributedLock: entitySpec.security?.distributedLock ?? false,
+    endpoints: entitySpec.endpoints || [],
+    ...(withCustomFields
+      ? { entityTypeKey: `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}` }
+      : {}),
+  };
+
+  const backendModule = layout.backendModulePath(moduleNaming.name);
+  const frontendModule = layout.frontendModulePath(moduleNaming.name);
+
+  // ── Render Backend Feature Files ──
+  if (stack === "full" || stack === "backend") {
+    // 1. Events
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Domain/Events/${entityNaming.name}Events.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureDomainEvents.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 2. Enums
+    for (const p of enumProperties) {
+      const enumName = `${entityNaming.name}${p.name}`;
+      files.push({
+        path: `${backendModule}/${moduleNaming.name}.Domain/Enums/${enumName}.cs`,
+        content: renderBundledTemplate("backend/feature/FeatureEnum.cs.hbs", {
+          ...templateContext,
+          enumName,
+          name: p.name,
+          enumValues: p.enumValues || [],
+        }),
+        status: "NEW",
+      });
+    }
+
+    // 3. Entity
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Domain/Entities/${entityNaming.name}.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureEntity.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 4. IRepository
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Domain/Interfaces/I${entityNaming.name}Repository.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureIRepository.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 5. SearchSpec
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Domain/Specifications/${entityNaming.name}SearchSpec.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureSearchSpec.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 6. Commands & Handlers
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Commands/${entityNaming.name}Commands.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureCommands.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Commands/Create${entityNaming.name}CommandHandler.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureCreateHandler.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Commands/Update${entityNaming.name}CommandHandler.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureUpdateHandler.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Commands/Delete${entityNaming.name}CommandHandler.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureDeleteHandler.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 7. Queries & Handlers
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Queries/${entityNaming.name}Queries.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureQueries.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Queries/Get${entityNaming.namePlural}QueryHandler.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureGetAllHandler.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Queries/Get${entityNaming.name}ByIdQueryHandler.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureGetByIdHandler.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 8. DTOs
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/DTOs/${entityNaming.name}ListResponse.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureListResponse.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/DTOs/${entityNaming.name}Response.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureResponse.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/DTOs/Create${entityNaming.name}Request.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureCreateRequest.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/DTOs/Update${entityNaming.name}Request.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureUpdateRequest.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 9. Mapping
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Application/Mapping/${entityNaming.name}MappingRule.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureMappingRule.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 10. EF Configuration & Repository
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Infrastructure/Persistence/Configurations/${entityNaming.name}Configuration.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureEntityConfig.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${backendModule}/${moduleNaming.name}.Infrastructure/Persistence/Repositories/${entityNaming.name}Repository.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureRepository.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 11. Controller
+    files.push({
+      path: `${layout.apiControllersPath(moduleNaming.name)}/${entityNaming.namePlural}Controller.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureController.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // 12. Unit Tests
+    const testsDir = `SCRIPE-Backend/tests/${moduleNaming.name}.Application.Tests`;
+    files.push({
+      path: `${testsDir}/Commands/Create${entityNaming.name}CommandHandlerTests.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureCreateHandlerTests.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${testsDir}/Commands/Update${entityNaming.name}CommandHandlerTests.cs`,
+      content: renderBundledTemplate("backend/feature/FeatureUpdateHandlerTests.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${testsDir}/Commands/Delete${entityNaming.name}CommandHandlerTests.cs`,
+      content: renderBundledTemplate("backend/module/DeleteEntityCommandHandlerTests.cs.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${testsDir}/Queries/Get${entityNaming.name}ByIdQueryHandlerTests.cs`,
+      content: renderBundledTemplate("backend/module/GetEntityByIdQueryHandlerTests.cs.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // Wiring intents for Backend Feature
+    wiring.push({
+      kind: "db-context-dbset",
+      module: moduleNaming.name,
+      entity: entityNaming.name,
+      pluralName: entityNaming.namePlural,
+    });
+    wiring.push({
+      kind: "infra-di-repo",
+      module: moduleNaming.name,
+      entity: entityNaming.name,
+    });
+    wiring.push({
+      kind: "app-di-mapper",
+      module: moduleNaming.name,
+      entity: entityNaming.name,
+    });
+    wiring.push({
+      kind: "permission-seeder",
+      module: moduleNaming.name,
+      entity: entityNaming.name,
+    });
+
+    if (withWebhooks) {
+      wiring.push({ kind: "webhook-catalog", module: moduleNaming.name, entity: entityNaming.name });
+      wiring.push({ kind: "webhook-registry", module: moduleNaming.name, entity: entityNaming.name });
+    }
+    if (withCustomFields) {
+      wiring.push({ kind: "entity-type-catalog", module: moduleNaming.name, entity: entityNaming.name });
+      wiring.push({ kind: "entity-existence-checker", module: moduleNaming.name, entity: entityNaming.name });
+    }
+    wiring.push({
+      kind: "menu-provider-item",
+      module: moduleNaming.name,
+      entity: entityNaming.name,
+      icon: entitySpec.icon,
+    });
+  }
+
+  // ── Render Frontend Feature Files ──
+  if (stack === "full" || stack === "frontend") {
+    const featureDir = `${frontendModule}/${entityNaming.kebabName}`;
+
+    files.push({
+      path: `${featureDir}/src/domain/entities/${entityNaming.name}.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureEntity.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/domain/interfaces/I${entityNaming.name}Repository.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureIRepository.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/domain/interfaces/I${entityNaming.name}Service.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureIService.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/data/models/${entityNaming.name}Model.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureModel.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/data/mappers/${entityNaming.name}Mapper.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureMapper.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/data/services/${entityNaming.kebabName}.endpoints.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureEndpoints.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/data/services/${entityNaming.name}Service.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureService.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/data/repositories/${entityNaming.name}Repository.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureRepository.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/presentation/schemas/${entityNaming.name}Schema.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureSchema.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/presentation/stores/use${entityNaming.name}Store.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureStore.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/presentation/viewmodels/use${entityNaming.name}Queries.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureQuery.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/presentation/viewmodels/use${entityNaming.name}ViewModel.ts`,
+      content: renderBundledTemplate("frontend/feature/FeatureViewModel.ts.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `${featureDir}/src/presentation/views/${entityNaming.name}ListView.tsx`,
+      content: renderBundledTemplate("frontend/feature/FeatureListView.tsx.hbs", templateContext),
+      status: "NEW",
+    });
+    files.push({
+      path: `SCRIPE-Frontend/src/app/(modules)/${moduleNaming.kebabName}/${entityNaming.kebabNamePlural}/page.tsx`,
+      content: renderBundledTemplate("frontend/feature/FeaturePage.tsx.hbs", templateContext),
+      status: "NEW",
+    });
+
+    // Wiring intents for Frontend Feature
+    wiring.push({
+      kind: "frontend-di-container",
+      module: moduleNaming.name,
+      entity: entityNaming.name,
+    });
+    wiring.push({
+      kind: "frontend-permissions",
+      module: moduleNaming.name,
+      entity: entityNaming.name,
+    });
+    wiring.push({
+      kind: "frontend-entity-permissions",
+      module: moduleNaming.name,
+      entity: entityNaming.name,
+    });
+  }
+
+  return { files, wiring };
+}

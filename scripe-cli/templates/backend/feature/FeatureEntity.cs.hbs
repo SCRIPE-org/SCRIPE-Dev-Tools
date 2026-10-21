@@ -22,6 +22,17 @@ public class {{entity.name}} : AggregateRoot<Guid>
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; private set; } = null!;
     {{/if}}
     {{/each}}
+    {{#each relations}}
+    {{#if isCrossModule}}
+    /// <remarks>Cross-module logical reference to {{target.module}}.{{target.entity}} (Guid only, no physical FK)</remarks>
+    public Guid{{#unless required}}?{{/unless}} {{name}}Id { get; private set; }
+    {{else if (eq kind "OneToMany")}}
+    public virtual ICollection<{{target.entity}}> {{name}} { get; private set; } = new List<{{target.entity}}>();
+    {{else}}
+    public Guid{{#unless required}}?{{/unless}} {{name}}Id { get; private set; }
+    public virtual {{target.entity}}{{#unless required}}?{{/unless}} {{name}}Navigation { get; private set; } = null!;
+    {{/if}}
+    {{/each}}
 
     /// <summary>
     /// Factory method for creating a new {{entity.name}} aggregate instance.
@@ -87,6 +98,17 @@ public class {{entity.name}} : AuditableEntity
       null!;{{/if}}
     {{#if isPhysicalFk}}
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;
+    {{/if}}
+    {{/each}}
+    {{#each relations}}
+    {{#if isCrossModule}}
+    /// <remarks>Cross-module logical reference to {{target.module}}.{{target.entity}} (Guid only, no physical FK)</remarks>
+    public Guid{{#unless required}}?{{/unless}} {{name}}Id { get; set; }
+    {{else if (eq kind "OneToMany")}}
+    public virtual ICollection<{{target.entity}}> {{name}} { get; set; } = new List<{{target.entity}}>();
+    {{else}}
+    public Guid{{#unless required}}?{{/unless}} {{name}}Id { get; set; }
+    public virtual {{target.entity}}{{#unless required}}?{{/unless}} {{name}}Navigation { get; set; } = null!;
     {{/if}}
     {{/each}}
 }

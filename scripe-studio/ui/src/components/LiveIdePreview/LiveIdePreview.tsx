@@ -15,15 +15,81 @@ import type {
   SecurityGovernanceDef,
   StateMachineDef,
 } from "@/lib/blueprint";
-import { DEFAULT_ENTERPRISE, DEFAULT_SECURITY_POLICY, DEFAULT_UI_CONFIG } from "@/lib/blueprint";
 import {
-  camel,
-  defaultWidget,
-  generateCqrsDiagram,
-  generateErDiagram,
-  generateFiles,
-  type PreviewEntity,
-} from "@/lib/preview-codegen";
+  DEFAULT_ENTERPRISE,
+  DEFAULT_SECURITY_POLICY,
+  DEFAULT_UI_CONFIG,
+  toModuleBlueprint,
+} from "@/lib/blueprint";
+import {
+  renderModule,
+  renderErdMermaid,
+  type ModuleBlueprint,
+  type EntitySpec,
+  type PropertySpec,
+} from "@scripe/codegen";
+import { RelationsCanvas } from "@/components/RelationsCanvas";
+
+export interface PreviewEntity {
+  name: string;
+  properties: PropertyItem[];
+  paradigm: "ddd" | "standard";
+  enterprise: EnterpriseToggles;
+  stateMachine?: StateMachineDef;
+  compositeIndexes?: CompositeIndexDef[];
+  customEndpoints?: CustomEndpointDef[];
+  securityPolicy?: SecurityGovernanceDef;
+  uiConfig?: EntityUiConfigDef;
+}
+
+export interface VirtualFile {
+  id: string;
+  path: string;
+  name: string;
+  language: "csharp" | "typescript" | "json" | "diff";
+  status: "NEW" | "MODIFIED";
+  content: string;
+}
+
+export const camel = (s: string) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+export const plural = (s: string) =>
+  /(s|x|ch|sh)$/i.test(s) ? `${s}es` : /[^aeiou]y$/i.test(s) ? `${s.slice(0, -1)}ies` : `${s}s`;
+
+export function defaultWidget(p: PropertyItem): string {
+  if (p.uiWidget && p.uiWidget !== "auto") return p.uiWidget;
+  if (p.type === "enum") return "Badge";
+  if (p.type === "bool") return "Switch";
+  if (p.type === "datetime") return "DateTime";
+  if (p.format === "money") return "Currency";
+  if (p.format === "percentage") return "Percentage";
+  if (p.isEncryptedPii) return "MaskedText";
+  return "Text";
+}
+
+export function generateCqrsDiagram(entities: PreviewEntity[]): string {
+  const out = ["flowchart LR"];
+  for (const e of entities) {
+    const n = e.name;
+    const pl = plural(n);
+    out.push(`  ${n}Ctl["${pl}Controller"] --> ${n}Cmd["Create/Update/Delete ${n}Command"]`);
+    out.push(`  ${n}Ctl --> ${n}Qry["Get${pl}Query"]`);
+    out.push(`  ${n}Cmd --> ${n}H["Handler"] --> ${n}Repo[("I${n}Repository")]`);
+    out.push(`  ${n}Qry --> ${n}Spec["${n}SearchSpec"] --> ${n}Repo`);
+    if (e.enterprise?.outbox) out.push(`  ${n}H -. domain events .-> ${n}Out["Outbox"]`);
+    if (e.enterprise?.webhooks) out.push(`  ${n}Out -.-> ${n}Wh["Webhook dispatcher"]`);
+    if (e.stateMachine) {
+      for (const t of e.stateMachine.transitions?.filter((x) => x.action) || []) {
+        out.push(`  ${n}Ctl --> ${n}${t.action}["${t.action} (${t.from.join("|")} → ${t.to})"] --> ${n}H`);
+      }
+    }
+    if (e.customEndpoints) {
+      for (const ep of e.customEndpoints?.filter((x) => x.name) || []) {
+        out.push(`  ${n}Ctl --> ${n}Ep${ep.name}["${ep.httpMethod} ${ep.route} (${ep.name})"] --> ${n}H`);
+      }
+    }
+  }
+  return out.join("\n");
+}
 
 export interface PreviewEntityInput {
   name: string;
@@ -128,20 +194,29 @@ function MockupView({ entity }: { entity: PreviewEntity }) {
                   <th key={p.id} className="px-3 py-1.5 whitespace-nowrap">
                     {p.pinColumn && p.pinColumn !== "none" && <Pin className="w-2.5 h-2.5 inline text-violet-400 mr-0.5" />}
                     {p.labelEn || p.name}
-                    {p.isSortable !== false ? " ↕" : ""}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {[0, 1, 2].map((i) => (
-                <tr key={i} onClick={() => setSelected(String(i))}
-                  className={cn("border-t border-[rgb(var(--border-subtle))] cursor-pointer hover:bg-white/5", selected === String(i) && "bg-violet-500/10")}>
+                <tr
+                  key={i}
+                  onClick={() => setSelected(String(i))}
+                  className={cn(
+                    "border-t border-[rgb(var(--border-subtle))] cursor-pointer transition-colors",
+                    selected === String(i) ? "bg-violet-500/15" : "hover:bg-white/5"
+                  )}
+                >
                   {cols.map((p) => (
                     <td key={p.id} className="px-3 py-1.5 whitespace-nowrap">
-                      {defaultWidget(p) === "Badge"
-                        ? <span className="px-1.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 text-[10px]">{sampleValue(p, i)}</span>
-                        : sampleValue(p, i)}
+                      {defaultWidget(p) === "Badge" ? (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-violet-500/20 text-violet-300">
+                          {sampleValue(p, i)}
+                        </span>
+                      ) : (
+                        sampleValue(p, i)
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -149,55 +224,75 @@ function MockupView({ entity }: { entity: PreviewEntity }) {
             </tbody>
           </table>
         </div>
-        {(sm || customEps.length > 0) && (
-          <div className="px-3 py-2 border-t border-[rgb(var(--border-subtle))] flex flex-wrap gap-1.5 mt-auto">
-            {sm?.transitions.filter((t) => t.action).map((t) => (
-              <button key={t.action} type="button" disabled={!selected}
-                title={`${t.from.join(" | ")} → ${t.to}`}
-                className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px] disabled:opacity-40">{t.action}</button>
-            ))}
-            {customEps.map((ep) => (
-              <button key={ep.id} type="button" disabled={!selected}
-                title={`${ep.httpMethod} /${ep.route}`}
-                className="px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 text-[10px] disabled:opacity-40">
-                {ep.httpMethod} · {ep.name}
-              </button>
-            ))}
+      </div>
+
+      <div className="rounded-lg border border-[rgb(var(--border-subtle))] p-4 space-y-3 flex flex-col">
+        <div className="font-semibold text-xs text-[rgb(var(--text-primary))] flex items-center justify-between">
+          <span>{entity.name} Form &amp; Action Panel</span>
+          {sm && (
+            <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 font-mono">
+              State: {sm.field}
+            </span>
+          )}
+        </div>
+
+        {/* State Machine Transition Actions */}
+        {sm && sm.transitions.length > 0 && (
+          <div className="p-2 rounded bg-cyan-950/20 border border-cyan-800/40 space-y-1.5">
+            <span className="text-[10px] uppercase font-semibold text-cyan-400 block">Available Transitions</span>
+            <div className="flex flex-wrap gap-1.5">
+              {sm.transitions.map((t, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className="px-2 py-1 rounded bg-cyan-600/20 border border-cyan-500/30 text-cyan-200 text-[10px] font-mono hover:bg-cyan-600/30"
+                >
+                  {t.action} ({t.from.join("|")} → {t.to})
+                </button>
+              ))}
+            </div>
           </div>
         )}
-      </div>
-      <div className="rounded-lg border border-[rgb(var(--border-subtle))] overflow-hidden">
-        <div className="px-3 py-2 bg-black/20 font-semibold flex items-center justify-between">
-          <span>Create {entity.name}</span>
-          <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-mono">{ui.formSurface}</span>
-        </div>
-        <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+        {/* Custom Endpoints Actions */}
+        {customEps.length > 0 && (
+          <div className="p-2 rounded bg-purple-950/20 border border-purple-800/40 space-y-1.5">
+            <span className="text-[10px] uppercase font-semibold text-purple-400 block">Custom Endpoints</span>
+            <div className="flex flex-wrap gap-1.5">
+              {customEps.map((ep, idx) => (
+                <span
+                  key={idx}
+                  className="px-2 py-1 rounded bg-purple-600/20 border border-purple-500/30 text-purple-200 text-[10px] font-mono"
+                >
+                  {ep.httpMethod} {ep.route}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Form fields */}
+        <div className="space-y-2 overflow-y-auto max-h-[300px] pr-1">
           {fields.map((p) => {
             const w = defaultWidget(p);
-            const fullRow = p.formColSpan === 2 || w === "Textarea" || w === "RichText";
             return (
-              <div key={p.id} className={cn(fullRow ? "sm:col-span-2" : "")}>
-                <label className="block text-[10px] text-[rgb(var(--text-muted))] mb-1">
-                  {p.labelEn || p.name}{p.isRequired ? " *" : ""} <span className="opacity-60">· {w}</span>
-                  {p.labelAr && <span className="ml-1 text-emerald-300/70" dir="rtl">({p.labelAr})</span>}
+              <div key={p.id} className="space-y-1">
+                <label className="text-[10px] uppercase tracking-wider text-[rgb(var(--text-muted))] flex items-center justify-between">
+                  <span>{p.labelEn || p.name}</span>
+                  <span className="font-mono text-[9px] text-violet-400 lowercase">{w}</span>
                 </label>
-                {w === "Select" || w === "Badge" ? (
-                  <select disabled={p.isReadOnly} className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))]">
-                    {(p.enumValues ?? ["…"]).map((v) => <option key={v}>{v}</option>)}
-                  </select>
-                ) : w === "Combobox" ? (
-                  <select disabled={p.isReadOnly} className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-base))] border border-cyan-500/30 text-cyan-200">
-                    <option>{p.fkEntity || "Target"} ({p.fkDisplayField || "Name"})…</option>
-                  </select>
-                ) : w === "Switch" || w === "Checkbox" ? (
-                  <input type="checkbox" disabled={p.isReadOnly} />
-                ) : w === "Textarea" || w === "RichText" ? (
-                  <textarea disabled={p.isReadOnly} rows={2} className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))]" />
+                {w === "Switch" ? (
+                  <div className="flex items-center gap-2">
+                    <input type="checkbox" defaultChecked className="rounded accent-violet-500" />
+                    <span className="text-xs text-[rgb(var(--text-secondary))]">Enabled</span>
+                  </div>
                 ) : (
-                  <input disabled={p.isReadOnly || Boolean(p.autoSequencePattern)}
-                    type={p.isEncryptedPii ? "password" : w === "DatePicker" ? "date" : p.type === "int" || p.type === "decimal" ? "number" : "text"}
-                    placeholder={p.autoSequencePattern || (p.format && p.format !== "none" ? p.format : "")}
-                    className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))]" />
+                  <input
+                    type="text"
+                    defaultValue={sampleValue(p, 0)}
+                    disabled={p.isReadOnly}
+                    className="w-full px-2 py-1 rounded bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs"
+                  />
                 )}
               </div>
             );
@@ -211,10 +306,11 @@ function MockupView({ entity }: { entity: PreviewEntity }) {
 export function LiveIdePreview({ moduleName, entityName, properties, paradigm = "ddd", entities }: LiveIdePreviewProps) {
   const [activeTab, setActiveTab] = useState<Tab>("code");
   const [selectedFileId, setSelectedFileId] = useState("");
-  const [diagramKind, setDiagramKind] = useState<"er" | "cqrs">("er");
+  const [diagramKind, setDiagramKind] = useState<"canvas" | "er" | "cqrs">("canvas");
   const [mockupEntity, setMockupEntity] = useState("");
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [modifiedFiles, setModifiedFiles] = useState<VirtualFile[]>([]);
 
   const mod = moduleName.trim() || "Inventory";
 
@@ -235,12 +331,133 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
     }));
   }, [entities, entityName, properties, paradigm]);
 
-  const files = useMemo(() => generateFiles(mod, model), [mod, model]);
-  const er = useMemo(() => generateErDiagram(model), [model]);
+  // Construct standard ModuleBlueprint for codegen
+  const blueprint: ModuleBlueprint = useMemo(() => {
+    return {
+      $schema: "https://scripe.dev/schemas/blueprint.v1.json",
+      version: 1,
+      module: {
+        name: mod,
+        stack: "full",
+      },
+      entities: model.map((e) => ({
+        name: e.name,
+        paradigm: e.paradigm === "standard" ? "anemic" : "ddd",
+        properties: e.properties.map((p) => ({
+          name: p.name,
+          type: (p.type === "FK" ? "guid" : p.type) as any,
+          required: p.isRequired !== false,
+          unique: Boolean(p.isUnique),
+          indexed: Boolean(p.isIndexed || p.isUnique),
+          labelEn: p.labelEn || p.name,
+          labelAr: p.labelAr,
+          enumValues: p.enumValues,
+          defaultValue: p.defaultValue,
+          maxLength: p.maxLength,
+          minLength: p.minLength,
+          precision: p.precision ? [p.precision, p.scale ?? 2] : undefined,
+          scale: p.scale,
+          encrypted: Boolean(p.isEncryptedPii),
+        })),
+        relations: e.properties
+          .filter((p) => p.type === "FK" && p.fkEntity)
+          .map((p) => ({
+            name: p.name,
+            kind: p.relationshipType === "one-to-many-collection" ? ("OneToMany" as const) : ("ManyToOne" as const),
+            target: {
+              entity: p.fkEntity!,
+              module: p.relationshipType === "cross-module-guid" ? p.fkModule : undefined,
+            },
+            sourceEntity: e.name,
+            onDelete: p.relationshipType === "cross-module-guid" ? ("Restrict" as const) : ("Cascade" as const),
+          })),
+      })),
+    };
+  }, [mod, model]);
+
+  // Pure synchronous NEW files from @scripe/codegen
+  const newFiles: VirtualFile[] = useMemo(() => {
+    try {
+      const rendered = renderModule(blueprint);
+      return rendered.files.map((file) => ({
+        id: file.path,
+        path: file.path,
+        name: file.path.split("/").pop() || file.path,
+        language: file.path.endsWith(".cs") ? "csharp" : file.path.endsWith(".ts") ? "typescript" : file.path.endsWith(".json") ? "json" : "diff",
+        status: file.status ?? "NEW",
+        content: file.content,
+      }));
+    } catch (err) {
+      console.error("renderModule failed in LiveIdePreview", err);
+      return [];
+    }
+  }, [blueprint]);
+
+  // Debounce-fetch MODIFIED diffs from engine /api/codegen/preview
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/codegen/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ blueprint }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (cancelled) return;
+
+        if (data.plan?.modifiedFiles) {
+          const fetched: VirtualFile[] = data.plan.modifiedFiles.map((m: any) => ({
+            id: m.path,
+            path: m.path,
+            name: m.path.split("/").pop() || m.path,
+            language: "diff",
+            status: "MODIFIED",
+            content: m.diff,
+          }));
+          setModifiedFiles(fetched);
+          return;
+        }
+      } catch {
+        // Fallback simulated diffs if engine is offline or running standalone
+        if (cancelled) return;
+        const M = mod.toLowerCase();
+        const dbSets = model.map((e) => `+    public DbSet<${e.name}> ${plural(e.name)} => Set<${e.name}>();`).join("\n");
+        const fallbackDiffs: VirtualFile[] = [
+          {
+            id: "dbcontext-diff",
+            path: `src/Modules/${mod}/${mod}.Infrastructure/Persistence/${mod}DbContext.cs`,
+            name: `${mod}DbContext.cs`,
+            language: "diff",
+            status: "MODIFIED",
+            content: `@@ -15,4 +15,${4 + model.length} @@ public class ${mod}DbContext : BaseDbContext\n     protected override string? ModuleName => "${mod}";\n     protected override string? Schema => base.Schema ?? "${M}";\n \n${dbSets}\n+\n     protected override void OnModelCreating(ModelBuilder modelBuilder)\n`,
+          },
+          {
+            id: "di-diff",
+            path: `src/modules/${M}/di.ts`,
+            name: "di.ts",
+            language: "diff",
+            status: "MODIFIED",
+            content: `@@ -8,4 +8,${4 + model.length * 2} @@ export interface ${mod}Container {\n${model.map((e) => `+  ${camel(e.name)}Repository: I${e.name}Repository;`).join("\n")}\n }\n \n export function get${mod}Container(): ${mod}Container {\n${model.map((e) => `+  const ${camel(e.name)}Repository = new ${e.name}Repository(new ${e.name}Service(apiService));`).join("\n")}\n`,
+          },
+        ];
+        setModifiedFiles(fallbackDiffs);
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [blueprint, mod, model]);
+
+  const allFiles = useMemo(() => [...newFiles, ...modifiedFiles], [newFiles, modifiedFiles]);
+  const er = useMemo(() => renderErdMermaid(blueprint), [blueprint]);
   const cqrs = useMemo(() => generateCqrsDiagram(model), [model]);
 
-  const visible = files.filter((f) => (activeTab === "diff" ? f.status === "MODIFIED" : f.status === "NEW"));
-  const selected = files.find((f) => f.id === selectedFileId && visible.includes(f)) ?? visible[0];
+  const visible = allFiles.filter((f) => (activeTab === "diff" ? f.status === "MODIFIED" : f.status === "NEW"));
+  const selected = allFiles.find((f) => f.id === selectedFileId && visible.includes(f)) ?? visible[0];
   const mockEntity = model.find((e) => e.name === mockupEntity) ?? model[0];
 
   const copySource = activeTab === "diagram" ? (diagramKind === "er" ? er : cqrs) : selected?.content ?? "";
@@ -262,7 +479,7 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
           <Code2 className="w-4 h-4 text-violet-400" />
           <span className="text-xs font-bold text-[rgb(var(--text-primary))]">Live IDE Preview 3.0</span>
           <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-300 font-mono">
-            {model.length} entit{model.length === 1 ? "y" : "ies"} · {files.length} files
+            {model.length} entit{model.length === 1 ? "y" : "ies"} · {allFiles.length} files
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -275,8 +492,8 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
               </button>
             ))}
           </div>
-          {activeTab !== "mockup" && (
-            <button type="button" onClick={handleCopy} title="Copy code / diagram"
+          {activeTab !== "mockup" && activeTab !== "diagram" && (
+            <button type="button" onClick={handleCopy} title="Copy code"
               className="p-1.5 rounded-lg border border-[rgb(var(--border-subtle))] bg-[rgb(var(--surface-elevated))] text-xs flex items-center gap-1 cursor-pointer">
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
@@ -339,15 +556,33 @@ export function LiveIdePreview({ moduleName, entityName, properties, paradigm = 
       {activeTab === "diagram" && (
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="px-3 py-2 border-b border-[rgb(var(--border-subtle))] flex gap-2 text-[11px]">
-            {(["er", "cqrs"] as const).map((k) => (
-              <button key={k} type="button" onClick={() => setDiagramKind(k)}
-                className={cn("px-2 py-0.5 rounded border cursor-pointer",
-                  diagramKind === k ? "bg-violet-500/20 border-violet-500/40 text-violet-300" : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]")}>
-                {k === "er" ? "ER Diagram (FK & Cardinality)" : "CQRS & Custom Endpoints Flow"}
+            {(["canvas", "er", "cqrs"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setDiagramKind(k)}
+                className={cn(
+                  "px-2 py-0.5 rounded border cursor-pointer",
+                  diagramKind === k
+                    ? "bg-violet-500/20 border-violet-500/40 text-violet-300"
+                    : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                )}
+              >
+                {k === "canvas"
+                  ? "Interactive Relations Canvas"
+                  : k === "er"
+                  ? "Mermaid ERD"
+                  : "CQRS Flow"}
               </button>
             ))}
           </div>
-          <div className="flex-1 overflow-auto"><MermaidView source={diagramKind === "er" ? er : cqrs} /></div>
+          <div className="flex-1 overflow-auto relative">
+            {diagramKind === "canvas" ? (
+              <RelationsCanvas blueprint={blueprint} readOnly={false} />
+            ) : (
+              <MermaidView source={diagramKind === "er" ? er : cqrs} />
+            )}
+          </div>
         </div>
       )}
 

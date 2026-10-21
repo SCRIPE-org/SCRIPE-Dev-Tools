@@ -1,5 +1,6 @@
 packages:
   - "."
+  - "../scripe-codegen"
 
 allowBuilds:
   esbuild: true
