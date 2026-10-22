@@ -11,6 +11,49 @@ import { propertySpecToParsedProperty, type ParsedProperty } from "../utils/prop
 import { renderStateMachineCsharp } from "../utils/state-machine.js";
 import { renderBundledTemplate } from "../template-engine.js";
 
+const supportedEnterpriseOptions = new Set([
+  "multiTenant",
+  "softDelete",
+  "auditTrail",
+  "customFields",
+  "outbox",
+  "webhooks",
+  "cache",
+  "optimisticConcurrency",
+  "gdprRetention",
+  "lookupProvider",
+]);
+
+const supportedSecurityOptions = new Set([
+  "rbac",
+  "defaultRoleGrants",
+  "rateLimitPolicy",
+  "distributedLock",
+  "idempotent",
+  "adminOnly",
+  "rowFilter",
+]);
+
+function rejectUnknownCapabilityOptions(entitySpec: EntitySpec, entityName: string): void {
+  const unsupportedEnterpriseOptions = Object.keys(entitySpec.enterprise ?? {})
+    .filter((key) => !supportedEnterpriseOptions.has(key));
+  if (unsupportedEnterpriseOptions.length > 0) {
+    throw new Error(
+      `Entity "${entityName}" requests unsupported enterprise option(s): ${unsupportedEnterpriseOptions.join(", ")}. ` +
+      "The current template schema does not generate these capabilities; generation is refused instead of silently dropping the selection."
+    );
+  }
+
+  const unsupportedSecurityOptions = Object.keys(entitySpec.security ?? {})
+    .filter((key) => !supportedSecurityOptions.has(key));
+  if (unsupportedSecurityOptions.length > 0) {
+    throw new Error(
+      `Entity "${entityName}" requests unsupported security option(s): ${unsupportedSecurityOptions.join(", ")}. ` +
+      "The current template schema does not generate these capabilities; generation is refused instead of silently dropping the selection."
+    );
+  }
+}
+
 export function renderFeature(
   bp: BlueprintV1,
   entityName: string,
@@ -20,6 +63,7 @@ export function renderFeature(
   if (!entitySpec) {
     throw new Error(`Entity "${entityName}" not found in blueprint "${bp.module.name}".`);
   }
+  rejectUnknownCapabilityOptions(entitySpec, entityName);
   if (entitySpec.security?.idempotent === true) {
     throw new Error(
       `Entity "${entityName}" requests durable idempotency, but the current generator has no module-owned receipt/fingerprint contract. ` +
@@ -158,8 +202,12 @@ export function renderFeature(
 
   const writeProperties = enrichedProperties.filter(p => !p.isComputed && !p.formula);
 
-  const explicitSearchable = rawProps.filter(p => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey);
-  const firstSearchable = rawProps.find(p => p.csharpType === "string" && !p.isForeignKey);
+  const piiSearchable = rawProps.find(p => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey && p.isPii);
+  if (piiSearchable) {
+    throw new Error(`PII property '${piiSearchable.name}' cannot be declared searchable without a module-owned FLS-aware query path.`);
+  }
+  const explicitSearchable = rawProps.filter(p => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey && !p.isPii);
+  const firstSearchable = rawProps.find(p => p.csharpType === "string" && !p.isForeignKey && !p.isPii);
   const searchProperties = (explicitSearchable.length > 0 ? explicitSearchable : firstSearchable ? [firstSearchable] : [])
     .map(p => ({ name: p.name }));
   const firstSearchableProperty = searchProperties[0]?.name ?? "Name";
@@ -216,20 +264,38 @@ export function renderFeature(
   const rawLookup = entitySpec.enterprise?.lookupProvider ?? entitySpec.lookup;
   const lookupConfig = typeof rawLookup === "object" ? rawLookup : undefined;
   const hasLookupProvider = rawLookup === true || Boolean(lookupConfig && lookupConfig.enabled !== false) || entitySpec.kind === "lookup";
-  const stringNonPiiProps = enrichedProperties.filter(p => p.csharpType.startsWith("string") && !p.isForeignKey && !p.isPii);
-  const lookupDisplayField = lookupConfig?.displayField || stringNonPiiProps[0]?.name || firstSearchableProperty;
+  const lookupDisplayField = lookupConfig?.displayField?.trim();
+  const lookupSearchFields = lookupConfig?.searchFields;
+  if (hasLookupProvider) {
+    if (!lookupDisplayField) {
+      throw new Error(`Lookup provider on entity '${entitySpec.name}' requires an explicit displayField decision.`);
+    }
+    if (!lookupSearchFields?.length || lookupSearchFields.some(field => !field.trim())) {
+      throw new Error(`Lookup provider on entity '${entitySpec.name}' requires an explicit non-empty searchFields allowlist.`);
+    }
+    const displayProperty = entitySpec.properties.find(p => p.name.toLowerCase() === lookupDisplayField.toLowerCase());
+    if (!displayProperty || displayProperty.type !== "string" || displayProperty.isPii === true) {
+      throw new Error(`Lookup displayField '${lookupDisplayField}' on entity '${entitySpec.name}' must name a declared non-PII string property.`);
+    }
+    for (const field of lookupSearchFields) {
+      const searchProperty = entitySpec.properties.find(p => p.name.toLowerCase() === field.toLowerCase());
+      if (!searchProperty || searchProperty.type !== "string" || searchProperty.isPii === true) {
+        throw new Error(`Lookup searchField '${field}' on entity '${entitySpec.name}' must name a declared non-PII string property.`);
+      }
+    }
+    if (["OwnerOnly", "Department", "DepartmentScoped", "TenantAndOwner"].includes(rowFilter)) {
+      throw new Error(`Lookup provider on entity '${entitySpec.name}' cannot enforce security.rowFilter '${rowFilter}' with the current tenant-only lookup scope.`);
+    }
+  }
   const activeProperty = enrichedProperties.find(p => p.name.toLowerCase() === "isactive" && p.csharpType.replace(/\?$/, "") === "bool");
   const lookupHasIsActive = Boolean(activeProperty);
   const lookupIsActiveNullable = activeProperty?.csharpType.endsWith("?") === true || activeProperty?.isNullable === true;
-  const lookupSearchProperties = lookupConfig?.searchFields && lookupConfig.searchFields.length > 0
-    ? lookupConfig.searchFields.map(f => {
+  const lookupSearchProperties = lookupSearchFields && lookupSearchFields.length > 0
+    ? lookupSearchFields.map(f => {
         const match = enrichedProperties.find(p => p.name.toLowerCase() === f.toLowerCase());
-        return { name: match?.name || f, isNullable: match?.isNullable ?? false };
+        return { name: match!.name, isNullable: match!.isNullable ?? false };
       })
-    : (stringNonPiiProps.length > 0 ? stringNonPiiProps : [{ name: lookupDisplayField, isNullable: false }]).map(p => ({
-        name: p.name,
-        isNullable: p.isNullable ?? false,
-      }));
+    : [];
   const entityTypeModulePrefix = (lookupConfig?.modulePrefix || moduleNaming.kebabName).toLowerCase();
 
   const templateContext: Record<string, unknown> = {

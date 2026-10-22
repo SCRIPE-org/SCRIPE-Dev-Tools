@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { renderTemplate } from "../src/utils/template-engine.js";
 import { createNamingContext } from "../src/utils/naming.js";
@@ -12,6 +12,10 @@ import { parseProperties } from "../src/parsers/property-parser.js";
 import { loadConfig } from "../src/config/scripe-config.js";
 import { Command } from "commander";
 import { registerScaffoldingCommands } from "../src/registrars/scaffolding.js";
+import { registerCodegenCommands } from "../src/registrars/codegen.js";
+import { newFeatureCommand } from "../src/commands/new-feature.js";
+import { newModuleCommand } from "../src/commands/new-module.js";
+import { scaffoldFullCommand } from "../src/commands/enterprise.js";
 
 const templatesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "templates");
 const module = createNamingContext("WorkOrder");
@@ -26,6 +30,141 @@ const context = {
 };
 
 describe("opt-in entity lookup provider scaffolding", () => {
+  it("makes conditional capability guidance discoverable from scaffold and artifact commands", () => {
+    const program = new Command();
+    registerScaffoldingCommands(program);
+    registerCodegenCommands(program);
+    const description = (name: string) => program.commands.find((command) => command.name() === name)?.description() ?? "";
+
+    expect(description("new-module")).toContain("docs/shared-foundations-generation.md");
+    expect(description("new-feature")).toContain("docs/shared-foundations-generation.md");
+    expect(description("scaffold")).toContain("docs/shared-foundations-generation.md");
+    expect(program.commands.find((command) => command.name() === "scaffold")?.commands.find((command) => command.name() === "full")?.description()).toContain("docs/shared-foundations-generation.md");
+    expect(description("blueprint")).toContain("docs/shared-foundations-generation.md");
+    expect(description("new-feature")).toContain("do not imply durable idempotency or multilingual search");
+    for (const commandName of ["new-module", "new-feature"]) {
+      const command = program.commands.find((candidate) => candidate.name() === commandName);
+      const webhooks = command?.options.find((option) => option.long === "--with-webhooks");
+      expect(webhooks?.description).toContain("does not select transactional Outbox/Inbox");
+      const idempotent = command?.options.find((option) => option.long === "--idempotent");
+      expect(idempotent?.description).toContain("fails closed");
+      expect(idempotent?.description).toContain("module receipt/fingerprint");
+    }
+    expect(description("new-event")).toContain("consequential consumer Inbox dedup");
+    const fullScaffold = program.commands.find((command) => command.name() === "scaffold")?.commands.find((command) => command.name() === "full");
+    expect(fullScaffold?.options.find((option) => option.long === "--idempotent")?.description).toContain("fails closed");
+    expect(description("new-spec")).toContain("multilingual/fuzzy index");
+    expect(description("new-repository")).toContain("searchable-field FLS");
+    expect(description("new-controller")).toContain("blanket retry");
+    expect(description("evolve-entity")).toContain("scripe db");
+  });
+
+  it("fails closed before writing when durable idempotency is explicitly requested", async () => {
+    await expect(newFeatureCommand("WorkOrder", "Payment", {
+      properties: "Amount:decimal:required",
+      backendOnly: true,
+      idempotent: true,
+    })).rejects.toThrow("Generation is refused until operation identity");
+    await expect(newModuleCommand("Payments", {
+      backendOnly: true,
+      idempotent: true,
+    })).rejects.toThrow("Generation is refused until operation identity");
+    await expect(scaffoldFullCommand("Billing", "Payment", {
+      properties: "Amount:decimal",
+      idempotent: true,
+    })).rejects.toThrow("Generation is refused until operation identity");
+  });
+
+  it("refuses a backend lookup-provider choice on frontend-only module and feature scaffolds", async () => {
+    await expect(newModuleCommand("Inventory", {
+      frontendOnly: true,
+      lookupProvider: true,
+    })).rejects.toThrow("entity lookup provider is a backend capability");
+    await expect(newFeatureCommand("WorkOrder", "WorkOrderLine", {
+      properties: "Name:string:required",
+      frontendOnly: true,
+      lookupProvider: true,
+      lookupDisplayField: "Name",
+      lookupSearchFields: "Name",
+    })).rejects.toThrow("entity lookup provider is a backend capability");
+  });
+
+  it("refuses blueprint-selected backend lookup providers before frontend-only generation writes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "scripe-lookup-blueprint-"));
+    const blueprintPath = join(root, "inventory.json");
+    const blueprint = {
+      version: 1,
+      source: "cli",
+      module: { name: "Inventory" },
+      entities: [{
+        name: "Asset",
+        properties: [{ name: "Name", type: "string", required: true }],
+        enterprise: { lookupProvider: { enabled: true, displayField: "Name", searchFields: ["Name"] } },
+      }],
+    };
+    writeFileSync(blueprintPath, JSON.stringify(blueprint), "utf-8");
+
+    try {
+      await expect(newFeatureCommand("Inventory", "Asset", {
+        fromBlueprint: blueprintPath,
+        frontendOnly: true,
+      })).rejects.toThrow("entity lookup provider is a backend capability");
+      await expect(newModuleCommand("Inventory", {
+        fromBlueprint: blueprintPath,
+        frontendOnly: true,
+        workspace: root,
+      })).rejects.toThrow("entity lookup provider is a backend capability");
+      expect(existsSync(join(root, "SCRIPE-Frontend"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses unsupported blueprint capability intent before module or feature generation writes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "scripe-unsupported-blueprint-"));
+    const blueprintPath = join(root, "catalog.json");
+    const blueprint = {
+      version: 1,
+      source: "cli",
+      module: { name: "Catalog" },
+      entities: [{
+        name: "Record",
+        properties: [{ name: "Name", type: "string", required: true }],
+        enterprise: { contactSearch: true },
+      }],
+    };
+    writeFileSync(blueprintPath, JSON.stringify(blueprint), "utf-8");
+
+    try {
+      await expect(newFeatureCommand("Catalog", "Record", {
+        fromBlueprint: blueprintPath,
+        backendOnly: true,
+      })).rejects.toThrow("unsupported options are not silently dropped");
+      await expect(newModuleCommand("Catalog", {
+        fromBlueprint: blueprintPath,
+        backendOnly: true,
+        workspace: root,
+      })).rejects.toThrow("unsupported options are not silently dropped");
+      expect(existsSync(join(root, "SCRIPE-Backend"))).toBe(false);
+      expect(existsSync(join(root, "SCRIPE-Frontend"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses lookup field selections when the provider option is disabled", async () => {
+    await expect(newFeatureCommand("WorkOrder", "WorkOrderLine", {
+      properties: "Name:string:required",
+      backendOnly: true,
+      lookupDisplayField: "Name",
+    })).rejects.toThrow("Lookup display/search fields require --lookup-provider");
+    await expect(newFeatureCommand("WorkOrder", "WorkOrderLine", {
+      properties: "Name:string:required",
+      backendOnly: true,
+      lookupSearchFields: "Name",
+    })).rejects.toThrow("Lookup display/search fields require --lookup-provider");
+  });
+
   it("discloses the small-catalog query-plan limit in both CLI options", () => {
     const program = new Command();
     registerScaffoldingCommands(program);
@@ -41,6 +180,38 @@ describe("opt-in entity lookup provider scaffolding", () => {
     const di = renderTemplate(templatesDir, "backend/module/InfrastructureDI.cs.hbs", context);
     expect(di).not.toContain("IEntityLookupProvider");
     expect(di).not.toContain("WorkOrderLineEntityLookupProvider");
+  });
+
+  it("keeps a newly generated module free of lookup infrastructure by default", async () => {
+    const root = mkdtempSync(join(tmpdir(), "scripe-lookup-module-default-"));
+    try {
+      const config = loadConfig();
+      config.paths.backend.root = join(root, "backend");
+      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
+      config.paths.backend.hostDir = join(config.paths.backend.root, "src", "Host", "API");
+      config.paths.backend.solutionFile = join(config.paths.backend.root, "SCRIPE-Backend.slnx");
+      config.paths.backend.apiCsproj = join(config.paths.backend.hostDir, "API.csproj");
+      config.paths.backend.moduleRegistrationCs = join(config.paths.backend.hostDir, "ModuleRegistration.cs");
+      config.paths.cli.templatesDir = templatesDir;
+
+      await generateBackendModule("Catalog", config, false, { entityName: "Asset" });
+
+      const moduleRoot = join(config.paths.backend.modulesDir, "Catalog");
+      const repositoryPath = join(moduleRoot, "Catalog.Infrastructure", "Persistence", "Repositories", "AssetRepository.cs");
+      const di = readFileSync(join(moduleRoot, "Catalog.Infrastructure", "DependencyInjection.cs"), "utf-8");
+      const testsRoot = join(config.paths.backend.root, "tests", "Catalog.Application.Tests");
+      const testsProject = readFileSync(join(testsRoot, "Catalog.Application.Tests.csproj"), "utf-8");
+
+      expect(existsSync(join(moduleRoot, "Catalog.Application", "Services", "AssetEntityLookupProvider.cs"))).toBe(false);
+      expect(existsSync(join(moduleRoot, "Catalog.Domain", "Specifications", "AssetLookupSearchSpec.cs"))).toBe(false);
+      expect(readFileSync(repositoryPath, "utf-8")).not.toContain("GetLookupPagedAsync");
+      expect(di).not.toContain("IEntityLookupProvider");
+      expect(testsProject).not.toContain("EntityFrameworkCore.InMemory");
+      expect(existsSync(join(testsRoot, "Services", "AssetEntityLookupProviderTests.cs"))).toBe(false);
+      expect(existsSync(join(testsRoot, "Persistence", "AssetLookupRepositoryScopeTests.cs"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("registers the selected new-module provider against the registered entity key", () => {
@@ -136,6 +307,56 @@ describe("opt-in entity lookup provider scaffolding", () => {
     expect(testProject).not.toContain("EntityFrameworkCore.InMemory");
   });
 
+  it("keeps the existing-module feature default free of lookup artifacts and dependencies", async () => {
+    const root = mkdtempSync(join(tmpdir(), "scripe-lookup-feature-default-"));
+    try {
+      const config = loadConfig();
+      config.paths.backend.root = join(root, "backend");
+      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
+      config.paths.cli.templatesDir = templatesDir;
+      const infraRoot = join(config.paths.backend.modulesDir, module.name, `${module.name}.Infrastructure`);
+      const appRoot = join(config.paths.backend.modulesDir, module.name, `${module.name}.Application`);
+      const testsRoot = join(config.paths.backend.root, "tests", `${module.name}.Application.Tests`);
+      mkdirSync(join(infraRoot, "Persistence"), { recursive: true });
+      mkdirSync(appRoot, { recursive: true });
+      mkdirSync(testsRoot, { recursive: true });
+      writeFileSync(join(testsRoot, `${module.name}.Application.Tests.csproj`),
+        `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>`);
+      writeFileSync(join(infraRoot, `${module.name}.Infrastructure.csproj`),
+        `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.12" /></ItemGroup></Project>`);
+      writeFileSync(join(infraRoot, "Persistence", `${module.name}DbContext.cs`),
+        `using Microsoft.EntityFrameworkCore;\nnamespace ${module.name}.Infrastructure.Persistence;\npublic sealed class ${module.name}DbContext(DbContextOptions<${module.name}DbContext> options) : DbContext(options) { }\n`);
+      writeFileSync(join(infraRoot, "DependencyInjection.cs"),
+        `using Microsoft.Extensions.DependencyInjection;\nnamespace ${module.name}.Infrastructure;\npublic static class DependencyInjection { public static IServiceCollection Add${module.name}Module(IServiceCollection services) { return services; } }\n`);
+      writeFileSync(join(appRoot, "DependencyInjection.cs"),
+        `using Microsoft.Extensions.DependencyInjection;\nnamespace ${module.name}.Application;\npublic static class DependencyInjection { public static IServiceCollection Add${module.name}Application(this IServiceCollection services) { return services; } }\n`);
+
+      await generateBackendFeature(
+        module.name,
+        entity.name,
+        parseProperties("TenantId:guid,Name:string:required"),
+        config,
+        false,
+      );
+
+      const applicationRoot = join(config.paths.backend.modulesDir, module.name, `${module.name}.Application`);
+      const repositoryPath = join(infraRoot, "Persistence", "Repositories", `${entity.name}Repository.cs`);
+      const contractPath = join(config.paths.backend.modulesDir, module.name, `${module.name}.Domain`, "Interfaces", `I${entity.name}Repository.cs`);
+      const infraDi = readFileSync(join(infraRoot, "DependencyInjection.cs"), "utf-8");
+      const testsProject = readFileSync(join(testsRoot, `${module.name}.Application.Tests.csproj`), "utf-8");
+
+      expect(existsSync(join(applicationRoot, "Services", `${entity.name}EntityLookupProvider.cs`))).toBe(false);
+      expect(readFileSync(repositoryPath, "utf-8")).not.toContain("GetLookupPagedAsync");
+      expect(readFileSync(contractPath, "utf-8")).not.toContain("GetLookupPagedAsync");
+      expect(infraDi).not.toContain("IEntityLookupProvider");
+      expect(testsProject).not.toContain("EntityFrameworkCore.InMemory");
+      expect(existsSync(join(testsRoot, "Services", `${entity.name}EntityLookupProviderTests.cs`))).toBe(false);
+      expect(existsSync(join(testsRoot, "Persistence", `${entity.name}LookupRepositoryScopeTests.cs`))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps new-module lookup methods optional and scopes the generated Name-only adapter", () => {
     const moduleRepository = renderTemplate(templatesDir, "backend/module/EntityRepository.cs.hbs", {
       ...context,
@@ -160,8 +381,10 @@ describe("opt-in entity lookup provider scaffolding", () => {
     expect(tests).toContain("Search_passes_platform_scope_without_inventing_tenant_ids");
     expect(tests).toContain("Search_propagates_candidate_truncation_signal");
     expect(tests).toContain("Restricted_search_or_projection_field_stops_before_repository_query");
+    expect(tests).toContain("using WorkOrder.Domain.Entities;");
+    expect(tests).toContain("ids.SequenceEqual(new[] { TenantId, ChildTenantId })");
     expect(tests).toContain("EntityLookupScope.ForTenants([TenantId, ChildTenantId])");
-    expect(tests).toContain("ids.SequenceEqual([TenantId, ChildTenantId])");
+    expect(tests).toContain("ids.SequenceEqual(tenantIds)");
     expect(tests).toContain("DidNotReceive().GetLookupByIdAsync");
     expect(tests).toContain("nameof(WorkOrderLine.Name), nameof(WorkOrderLine.Code)");
   });
@@ -182,6 +405,15 @@ describe("opt-in entity lookup provider scaffolding", () => {
       { lookupProvider: true, lookupDisplayField: "Name", lookupSearchFields: ["Name"] },
     )).rejects.toThrow("IsActive must be a boolean");
     await expect(invoke({ lookupDisplayField: "Name", lookupSearchFields: ["Email"] })).rejects.toThrow("non-PII string");
+    await expect(generateBackendFeature(
+      "WorkOrder", "Contact", parseProperties("Name:string:required,Email:string:pii:searchable"), config, true, {},
+    )).rejects.toThrow("PII property 'Email' cannot be declared searchable");
+    const noSafeSearch = renderTemplate(templatesDir, "backend/feature/FeatureSearchSpec.cs.hbs", {
+      ...context,
+      searchProperties: [],
+    });
+    expect(noSafeSearch).toContain("e => false;");
+    expect(noSafeSearch).not.toContain("Email");
     await expect(generateBackendFeature(
       "WorkOrder", "Contact", props, config, true,
       { lookupProvider: true, lookupDisplayField: "Name", lookupSearchFields: ["Name"],
@@ -220,7 +452,38 @@ describe("opt-in entity lookup provider scaffolding", () => {
         config,
         false,
         { lookupProvider: true, lookupDisplayField: "Name", lookupSearchFields: ["Name"] },
-      )).rejects.toThrow("cannot bypass custom DbContext query filters");
+      )).rejects.toThrow("cannot bypass a module query filter declared");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses filters declared by an Infrastructure entity configuration before writing feature files", async () => {
+    const root = mkdtempSync(join(tmpdir(), "scripe-lookup-configuration-filter-"));
+    try {
+      const config = loadConfig();
+      config.paths.backend.root = join(root, "backend");
+      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
+      config.paths.cli.templatesDir = templatesDir;
+      const infraRoot = join(config.paths.backend.modulesDir, module.name, `${module.name}.Infrastructure`);
+      const dbContextDir = join(infraRoot, "Persistence");
+      const configDir = join(dbContextDir, "Configurations");
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(join(dbContextDir, `${module.name}DbContext.cs`), "namespace WorkOrder.Infrastructure.Persistence;\npublic class WorkOrderDbContext { }\n");
+      writeFileSync(join(configDir, "ExistingConfiguration.cs"),
+        "builder.HasQueryFilter(row => row.IsActive);\n");
+
+      await expect(generateBackendFeature(
+        module.name,
+        "Contact",
+        parseProperties("TenantId:guid,Name:string:required"),
+        config,
+        false,
+        { lookupProvider: true, lookupDisplayField: "Name", lookupSearchFields: ["Name"] },
+      )).rejects.toThrow("cannot bypass a module query filter declared");
+
+      const featureRoot = join(config.paths.backend.modulesDir, module.name, `${module.name}.Application`, "Services");
+      expect(existsSync(join(featureRoot, "ContactEntityLookupProvider.cs"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -303,6 +566,11 @@ describe("opt-in entity lookup provider scaffolding", () => {
       expect(generatedLookupMethod).not.toContain("CountAsync(ct)");
       expect(readFileSync(infraDiPath, "utf-8")).toContain("IEntityLookupProvider, WorkOrderLineEntityLookupProvider");
       expect(readFileSync(testPath, "utf-8")).toContain("Restricted_search_or_projection_field_stops_before_repository_query");
+      expect(readFileSync(testPath, "utf-8")).toContain("Core_registry_refuses_a_provider_that_keeps_the_fail_closed_defaults");
+      expect(readFileSync(testPath, "utf-8")).toContain("Core_registry_dispatches_the_generated_provider_with_resolved_scope");
+      expect(readFileSync(testPath, "utf-8")).toContain("Core_registry_refuses_an_unauthorized_caller_before_scope_or_provider_access");
+      expect(readFileSync(testPath, "utf-8")).toContain("Core_registry_reports_a_missing_provider_as_a_dependency_failure");
+      expect(readFileSync(testPath, "utf-8")).toContain("new EntityLookupRegistry(");
       const repositoryTest = readFileSync(repositoryTestPath, "utf-8");
       expect(repositoryTest).toContain("Lookup_page_and_resolution_include_only_non_deleted_rows_in_exact_scope");
       expect(repositoryTest).toContain("Platform_scope_returns_only_non_deleted_platform_rows");
@@ -335,6 +603,11 @@ describe("opt-in entity lookup provider scaffolding", () => {
       expect(readFileSync(providerPath, "utf-8")).not.toContain("nameof(.Name)");
       expect(readFileSync(repositoryPath, "utf-8")).toContain("GetLookupPagedAsync");
       expect(readFileSync(testPath, "utf-8")).toContain("Search_pushes_authorized_tenant_scope_to_repository");
+      expect(readFileSync(testPath, "utf-8")).toContain("Core_registry_refuses_a_provider_that_keeps_the_fail_closed_defaults");
+      expect(readFileSync(testPath, "utf-8")).toContain("Core_registry_dispatches_the_generated_provider_with_resolved_scope");
+      expect(readFileSync(testPath, "utf-8")).toContain("Core_registry_refuses_an_unauthorized_caller_before_scope_or_provider_access");
+      expect(readFileSync(testPath, "utf-8")).toContain("Core_registry_reports_a_missing_provider_as_a_dependency_failure");
+      expect(readFileSync(testPath, "utf-8")).toContain("new EntityLookupRegistry(");
       const repositoryTest = readFileSync(repositoryTestPath, "utf-8");
       expect(repositoryTest).toContain("Lookup_page_and_resolution_include_only_non_deleted_rows_in_exact_scope");
       expect(repositoryTest).toContain("new AssetRepository(context)");

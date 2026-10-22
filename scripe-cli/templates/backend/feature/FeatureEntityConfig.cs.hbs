@@ -83,7 +83,7 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
         {{/each}}
 
         {{#each indexes}}
-        builder.HasIndex(e => new { {{#each columns}}e.{{this}}{{#unless @last}}, {{/unless}}{{/each}} }){{#if unique}}.IsUnique(){{/if}};
+        builder.HasIndex(e => new { {{#each columns}}e.{{this}}{{#unless @last}}, {{/unless}}{{/each}} }){{#if name}}.HasDatabaseName("{{name}}"){{/if}}{{#if unique}}.IsUnique(){{/if}}{{#if filter}}.HasFilter("{{filter}}"){{/if}};
         {{/each}}
     }
 }

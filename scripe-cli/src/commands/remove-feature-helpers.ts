@@ -195,6 +195,8 @@ export function unwireEntityExistenceCheckerEntry(
     new RegExp(`[ \\t]*"${escapeRegExp(key)}"\\s*=>[^\\n]*\\r?\\n`),
     ""
   );
+  // 1b. ExistsBatchAsync switch arm.
+  content = removeBatchSwitchArm(content, key);
   // 2. HandledKeys entry — load-bearing: EntityExistenceRegistry routes on it.
   content = removeHandledKey(content, key);
   // 3. Primary-constructor parameter.
@@ -209,6 +211,20 @@ export function unwireEntityExistenceCheckerEntry(
 
   writeFileSync(checkerPath, content, "utf-8");
   return { changed: true, deleted: false };
+}
+
+function removeBatchSwitchArm(content: string, key: string): string {
+  const methodStart = content.indexOf("Task<IReadOnlySet<Guid>> ExistsBatchAsync");
+  if (methodStart < 0) return content;
+  const switchStart = content.indexOf("IReadOnlyList<Guid> found = entityTypeKey switch", methodStart);
+  if (switchStart < 0) return content;
+
+  const armRegex = new RegExp(
+    `[ \\t]*"${escapeRegExp(key)}"\\s*=>[\\s\\S]*?\\.Select\\(e\\s*=>\\s*e\\.Id\\)\\.ToList\\(\\),?\\r?\\n`
+  );
+  const switchContent = content.slice(switchStart);
+  const updatedSwitch = switchContent.replace(armRegex, "");
+  return content.slice(0, switchStart) + updatedSwitch;
 }
 
 /** The text between the brackets of the checker's `HandledKeys` expression. */

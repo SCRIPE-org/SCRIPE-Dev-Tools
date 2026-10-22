@@ -69,6 +69,7 @@ export const CompositeIndexSpecSchema = z.object({
   name: z.string().optional(),
   columns: z.array(z.string()).min(2, "Composite index must contain at least 2 columns"),
   unique: z.boolean().optional(),
+  filter: z.string().optional(),
 });
 
 export const StateMachineSpecSchema = z.object({
@@ -108,7 +109,7 @@ export const SecuritySpecSchema = z.object({
   idempotent: z.boolean().optional(),
   adminOnly: z.boolean().optional(),
   rowFilter: z.enum(["None", "TenantOnly", "OwnerOnly", "Department", "DepartmentScoped", "TenantAndOwner"]).optional(),
-}).optional();
+}).strict().optional();
 
 export const LookupSpecSchema = z.union([
   z.boolean(),
@@ -137,7 +138,7 @@ export const EnterpriseSpecSchema = z.object({
     }),
   ]).optional(),
   lookupProvider: LookupSpecSchema.optional(),
-}).optional();
+}).strict().optional();
 
 export const UiSpecSchema = z.object({
   viewModes: z.array(z.enum(["Table", "Kanban", "CardGrid", "Calendar", "SplitPane"])).optional(),
@@ -544,13 +545,34 @@ export function validateBlueprint(
     if (isLookupEnabled) {
       const lookupSpec = typeof rawLookup === "object" && rawLookup !== null ? rawLookup : {};
       const rowFilter = entity.security?.rowFilter;
-      if (rowFilter && ["OwnerOnly", "Department", "DepartmentScoped"].includes(rowFilter)) {
+      if (rowFilter && ["OwnerOnly", "Department", "DepartmentScoped", "TenantAndOwner"].includes(rowFilter)) {
         diagnostics.push({
           code: "LOOKUP_ROW_FILTER_INCOMPATIBLE",
           message: `Lookup provider on entity '${entity.name}' requires tenant scope and is incompatible with security.rowFilter '${rowFilter}'.`,
           severity: "error",
           entity: entity.name,
           path: `entities[${entity.name}].security.rowFilter`,
+        });
+      }
+
+      if (!lookupSpec.displayField?.trim()) {
+        diagnostics.push({
+          code: "LOOKUP_DISPLAY_FIELD_REQUIRED",
+          message: `Lookup provider on entity '${entity.name}' requires an explicit displayField decision.`,
+          severity: "error",
+          entity: entity.name,
+          path: `entities[${entity.name}].lookup.displayField`,
+        });
+      }
+
+      if (!Array.isArray(lookupSpec.searchFields) || lookupSpec.searchFields.length === 0 ||
+          lookupSpec.searchFields.some((field) => !field.trim())) {
+        diagnostics.push({
+          code: "LOOKUP_SEARCH_FIELDS_REQUIRED",
+          message: `Lookup provider on entity '${entity.name}' requires an explicit non-empty searchFields allowlist.`,
+          severity: "error",
+          entity: entity.name,
+          path: `entities[${entity.name}].lookup.searchFields`,
         });
       }
 

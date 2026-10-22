@@ -18,6 +18,14 @@ import { toPascalCase, toCamelCase } from "../utils/naming.js";
 import { runFeatureWizard } from "../prompts/feature-wizard.js";
 import { selectPrompt, textPrompt } from "../utils/prompts.js";
 import { parseStateMachine } from "../utils/state-machine.js";
+import {
+      blueprintEnablesLookupProvider,
+      rejectUnsupportedBlueprintOptions,
+      rejectLookupFieldsWithoutProvider,
+      rejectLookupProviderOnFrontendOnly,
+      rejectUnsupportedDurableIdempotency,
+      UnsupportedCapabilitySelectionError,
+} from "../utils/shared-foundations-capabilities.js";
 import type { PropertySpec, EntitySpec, BlueprintV1 } from "@scripe/codegen";
 
 interface NewFeatureOptions {
@@ -31,6 +39,7 @@ interface NewFeatureOptions {
       noCleanerBgService?: boolean;
       noCustomFields?: boolean;
       withWebhooks?: boolean;
+      idempotent?: boolean;
       lookupProvider?: boolean;
       lookupDisplayField?: string;
       lookupSearchFields?: string;
@@ -73,6 +82,14 @@ export async function newFeatureCommand(
 ): Promise<void> {
       let opts = options as unknown as NewFeatureOptions;
 
+      rejectUnsupportedDurableIdempotency(opts.idempotent);
+      rejectLookupProviderOnFrontendOnly(opts.lookupProvider, opts.frontendOnly);
+      rejectLookupFieldsWithoutProvider(
+            opts.lookupProvider,
+            opts.lookupDisplayField,
+            opts.lookupSearchFields,
+      );
+
       let loadedBlueprintEntity: EntitySpec | undefined;
       let loadedBlueprint: BlueprintV1 | undefined;
       if (opts?.fromBlueprint) {
@@ -82,6 +99,7 @@ export async function newFeatureCommand(
                   const cleanBlueprintPath = opts.fromBlueprint.replace(/^["']|["']$/g, "");
                   const content = readFileSync(cleanBlueprintPath, "utf-8").replace(/^\uFEFF/, "");
                   const bp = upgradeBlueprint(JSON.parse(content));
+                  rejectUnsupportedBlueprintOptions(bp);
                   loadedBlueprint = bp;
                   const targetEntity = entity || opts.entity || bp.entities[0]?.name;
                   const found = bp.entities.find(e => e.name.toLowerCase() === targetEntity?.toLowerCase());
@@ -105,6 +123,7 @@ export async function newFeatureCommand(
                         stateMachine: found.stateMachine ? `${found.stateMachine.field}:${found.stateMachine.transitions.map(t => `${t.action}=${t.from.join("|")}~${t.to}`).join("/")}` : undefined,
                   };
             } catch (err) {
+                  if (err instanceof UnsupportedCapabilitySelectionError) throw err;
                   log.error(`Failed to load blueprint: ${(err as Error).message}`);
                   process.exit(1);
             }
@@ -178,7 +197,8 @@ export async function newFeatureCommand(
       const withCustomFields = !opts.noCustomFields;
       const bpLookup = loadedBlueprintEntity?.enterprise?.lookupProvider;
       const bpLookupObj = typeof bpLookup === "object" && bpLookup !== null ? bpLookup : undefined;
-      let lookupProvider = opts.lookupProvider === true || bpLookup === true || bpLookupObj?.enabled !== false && !!bpLookupObj;
+      let lookupProvider = opts.lookupProvider === true || blueprintEnablesLookupProvider(bpLookup);
+      rejectLookupProviderOnFrontendOnly(lookupProvider, opts.frontendOnly);
       let lookupDisplayField = opts.lookupDisplayField ?? bpLookupObj?.displayField;
       let lookupSearchFields = opts.lookupSearchFields ?? bpLookupObj?.searchFields?.join(",");
       if (opts.lookupProvider === undefined && bpLookup === undefined && process.stdout.isTTY && !process.env.CI) {

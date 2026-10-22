@@ -6,13 +6,14 @@ This guide describes the current `scripe-cli` source in this checkout. It does n
 
 The CLI package is `SCRIPE-Dev-Tools/scripe-cli` (`npm run dev -- ...` or, after a successful build, `node dist/bin/scripe.js ...`). Run commands with the SCRIPE root as the discovered `scripe.config.json` project root.
 
+`new-module`, `new-feature`, `scaffold full` and `blueprint` help link to this decision guide. `new-event`, `new-spec`, `new-repository`, `new-controller`, `evolve-entity` and `new-hook` also identify the capability limits of their artifact in `--help` and Studio's generator catalog. Use the guide before turning a generated artifact into a search provider, consequential event workflow or retryable mutation.
+
 ```powershell
 cd SCRIPE-Dev-Tools/scripe-cli
 npm run dev -- new-module Inventory --backend-only --with-no-entity
 npm run dev -- new-feature Inventory Warehouse -p "Name:string:required:max(120)" --backend-only
 ```
 
-The no-capability path preserves current CRUD generation. It already emits ordinary search specs for CRUD list queries; this is not a multilingual derived index or a cross-module lookup provider. `--with-webhooks` selects the existing webhook path and does not mean transactional outbox production.
 
 ## Cross-module entity lookup
 
@@ -28,15 +29,25 @@ npm run dev -- new-module Inventory --entity Asset --backend-only --lookup-provi
 npm run dev -- new-feature WorkOrder WorkOrderLine -p "TenantId:guid,Name:string:required:max(160),Code:string:required:max(40)" --backend-only --lookup-provider --lookup-display-field Name --lookup-search-fields Name,Code
 ```
 
-The generated provider registers the current key (`workorder.work-order-line`) and current Core `IEntityLookupProvider` signature. The lookup-only repository bypasses ambient EF filters to support hierarchy grants, then explicitly applies non-deleted plus the exact resolved tenant allowlist or platform-only scope before matching and candidate retrieval. Ordinary CRUD retains ambient filters. Add-feature generation refuses a direct custom `HasQueryFilter` in the module DbContext pending owner review. It orders by the selected label plus ID and fetches at most 501 candidates, returning up to 500 with `MayHaveMoreResults` when the bound is reached. Pages are clamped to 100 and served from that bounded stable candidate set; this basic substring picker does not promise exact counts beyond the cap or a scalable multilingual/fuzzy search plan. It uses the selected label/search fields only and checks current FLS before querying or resolving. Field selections must be declared non-PII strings. The generator refuses missing tenant scope and owner/department-only scopes, which this registry contract cannot express. A provider is rejected when the entity-type catalog is disabled. It generates provider contract tests and repository EF InMemory tests for parent/child, foreign, platform, deleted-row, by-ID and platform-wide cases. Generated C# compilation/runtime is still an explicit verification step. Additional module scope dimensions require an owning-module provider.
+The generated provider registers the current key (`workorder.work-order-line`) and current Core `IEntityLookupProvider` signature. The lookup-only repository bypasses ambient EF filters to support hierarchy grants, then explicitly applies non-deleted plus the exact resolved tenant allowlist or platform-only scope before matching and candidate retrieval. Ordinary CRUD retains ambient filters. Add-feature generation scans module Infrastructure C# source and refuses any declared `HasQueryFilter` before enabling this bypass, including filters in entity configurations. This static check cannot prove filters applied in external base classes or other runtime code; review those paths and use an owning-module provider when exact visibility cannot be established. It orders by the selected label plus ID and fetches at most 501 candidates, returning up to 500 with `MayHaveMoreResults` when the bound is reached. Pages are clamped to 100 and served from that bounded stable candidate set; this basic substring picker does not promise exact counts beyond the cap or a scalable multilingual/fuzzy search plan. It uses the selected label/search fields only and checks current FLS before querying or resolving. Field selections must be declared non-PII strings. The generator refuses missing tenant scope and owner/department-only scopes, which this registry contract cannot express. A provider is rejected when the entity-type catalog is disabled. It generates provider contract tests and repository EF InMemory tests for parent/child, foreign, platform, deleted-row, by-ID and platform-wide cases. A disposable generated Domain/Application/Infrastructure fixture compiled against current Core with 0 errors; generated C# behavior tests remain unexecuted because the offline fixture test project could not restore its NuGet dependencies. Additional module scope dimensions require an owning-module provider.
+
+The pure `@scripe/codegen` renderer enforces the same blueprint policy: enabled lookup providers need an explicit non-PII string `displayField`, a non-empty non-PII string `searchFields` allowlist, and a row scope the current lookup contract can express. It refuses implicit field fallbacks and `TenantAndOwner` as well as owner/department scopes, even when called without `validateBlueprint` first.
+
+Blueprint validation rejects unknown `security` and `enterprise` capability keys. Both `new-module --from-blueprint` and `new-feature --from-blueprint` validate before generation, so unsupported capability intent fails with a diagnostic instead of being stripped silently.
+
+Because this option emits a backend adapter, combining `--lookup-provider` with `--frontend-only` is rejected before file generation. The same check reads blueprint-selected `enterprise.lookupProvider` descriptors in both new-module and add-feature flows, so the module scaffold cannot be written before a later feature is rejected. Generate a backend provider with `new-feature` (or the initial entity of `new-module`) when lookup is needed.
+
+On `new-feature`, `--lookup-display-field` and `--lookup-search-fields` require `--lookup-provider`; supplying only field selections is rejected rather than silently ignored.
 
 ## Search, contact matching, and idempotency
 
-This CLI version has no flags that generate a complete multilingual index, fuzzy repository query, contact search, or durable idempotency receipt. Do not infer those features from the existing CRUD `SearchSpec`, the pure Core normalizer/scorer, or a blueprint boolean.
+Existing CRUD list search is a baseline substring `SearchSpec`; it is not a multilingual derived index or bounded query plan. The CLI and codegen renderer reject an explicitly searchable PII field. They exclude PII from the implicit string-field fallback, and when no non-PII string field exists the generated search spec returns no matches for a supplied search term. This avoids filtering records by protected fields without an FLS-aware owning-module query.
 
-The current Core signatures to inspect are `Core.Application.Abstractions.IEntityLookupProvider` and `IEntityLookupRegistry` in `SCRIPE-Backend/src/Core/Core.Application/Abstractions/IEntityLookupRegistry.cs`, plus `MultilingualSearchNormalizer`, `MultilingualSearchMatcher`, `ContactSearchNormalizer`, `ContactDuplicateCandidateScorer`, and `IdempotencyKey` under `SCRIPE-Backend/src/Core/Core.Application`. Confirm profiles and overloads in the current checkout. The module still chooses fields, query predicates, FLS, candidate cap, stable ordering, index storage, migration/backfill and rollback. Phone lookup needs an explicit valid region; email local-part policy is not inferred; candidate scores never prove identity or merge records.
+This CLI version has no flags that generate a complete multilingual index, fuzzy repository query, or contact search. Do not infer those features from the existing CRUD `SearchSpec`, the pure Core normalizer/scorer, or a blueprint boolean. `new-module`, `new-feature`, and `scaffold full` expose `--idempotent` as an explicit fail-closed intent: it refuses generation before writing because the current CLI has no durable receipt/fingerprint implementation. This makes the missing contract visible to scripted callers without generating a misleading green scaffold.
 
-The CLI refuses blueprint `security.idempotent: true` because the current `IdempotentEndpointAttribute` is cache-backed, permits missing keys to continue, and has no request fingerprint or durable module receipt. A meaningful mutation needs operation identity, a stable client key, canonical fingerprint/version, module-owned transaction/receipt and retention, replay authorization, quota/outbox semantics, concurrent conflict tests, and external-effect reconciliation. Do not use that attribute as a substitute.
+The current Core helpers inspected in this checkout are `Core.Application.Search.MultilingualSearchNormalizer`, `MultilingualSearchMatcher`, `ContactSearchNormalizer`, and `ContactDuplicateCandidateScorer`, plus `Core.Application.Idempotency.IdempotencyKey`. They are pure bounded helpers; the CLI still has no derived-index or bounded authorized repository adopter. Confirm exact profiles/overloads in source before building one. The module still chooses fields, query predicates, FLS, candidate cap, stable ordering, index storage, migration/backfill and rollback. Phone lookup needs an explicit valid region; email local-part policy is not inferred; candidate scores never prove identity or merge records.
+
+The CLI refuses blueprint `security.idempotent: true` and `--idempotent` because the current `IdempotentEndpointAttribute` is cache-backed, permits missing keys to continue, and has no request fingerprint or durable module receipt. A meaningful mutation needs operation identity, a stable client-intent key, canonical fingerprint/version, module-owned transaction/receipt and retention, current-authority replay, quota/outbox semantics, concurrent conflict tests, and external-effect reconciliation. Do not use that attribute as a substitute. The fail-closed option intentionally emits no idempotency infrastructure; remove it until the owning module has those decisions and a supported generator contract.
 
 Frontend generators in this CLI do not add stable business-intent keys or retry logic. Any future client support must use the existing service/repository path, a server-declared safe operation, a stable intent key and a fresh transport nonce per attempt.
 
@@ -54,7 +65,12 @@ Use the CLI migration workflow after checking the selected module, environment a
 npm run dev -- db add-migration AddWarehouseLookupIndex -m Inventory -p PostgreSql
 npm run dev -- db status --all
 npm run dev -- db update -m Inventory -p PostgreSql
+npm run dev -- db generate-seed Inventory Warehouse --dry-run
+npm run dev -- db seed -m Inventory --dry-run
+npm run dev -- test backend
 ```
+
+`db generate-seed` scaffolds a seeder class; `db seed --dry-run` previews selected seeders. Check `--help` for supported environment/provider options before an operation. Do not add `--reset` to a routine development command. The test command above selects the backend test target; use the package's own `npm test` for CLI generator regression suites.
 
 Use PostgreSQL as the real integration path for persistence changes when an approved disposable target is available. SQL Server and Oracle migration/translation artifacts are not live-engine proof; report each runtime as `NOT_VERIFIED` unless it was actually exercised. Preserve the official CLI's target checks and dry-run/inspect behavior.
 
@@ -63,7 +79,7 @@ Use PostgreSQL as the real integration path for persistence changes when an appr
 | Capability | Current generated path | Classification |
 |---|---|---|
 | Tenant/auth/PBAC/validation/observability hooks | Existing Host/Core composition; verify effective host and negative tests | **AUTOMATIC where composed** |
-| Durable idempotency | No complete generator path; unsafe blueprint opt-in refused | **OPT-IN + MODULE-OWNED; NOT GENERATED** |
+| Durable idempotency | `--idempotent` and blueprint opt-in fail closed before generation; no receipt infrastructure emitted | **OPT-IN + MODULE-OWNED; NOT GENERATED** |
 | CRUD list text search | Existing baseline SearchSpec/query | **AUTOMATIC baseline only; multilingual index N/A unless needed** |
 | Multilingual/fuzzy search and contact matching | Pure current Core helpers; no general CLI repository adopter | **OPT-IN + MODULE-OWNED** |
 | Entity lookup | Opt-in tenant-scoped provider; feature requires explicit fields, module initial entity uses Name | **OPT-IN; generated provider and repository scope tests** |

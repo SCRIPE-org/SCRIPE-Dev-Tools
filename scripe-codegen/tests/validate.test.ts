@@ -29,6 +29,34 @@ describe("validateBlueprint", () => {
     expect(errors).toHaveLength(0);
   });
 
+  it("rejects unimplemented capability selections instead of stripping them from blueprints", () => {
+    const unsupported = [
+      { owner: "enterprise", key: "searchProfile" },
+      { owner: "enterprise", key: "contactSearch" },
+      { owner: "enterprise", key: "eventProducer" },
+      { owner: "enterprise", key: "eventConsumer" },
+      { owner: "security", key: "auditMode" },
+    ];
+
+    for (const { owner, key } of unsupported) {
+      const diagnostics = validateBlueprint({
+        version: 1,
+        module: { name: "Catalog" },
+        entities: [{
+          name: "Record",
+          properties: [{ name: "Name", type: "string" }],
+          [owner]: { [key]: true },
+        }],
+      });
+
+      expect(diagnostics.some((diagnostic) =>
+        diagnostic.code === "SCHEMA_VALIDATION_ERROR" &&
+        diagnostic.path?.includes(`entities.0.${owner}`) &&
+        diagnostic.message.includes(key)
+      )).toBe(true);
+    }
+  });
+
   it("fails validation for an invalid entity name (not PascalCase)", () => {
     const bp: BlueprintV1 = {
       version: 1,
@@ -335,6 +363,51 @@ describe("validateBlueprint", () => {
     expect(diags.some((d) => d.code === "PII_SEARCHABLE_FORBIDDEN" && d.severity === "error")).toBe(true);
   });
 
+  it("does not fall back to a PII field in the direct feature renderer", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "HR" },
+      entities: [{
+        name: "Candidate",
+        properties: [
+          { name: "NationalId", type: "string", isPii: true },
+          { name: "Name", type: "string", required: true },
+        ],
+      }],
+    };
+    const output = renderFeature(bp, "Candidate");
+    const spec = output.files.find((file) => file.path.endsWith("CandidateSearchSpec.cs"))?.content;
+    expect(spec).toContain("e.Name.ToLower().Contains(_search)");
+    expect(spec).not.toContain("NationalId");
+  });
+
+  it("fails closed when the entity has no non-PII search field", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "HR" },
+      entities: [{ name: "Candidate", properties: [{ name: "NationalId", type: "string", isPii: true }] }],
+    };
+    const output = renderFeature(bp, "Candidate");
+    const spec = output.files.find((file) => file.path.endsWith("CandidateSearchSpec.cs"))?.content;
+    expect(spec).toContain("e => false;");
+    expect(spec).not.toContain("NationalId");
+  });
+
+  it("refuses direct feature rendering when an explicitly searchable field is PII", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "HR" },
+      entities: [{
+        name: "Candidate",
+        properties: [
+          { name: "Name", type: "string", required: true },
+          { name: "NationalId", type: "string", isPii: true, ui: { searchable: true } },
+        ],
+      }],
+    };
+    expect(() => renderFeature(bp, "Candidate")).toThrow("PII property 'NationalId' cannot be declared searchable");
+  });
+
   it("rejects duplicate custom endpoint routes and CRUD route collisions", () => {
     const bp: BlueprintV1 = {
       version: 1,
@@ -438,6 +511,91 @@ describe("validateBlueprint", () => {
     expect(codes).toContain("LOOKUP_SEARCH_FIELD_NOT_FOUND");
     expect(codes).toContain("LOOKUP_SEARCH_FIELD_INVALID");
     expect(codes).toContain("LOOKUP_SEARCH_FIELD_PII_FORBIDDEN");
+  });
+
+  it("requires explicit lookup field policy and rejects TenantAndOwner scope", () => {
+    const missingFields = validateBlueprint({
+      version: 1,
+      module: { name: "Catalog" },
+      entities: [{
+        name: "Brand",
+        properties: [{ name: "Name", type: "string" }],
+        enterprise: { lookupProvider: true },
+      }],
+    }).map((diagnostic) => diagnostic.code);
+    expect(missingFields).toContain("LOOKUP_DISPLAY_FIELD_REQUIRED");
+    expect(missingFields).toContain("LOOKUP_SEARCH_FIELDS_REQUIRED");
+
+    const tenantAndOwner = validateBlueprint({
+      version: 1,
+      module: { name: "Catalog" },
+      entities: [{
+        name: "Brand",
+        properties: [{ name: "Name", type: "string" }],
+        security: { rowFilter: "TenantAndOwner" },
+        lookup: { enabled: true, displayField: "Name", searchFields: ["Name"] },
+      }],
+    }).map((diagnostic) => diagnostic.code);
+    expect(tenantAndOwner).toContain("LOOKUP_ROW_FILTER_INCOMPATIBLE");
+  });
+
+  it("renderer refuses implicit, protected, and unsupported lookup selections without falling back", () => {
+    const base = {
+      version: 1 as const,
+      module: { name: "Catalog" },
+      entities: [{ name: "Brand", properties: [
+        { name: "Name", type: "string" as const },
+        { name: "Email", type: "string" as const, isPii: true },
+      ] }],
+    };
+
+    expect(() => renderFeature({
+      ...base,
+      entities: [{ ...base.entities[0], enterprise: { lookupProvider: true } }],
+    }, "Brand")).toThrow("requires an explicit displayField decision");
+    expect(() => renderFeature({
+      ...base,
+      entities: [{ ...base.entities[0], enterprise: { lookupProvider: {
+        enabled: true, displayField: "Name", searchFields: ["Email"],
+      } } }],
+    }, "Brand")).toThrow("must name a declared non-PII string property");
+    expect(() => renderFeature({
+      ...base,
+      entities: [{
+        ...base.entities[0],
+        security: { rowFilter: "TenantAndOwner" },
+        lookup: { enabled: true, displayField: "Name", searchFields: ["Name"] },
+      }],
+    }, "Brand")).toThrow("cannot enforce security.rowFilter 'TenantAndOwner'");
+  });
+
+  it("pure renderer refuses unknown enterprise/security capabilities without prior validation", () => {
+    const base = {
+      version: 1 as const,
+      module: { name: "Catalog" },
+      entities: [{ name: "Record", properties: [{ name: "Name", type: "string" as const }] }],
+    };
+
+    expect(() => renderFeature({
+      ...base,
+      entities: [{ ...base.entities[0], enterprise: { contactSearch: true } }],
+    } as unknown as BlueprintV1, "Record")).toThrow("unsupported enterprise option(s): contactSearch");
+
+    expect(() => renderFeature({
+      ...base,
+      entities: [{ ...base.entities[0], security: { auditMode: "committed-effect" } }],
+    } as unknown as BlueprintV1, "Record")).toThrow("unsupported security option(s): auditMode");
+  });
+
+  it("keeps lookup infrastructure out of codegen output when lookup is not selected", () => {
+    const output = renderFeature({
+      version: 1,
+      module: { name: "Catalog" },
+      entities: [{ name: "Brand", properties: [{ name: "Name", type: "string" }] }],
+    }, "Brand");
+    expect(output.files.some((file) => file.path.includes("EntityLookupProvider"))).toBe(false);
+    expect(output.files.some((file) => file.path.includes("LookupSearchSpec"))).toBe(false);
+    expect(output.wiring.some((intent) => intent.kind === "infra-di-lookup")).toBe(false);
   });
 
   it("validates and round-trips all Studio BLUEPRINT_PRESETS (including FK relations and PII properties) with 0 errors", async () => {

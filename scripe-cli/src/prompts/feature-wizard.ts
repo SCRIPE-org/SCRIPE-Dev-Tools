@@ -37,6 +37,11 @@ const COMMON_ICONS = [
   { value: "custom", label: "Custom icon name..." },
 ];
 
+export const WEBHOOK_CAPABILITY_PROMPT =
+  "Include IWebhookEmitter on write commands? This emits webhooks only; it does not add transactional Outbox capture or consequential-consumer Inbox deduplication. See docs/shared-foundations-generation.md.";
+export const SHARED_FOUNDATIONS_WIZARD_NOTICE =
+  "Host/Core supplies tenant/auth/PBAC, validation/error, feature/quota and observability hooks where the active host composes them. CRUD does not imply durable idempotency, multilingual indexes, or event-consumer deduplication.";
+
 export async function runFeatureWizard(
   initialModule?: string,
   initialEntity?: string
@@ -49,6 +54,7 @@ export async function runFeatureWizard(
       `${theme.glyphs.diamond} ${theme.colors.highlight("SCRIPE Engine")} ${theme.colors.accent("— New Feature Generator")}`
     )
   );
+  p.log.info(theme.colors.secondary(`${theme.glyphs.bullet} Shared Foundations: ${SHARED_FOUNDATIONS_WIZARD_NOTICE}`));
 
   // ── Step 1: Select or confirm Module ──────────────────────────────
   let targetModule = initialModule;
@@ -356,7 +362,7 @@ export async function runFeatureWizard(
   }
 
   const enableWebhooks = await p.confirm({
-    message: theme.colors.text("Include IWebhookEmitter on write commands?"),
+    message: theme.colors.text(WEBHOOK_CAPABILITY_PROMPT),
     initialValue: false,
   });
   if (p.isCancel(enableWebhooks)) {

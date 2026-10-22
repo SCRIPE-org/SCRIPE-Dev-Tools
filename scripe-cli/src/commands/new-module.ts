@@ -18,6 +18,13 @@ import { toPascalCase } from "../utils/naming.js";
 import { loadBlueprint, entityToFeatureOptions } from "../utils/blueprint.js";
 import { newFeatureCommand } from "./new-feature.js";
 import { selectPrompt, textPrompt } from "../utils/prompts.js";
+import {
+      blueprintEnablesLookupProvider,
+      rejectUnsupportedBlueprintOptions,
+      rejectLookupProviderOnFrontendOnly,
+      rejectUnsupportedDurableIdempotency,
+      UnsupportedCapabilitySelectionError,
+} from "../utils/shared-foundations-capabilities.js";
 
 interface NewModuleOptions {
       fromBlueprint?: string;
@@ -30,6 +37,7 @@ interface NewModuleOptions {
       entity?: string;
       withNoEntity?: boolean;
       withWebhooks?: boolean;
+      idempotent?: boolean;
       lookupProvider?: boolean;
       workspaceType?: string;
       contextScope?: string;
@@ -46,6 +54,12 @@ export async function newModuleCommand(
       name: string,
       options: NewModuleOptions
 ): Promise<void> {
+      rejectUnsupportedDurableIdempotency(options.idempotent);
+      rejectLookupProviderOnFrontendOnly(options.lookupProvider, options.frontendOnly);
+      if (options.frontendOnly && options.blueprint?.entities.some((entity) =>
+            blueprintEnablesLookupProvider(entity.enterprise?.lookupProvider))) {
+            rejectLookupProviderOnFrontendOnly(true, true);
+      }
       if (options.blueprint?.entities.some((entity) => entity.security?.idempotent === true)) {
             throw new Error(
                   "Blueprint requests durable idempotency, but no module-owned receipt/fingerprint contract exists. " +
@@ -64,6 +78,11 @@ export async function newModuleCommand(
                   const content = readFileSync(cleanBlueprintPath, "utf-8").replace(/^\uFEFF/, "");
                   const raw = JSON.parse(content);
                   const bp = upgradeBlueprint(raw);
+                  rejectUnsupportedBlueprintOptions(bp);
+                  if (options.frontendOnly && bp.entities.some((entity) =>
+                        blueprintEnablesLookupProvider(entity.enterprise?.lookupProvider))) {
+                        rejectLookupProviderOnFrontendOnly(true, true);
+                  }
                   if (bp.entities.some((entity) => entity.security?.idempotent === true)) {
                         throw new Error(
                               "Blueprint requests durable idempotency, but no module-owned receipt/fingerprint contract exists. " +
@@ -110,6 +129,7 @@ export async function newModuleCommand(
                   }
                   return;
             } catch (error) {
+                  if (error instanceof UnsupportedCapabilitySelectionError) throw error;
                   log.error((error as Error).message);
                   process.exit(1);
             }
@@ -133,6 +153,10 @@ export async function newModuleCommand(
             !options.frontendOnly;
 
       if (isInteractive) {
+            log.info(
+                  "Host/Core supplies tenant/auth/PBAC, validation/error, feature/quota and observability hooks where the active host composes them. " +
+                  "A generated CRUD entity does not imply durable idempotency, multilingual indexes, or event-consumer deduplication."
+            );
             const wt = await selectPrompt("Select Workspace Type:", [
                   { value: "Module", label: "Module" },
                   { value: "Admin", label: "Admin" },

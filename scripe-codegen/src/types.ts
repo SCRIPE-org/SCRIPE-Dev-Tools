@@ -127,6 +127,7 @@ export interface CompositeIndexSpec {
   name?: string;
   columns: string[];
   unique?: boolean;
+  filter?: string;
 }
 
 export interface StateMachineTransition {

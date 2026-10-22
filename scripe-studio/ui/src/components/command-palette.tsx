@@ -35,7 +35,7 @@ const GENERATOR_SHORTCUTS = [
   { id: "new-spec", label: "Generator: Ardalis Specification", desc: "Search/filter specification class", keywords: ["spec", "specification", "filter"] },
   { id: "new-validator", label: "Generator: FluentValidation Validator", desc: "Command/Query validator rules", keywords: ["validator", "fluentvalidation"] },
   { id: "new-enum", label: "Generator: Domain Enum", desc: "Backed integer enum with JSON string serialization", keywords: ["enum", "status"] },
-  { id: "new-middleware", label: "Generator: ASP.NET Middleware", desc: "Pipeline middleware + optional Program.cs wiring", keywords: ["middleware", "http"] },
+  { id: "new-middleware", label: "Generator: ASP.NET Middleware", desc: "Pipeline middleware + optional MiddlewarePipeline.cs wiring", keywords: ["middleware", "http"] },
   { id: "dto", label: "Generator: CRUD DTOs", desc: "Response, ListResponse, CreateRequest, UpdateRequest", keywords: ["dto", "request", "response"] },
   { id: "mapper", label: "Generator: AstraFlow Mapper Profile", desc: "Entity to DTO mapper profile", keywords: ["mapper", "astraflow"] },
   { id: "repository", label: "Generator: Repository + Interface", desc: "IRepository<T> interface & EF Core implementation", keywords: ["repository", "ef"] },

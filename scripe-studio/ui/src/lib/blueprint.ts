@@ -710,6 +710,7 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
             name: ix.name,
             columns: ix.columns,
             unique: Boolean(ix.isUnique),
+            filter: ix.filterSql || undefined,
           })),
         stateMachine: e.stateMachine,
         endpoints: (e.customEndpoints || []).map((ep) => ({
@@ -926,6 +927,7 @@ export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
         name: ix.name || `IX_${e.name}_${ix.columns.join("_")}`,
         columns: ix.columns,
         isUnique: Boolean(ix.unique),
+        filterSql: ix.filter,
       })),
       customEndpoints: (e.endpoints || []).map((ep, idx) => ({
         id: newId(`ep-${idx}`),

@@ -86,15 +86,17 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
       if (providerOpt) {
             const providers = resolveProviders(providerOpt);
             const provider = providers[0];
-            const activeProvider = detectDatabaseProviderForEnv(apiProjectDir, envFlag);
-            const useForce = force || provider !== activeProvider;
 
- log.info(`Removing latest migration for ${provider}...${useForce ? " (force not active provider)" : ""}`);
+ log.info(`Removing latest migration for ${provider}...${force ? " (explicit force requested)" : ""}`);
 
             const contextName = `${provider}${moduleName}DbContext`;
-            const args = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
-            if (useForce) args.push("--force");
-            if (noBuild) args.push("--no-build");
+            const args = buildDatabaseRemoveMigrationEfArgs({
+                  moduleDir,
+                  apiProjectDir,
+                  contextName,
+                  force,
+                  noBuild,
+            });
 
             const res = await executeWithTelemetry({
                   title: `EF Core Migration Remove [${provider} • ${moduleName}]`,
@@ -110,19 +112,28 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
 
             log.summary("Migration removed successfully!", [
                   { label: "Provider", value: provider },
-            { label: "Force", value: useForce ? "Yes" : "No" }
+            { label: "Force", value: force ? "Yes (explicit)" : "No" }
             ]);
             return;
       }
 
       // ── All providers mode (existing behavior) ──
+      if (shouldRefuseUnforcedAllProviderMigrationRemoval(providerOpt, force)) {
+            log.error("Refusing an all-provider removal without --force because a later provider failure could leave earlier migrations removed. Use -p to remove providers individually, or pass --force only when rollback across selected providers is intended.");
+            process.exit(1);
+      }
+
       const activeProvider = detectDatabaseProviderForEnv(apiProjectDir, envFlag);
 
       // 1. Remove from active provider first unless the caller explicitly skips EF's database check.
       const activeContextName = `${activeProvider}${moduleName}DbContext`;
-      const activeArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", activeContextName];
-      if (force) activeArgs.push("--force");
-      if (noBuild) activeArgs.push("--no-build");
+      const activeArgs = buildDatabaseRemoveMigrationEfArgs({
+            moduleDir,
+            apiProjectDir,
+            contextName: activeContextName,
+            force,
+            noBuild,
+      });
 
       const activeRes = await executeWithTelemetry({
             title: `EF Core Migration Remove [Active: ${activeProvider} • ${moduleName}]`,
@@ -136,25 +147,39 @@ export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOp
             process.exit(1);
       }
 
-      // 2. Remove from other providers using --force (skips DB check)
+      // 2. Other providers follow the same explicit-force policy. Without force,
+      // EF must verify that the migration is unapplied before removing it.
       for (const provider of PROVIDERS.filter(p => p !== activeProvider)) {
             const contextName = `${provider}${moduleName}DbContext`;
-            const forceArgs = ["ef", "migrations", "remove", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName, "--force"];
-            if (noBuild) forceArgs.push("--no-build");
+            const args = buildDatabaseRemoveMigrationEfArgs({
+                  moduleDir,
+                  apiProjectDir,
+                  contextName,
+                  force,
+                  noBuild,
+            });
 
-            await executeWithTelemetry({
-                  title: `EF Core Migration Force-Remove [${provider} • ${moduleName}]`,
+            const res = await executeWithTelemetry({
+                  title: `EF Core Migration Remove [${provider} • ${moduleName}]`,
                   command: "dotnet",
-                  args: forceArgs,
+                  args,
                   mode: "dotnet-ef",
                   env: { ...cleanEnv(), ...resolved.envVars },
             });
+            if (!res.ok) {
+                  log.error(`Failed to remove ${provider} migration. Use --force only if database rollback is intended.`);
+                  process.exit(1);
+            }
       }
 
       log.summary("Multi-Database Migrations removed successfully!", [
             { label: "Active Provider Checked", value: activeProvider },
-            { label: "Other Providers Forced", value: PROVIDERS.filter(p => p !== activeProvider).join(", ") }
+            { label: `Other Providers (force: ${force ? "explicit" : "no"})`, value: PROVIDERS.filter(p => p !== activeProvider).join(", ") }
       ]);
+}
+
+export function shouldRefuseUnforcedAllProviderMigrationRemoval(providerOpt?: string, force = false): boolean {
+      return !providerOpt && !force;
 }
 
 
@@ -225,6 +250,26 @@ export function buildDatabaseUpdateEfArgs({
 }): string[] {
       const args = ["ef", "database", "update"];
       if (migration) args.push(migration);
+      if (noBuild) args.push("--no-build");
+      args.push("--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName);
+      return args;
+}
+
+export function buildDatabaseRemoveMigrationEfArgs({
+      moduleDir,
+      apiProjectDir,
+      contextName,
+      force = false,
+      noBuild = false,
+}: {
+      moduleDir: string;
+      apiProjectDir: string;
+      contextName: string;
+      force?: boolean;
+      noBuild?: boolean;
+}): string[] {
+      const args = ["ef", "migrations", "remove"];
+      if (force) args.push("--force");
       if (noBuild) args.push("--no-build");
       args.push("--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName);
       return args;

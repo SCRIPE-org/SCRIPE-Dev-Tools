@@ -419,17 +419,25 @@ export function wireEntityExistenceCheckerEntry(
   const key = entityTypeKeyFor(module, entity);
 
   if (existsSync(checkerPath)) {
-    let content = readFile(checkerPath);
-    if (content.includes(`"${key}"`)) return;
-
+    const original = readFile(checkerPath);
+    let content = original;
     const ctor = ensureCheckerCtorParam(content, module, entity);
-    content = insertHandledKey(ctor.content, key);
-    content = insertSwitchArm(content, key, ctor.paramName);
+    content = ctor.content;
+    if (!hasHandledKey(content, key)) content = insertHandledKey(content, key);
+    if (!hasExistsSwitchArm(content, key)) content = insertSwitchArm(content, key, ctor.paramName);
+    if (!content.includes("Task<IReadOnlySet<Guid>> ExistsBatchAsync")) {
+      throw new Error(
+        `Cannot add an entity to this checker: current Core requires ExistsBatchAsync, but ${module.name}EntityExistenceChecker does not implement it. Update the module-owned checker to the current Core contract before generating this feature.`
+      );
+    }
+    if (!hasBatchSwitchArm(content, key)) {
+      content = insertBatchSwitchArm(content, key, ctor.paramName);
+    }
 
     const domainUsing = `using ${module.name}.Domain.Interfaces;`;
     if (!content.includes(domainUsing)) content = domainUsing + "\r\n" + content;
 
-    writeFileSync(checkerPath, content, "utf-8");
+    if (content !== original) writeFileSync(checkerPath, content, "utf-8");
     return;
   }
 
@@ -455,7 +463,21 @@ export function wireEntityExistenceCheckerEntry(
     `    {\r\n` +
     `        return entityTypeKey switch\r\n        {\r\n` +
     `            "${key}" => await ${entity.camelNamePlural}.GetByIdAsync(entityId, ct) is not null,\r\n` +
-    `            _ => false,\r\n        };\r\n    }\r\n}\r\n`;
+    `            _ => false,\r\n        };\r\n    }\r\n\r\n` +
+    `    public async Task<IReadOnlySet<Guid>> ExistsBatchAsync(\r\n` +
+    `        string entityTypeKey, IReadOnlyCollection<Guid> entityIds, Guid? tenantId, CancellationToken ct)\r\n` +
+    `    {\r\n` +
+    `        if (entityIds.Count == 0)\r\n` +
+    `            return new HashSet<Guid>();\r\n\r\n` +
+    `        IReadOnlyList<Guid> found = entityTypeKey switch\r\n` +
+    `        {\r\n` +
+    `            "${key}" =>\r\n` +
+    `                (await ${entity.camelNamePlural}.FindAsync(e => entityIds.Contains(e.Id), ct))\r\n` +
+    `                    .Select(e => e.Id).ToList(),\r\n` +
+    `            _ => [],\r\n` +
+    `        };\r\n\r\n` +
+    `        return found.ToHashSet();\r\n` +
+    `    }\r\n}\r\n`;
   mkdirSync(dirname(checkerPath), { recursive: true });
   writeFileSync(checkerPath, checkerContent, "utf-8");
 
@@ -565,6 +587,43 @@ function insertSwitchArm(content: string, key: string, paramName: string): strin
 
   const arm = `${match[1]}"${key}" => await ${paramName}.GetByIdAsync(entityId, ct) is not null,\r\n`;
   return content.slice(0, match.index) + arm + content.slice(match.index);
+}
+
+function hasExistsSwitchArm(content: string, key: string): boolean {
+  const methodStart = content.indexOf("Task<bool> ExistsAsync");
+  const batchStart = content.indexOf("Task<IReadOnlySet<Guid>> ExistsBatchAsync");
+  const methodEnd = batchStart >= 0 ? batchStart : content.length;
+  return methodStart >= 0 && content.slice(methodStart, methodEnd).includes(`"${key}" =>`);
+}
+
+function hasHandledKey(content: string, key: string): boolean {
+  const match = /HandledKeys\s*\{\s*get;\s*\}\s*=\s*\[([\s\S]*?)\]/.exec(content);
+  return match?.[1]?.includes(`"${key}"`) === true;
+}
+
+function hasBatchSwitchArm(content: string, key: string): boolean {
+  const methodStart = content.indexOf("Task<IReadOnlySet<Guid>> ExistsBatchAsync");
+  return methodStart >= 0 && content.slice(methodStart).includes(`"${key}" =>`);
+}
+
+/** Add the current Core batch contract arm while preserving repository-level tenant filters. */
+function insertBatchSwitchArm(content: string, key: string, paramName: string): string {
+  const methodStart = content.indexOf("Task<IReadOnlySet<Guid>> ExistsBatchAsync");
+  if (methodStart < 0) {
+    throw new Error("Cannot add an entity to this checker: current Core requires ExistsBatchAsync, but the existing checker has no batch method. Add the module-owned batched query before generating this feature.");
+  }
+  const switchStart = content.indexOf("IReadOnlyList<Guid> found = entityTypeKey switch", methodStart);
+  if (switchStart < 0) {
+    throw new Error("Cannot add an entity to this checker: the ExistsBatchAsync query is not a supported repository switch expression. Add the module-owned batch query before generating this feature.");
+  }
+  const fallback = /^([ \t]*)_\s*=>\s*\[\],?\s*$/m.exec(content.slice(switchStart));
+  if (!fallback) {
+    throw new Error("Cannot add an entity to this checker: could not locate the empty batch switch fallback.");
+  }
+  const insertAt = switchStart + fallback.index;
+  const arm = `${fallback[1]}"${key}" => (await ${paramName}.FindAsync(e => entityIds.Contains(e.Id), ct))\r\n` +
+    `${fallback[1]}    .Select(e => e.Id).ToList(),\r\n`;
+  return content.slice(0, insertAt) + arm + content.slice(insertAt);
 }
 
 /**

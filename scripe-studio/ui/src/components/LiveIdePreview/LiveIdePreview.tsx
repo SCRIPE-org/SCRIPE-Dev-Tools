@@ -169,7 +169,8 @@ export function generateSqlDdl(blueprint: ModuleBlueprint): string {
         const cols = idx.columns.map((c) => `"${c}"`).join(", ");
         const idxName = idx.name || `IX_${tableName}_${idx.columns.join("_")}`;
         const u = idx.unique ? "UNIQUE " : "";
-        lines.push(`CREATE ${u}INDEX IF NOT EXISTS "${idxName}" ON "${schema}"."${tableName}" (${cols});`);
+        const whereClause = idx.filter ? ` WHERE ${idx.filter}` : "";
+        lines.push(`CREATE ${u}INDEX IF NOT EXISTS "${idxName}" ON "${schema}"."${tableName}" (${cols})${whereClause};`);
       }
     }
     lines.push("");
@@ -400,7 +401,7 @@ function MockupView({ entity }: { entity?: PreviewEntity }) {
         )}
 
         {/* Form fields */}
-        <div className="space-y-2 overflow-y-auto max-h-[300px] pr-1">
+        <div className="space-y-2 overflow-y-auto max-h-75 pr-1">
           {fields.map((p) => {
             const w = defaultWidget(p);
             return (
@@ -535,15 +536,17 @@ export function LiveIdePreview({
   const newFiles: VirtualFile[] = useMemo(() => {
     try {
       if (existingSet.size > 0) {
-        // In an existing module, ONLY render features for entities that do NOT exist yet
+        // In an existing module: if there are new un-scaffolded entities, render them.
+        // If the user is editing/evolving an existing entity, render the draft entities so live preview is always active!
         const unScaffoldedEntities = blueprint.entities.filter(
           (e) => !existingSet.has(e.name.toLowerCase())
         );
-        if (unScaffoldedEntities.length === 0) {
+        const targetEntities = unScaffoldedEntities.length > 0 ? unScaffoldedEntities : blueprint.entities;
+        if (targetEntities.length === 0) {
           return [];
         }
         const renderedFiles: VirtualFile[] = [];
-        for (const ent of unScaffoldedEntities) {
+        for (const ent of targetEntities) {
           const renderedFeature = renderFeature(blueprint, ent.name);
           for (const file of renderedFeature.files) {
             if ((file.status ?? "NEW") === "NEW") {
@@ -682,12 +685,11 @@ export function LiveIdePreview({
   }, [allFiles, activeTab, targetStack, ddlFile]);
 
   const visible = useMemo(() => {
-    if (activeTab === "diff") return baseFiles;
     const effectiveSubTab = targetStack === "backend" ? "backend" : targetStack === "frontend" ? "frontend" : codeSubTab;
     if (effectiveSubTab === "backend") return baseFiles.filter((f) => isBackendFile(f.path));
     if (effectiveSubTab === "frontend") return baseFiles.filter((f) => isFrontendFile(f.path));
     return baseFiles;
-  }, [baseFiles, activeTab, codeSubTab, targetStack]);
+  }, [baseFiles, codeSubTab, targetStack]);
 
   const activeEntityName = model[0]?.name || entityName || "Item";
   const preferredFile =
@@ -729,7 +731,7 @@ export function LiveIdePreview({
       "rounded-xl border border-[rgb(var(--border-subtle))] bg-[rgb(var(--surface-base))] overflow-hidden flex flex-col transition-all",
       fullscreen
         ? "fixed inset-4 z-50 shadow-2xl shadow-black/90 h-[calc(100vh-2rem)]"
-        : "h-[calc(100vh-8rem)] min-h-[540px] max-h-[820px]"
+        : "h-[calc(100vh-8rem)] min-h-135 max-h-205"
     )}>
       <div className="p-3 border-b border-[rgb(var(--border-subtle))] bg-black/20 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
@@ -788,50 +790,48 @@ export function LiveIdePreview({
                 <span className="text-violet-300 font-mono">({visible.length})</span>
               </div>
 
-              {/* Prominent Stack Sub-tabs for Code tab: All / .NET / TS */}
-              {activeTab === "code" && (
-                <div className="grid grid-cols-3 gap-1 p-1 bg-black/40 rounded-lg border border-[rgb(var(--border-subtle))]">
-                  <button
-                    type="button"
-                    onClick={() => setCodeSubTab("all")}
-                    className={cn(
-                      "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
-                      codeSubTab === "all"
-                        ? "bg-violet-600 text-white font-semibold shadow-sm"
-                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
-                    )}
-                    title={`All Files (${baseFiles.length})`}
-                  >
-                    All ({baseFiles.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCodeSubTab("backend")}
-                    className={cn(
-                      "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
-                      codeSubTab === "backend"
-                        ? "bg-emerald-600 text-white font-semibold shadow-sm"
-                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
-                    )}
-                    title={`.NET Backend (${baseFiles.filter((f) => isBackendFile(f.path)).length})`}
-                  >
-                    .NET ({baseFiles.filter((f) => isBackendFile(f.path)).length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCodeSubTab("frontend")}
-                    className={cn(
-                      "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
-                      codeSubTab === "frontend"
-                        ? "bg-blue-600 text-white font-semibold shadow-sm"
-                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
-                    )}
-                    title={`Frontend TS (${baseFiles.filter((f) => isFrontendFile(f.path)).length})`}
-                  >
-                    TS ({baseFiles.filter((f) => isFrontendFile(f.path)).length})
-                  </button>
-                </div>
-              )}
+              {/* Prominent Stack Sub-tabs for Code & Diff tabs: All / .NET / TS */}
+              <div className="grid grid-cols-3 gap-1 p-1 bg-black/40 rounded-lg border border-[rgb(var(--border-subtle))]">
+                <button
+                  type="button"
+                  onClick={() => setCodeSubTab("all")}
+                  className={cn(
+                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                    codeSubTab === "all"
+                      ? "bg-violet-600 text-white font-semibold shadow-sm"
+                      : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                  )}
+                  title={`All Files (${baseFiles.length})`}
+                >
+                  All ({baseFiles.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCodeSubTab("backend")}
+                  className={cn(
+                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                    codeSubTab === "backend"
+                      ? "bg-emerald-600 text-white font-semibold shadow-sm"
+                      : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                  )}
+                  title={`.NET Backend (${baseFiles.filter((f) => isBackendFile(f.path)).length})`}
+                >
+                  .NET ({baseFiles.filter((f) => isBackendFile(f.path)).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCodeSubTab("frontend")}
+                  className={cn(
+                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                    codeSubTab === "frontend"
+                      ? "bg-blue-600 text-white font-semibold shadow-sm"
+                      : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                  )}
+                  title={`Frontend TS (${baseFiles.filter((f) => isFrontendFile(f.path)).length})`}
+                >
+                  TS ({baseFiles.filter((f) => isFrontendFile(f.path)).length})
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-2 space-y-1">

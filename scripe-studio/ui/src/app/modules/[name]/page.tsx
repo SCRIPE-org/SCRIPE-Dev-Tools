@@ -8,7 +8,7 @@ import {
   ArrowLeft, Blocks, Server, Globe, Layers, Database, Plus, Hammer,
   WifiOff, FileCode, ChevronRight, X, Trash2, Loader2, Component,
   Layout, Eye, Workflow, BookOpen, Link2, Check, AlertTriangle, Filter,
-  Download, Upload, FlaskConical, Zap, Search,
+  Download, Upload, FlaskConical, Zap, Search, Copy,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { engineApi, type ModuleInfo, type FrontendModuleDetail, type FrontendModuleEntry } from "@/lib/engine-client";
@@ -17,7 +17,7 @@ import { useRunCommand } from "@/hooks/use-run-command";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { serializeProperties } from "@/components/PropertyBuilder/PropertyBuilder";
 import { EntityConfigBuilder } from "@/components/EntityBuilder/EntityConfigBuilder";
-import { LiveIdePreview } from "@/components/LiveIdePreview/LiveIdePreview";
+import { LiveIdePreview, generateCqrsDiagram, generateSqlDdl } from "@/components/LiveIdePreview/LiveIdePreview";
 import {
   ENTITY_NAME_RE,
   downloadBlueprint,
@@ -25,12 +25,38 @@ import {
   makeEntity,
   prop,
   toModuleBlueprint,
+  entitiesFromBlueprint,
   type EntityDraft,
 } from "@/lib/blueprint";
 import { RelationsCanvas } from "@/components/RelationsCanvas";
-import type { ModuleBlueprint } from "@scripe/codegen";
+import { renderErdMermaid, renderFeature, type ModuleBlueprint, type EntitySpec } from "@scripe/codegen";
 import { useBlueprintStore } from "@/stores/use-blueprint-store";
 import { toast } from "sonner";
+
+function MermaidView({ source }: { source: string }) {
+  const [svg, setSvg] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const mermaid = (await import("mermaid")).default;
+        mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict" });
+        const id = `mmd-${Math.random().toString(36).slice(2)}`;
+        const out = await mermaid.render(id, source);
+        if (!cancelled) { setSvg(out.svg); setError(null); }
+      } catch (e) {
+        if (!cancelled) setError((e as Error).message);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [source]);
+  if (error) {
+    return <pre className="text-[11px] text-red-300 whitespace-pre-wrap p-3">Diagram render failed: {error}{"\n\n"}{source}</pre>;
+  }
+  // eslint-disable-next-line react/no-danger -- SVG produced by mermaid with securityLevel "strict"
+  return <div className="p-3 overflow-auto [&_svg]:max-w-none w-full flex justify-center" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
 
 type DetailTab = "entities" | "relations" | "frontend" | "actions";
 
@@ -66,6 +92,8 @@ export default function ModuleDetailPage() {
   const [featureDryRun, setFeatureDryRun] = useState(false);
   const [featureFlag, setFeatureFlag] = useState("");
   const [addingFeature, setAddingFeature] = useState(false);
+  const [studioMode, setStudioMode] = useState<"add_feature" | "edit_entity" | "edit_schema">("add_feature");
+  const [editingEntityName, setEditingEntityName] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Frontend mapping state (one backend → many frontends)
@@ -83,6 +111,16 @@ export default function ModuleDetailPage() {
   // Confirmation dialogs
   const [removeFeatureTarget, setRemoveFeatureTarget] = useState<string | null>(null);
   const [showDeleteModule, setShowDeleteModule] = useState(false);
+
+  // Full-screen Canvas modal state
+  const [isFullCanvasOpen, setIsFullCanvasOpen] = useState(false);
+  const [fullCanvasDiagram, setFullCanvasDiagram] = useState<"canvas" | "erd" | "cqrs">("canvas");
+  const [copiedCanvasMermaid, setCopiedCanvasMermaid] = useState(false);
+
+  // Inspect Entity modal state
+  const [inspectingEntity, setInspectingEntity] = useState<string | null>(null);
+  const [inspectTab, setInspectTab] = useState<"properties" | "entityCode" | "efConfig" | "sqlDdl">("properties");
+  const [copiedInspectCode, setCopiedInspectCode] = useState(false);
 
   const toggleFilter = (feName: string) => {
     setActiveFilters(prev =>
@@ -253,14 +291,32 @@ export default function ModuleDetailPage() {
     }
   };
 
+  const canSubmitFeature = useMemo(() => {
+    if (addingFeature || !entitiesValid) return false;
+    if (studioMode === "edit_entity" || studioMode === "edit_schema") {
+      return featureEntities.length > 0;
+    }
+    return newEntities.length > 0;
+  }, [addingFeature, entitiesValid, studioMode, featureEntities.length, newEntities.length]);
+
   const handleAddFeature = async () => {
     if (!entitiesValid || !name) {
       toast.error("Check entity names and make sure each entity has at least one valid property");
       return;
     }
-    const entitiesToScaffold = newEntities;
+    const entitiesToScaffold =
+      studioMode === "edit_entity"
+        ? (editingEntityName ? featureEntities.filter((e) => e.name.toLowerCase() === editingEntityName.toLowerCase()) : [featureEntities[0]])
+        : studioMode === "edit_schema"
+        ? featureEntities
+        : newEntities;
+
     if (entitiesToScaffold.length === 0) {
-      toast.info("All entities in this module are already scaffolded. Click '+ Add Entity' to add a new feature.");
+      if (studioMode === "add_feature") {
+        toast.info("All entities in this module are already scaffolded. Click '+ Add Entity' to add a new feature.");
+      } else {
+        toast.error("No valid entities found to update.");
+      }
       return;
     }
     setAddingFeature(true);
@@ -291,9 +347,11 @@ export default function ModuleDetailPage() {
         });
       }
       toast.success(
-        `${featureDryRun ? "Dry-run preview" : "Scaffolding"} started for ${entitiesToScaffold.map(e => e.name).join(", ")}`
+        `${featureDryRun ? "Dry-run preview" : studioMode === "edit_entity" ? "Update" : "Scaffolding"} started for ${entitiesToScaffold.map(e => e.name).join(", ")}`
       );
       setShowAddFeature(false);
+      setStudioMode("add_feature");
+      setEditingEntityName(null);
       setTimeout(async () => {
         const mods = await engineApi.getModules();
         const m = mods.find(mod => mod.name.toLowerCase() === name.toLowerCase());
@@ -374,6 +432,93 @@ export default function ModuleDetailPage() {
     return undefined;
   }, [moduleBlueprint, module]);
 
+  const handleEditEntityInStudio = useCallback(
+    (entityName: string) => {
+      if (effectiveBlueprint) {
+        const drafts = entitiesFromBlueprint(effectiveBlueprint);
+        const targetDraft = drafts.find((d) => d.name.toLowerCase() === entityName.toLowerCase());
+        if (targetDraft) {
+          setFeatureEntities([targetDraft]);
+        } else {
+          setFeatureEntities([makeEntity(entityName, [prop("Title", "string")])]);
+        }
+      } else {
+        setFeatureEntities([makeEntity(entityName, [prop("Title", "string")])]);
+      }
+      setStudioMode("edit_entity");
+      setEditingEntityName(entityName);
+      setInspectingEntity(null);
+      setShowAddFeature(true);
+    },
+    [effectiveBlueprint]
+  );
+
+  const fullCanvasErd = useMemo(() => {
+    if (!effectiveBlueprint || !effectiveBlueprint.entities || effectiveBlueprint.entities.length === 0) {
+      return "erDiagram\n    EMPTY_MODULE {\n        string Status \"No Entities\"\n    }";
+    }
+    return renderErdMermaid(effectiveBlueprint);
+  }, [effectiveBlueprint]);
+
+  const fullCanvasCqrs = useMemo(() => {
+    if (!effectiveBlueprint) return "flowchart LR\n  empty[\"No Blueprint\"]";
+    return generateCqrsDiagram(entitiesFromBlueprint(effectiveBlueprint));
+  }, [effectiveBlueprint]);
+
+  const inspectedEntityData = useMemo(() => {
+    if (!inspectingEntity) return null;
+    const bp = effectiveBlueprint ?? ({
+      module: {
+        name: name || "Module",
+        namespace: `SCRIPE.Modules.${name || "Module"}`,
+        backendPath: `SCRIPE-Backend/src/Modules/${name || "Module"}`,
+        frontendPath: `src/modules/${(name || "Module").toLowerCase()}`,
+      },
+      entities: [],
+    } as unknown as ModuleBlueprint);
+
+    const found = bp.entities.find((e) => e.name.toLowerCase() === inspectingEntity.toLowerCase());
+    const targetEnt: any = found ?? {
+      name: inspectingEntity,
+      tableName: inspectingEntity,
+      schema: (name || "app").toLowerCase(),
+      properties: [
+        { name: "Id", type: "guid", required: true, isRequired: true, isKey: true },
+        { name: "Title", type: "string", required: true, isRequired: true },
+      ],
+      relations: [],
+    };
+
+    const inspectionBp: ModuleBlueprint = {
+      ...bp,
+      entities: [targetEnt as EntitySpec],
+    };
+
+    let entityCode = "";
+    let efConfigCode = "";
+    let sqlCode = "";
+
+    try {
+      const rendered = renderFeature(inspectionBp, targetEnt.name);
+      const entityFile = rendered.files.find((f) => f.path.endsWith(`${targetEnt.name}.cs`));
+      const efConfigFile = rendered.files.find((f) => f.path.endsWith(`${targetEnt.name}Configuration.cs`));
+      entityCode = entityFile?.content || "// Entity source not available";
+      efConfigCode = efConfigFile?.content || "// EF Core configuration not available";
+      sqlCode = generateSqlDdl(inspectionBp);
+    } catch (err: any) {
+      entityCode = `// Render failed: ${err.message}`;
+      efConfigCode = `// Render failed: ${err.message}`;
+      sqlCode = generateSqlDdl(inspectionBp);
+    }
+
+    return {
+      spec: targetEnt,
+      entityCode,
+      efConfigCode,
+      sqlCode,
+    };
+  }, [inspectingEntity, effectiveBlueprint, name]);
+
   const tabs: { id: DetailTab; label: string; count?: number }[] = [
     { id: "entities", label: "Entities", count: module?.entities.length ?? 0 },
     { id: "relations", label: "Relations & ERD", count: effectiveBlueprint?.entities?.reduce((acc, e) => acc + (e.relations?.length ?? 0), 0) ?? 0 },
@@ -402,8 +547,24 @@ export default function ModuleDetailPage() {
         </div>
         {connected && module && (
           <div className="flex items-center gap-2">
+            {effectiveBlueprint && effectiveBlueprint.entities && effectiveBlueprint.entities.length > 0 && (
+              <button
+                onClick={() => {
+                  setStudioMode("edit_schema");
+                  setEditingEntityName(null);
+                  setFeatureEntities(entitiesFromBlueprint(effectiveBlueprint));
+                  setShowAddFeature(true);
+                }}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium border border-[rgb(var(--border-subtle))] hover:bg-white/5 text-[rgb(var(--text-secondary))] transition-all cursor-pointer"
+                title="Load all existing entities from this module into the Studio schema designer"
+              >
+                <Database className="w-4 h-4 text-cyan-400" /> Edit Module Schema
+              </button>
+            )}
             <button
               onClick={() => {
+                setStudioMode("add_feature");
+                setEditingEntityName(null);
                 const hasNew = featureEntities.some((e) => !existingEntityNames.has(e.name.trim().toLowerCase()));
                 if (!hasNew || featureEntities.length === 0) {
                   setFeatureEntities(createDefaultFeatureDraft(existingEntityNames));
@@ -432,14 +593,22 @@ export default function ModuleDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgb(var(--border-subtle))] pb-4">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-400">
-                <Plus className="w-4 h-4" />
+                {studioMode === "edit_entity" || studioMode === "edit_schema" ? <Database className="w-4 h-4 text-cyan-400" /> : <Plus className="w-4 h-4" />}
               </div>
               <div>
                 <h3 className="text-base font-bold text-[rgb(var(--text-primary))]">
-                  Add Feature to {name}
+                  {studioMode === "edit_entity"
+                    ? `Edit Feature: ${editingEntityName || primaryEntity?.name}`
+                    : studioMode === "edit_schema"
+                    ? `Edit Module Schema: ${name}`
+                    : `Add Feature to ${name}`}
                 </h3>
                 <p className="text-xs text-[rgb(var(--text-muted))]">
-                  Define new entity schema, relations, and preview full CQRS code stack
+                  {studioMode === "edit_entity"
+                    ? `Update properties, composite indexes, and CQRS configuration for ${editingEntityName || primaryEntity?.name}`
+                    : studioMode === "edit_schema"
+                    ? `Modify schemas and relations across all module entities`
+                    : `Define new entity schema, relations, and preview full CQRS code stack`}
                 </p>
               </div>
             </div>
@@ -470,9 +639,13 @@ export default function ModuleDetailPage() {
                 <Download className="w-3 h-3" /> Export Draft
               </button>
               <button
-                onClick={() => setShowAddFeature(false)}
+                onClick={() => {
+                  setShowAddFeature(false);
+                  setStudioMode("add_feature");
+                  setEditingEntityName(null);
+                }}
                 className="p-1 rounded-lg hover:bg-[rgb(var(--surface-hover))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))] cursor-pointer"
-                title="Close Add Feature"
+                title="Close Studio"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -585,7 +758,11 @@ export default function ModuleDetailPage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setShowAddFeature(false)}
+                onClick={() => {
+                  setShowAddFeature(false);
+                  setStudioMode("add_feature");
+                  setEditingEntityName(null);
+                }}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-white/5 cursor-pointer"
               >
                 Cancel
@@ -593,18 +770,26 @@ export default function ModuleDetailPage() {
               <button
                 type="button"
                 onClick={handleAddFeature}
-                disabled={addingFeature || !entitiesValid || newEntities.length === 0}
+                disabled={!canSubmitFeature}
                 className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-md shadow-violet-600/30 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer transition-all"
               >
                 {addingFeature ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Scaffolding {newEntities[0]?.name}...
+                    {studioMode === "edit_entity"
+                      ? `Updating ${editingEntityName || primaryEntity?.name}...`
+                      : `Scaffolding ${(studioMode === "edit_schema" ? featureEntities[0] : newEntities[0])?.name}...`}
                   </>
                 ) : (
                   <>
                     <Hammer className="w-3.5 h-3.5" />
-                    {featureDryRun ? "Preview Dry Run" : "Scaffold Feature"} ({newEntities[0]?.name || "Entity"})
+                    {featureDryRun
+                      ? "Preview Dry Run"
+                      : studioMode === "edit_entity"
+                      ? `Update Feature (${editingEntityName || primaryEntity?.name})`
+                      : studioMode === "edit_schema"
+                      ? `Sync Module Schema`
+                      : `Scaffold Feature (${newEntities[0]?.name || "Entity"})`}
                   </>
                 )}
               </button>
@@ -714,6 +899,20 @@ export default function ModuleDetailPage() {
                         <FileCode className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                         <span className="text-[rgb(var(--text-secondary))] font-medium flex-1 truncate">{entity}</span>
                         <button
+                          onClick={() => setInspectingEntity(entity)}
+                          title={`Inspect ${entity} schema, properties, C# domain code, and EF configuration`}
+                          className="px-2 py-0.5 rounded bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-500/25 text-[10px] font-medium flex items-center gap-1 transition-all cursor-pointer"
+                        >
+                          <Eye className="w-2.5 h-2.5" /> Inspect
+                        </button>
+                        <button
+                          onClick={() => handleEditEntityInStudio(entity)}
+                          title={`Edit ${entity} schema, properties, and composite indexes in Studio Visual Builder`}
+                          className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/25 text-[10px] font-medium flex items-center gap-1 transition-all cursor-pointer"
+                        >
+                          <Database className="w-2.5 h-2.5" /> Edit
+                        </button>
+                        <button
                           onClick={() => router.push(`/generators?id=evolve-entity&module=${encodeURIComponent(name!)}&entity=${encodeURIComponent(entity)}`)}
                           title={`Evolve ${entity} (Add properties across Domain, DTOs, EF Config, Zod & Form)`}
                           className="px-2 py-0.5 rounded bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/25 text-[10px] font-medium flex items-center gap-1 transition-all cursor-pointer"
@@ -749,7 +948,7 @@ export default function ModuleDetailPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => router.push(`/architecture?module=${encodeURIComponent(name!)}`)}
+                      onClick={() => setIsFullCanvasOpen(true)}
                       className="px-3 py-1.5 rounded-lg border border-[rgb(var(--border-subtle))] hover:bg-white/5 text-xs text-[rgb(var(--text-secondary))] flex items-center gap-1.5 transition-all cursor-pointer"
                     >
                       <Workflow className="w-3.5 h-3.5 text-violet-400" /> Open Full Canvas
@@ -1050,6 +1249,297 @@ export default function ModuleDetailPage() {
         confirmText={name ?? ""}
         confirmLabel="Delete Module"
       />
+
+      {/* Full-Screen Canvas Overlay Modal */}
+      {isFullCanvasOpen && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex flex-col p-4 md:p-6 text-foreground animate-in fade-in duration-200">
+          {/* Header */}
+          <div className="flex items-center justify-between pb-4 border-b border-[rgb(var(--border-subtle))] mb-4 flex-wrap gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-400">
+                <Workflow className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <span>{name} Canvas &amp; ERD Studio</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-mono border border-violet-500/30">
+                    {effectiveBlueprint?.entities?.length ?? 0} Entities
+                  </span>
+                </h2>
+                <p className="text-xs text-[rgb(var(--text-muted))]">
+                  Full-screen multi-point relations, Mermaid ERD schema, and CQRS flow diagram
+                </p>
+              </div>
+            </div>
+
+            {/* Switcher & Actions */}
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Diagram Switcher */}
+              <div className="flex items-center bg-black/40 p-1 rounded-xl border border-[rgb(var(--border-subtle))] text-xs">
+                <button
+                  type="button"
+                  onClick={() => setFullCanvasDiagram("canvas")}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5",
+                    fullCanvasDiagram === "canvas"
+                      ? "bg-violet-600 text-white shadow-sm"
+                      : "text-[rgb(var(--text-muted))] hover:text-white"
+                  )}
+                >
+                  <Workflow className="w-3.5 h-3.5" /> Canvas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFullCanvasDiagram("erd")}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5",
+                    fullCanvasDiagram === "erd"
+                      ? "bg-violet-600 text-white shadow-sm"
+                      : "text-[rgb(var(--text-muted))] hover:text-white"
+                  )}
+                >
+                  <FileCode className="w-3.5 h-3.5" /> Mermaid ERD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFullCanvasDiagram("cqrs")}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg font-medium transition cursor-pointer flex items-center gap-1.5",
+                    fullCanvasDiagram === "cqrs"
+                      ? "bg-violet-600 text-white shadow-sm"
+                      : "text-[rgb(var(--text-muted))] hover:text-white"
+                  )}
+                >
+                  <Layers className="w-3.5 h-3.5" /> CQRS Flow
+                </button>
+              </div>
+
+              {/* Copy diagram code button */}
+              {(fullCanvasDiagram === "erd" || fullCanvasDiagram === "cqrs") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = fullCanvasDiagram === "erd" ? fullCanvasErd : fullCanvasCqrs;
+                    navigator.clipboard.writeText(text);
+                    setCopiedCanvasMermaid(true);
+                    setTimeout(() => setCopiedCanvasMermaid(false), 2000);
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-[rgb(var(--border-subtle))] bg-white/5 hover:bg-white/10 text-xs text-white flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  {copiedCanvasMermaid ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-violet-400" />}
+                  <span>{copiedCanvasMermaid ? "Copied!" : "Copy Code"}</span>
+                </button>
+              )}
+
+              {/* Close Button */}
+              <button
+                type="button"
+                onClick={() => setIsFullCanvasOpen(false)}
+                className="p-2 rounded-xl border border-[rgb(var(--border-subtle))] bg-white/5 hover:bg-white/10 text-[rgb(var(--text-muted))] hover:text-white transition cursor-pointer"
+                title="Close Full Canvas"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Main Visual Workspace */}
+          <div className="flex-1 w-full rounded-2xl border border-[rgb(var(--border-subtle))] bg-slate-950/80 overflow-hidden relative flex flex-col">
+            {fullCanvasDiagram === "canvas" ? (
+              <RelationsCanvas
+                blueprint={effectiveBlueprint}
+                workspaceModules={allModules.map((m) => ({ module: m.name, entities: m.entities }))}
+                readOnly={true}
+              />
+            ) : fullCanvasDiagram === "erd" ? (
+              <div className="flex-1 overflow-auto p-6 flex flex-col items-center">
+                <MermaidView source={fullCanvasErd} />
+              </div>
+            ) : (
+              <div className="flex-1 overflow-auto p-6 flex flex-col items-center">
+                <MermaidView source={fullCanvasCqrs} />
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Inspect Entity Modal */}
+      {inspectingEntity && inspectedEntityData && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-150">
+          <div className="w-full max-w-4xl max-h-[90vh] bg-slate-950 border border-[rgb(var(--border-subtle))] rounded-2xl flex flex-col shadow-2xl overflow-hidden">
+            {/* Header */}
+            <div className="p-4 border-b border-[rgb(var(--border-subtle))] flex items-center justify-between gap-3 bg-[rgb(var(--surface-base))]">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                  <Eye className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <span>{inspectingEntity}</span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                      [{inspectedEntityData.spec.schema || (name || "app").toLowerCase()}].[{inspectedEntityData.spec.tableName || inspectingEntity}]
+                    </span>
+                  </h3>
+                  <p className="text-xs text-[rgb(var(--text-muted))]">
+                    Inspecting existing entity schema, domain definition, and EF Core mapping
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleEditEntityInStudio(inspectingEntity)}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+                  title={`Open ${inspectingEntity} in Studio Visual Schema Builder to edit properties and composite indexes`}
+                >
+                  <Database className="w-3.5 h-3.5" /> Edit in Studio
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push(`/generators?id=evolve-entity&module=${encodeURIComponent(name!)}&entity=${encodeURIComponent(inspectingEntity)}`)}
+                  className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5" /> Evolve Entity
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectingEntity(null)}
+                  className="p-1.5 rounded-lg hover:bg-white/10 text-[rgb(var(--text-muted))] hover:text-white transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Sub-Tabs: Properties, C# Domain Entity, EF Core Config, SQL DDL */}
+            <div className="flex items-center gap-1 px-4 py-2 border-b border-[rgb(var(--border-subtle))] bg-black/20 text-xs">
+              {[
+                { id: "properties", label: "Properties & Schema" },
+                { id: "entityCode", label: "C# Domain Entity" },
+                { id: "efConfig", label: "EF Core Configuration" },
+                { id: "sqlDdl", label: "SQL DDL" },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setInspectTab(t.id as any)}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg font-medium transition cursor-pointer",
+                    inspectTab === t.id
+                      ? "bg-violet-600/20 text-violet-300 border border-violet-500/40"
+                      : "text-[rgb(var(--text-muted))] hover:text-white"
+                  )}
+                >
+                  {t.label}
+                </button>
+              ))}
+
+              {inspectTab !== "properties" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code =
+                      inspectTab === "entityCode"
+                        ? inspectedEntityData.entityCode
+                        : inspectTab === "efConfig"
+                        ? inspectedEntityData.efConfigCode
+                        : inspectedEntityData.sqlCode;
+                    navigator.clipboard.writeText(code);
+                    setCopiedInspectCode(true);
+                    setTimeout(() => setCopiedInspectCode(false), 2000);
+                  }}
+                  className="ml-auto px-2.5 py-1 rounded-lg border border-[rgb(var(--border-subtle))] bg-white/5 hover:bg-white/10 text-xs text-white flex items-center gap-1 transition cursor-pointer"
+                >
+                  {copiedInspectCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-blue-400" />}
+                  <span>{copiedInspectCode ? "Copied!" : "Copy Code"}</span>
+                </button>
+              )}
+            </div>
+
+            {/* Content Body */}
+            <div className="flex-1 overflow-auto p-4">
+              {inspectTab === "properties" ? (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-[rgb(var(--border-subtle))] bg-black/20 overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-[rgb(var(--border-subtle))] bg-[rgb(var(--surface-base))] text-[10px] uppercase text-[rgb(var(--text-muted))] text-left">
+                          <th className="py-2 px-3">Property</th>
+                          <th className="py-2 px-3">Type</th>
+                          <th className="py-2 px-3">Modifiers</th>
+                          <th className="py-2 px-3">Details</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[rgb(var(--border-subtle))]/40 font-mono text-[11px]">
+                        {/* PK row */}
+                        <tr className="text-amber-400/90">
+                          <td className="py-2 px-3 font-semibold flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Id
+                          </td>
+                          <td className="py-2 px-3">Guid</td>
+                          <td className="py-2 px-3">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">PRIMARY KEY</span>
+                          </td>
+                          <td className="py-2 px-3 text-[rgb(var(--text-muted))]">Auto-generated Guid</td>
+                        </tr>
+                        {/* Properties */}
+                        {inspectedEntityData.spec.properties?.map((p: any) => (
+                          <tr key={p.name} className="hover:bg-white/[0.02]">
+                            <td className="py-2 px-3 text-slate-200 font-medium">{p.name}</td>
+                            <td className="py-2 px-3 text-cyan-300">{p.type}</td>
+                            <td className="py-2 px-3 flex items-center gap-1 flex-wrap">
+                              {p.isRequired && <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px]">REQUIRED</span>}
+                              {p.isUnique && <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">UNIQUE</span>}
+                              {p.isIndexed && <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[10px]">INDEXED</span>}
+                              {p.maxLength && <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground text-[10px]">max({p.maxLength})</span>}
+                            </td>
+                            <td className="py-2 px-3 text-[rgb(var(--text-muted))]">
+                              {p.enumValues?.length ? `Enum: ${p.enumValues.join(", ")}` : (p.description || "—")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Relations if any */}
+                  {inspectedEntityData.spec.relations && inspectedEntityData.spec.relations.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs uppercase font-semibold text-[rgb(var(--text-muted))]">Entity Relations</h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {inspectedEntityData.spec.relations.map((rel: any) => (
+                          <div key={rel.name} className="p-2.5 rounded-lg bg-black/20 border border-[rgb(var(--border-subtle))] text-xs font-mono flex items-center justify-between">
+                            <span className="text-blue-300">{rel.name}Id</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300">
+                              {rel.kind} → {rel.target.module ? `${rel.target.module}.${rel.target.entity}` : rel.target.entity}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : inspectTab === "entityCode" ? (
+                <pre className="p-4 rounded-xl bg-black/40 border border-[rgb(var(--border-subtle))] font-mono text-xs text-slate-200 overflow-x-auto whitespace-pre leading-relaxed">
+                  {inspectedEntityData.entityCode}
+                </pre>
+              ) : inspectTab === "efConfig" ? (
+                <pre className="p-4 rounded-xl bg-black/40 border border-[rgb(var(--border-subtle))] font-mono text-xs text-slate-200 overflow-x-auto whitespace-pre leading-relaxed">
+                  {inspectedEntityData.efConfigCode}
+                </pre>
+              ) : (
+                <pre className="p-4 rounded-xl bg-black/40 border border-[rgb(var(--border-subtle))] font-mono text-xs text-slate-200 overflow-x-auto whitespace-pre leading-relaxed">
+                  {inspectedEntityData.sqlCode}
+                </pre>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </>
   );
 }

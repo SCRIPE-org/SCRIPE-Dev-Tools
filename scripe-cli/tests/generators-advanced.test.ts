@@ -20,7 +20,9 @@ describe("generator catalog", () => {
       expect(["files", "dry-run"]).toContain(g.preview);
     }
     const event = GENERATOR_CATALOG.find((g) => g.id === "event");
-    expect(event?.description).toContain("producer transaction, Outbox wiring and consumer dedup are module-owned");
+    expect(event?.description).toContain("Producer transaction");
+    expect(event?.description).toContain("consequential consumer Inbox dedup are module-owned");
+    expect(event?.description).toContain("docs/shared-foundations-generation.md");
     expect(event?.fields.some((field) => field.name === "dispatchMode")).toBe(false);
   });
 });

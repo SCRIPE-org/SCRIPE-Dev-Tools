@@ -1420,7 +1420,7 @@ export const Default: Story = {
     case "e2e-spec": {
       const entity = toPascalCase(s("entity") || "Item");
       const route = s("route") || `${toKebabCase(modName)}/${toKebabCase(entity)}s`;
-      const file = `SCRIPE-Frontend/tests/e2e/${toKebabCase(modName)}/${toKebabCase(entity)}.spec.ts`;
+      const file = `SCRIPE-Frontend/e2e/${toKebabCase(modName)}/${toKebabCase(entity)}.spec.ts`;
       const content = `import { test, expect } from "@playwright/test";
 
 test.describe("${entity} CRUD Flow", () => {

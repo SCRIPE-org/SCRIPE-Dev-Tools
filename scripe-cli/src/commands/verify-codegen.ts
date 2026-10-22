@@ -225,7 +225,7 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
               },
             },
             security: {
-              rowFilter: "TenantAndOwner",
+              rowFilter: "TenantOnly",
               adminOnly: true,
               distributedLock: true,
               rateLimitPolicy: "mutation-api",
@@ -402,11 +402,12 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
   if (!isQuick) {
     const l3Start = Date.now();
     log.info("Verifying backend compilation...");
-    const beRes = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore`, {
+    const beRes = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore -clp:ErrorsOnly`, {
       cwd: config.paths.backend.root,
     });
     log.info("Verifying frontend TypeScript compilation...");
-    const feRes = tryRun(`npx tsc --noEmit`, {
+    const tscBin = "node ./node_modules/typescript/bin/tsc";
+    const feRes = tryRun(`${tscBin} -p tsconfig.json --noEmit`, {
       cwd: config.paths.frontend.root,
     });
 

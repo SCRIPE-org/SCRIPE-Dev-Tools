@@ -6,7 +6,7 @@ namespace {{module.name}}.Domain.Specifications;
 
 /// <summary>
 /// Search specification for {{entity.name}} entities.
-/// Filters by {{#each searchProperties}}{{name}}{{#unless @last}}, {{/unless}}{{/each}}{{#unless searchProperties.length}}{{firstSearchableProperty}}{{/unless}} (case-insensitive contains).
+/// {{#if searchProperties.length}}Filters only the explicitly selected non-PII fields (case-insensitive contains).{{else}}No safe non-PII search fields are declared; a non-empty search matches no rows.{{/if}}
 /// </summary>
 public sealed class {{entity.name}}SearchSpec : Specification<{{entity.name}}>
 {
@@ -18,6 +18,6 @@ public sealed class {{entity.name}}SearchSpec : Specification<{{entity.name}}>
 {{#if searchProperties.length}}
         e => {{#each searchProperties}}e.{{name}}.ToLower().Contains(_search){{#unless @last}} || {{/unless}}{{/each}};
 {{else}}
-        e => e.{{firstSearchableProperty}}.ToLower().Contains(_search);
+        e => false;
 {{/if}}
 }

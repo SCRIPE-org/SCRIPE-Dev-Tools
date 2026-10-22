@@ -315,6 +315,9 @@
         "unique": {
           "type": "boolean",
           "default": false
+        },
+        "filter": {
+          "type": "string"
         }
       },
       "additionalProperties": false

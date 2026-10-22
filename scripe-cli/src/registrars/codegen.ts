@@ -12,13 +12,13 @@ import {
 } from "../commands/codegen-advanced.js";
 
 export function registerCodegenCommands(program: Command): void {
-  program.command("new-event").description("Generate domain event + handler")
+  program.command("new-event").description("Generate an event contract + logging handler only. Producer transaction and consequential consumer Inbox dedup are module-owned; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<event>", "Event name (e.g., UserCreated)")
     .option("-p, --properties <props>", 'Properties (e.g., "UserId:Guid,Email:string")')
     .option("--dry-run", "Preview files")
     .action((m, e, o) => newEventCommand(m, e, o));
 
-  program.command("new-spec").description("Generate Ardalis Specification")
+  program.command("new-spec").description("Generate a basic Ardalis Specification. This does not imply a multilingual/fuzzy index or lookup security policy; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")
     .option("--filter <filters>", 'Filters (e.g., "search,status,dateRange")')
     .option("--dry-run", "Preview files")
@@ -43,7 +43,7 @@ export function registerCodegenCommands(program: Command): void {
     .option("--dry-run", "Preview files")
     .action((n, o) => newMiddlewareCommand(n, o));
 
-  program.command("new-hook").description("Generate React custom hook with TanStack Query")
+  program.command("new-hook").description("Generate React custom hook with TanStack Query. Write retries require a server-declared safe operation and stable intent key; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<name>", "Hook name (e.g., useAnalytics)")
     .option("--dry-run", "Preview files")
     .action((m, n, o) => newHookCommand(m, n, o));
@@ -71,7 +71,7 @@ export function registerCodegenCommands(program: Command): void {
     .option("--dry-run", "Preview files")
     .action((m, e, o) => newMapperCommand(m, e, o));
 
-  program.command("new-repository").description("Generate repository interface + implementation")
+  program.command("new-repository").description("Generate repository interface + implementation. Tenant scope, searchable-field FLS and bounded lookup policy stay with the module; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")
     .option("--dry-run", "Preview files")
     .action((m, e, o) => newRepositoryCommand(m, e, o));
@@ -92,7 +92,7 @@ export function registerCodegenCommands(program: Command): void {
     .option("--dry-run", "Preview files")
     .action((m, e, o) => newTestCommand(m, e, o));
 
-  program.command("new-controller").description("Generate CRUD controller")
+  program.command("new-controller").description("Generate CRUD controller. Do not infer durable idempotency from a POST or add blanket retry; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")
     .option("--dry-run", "Preview files")
     .action((m, e, o) => newControllerCommand(m, e, o));
@@ -142,7 +142,7 @@ export function registerCodegenCommands(program: Command): void {
     .option("--dry-run", "Preview files")
     .action((m, e, o) => newE2eSpecCommand(m, e, o));
 
-  program.command("evolve-entity").description("Add properties to an existing entity and its EF configuration")
+  program.command("evolve-entity").description("Add properties to an existing entity and EF configuration; run required schema changes through scripe db. Search-index/backfill policy is module-owned; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")
     .requiredOption("-p, --properties <props>", "New property definitions")
     .option("--dry-run", "Preview changes")

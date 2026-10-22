@@ -14,6 +14,7 @@ import { execSync, execFileSync } from "child_process";
 import * as print from "../utils/printer.js";
 import { log } from "../utils/logger.js";
 import { getActiveTheme, createStepTree, buildSessionMetricsString } from "../ui/index.js";
+import { rejectUnsupportedDurableIdempotency } from "../utils/shared-foundations-capabilities.js";
 export { secretScanCommand, corsCheckCommand, permissionsAuditCommand, licenseCheckCommand, ciPipelineCommand } from "./enterprise-security.js";
 
 // ──────────────────────────────────────
@@ -451,8 +452,9 @@ export async function upgradeCommand(): Promise<void> {
 
 export async function scaffoldFullCommand(
   module: string, entity: string,
-  opts: { properties?: string; dryRun?: boolean }
+  opts: { properties?: string; dryRun?: boolean; idempotent?: boolean }
 ): Promise<void> {
+  rejectUnsupportedDurableIdempotency(opts.idempotent);
  console.log(chalk.bold(`\n Full Scaffold: ${module}.${entity}\n`));
   console.log(chalk.dim("  This generates: entity + DTOs + mapper + repository + controller + tests\n"));
 

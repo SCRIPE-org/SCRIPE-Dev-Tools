@@ -33,6 +33,7 @@ export function run(cmd: string, opts: RunOptions): string {
                   cwd: opts.cwd,
                   stdio: opts.stdio ?? "pipe",
                   encoding: "utf-8",
+                  maxBuffer: 64 * 1024 * 1024,
                   env: { ...cleanEnv(), ...opts.env },
             });
             return typeof result === "string" ? result.trim() : "";

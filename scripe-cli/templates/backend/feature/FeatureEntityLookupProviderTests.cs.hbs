@@ -1,7 +1,11 @@
 using Core.Application.Abstractions;
 using Core.Application.Common;
+using Core.Application.Localization;
+using Core.Application.Services;
 using NSubstitute;
+using Microsoft.Extensions.Logging.Abstractions;
 using {{module.name}}.Application.Services;
+using {{module.name}}.Domain.Entities;
 using {{module.name}}.Domain.Interfaces;
 
 namespace {{module.name}}.Application.Tests.Services;
@@ -15,6 +19,8 @@ public sealed class {{entity.name}}EntityLookupProviderTests
 
     private readonly I{{entity.name}}Repository _repository = Substitute.For<I{{entity.name}}Repository>();
     private readonly IRestrictedFieldsResolver _restrictedFields = Substitute.For<IRestrictedFieldsResolver>();
+    private readonly ICurrentUser _currentUser = Substitute.For<ICurrentUser>();
+    private readonly IDataScopeService _dataScope = Substitute.For<IDataScopeService>();
     private readonly {{entity.name}}EntityLookupProvider _provider;
 
     public {{entity.name}}EntityLookupProviderTests()
@@ -32,6 +38,79 @@ public sealed class {{entity.name}}EntityLookupProviderTests
     }
 
     [Fact]
+    public async Task Core_registry_refuses_a_provider_that_keeps_the_fail_closed_defaults()
+    {
+        _currentUser.HasPermission(Resource + ".view").Returns(true);
+        _dataScope.GetEffectiveScopeAsync(Resource + ".view", Arg.Any<CancellationToken>())
+            .Returns(DataScope.OwnTenant);
+        _dataScope.GetAccessibleTenantIdsAsync(Resource + ".view", Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<Guid>?)new[] { TenantId });
+        var unsafeProvider = new UnsafeProvider();
+        var registry = CreateRegistry(unsafeProvider);
+
+        var result = await registry.SearchAsync(new EntityLookupRequest(EntityKey, null, 1, 10), default);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(ErrorCodes.LookupScopeUnavailable, result.Error.Code);
+        Assert.Equal(0, unsafeProvider.SearchCalls);
+
+        var resolution = await registry.ResolveAsync(EntityKey, Guid.NewGuid(), default);
+
+        Assert.False(resolution.IsSuccess);
+        Assert.Equal(ErrorCodes.LookupScopeUnavailable, resolution.Error.Code);
+        Assert.Equal(0, unsafeProvider.ResolveCalls);
+    }
+
+    [Fact]
+    public async Task Core_registry_refuses_an_unauthorized_caller_before_scope_or_provider_access()
+    {
+        _currentUser.HasPermission(Arg.Any<string>()).Returns(false);
+        var unsafeProvider = new UnsafeProvider();
+        var registry = CreateRegistry(unsafeProvider);
+
+        var result = await registry.SearchAsync(new EntityLookupRequest(EntityKey, null, 1, 10), default);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(ErrorCodes.Forbidden, result.Error.Code);
+        Assert.Equal(0, unsafeProvider.SearchCalls);
+        await _dataScope.DidNotReceive().GetEffectiveScopeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Core_registry_reports_a_missing_provider_as_a_dependency_failure()
+    {
+        _currentUser.HasPermission(Resource + ".view").Returns(true);
+        var registry = CreateRegistry();
+
+        var result = await registry.SearchAsync(new EntityLookupRequest(EntityKey, null, 1, 10), default);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(ErrorCodes.ModuleDependencyUnavailable, result.Error.Code);
+    }
+
+    [Fact]
+    public async Task Core_registry_dispatches_the_generated_provider_with_resolved_scope()
+    {
+        _currentUser.HasPermission(Resource + ".view").Returns(true);
+        _dataScope.GetEffectiveScopeAsync(Resource + ".view", Arg.Any<CancellationToken>())
+            .Returns(DataScope.OwnTenant);
+        _dataScope.GetAccessibleTenantIdsAsync(Resource + ".view", Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<Guid>?)new[] { TenantId, ChildTenantId });
+        _repository.GetLookupPagedAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string?>(),
+                Arg.Any<IReadOnlyList<Guid>?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<(IReadOnlyList<{{entity.name}}>, int, bool)>((Array.Empty<{{entity.name}}>(), 0, false)));
+        var registry = CreateRegistry(_provider);
+
+        var result = await registry.SearchAsync(new EntityLookupRequest(EntityKey, "sample", 1, 10), default);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.Value!.Items);
+        await _repository.Received(1).GetLookupPagedAsync(1, 10, "sample",
+            Arg.Is<IReadOnlyList<Guid>?>(ids => ids != null && ids.SequenceEqual(new[] { TenantId, ChildTenantId })),
+            false, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Search_pushes_authorized_tenant_scope_to_repository()
     {
         _repository.GetLookupPagedAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string?>(),
@@ -43,7 +122,7 @@ public sealed class {{entity.name}}EntityLookupProviderTests
 
         Assert.Empty(page.Items);
         await _repository.Received(1).GetLookupPagedAsync(2, 20, "sample",
-            Arg.Is<IReadOnlyList<Guid>?>(ids => ids != null && ids.SequenceEqual([TenantId, ChildTenantId])),
+            Arg.Is<IReadOnlyList<Guid>?>(ids => ids != null && ids.SequenceEqual(new[] { TenantId, ChildTenantId })),
             false, Arg.Any<CancellationToken>());
     }
 
@@ -120,5 +199,34 @@ public sealed class {{entity.name}}EntityLookupProviderTests
 
         Assert.Null(resolved);
         await _repository.DidNotReceive().GetLookupByIdAsync(Arg.Any<Guid>(), Arg.Any<IReadOnlyList<Guid>?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    private EntityLookupRegistry CreateRegistry(params IEntityLookupProvider[] providers)
+    {
+        var entityTypes = new EntityTypeRegistry();
+        entityTypes.Register(EntityKey, "{{module.name}}", "{{entity.name}}", "{{entity.name}}", Resource);
+        return new EntityLookupRegistry(
+            providers, entityTypes, _currentUser, _dataScope, NullLogger<EntityLookupRegistry>.Instance);
+    }
+
+    private sealed class UnsafeProvider : IEntityLookupProvider
+    {
+        public IReadOnlyList<string> HandledKeys => [EntityKey];
+        public int SearchCalls { get; private set; }
+        public int ResolveCalls { get; private set; }
+
+        public Task<PagedResult<EntityLookupRow>> SearchAsync(
+            EntityLookupRequest request, EntityLookupScope scope, CancellationToken ct)
+        {
+            SearchCalls++;
+            return Task.FromResult(PagedResult<EntityLookupRow>.Empty(request.Page, request.PageSize));
+        }
+
+        public Task<EntityLookupRow?> ResolveAsync(
+            string entityTypeKey, Guid entityId, EntityLookupScope scope, CancellationToken ct)
+        {
+            ResolveCalls++;
+            return Task.FromResult<EntityLookupRow?>(null);
+        }
     }
 }

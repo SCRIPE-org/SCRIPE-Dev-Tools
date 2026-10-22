@@ -463,20 +463,23 @@ export function EntityConfigBuilder({
                 {compositeIndexes.map((ix, ixPos) => (
                   <div
                     key={ix.id}
-                    className="p-2.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] space-y-2 text-xs"
+                    className="p-3.5 rounded-xl bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] space-y-3 text-xs"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        value={ix.name}
-                        onChange={(e) => {
-                          const next = compositeIndexes.map((item, k) =>
-                            k === ixPos ? { ...item, name: e.target.value } : item
-                          );
-                          patch(idx, { compositeIndexes: next });
-                        }}
-                        placeholder="IX_Entity_Col1_Col2"
-                        className="flex-1 min-w-[180px] px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs"
-                      />
+                    {/* Top row: Name, UNIQUE toggle, Delete */}
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 min-w-[200px]">
+                        <input
+                          value={ix.name}
+                          onChange={(e) => {
+                            const next = compositeIndexes.map((item, k) =>
+                              k === ixPos ? { ...item, name: e.target.value } : item
+                            );
+                            patch(idx, { compositeIndexes: next });
+                          }}
+                          placeholder="IX_Entity_Col1_Col2"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-white"
+                        />
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
@@ -486,14 +489,127 @@ export function EntityConfigBuilder({
                           patch(idx, { compositeIndexes: next });
                         }}
                         className={cn(
-                          "px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer",
+                          "px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition shrink-0",
                           ix.isUnique
-                            ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                            : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
+                            ? "bg-amber-500/20 text-amber-300 border-amber-500/40 shadow-sm"
+                            : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-white"
                         )}
                       >
                         {ix.isUnique ? "UNIQUE Constraint" : "Standard Index"}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patch(idx, {
+                            compositeIndexes: compositeIndexes.filter((_, k) => k !== ixPos),
+                          })
+                        }
+                        className="p-1.5 text-[rgb(var(--text-muted))] hover:text-rose-400 hover:bg-rose-500/10 rounded-lg cursor-pointer transition shrink-0"
+                        title="Delete Index"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Column row: list of columns with order badge indicators (1st, 2nd, etc.) and toggle buttons */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] uppercase font-semibold text-[rgb(var(--text-muted))]">
+                          Index Columns (Click in desired order)
+                        </span>
+                        {ix.columns.length > 0 && (
+                          <span className="text-[10px] font-mono text-amber-400/90">
+                            Order: {ix.columns.map((c, i) => `${i + 1}. ${c}`).join(" → ")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {cur.properties.filter((p) => p.name.trim()).map((p) => {
+                          const colIdx = ix.columns.indexOf(p.name);
+                          const included = colIdx >= 0;
+                          const ordinal = colIdx === 0 ? "1st" : colIdx === 1 ? "2nd" : colIdx === 2 ? "3rd" : `${colIdx + 1}th`;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                const cols = included
+                                  ? ix.columns.filter((c) => c !== p.name)
+                                  : [...ix.columns, p.name];
+                                const next = compositeIndexes.map((item, k) =>
+                                  k === ixPos
+                                    ? {
+                                        ...item,
+                                        columns: cols,
+                                        name: `${item.isUnique ? "UQ" : "IX"}_${cur.name}_${cols.join("_") || "Idx"}`,
+                                      }
+                                    : item
+                                );
+                                patch(idx, { compositeIndexes: next });
+                              }}
+                              className={cn(
+                                "px-2.5 py-1 rounded-md text-xs font-mono border cursor-pointer flex items-center gap-1.5 transition-all",
+                                included
+                                  ? "bg-amber-500/20 text-amber-200 border-amber-500/40 font-semibold shadow-sm"
+                                  : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-white"
+                              )}
+                            >
+                              {included && (
+                                <span className="px-1 py-0.2 rounded text-[9px] bg-amber-400 text-black font-bold font-sans">
+                                  {ordinal}
+                                </span>
+                              )}
+                              <span>{p.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* SQL Filter row: full-width input for filterSql with quick helper chips */}
+                    <div className="space-y-1.5 pt-1 border-t border-[rgb(var(--border-subtle))]/50">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[10px] uppercase font-semibold text-[rgb(var(--text-muted))]">
+                          Optional SQL Filter (Filtered / Partial Index)
+                        </label>
+                        <div className="flex items-center gap-1 text-[10px]">
+                          <span className="text-[rgb(var(--text-muted))]">Presets:</span>
+                          {[
+                            { label: "[IsDeleted] = 0", val: "[IsDeleted] = 0" },
+                            { label: "[TenantId] IS NOT NULL", val: "[TenantId] IS NOT NULL" },
+                            { label: "[Status] = 1", val: "[Status] = 1" },
+                            { label: "[IsActive] = 1", val: "[IsActive] = 1" },
+                          ].map((chip) => (
+                            <button
+                              key={chip.label}
+                              type="button"
+                              onClick={() => {
+                                const next = compositeIndexes.map((item, k) =>
+                                  k === ixPos ? { ...item, filterSql: chip.val } : item
+                                );
+                                patch(idx, { compositeIndexes: next });
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-muted/60 hover:bg-muted text-[10px] font-mono text-cyan-300 border border-border cursor-pointer transition"
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
+                          {ix.filterSql && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = compositeIndexes.map((item, k) =>
+                                  k === ixPos ? { ...item, filterSql: undefined } : item
+                                );
+                                patch(idx, { compositeIndexes: next });
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-[10px] text-rose-300 border border-rose-500/30 cursor-pointer transition"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
                       <input
                         value={ix.filterSql ?? ""}
                         onChange={(e) => {
@@ -502,55 +618,9 @@ export function EntityConfigBuilder({
                           );
                           patch(idx, { compositeIndexes: next });
                         }}
-                        placeholder='Optional SQL filter (e.g. "IsDeleted" = false)'
-                        className="w-56 px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-[11px]"
+                        placeholder='e.g. [IsDeleted] = 0 OR [Status] = 1'
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-white"
                       />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patch(idx, {
-                            compositeIndexes: compositeIndexes.filter((_, k) => k !== ixPos),
-                          })
-                        }
-                        className="p-1 text-[rgb(var(--text-muted))] hover:text-red-400 cursor-pointer ml-auto"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] text-[rgb(var(--text-muted))]">Columns:</span>
-                      {cur.properties.filter((p) => p.name.trim()).map((p) => {
-                        const included = ix.columns.includes(p.name);
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => {
-                              const cols = included
-                                ? ix.columns.filter((c) => c !== p.name)
-                                : [...ix.columns, p.name];
-                              const next = compositeIndexes.map((item, k) =>
-                                k === ixPos
-                                  ? {
-                                      ...item,
-                                      columns: cols,
-                                      name: `${item.isUnique ? "UQ" : "IX"}_${cur.name}_${cols.join("_") || "Idx"}`,
-                                    }
-                                  : item
-                              );
-                              patch(idx, { compositeIndexes: next });
-                            }}
-                            className={cn(
-                              "px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer",
-                              included
-                                ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                            )}
-                          >
-                            {p.name}
-                          </button>
-                        );
-                      })}
                     </div>
                   </div>
                 ))}

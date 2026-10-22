@@ -1,5 +1,5 @@
 import { join } from "path";
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "fs";
 import { createFile, normalizeEndings } from "../../utils/file-ops.js";
 import { createNamingContext, toCamelCase } from "../../utils/naming.js";
 import { renderTemplate } from "../../utils/template-engine.js";
@@ -36,6 +36,46 @@ export interface BackendFeatureOptions {
       stateMachine?: StateMachine;
       /** Optional BlueprintV1 EntitySpec when invoked via --from-blueprint */
       blueprintEntity?: EntitySpec;
+}
+
+/**
+ * Lookup repositories deliberately bypass ambient EF filters so they can reapply the
+ * registry-resolved tenant/platform scope before candidate selection. Refuse generation
+ * if the module Infrastructure source declares any additional global filter that this
+ * generated repository cannot prove it reapplies.
+ */
+export function findModuleQueryFilter(infrastructureDir: string): string | undefined {
+      const pending = [infrastructureDir];
+      while (pending.length > 0) {
+            const directory = pending.pop()!;
+            let entries;
+            try {
+                  entries = readdirSync(directory, { withFileTypes: true });
+            } catch {
+                  throw new Error(`--lookup-provider cannot inspect module Infrastructure source at ${directory}; refusing to bypass unknown query filters.`);
+            }
+
+            for (const entry of entries) {
+                  const path = join(directory, entry.name);
+                  if (entry.isSymbolicLink()) {
+                        throw new Error(`--lookup-provider cannot inspect linked Infrastructure source at ${path}; refusing to bypass unknown query filters.`);
+                  }
+                  if (["bin", "obj", ".git"].includes(entry.name)) continue;
+                  if (entry.isDirectory()) {
+                        pending.push(path);
+                        continue;
+                  }
+                  if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".cs")) continue;
+                  let source: string;
+                  try {
+                        source = readFileSync(path, "utf-8");
+                  } catch {
+                        throw new Error(`--lookup-provider cannot inspect module Infrastructure source file ${path}; refusing to bypass unknown query filters.`);
+                  }
+                  if (/\.\s*HasQueryFilter\s*\(/.test(source)) return path;
+            }
+      }
+      return undefined;
 }
 
 /**
@@ -127,13 +167,14 @@ export async function generateBackendFeature(
       }
 
       if (lookupProvider) {
-            const dbContextPath = join(moduleDir, `${moduleNaming.name}.Infrastructure`, "Persistence", `${moduleNaming.name}DbContext.cs`);
+            const infrastructureDir = join(moduleDir, `${moduleNaming.name}.Infrastructure`);
+            const dbContextPath = join(infrastructureDir, "Persistence", `${moduleNaming.name}DbContext.cs`);
             if (!existsSync(dbContextPath)) {
                   throw new Error(`--lookup-provider requires the existing module DbContext at ${dbContextPath}; refusing to bypass unknown query filters.`);
             }
-            const dbContextSource = readFileSync(dbContextPath, "utf-8");
-            if (/\.HasQueryFilter\s*\(/.test(dbContextSource)) {
-                  throw new Error(`--lookup-provider cannot bypass custom DbContext query filters in ${dbContextPath}. Review the filter and implement an exact-scope lookup repository before generating.`);
+            const filterSourcePath = findModuleQueryFilter(infrastructureDir);
+            if (filterSourcePath) {
+                  throw new Error(`--lookup-provider cannot bypass a module query filter declared in ${filterSourcePath}. Review every visibility predicate and implement an exact-scope lookup repository before generating.`);
             }
             const testsProjectDir = join(config.paths.backend.root, "tests", `${moduleNaming.name}.Application.Tests`);
             ensureLookupTestProjectDependencies(testsProjectDir, moduleNaming.name, dryRun);
@@ -280,10 +321,14 @@ export async function generateBackendFeature(
       const hasAutoSequence = autoSequenceProperties.length > 0;
       const hasSequenceGenerator = hasAutoSequence;
 
-      // Search: every [searchable] string property; fallback to the first string property, then "Name"
-      const explicitSearchable = properties.filter((p) => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey);
+      // CRUD list search has no field-level visibility predicate. Never derive it from PII.
+      const piiSearchProperties = properties.filter((p) => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey && p.isPii);
+      if (piiSearchProperties.length > 0) {
+            throw new Error(`PII property '${piiSearchProperties[0].name}' cannot be declared searchable without a module-owned FLS-aware query path.`);
+      }
+      const explicitSearchable = properties.filter((p) => p.isSearchable && p.csharpType.startsWith("string") && !p.isForeignKey && !p.isPii);
       const firstSearchable = properties.find(
-            (p) => p.csharpType === "string" && !p.isForeignKey
+            (p) => p.csharpType === "string" && !p.isForeignKey && !p.isPii
       );
       const searchProperties = (explicitSearchable.length > 0 ? explicitSearchable : firstSearchable ? [firstSearchable] : [])
             .map((p) => ({ name: p.name }));

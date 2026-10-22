@@ -15,7 +15,7 @@ import { scaffoldFullCommand } from "../commands/enterprise.js";
 
 export function registerScaffoldingCommands(program: Command): void {
   program.command("new-module")
-    .description("Create a new full-stack module (backend 3-project structure + frontend module)")
+    .description("Create a new full-stack module (backend 3-project structure + frontend module). Shared capability choices: see docs/shared-foundations-generation.md (inherited hooks, opt-ins and module-owned policy).")
     .argument("<name>", "Module name in PascalCase (e.g., Products, Inventory)")
     .option("--from-blueprint <file>", "Create the module and all its entities from a .scripe-blueprint.json file")
     .option("--backend-only", "Generate only backend module")
@@ -25,7 +25,8 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--no-cache", "Skip cache integration on queries/commands (default: cacheable)")
     .option("--no-cleaner-bg-service", "Skip soft-delete cleanup job generation")
     .option("--no-custom-fields", "Skip generating an entity-type-catalog registration for this entity")
-    .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands")
+    .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands; does not select transactional Outbox/Inbox workflow behavior (see docs/shared-foundations-generation.md)")
+    .option("--idempotent", "Require durable idempotency; currently fails closed until module receipt/fingerprint and transaction policies are defined")
     .option("--lookup-provider", "Generate a tenant-scoped Name picker for a small reference catalog (substring search can scan authorized rows)")
     .option("--workspace-type <type>", "Workspace type: Admin | Module (default: Module)")
     .option("--context-scope <scope>", "Visibility context scope: Both | PlatformOnly | TenantOnly (default: TenantOnly)")
@@ -47,6 +48,7 @@ export function registerScaffoldingCommands(program: Command): void {
         entity: opts.entity as string | undefined,
         withNoEntity: opts.withNoEntity as boolean | undefined,
         withWebhooks: opts.withWebhooks as boolean | undefined,
+        idempotent: opts.idempotent as boolean | undefined,
         lookupProvider: opts.lookupProvider as boolean | undefined,
         workspaceType: opts.workspaceType as string | undefined,
         contextScope: opts.contextScope as string | undefined,
@@ -61,7 +63,7 @@ export function registerScaffoldingCommands(program: Command): void {
     });
 
   program.command("new-feature")
-    .description("Generate full CRUD files for an entity (18 backend + 10 frontend files)")
+    .description("Generate full CRUD files for an entity (18 backend + 10 frontend files). Shared capability choices: see docs/shared-foundations-generation.md; CRUD defaults do not imply durable idempotency or multilingual search.")
     .argument("[module]", "Module name (e.g., Products)")
     .argument("[entity]", "Entity name in PascalCase (e.g., Invoice)")
     .option("--from-blueprint <file>", "Generate entity from a blueprint file")
@@ -72,10 +74,11 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--no-cache", "Skip cache integration on queries/commands (default: cacheable)")
     .option("--no-cleaner-bg-service", "Skip soft-delete cleanup job check/append")
     .option("--no-custom-fields", "Skip generating an entity-type-catalog registration for this entity")
-    .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands")
+    .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands; does not select transactional Outbox/Inbox workflow behavior (see docs/shared-foundations-generation.md)")
+    .option("--idempotent", "Require durable idempotency; currently fails closed until module receipt/fingerprint and transaction policies are defined")
     .option("--lookup-provider", "Generate a tenant-scoped IEntityLookupProvider for a small reference catalog (substring search can scan authorized rows)")
-    .option("--lookup-display-field <field>", "Explicit non-PII string field used as the lookup label")
-    .option("--lookup-search-fields <fields>", "Comma-separated explicit non-PII string fields used for lookup matching")
+    .option("--lookup-display-field <field>", "Explicit non-PII string lookup label (requires --lookup-provider)")
+    .option("--lookup-search-fields <fields>", "Comma-separated non-PII lookup fields (requires --lookup-provider)")
     .option("--requires-tenant-context", "Restrict menu item to tenant context")
     .option("--requires-platform-context", "Restrict menu item to platform context")
     .option("--feature-flag <flag>", "License gating feature flag for this menu item")
@@ -90,6 +93,7 @@ export function registerScaffoldingCommands(program: Command): void {
         noCleanerBgService: opts.cleanerBgService === false,
         noCustomFields: opts.customFields === false,
         withWebhooks: opts.withWebhooks as boolean | undefined,
+        idempotent: opts.idempotent as boolean | undefined,
         lookupProvider: opts.lookupProvider as boolean | undefined,
         lookupDisplayField: opts.lookupDisplayField as string | undefined,
         lookupSearchFields: opts.lookupSearchFields as string | undefined,
@@ -179,15 +183,17 @@ export function registerScaffoldingCommands(program: Command): void {
     });
 
   program.command("scaffold")
-    .description("Full entity scaffold")
+    .description("Full entity scaffold; review docs/shared-foundations-generation.md for conditional capability choices")
     .command("full")
+    .description("Generate a full entity scaffold; review docs/shared-foundations-generation.md for conditional capability choices")
     .argument("<module>", "Module name")
     .argument("<entity>", "Entity name")
     .option("-p, --properties <props>", "Comma-separated Name:Type pairs")
+    .option("--idempotent", "Require durable idempotency; currently fails closed until module receipt/fingerprint and transaction policies are defined")
     .option("--dry-run", "Preview files")
     .action((mod: string, entity: string, opts: Record<string, unknown>) => scaffoldFullCommand(mod, entity, opts));
 
-  const bp = program.command("blueprint").description("Manage and validate SCRIPE blueprints");
+  const bp = program.command("blueprint").description("Manage and validate SCRIPE blueprints; capability ownership guidance: docs/shared-foundations-generation.md");
 
   bp.command("validate")
     .description("Validate a blueprint file against schema and architectural rules")
