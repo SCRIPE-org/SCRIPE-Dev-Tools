@@ -815,6 +815,133 @@ export function EntityConfigBuilder({
               </button>
             </div>
 
+            {/* 1-Click Workflow Action Presets */}
+            <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))]">
+              <span className="text-[10px] uppercase font-semibold text-[rgb(var(--text-muted))] mr-1">
+                Presets:
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const ep: CustomEndpointDef = {
+                    id: newId("ep"),
+                    name: `Approve${cur.name}`,
+                    httpMethod: "POST",
+                    route: "{id}/approve",
+                    requestFields: "Reason:string?",
+                    summary: `Approves ${cur.name} workflow request`,
+                    emitsEvent: `${cur.name}ApprovedEvent`,
+                    permission: `${cur.name}s.Approve`,
+                    rateLimitPolicy: "per-user",
+                  };
+                  patch(idx, { customEndpoints: [...customEndpoints, ep] });
+                }}
+                className="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-500/30 transition cursor-pointer"
+              >
+                + Approve
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ep: CustomEndpointDef = {
+                    id: newId("ep"),
+                    name: `Reject${cur.name}`,
+                    httpMethod: "POST",
+                    route: "{id}/reject",
+                    requestFields: "Reason:string",
+                    summary: `Rejects ${cur.name} with reason`,
+                    emitsEvent: `${cur.name}RejectedEvent`,
+                    permission: `${cur.name}s.Reject`,
+                    rateLimitPolicy: "per-user",
+                  };
+                  patch(idx, { customEndpoints: [...customEndpoints, ep] });
+                }}
+                className="px-2 py-0.5 rounded text-[11px] font-medium bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 border border-rose-500/30 transition cursor-pointer"
+              >
+                + Reject
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ep: CustomEndpointDef = {
+                    id: newId("ep"),
+                    name: `Submit${cur.name}`,
+                    httpMethod: "POST",
+                    route: "{id}/submit",
+                    requestFields: "Comments:string?",
+                    summary: `Submits ${cur.name} for approval`,
+                    emitsEvent: `${cur.name}SubmittedEvent`,
+                    permission: `${cur.name}s.Submit`,
+                    rateLimitPolicy: "per-user",
+                  };
+                  patch(idx, { customEndpoints: [...customEndpoints, ep] });
+                }}
+                className="px-2 py-0.5 rounded text-[11px] font-medium bg-blue-500/15 text-blue-300 hover:bg-blue-500/25 border border-blue-500/30 transition cursor-pointer"
+              >
+                + Submit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ep: CustomEndpointDef = {
+                    id: newId("ep"),
+                    name: `Cancel${cur.name}`,
+                    httpMethod: "POST",
+                    route: "{id}/cancel",
+                    requestFields: "CancellationReason:string",
+                    summary: `Cancels active ${cur.name}`,
+                    emitsEvent: `${cur.name}CancelledEvent`,
+                    permission: `${cur.name}s.Cancel`,
+                    rateLimitPolicy: "per-user",
+                  };
+                  patch(idx, { customEndpoints: [...customEndpoints, ep] });
+                }}
+                className="px-2 py-0.5 rounded text-[11px] font-medium bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 transition cursor-pointer"
+              >
+                + Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ep: CustomEndpointDef = {
+                    id: newId("ep"),
+                    name: `BulkImport${cur.name}s`,
+                    httpMethod: "POST",
+                    route: "bulk-import",
+                    requestFields: "PayloadJson:string",
+                    summary: `Bulk imports multiple ${cur.name} records`,
+                    emitsEvent: `${cur.name}sBulkImportedEvent`,
+                    permission: `${cur.name}s.Create`,
+                    rateLimitPolicy: "strict-write",
+                  };
+                  patch(idx, { customEndpoints: [...customEndpoints, ep] });
+                }}
+                className="px-2 py-0.5 rounded text-[11px] font-medium bg-purple-500/15 text-purple-300 hover:bg-purple-500/25 border border-purple-500/30 transition cursor-pointer"
+              >
+                + Bulk Import
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ep: CustomEndpointDef = {
+                    id: newId("ep"),
+                    name: `Refund${cur.name}`,
+                    httpMethod: "POST",
+                    route: "{id}/refund",
+                    requestFields: "Amount:decimal,Reason:string",
+                    summary: `Refunds ${cur.name} amount`,
+                    emitsEvent: `${cur.name}RefundedEvent`,
+                    permission: `${cur.name}s.Refund`,
+                    rateLimitPolicy: "strict-write",
+                  };
+                  patch(idx, { customEndpoints: [...customEndpoints, ep] });
+                }}
+                className="px-2 py-0.5 rounded text-[11px] font-medium bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 border border-cyan-500/30 transition cursor-pointer"
+              >
+                + Refund
+              </button>
+            </div>
+
             {customEndpoints.length === 0 ? (
               <p className="text-[11px] text-[rgb(var(--text-muted))]">
                 Add custom REST + CQRS command/query endpoints beyond standard CRUD (e.g., <code className="font-mono">POST /api/v1/{cur.name.toLowerCase()}s/&#123;id&#125;/refund</code>, <code className="font-mono">POST /bulk-import</code>).
@@ -892,7 +1019,7 @@ export function EntityConfigBuilder({
                     </div>
 
                     {/* Extended Endpoint Metadata Details */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-[rgb(var(--border-subtle))] text-[11px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-[rgb(var(--border-subtle))] text-[11px]">
                       <div>
                         <label className="text-[10px] text-[rgb(var(--text-muted))] uppercase font-semibold block mb-1">
                           Summary / Purpose
@@ -959,6 +1086,28 @@ export function EntityConfigBuilder({
                           placeholder="e.g. Invoices.Refund"
                           className="w-full px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-amber-300"
                         />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-[rgb(var(--text-muted))] uppercase font-semibold block mb-1">
+                          Rate Limit Policy
+                        </label>
+                        <select
+                          value={ep.rateLimitPolicy || "per-user"}
+                          onChange={(e) => {
+                            const next = customEndpoints.map((item, k) =>
+                              k === epIdx ? { ...item, rateLimitPolicy: e.target.value as any } : item
+                            );
+                            patch(idx, { customEndpoints: next });
+                          }}
+                          className="w-full px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-violet-300"
+                        >
+                          <option value="per-user">per-user (Default)</option>
+                          <option value="strict-write">strict-write (30/m)</option>
+                          <option value="public-read">public-read (300/m)</option>
+                          <option value="global">global (1000/m)</option>
+                          <option value="none">none (Unmetered)</option>
+                        </select>
                       </div>
                     </div>
                   </div>

@@ -718,6 +718,11 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
           route: ep.route,
           summary: ep.summary || undefined,
           emitsEvent: ep.emitsEvent || undefined,
+          permission: ep.permission || undefined,
+          rateLimit: ep.rateLimitPolicy && ep.rateLimitPolicy !== "none" ? ep.rateLimitPolicy : undefined,
+          requestFields: ep.requestFields
+            ? ep.requestFields.split(",").map((s) => s.trim()).filter(Boolean)
+            : undefined,
         })),
         security: {
           rateLimitPolicy: rateLimitMap[e.securityPolicy?.rateLimitPolicy ?? "per-user"] ?? "per-user",
@@ -927,7 +932,12 @@ export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
         name: ep.name,
         httpMethod: (ep.method === "DELETE" ? "POST" : ep.method) as CustomEndpointDef["httpMethod"],
         route: ep.route,
-        requestFields: "",
+        summary: ep.summary,
+        permission: ep.permission,
+        rateLimitPolicy: (ep.rateLimit as RateLimitPolicyName) || "per-user",
+        requestFields: ep.requestFields
+          ? (Array.isArray(ep.requestFields) ? ep.requestFields.join(", ") : String(ep.requestFields))
+          : "",
         emitsEvent: ep.emitsEvent,
       })),
       securityPolicy: {

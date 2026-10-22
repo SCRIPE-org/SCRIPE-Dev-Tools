@@ -155,6 +155,9 @@ export interface CustomEndpointSpec {
   request?: EndpointParam[];
   responseType?: string;
   emitsEvent?: string;
+  permission?: string;
+  rateLimit?: string;
+  requestFields?: string[] | string;
 }
 
 export type RateLimitPolicy =

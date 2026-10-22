@@ -37,10 +37,8 @@ export function WorkspaceEntitiesSidebar({
     .filter((m) => m.entities.length > 0);
 
   return (
-    <div className="absolute right-0 top-0 bottom-0 z-20 flex">
-      {/* Drawer content */}
-      <div className="w-64 bg-card border-l border-border shadow-xl flex flex-col h-full">
-        <div className="p-3 border-b border-border flex items-center justify-between">
+    <div className="w-64 bg-slate-900/95 border-l border-slate-800 shadow-xl flex flex-col h-full shrink-0 z-10 transition-all">
+      <div className="p-3 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-semibold text-xs">
             <Layers className="w-4 h-4 text-primary" />
             <span>Workspace Entities</span>
@@ -114,7 +112,6 @@ export function WorkspaceEntitiesSidebar({
             ))
           )}
         </div>
-      </div>
     </div>
   );
 }

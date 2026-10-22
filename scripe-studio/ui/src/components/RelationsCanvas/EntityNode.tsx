@@ -38,7 +38,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         position={Position.Top}
         id="top-target"
         isConnectable={true}
-        style={{ left: "30%" }}
+        style={{ left: "45%" }}
         className="w-3 h-3 !bg-blue-400 border-2 !border-slate-900 rounded-full hover:!bg-blue-300 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
       <Handle
@@ -46,7 +46,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         position={Position.Top}
         id="top-source"
         isConnectable={true}
-        style={{ left: "70%" }}
+        style={{ left: "55%" }}
         className="w-3 h-3 !bg-violet-500 border-2 !border-slate-900 rounded-full hover:!bg-violet-400 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
 
@@ -56,7 +56,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         position={Position.Right}
         id="right-source"
         isConnectable={true}
-        style={{ top: "35%" }}
+        style={{ top: "45%" }}
         className="w-3 h-3 !bg-violet-500 border-2 !border-slate-900 rounded-full hover:!bg-violet-400 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
       <Handle
@@ -64,7 +64,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         position={Position.Right}
         id="right-target"
         isConnectable={true}
-        style={{ top: "65%" }}
+        style={{ top: "55%" }}
         className="w-3 h-3 !bg-blue-400 border-2 !border-slate-900 rounded-full hover:!bg-blue-300 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
 
@@ -74,7 +74,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         position={Position.Bottom}
         id="bottom-source"
         isConnectable={true}
-        style={{ left: "30%" }}
+        style={{ left: "45%" }}
         className="w-3 h-3 !bg-violet-500 border-2 !border-slate-900 rounded-full hover:!bg-violet-400 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
       <Handle
@@ -82,7 +82,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         position={Position.Bottom}
         id="bottom-target"
         isConnectable={true}
-        style={{ left: "70%" }}
+        style={{ left: "55%" }}
         className="w-3 h-3 !bg-blue-400 border-2 !border-slate-900 rounded-full hover:!bg-blue-300 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
 
@@ -92,7 +92,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         position={Position.Left}
         id="left-target"
         isConnectable={true}
-        style={{ top: "35%" }}
+        style={{ top: "45%" }}
         className="w-3 h-3 !bg-blue-400 border-2 !border-slate-900 rounded-full hover:!bg-blue-300 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
       <Handle
@@ -100,7 +100,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         position={Position.Left}
         id="left-source"
         isConnectable={true}
-        style={{ top: "65%" }}
+        style={{ top: "55%" }}
         className="w-3 h-3 !bg-violet-500 border-2 !border-slate-900 rounded-full hover:!bg-violet-400 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
 

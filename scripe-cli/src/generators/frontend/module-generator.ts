@@ -128,6 +128,7 @@ export async function generateFrontendModule(
             entity: firstBpEntity ? createNamingContext(firstBpEntity.name) : entityNaming,
             properties: [], // Empty for stub generation
             withCustomFields,
+            withNoEntity,
             entityLocales: firstBpEntity?.locales,
             // Cross-module entity-type key ("workmanagement.work-item"), consumed by the
             // Custom Fields extension via CrudConfig.entityTypeKey. Computed independently
@@ -175,132 +176,135 @@ export async function generateFrontendModule(
       const coreDir = join(moduleDir, "core");
       createFrontendFile(coreDir, "index.ts", "frontend/module/index.ts.hbs", context, templatesDir, result, dryRun);
 
-      // ── Domain Layer ──
-      const domainDir = join(coreDir, "src", "domain");
-      createFrontendFile(
-            join(domainDir, "entities"),
-            `${entityNaming.name}.ts`,
-            "frontend/module/Entity.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(domainDir, "interfaces"),
-            `I${entityNaming.name}Repository.ts`,
-            "frontend/module/IEntityRepository.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(domainDir, "interfaces"),
-            `I${entityNaming.name}Service.ts`,
-            "frontend/module/IEntityService.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
+      const isBareSkeleton = Boolean(bp && bp.entities.length === 0);
+      if (!isBareSkeleton) {
+            // ── Domain Layer ──
+            const domainDir = join(coreDir, "src", "domain");
+            createFrontendFile(
+                  join(domainDir, "entities"),
+                  `${entityNaming.name}.ts`,
+                  "frontend/module/Entity.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(domainDir, "interfaces"),
+                  `I${entityNaming.name}Repository.ts`,
+                  "frontend/module/IEntityRepository.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(domainDir, "interfaces"),
+                  `I${entityNaming.name}Service.ts`,
+                  "frontend/module/IEntityService.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
 
-      // ── Data Layer ──
-      const dataDir = join(coreDir, "src", "data");
-      createFrontendFile(
-            join(dataDir, "models"),
-            `${entityNaming.name}Model.ts`,
-            "frontend/module/EntityModel.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(dataDir, "mappers"),
-            `${entityNaming.name}Mapper.ts`,
-            "frontend/module/EntityMapper.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(dataDir, "repositories"),
-            `${entityNaming.name}Repository.ts`,
-            "frontend/module/EntityRepository.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(dataDir, "services"),
-            `${entityNaming.kebabName}.endpoints.ts`,
-            "frontend/module/EntityEndpoints.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(dataDir, "services"),
-            `${entityNaming.name}Service.ts`,
-            "frontend/module/EntityService.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
+            // ── Data Layer ──
+            const dataDir = join(coreDir, "src", "data");
+            createFrontendFile(
+                  join(dataDir, "models"),
+                  `${entityNaming.name}Model.ts`,
+                  "frontend/module/EntityModel.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(dataDir, "mappers"),
+                  `${entityNaming.name}Mapper.ts`,
+                  "frontend/module/EntityMapper.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(dataDir, "repositories"),
+                  `${entityNaming.name}Repository.ts`,
+                  "frontend/module/EntityRepository.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(dataDir, "services"),
+                  `${entityNaming.kebabName}.endpoints.ts`,
+                  "frontend/module/EntityEndpoints.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(dataDir, "services"),
+                  `${entityNaming.name}Service.ts`,
+                  "frontend/module/EntityService.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
 
-      // ── Presentation Layer ──
-      const presentationDir = join(coreDir, "src", "presentation");
-      createFrontendFile(
-            join(presentationDir, "schemas"),
-            `${entityNaming.name}Schema.ts`,
-            "frontend/module/EntitySchema.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(presentationDir, "stores"),
-            `use${entityNaming.name}Store.ts`,
-            "frontend/module/EntityStore.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(presentationDir, "viewmodels"),
-            `use${entityNaming.name}Queries.ts`,
-            "frontend/module/useEntityQueries.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(presentationDir, "viewmodels"),
-            `use${entityNaming.name}ViewModel.ts`,
-            "frontend/module/useEntityViewModel.ts.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      createFrontendFile(
-            join(presentationDir, "views"),
-            `${entityNaming.name}ListView.tsx`,
-            "frontend/module/EntityListView.tsx.hbs",
-            context,
-            templatesDir,
-            result,
-            dryRun
-      );
-      ensureDirLogged(join(presentationDir, "components"), dryRun);
+            // ── Presentation Layer ──
+            const presentationDir = join(coreDir, "src", "presentation");
+            createFrontendFile(
+                  join(presentationDir, "schemas"),
+                  `${entityNaming.name}Schema.ts`,
+                  "frontend/module/EntitySchema.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(presentationDir, "stores"),
+                  `use${entityNaming.name}Store.ts`,
+                  "frontend/module/EntityStore.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(presentationDir, "viewmodels"),
+                  `use${entityNaming.name}Queries.ts`,
+                  "frontend/module/useEntityQueries.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(presentationDir, "viewmodels"),
+                  `use${entityNaming.name}ViewModel.ts`,
+                  "frontend/module/useEntityViewModel.ts.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            createFrontendFile(
+                  join(presentationDir, "views"),
+                  `${entityNaming.name}ListView.tsx`,
+                  "frontend/module/EntityListView.tsx.hbs",
+                  context,
+                  templatesDir,
+                  result,
+                  dryRun
+            );
+            ensureDirLogged(join(presentationDir, "components"), dryRun);
+      }
 
       // ── Co-located Locales (lazy-loaded EN + AR) ──
       const localesDir = join(coreDir, "locales");

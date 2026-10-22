@@ -158,6 +158,121 @@ function InnerRelationsCanvas({
           });
         }
       }
+
+      // Detect foreign keys from entity.properties (for existing modules or imported schemas)
+      if (entity.properties) {
+        const ignoredFkNames = new Set([
+          "id", "tenantid", "createdbyid", "updatedbyid", "deletedbyid",
+          "createdby", "updatedby", "deletedby", "rowversion", "correlationid", "concurrencystamp"
+        ]);
+
+        for (const p of entity.properties) {
+          const pNameLower = p.name.toLowerCase();
+          if (ignoredFkNames.has(pNameLower)) continue;
+
+          let candidateEntityName: string | null = null;
+          if ((p as any).fkEntity) {
+            candidateEntityName = (p as any).fkEntity;
+          } else if (p.name.endsWith("Id") && p.name.length > 2) {
+            if (p.name === "ParentId") {
+              candidateEntityName = entity.name;
+            } else {
+              candidateEntityName = p.name.slice(0, -2);
+            }
+          } else if ((p as any).type === "FK") {
+            candidateEntityName = p.name;
+          }
+
+          if (candidateEntityName) {
+            const targetEntity = blueprint.entities.find(
+              (e) => e.name.toLowerCase() === candidateEntityName!.toLowerCase()
+            );
+
+            if (targetEntity) {
+              const edgeId = `${entity.name}->${p.name}->${targetEntity.name}`;
+              const alreadyExists = initialEdges.some(
+                (e) => e.id === edgeId || (e.source === entity.name && e.target === targetEntity.name && (e.data as any)?.relation?.name === candidateEntityName)
+              );
+              if (!alreadyExists) {
+                initialEdges.push({
+                  id: edgeId,
+                  source: entity.name,
+                  target: targetEntity.name,
+                  type: "crowFoot",
+                  data: {
+                    relation: {
+                      name: candidateEntityName,
+                      target: { entity: targetEntity.name, module: blueprint.module.name },
+                      kind: "ManyToOne",
+                      scope: "intra-module",
+                      required: p.required ?? !p.isNullable,
+                      sourceEntity: entity.name,
+                      navigationProperty: candidateEntityName,
+                    },
+                    onSelectRelation: (r: RelationSpec) => {
+                      setSelectedRelation(r);
+                      setIsPopoverOpen(true);
+                    },
+                    isCrossModule: false,
+                  } as CrowFootEdgeData,
+                });
+              }
+            } else if (workspaceModules && Array.isArray(workspaceModules)) {
+              const extMod = workspaceModules.find((m) =>
+                m.module !== blueprint.module.name &&
+                m.entities.some((e) => e.toLowerCase() === candidateEntityName!.toLowerCase())
+              );
+              if (extMod) {
+                const matchedEntityName = extMod.entities.find((e) => e.toLowerCase() === candidateEntityName!.toLowerCase())!;
+                const targetId = `${extMod.module}.${matchedEntityName}`;
+                if (!initialNodes.some((n) => n.id === targetId)) {
+                  initialNodes.push({
+                    id: targetId,
+                    type: "entityNode",
+                    position: { x: 0, y: 0 },
+                    data: {
+                      entity: resolveExternalEntitySpec(extMod.module, matchedEntityName),
+                      moduleName: extMod.module,
+                      isExternal: true,
+                      isGhost: true,
+                      externalModule: extMod.module,
+                      onSelectEntity,
+                    } as EntityNodeData,
+                  });
+                }
+                const edgeId = `${entity.name}->${p.name}->${targetId}`;
+                const alreadyExists = initialEdges.some(
+                  (e) => e.id === edgeId || (e.source === entity.name && e.target === targetId && (e.data as any)?.relation?.name === candidateEntityName)
+                );
+                if (!alreadyExists) {
+                  initialEdges.push({
+                    id: edgeId,
+                    source: entity.name,
+                    target: targetId,
+                    type: "crowFoot",
+                    data: {
+                      relation: {
+                        name: candidateEntityName,
+                        target: { entity: matchedEntityName, module: extMod.module },
+                        kind: "ManyToOne",
+                        scope: "cross-module",
+                        required: p.required ?? !p.isNullable,
+                        sourceEntity: entity.name,
+                        navigationProperty: candidateEntityName,
+                      },
+                      onSelectRelation: (r: RelationSpec) => {
+                        setSelectedRelation(r);
+                        setIsPopoverOpen(true);
+                      },
+                      isCrossModule: true,
+                    } as CrowFootEdgeData,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
     }
 
     // External dragged/added entities
@@ -223,8 +338,48 @@ function InnerRelationsCanvas({
         };
       });
 
+      const nodePosMap = new Map<string, { x: number; y: number }>();
+      positionedNodes.forEach((n) => nodePosMap.set(n.id, n.position));
+
+      const routeEdgeHandles = (edgeList: Edge[]) =>
+        edgeList.map((edge) => {
+          const sPos = nodePosMap.get(edge.source);
+          const tPos = nodePosMap.get(edge.target);
+          if (!sPos || !tPos) return edge;
+
+          const dx = tPos.x - sPos.x;
+          const dy = tPos.y - sPos.y;
+
+          let sourceHandle = "right-source";
+          let targetHandle = "left-target";
+
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            if (dx >= 0) {
+              sourceHandle = "right-source";
+              targetHandle = "left-target";
+            } else {
+              sourceHandle = "left-source";
+              targetHandle = "right-target";
+            }
+          } else {
+            if (dy >= 0) {
+              sourceHandle = "bottom-source";
+              targetHandle = "top-target";
+            } else {
+              sourceHandle = "top-source";
+              targetHandle = "bottom-target";
+            }
+          }
+
+          return {
+            ...edge,
+            sourceHandle,
+            targetHandle,
+          };
+        });
+
       setNodes(positionedNodes);
-      setEdges(edgesToLayout);
+      setEdges(routeEdgeHandles(edgesToLayout));
       setTimeout(() => fitView({ padding: 0.2 }), 50);
     } catch (err) {
       console.error("ELK layout failed, falling back to grid", err);
@@ -233,8 +388,24 @@ function InnerRelationsCanvas({
         ...node,
         position: { x: (i % 3) * 340 + 50, y: Math.floor(i / 3) * 300 + 50 },
       }));
+      const gridPosMap = new Map<string, { x: number; y: number }>();
+      gridNodes.forEach((n) => gridPosMap.set(n.id, n.position));
+
+      const fallbackEdges = edgesToLayout.map((edge) => {
+        const sPos = gridPosMap.get(edge.source);
+        const tPos = gridPosMap.get(edge.target);
+        if (!sPos || !tPos) return edge;
+        const dx = tPos.x - sPos.x;
+        const dy = tPos.y - sPos.y;
+        return {
+          ...edge,
+          sourceHandle: Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right-source" : "left-source") : (dy >= 0 ? "bottom-source" : "top-source"),
+          targetHandle: Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "left-target" : "right-target") : (dy >= 0 ? "top-target" : "bottom-target"),
+        };
+      });
+
       setNodes(gridNodes);
-      setEdges(edgesToLayout);
+      setEdges(fallbackEdges);
     }
   }, [fitView, setNodes, setEdges]);
 

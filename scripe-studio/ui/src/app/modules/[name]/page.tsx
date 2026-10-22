@@ -8,7 +8,7 @@ import {
   ArrowLeft, Blocks, Server, Globe, Layers, Database, Plus, Hammer,
   WifiOff, FileCode, ChevronRight, X, Trash2, Loader2, Component,
   Layout, Eye, Workflow, BookOpen, Link2, Check, AlertTriangle, Filter,
-  Sparkles, Download, Upload, FlaskConical, Zap,
+  Download, Upload, FlaskConical, Zap, Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { engineApi, type ModuleInfo, type FrontendModuleDetail, type FrontendModuleEntry } from "@/lib/engine-client";
@@ -19,20 +19,20 @@ import { serializeProperties } from "@/components/PropertyBuilder/PropertyBuilde
 import { EntityConfigBuilder } from "@/components/EntityBuilder/EntityConfigBuilder";
 import { LiveIdePreview } from "@/components/LiveIdePreview/LiveIdePreview";
 import {
-  BLUEPRINT_PRESETS,
   ENTITY_NAME_RE,
   downloadBlueprint,
   fromBlueprintJson,
-  fromModuleBlueprint,
   makeEntity,
   prop,
   toModuleBlueprint,
   type EntityDraft,
 } from "@/lib/blueprint";
+import { RelationsCanvas } from "@/components/RelationsCanvas";
+import type { ModuleBlueprint } from "@scripe/codegen";
 import { useBlueprintStore } from "@/stores/use-blueprint-store";
 import { toast } from "sonner";
 
-type DetailTab = "entities" | "frontend" | "actions";
+type DetailTab = "entities" | "relations" | "frontend" | "actions";
 
 const defaultEntities = (): EntityDraft[] => [
   makeEntity("Item", [
@@ -50,10 +50,12 @@ export default function ModuleDetailPage() {
   const setStoreBlueprint = useBlueprintStore((s) => s.setBlueprint);
   const setStoreWorkspaceModules = useBlueprintStore((s) => s.setWorkspaceModules);
   const [module, setModule] = useState<ModuleInfo | null>(null);
+  const [moduleBlueprint, setModuleBlueprint] = useState<ModuleBlueprint | null>(null);
   const [allModules, setAllModules] = useState<ModuleInfo[]>([]);
   const [allModuleNames, setAllModuleNames] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<DetailTab>("entities");
+  const [entitySearch, setEntitySearch] = useState("");
 
   // Add Feature Studio 3.0 state
   const [showAddFeature, setShowAddFeature] = useState(false);
@@ -90,18 +92,39 @@ export default function ModuleDetailPage() {
     );
   };
 
+  const createDefaultFeatureDraft = useCallback((existingNames: Set<string>): EntityDraft[] => {
+    let baseName = "Order";
+    if (existingNames.has(baseName.toLowerCase())) baseName = "Item";
+    let count = 1;
+    let candidate = baseName;
+    while (existingNames.has(candidate.toLowerCase())) {
+      candidate = `${baseName}${count++}`;
+    }
+    return [
+      makeEntity(candidate, [
+        prop("Title", "string"),
+        prop("Amount", "decimal", { minValue: 0, format: "money", uiWidget: "CurrencyInput" }),
+        prop("Status", "enum", { enumValues: ["Draft", "Active", "Archived"], defaultValue: "Draft", isIndexed: true, uiWidget: "Badge" }),
+      ]),
+    ];
+  }, []);
+
   useEffect(() => {
     if (!name) return;
-    setStoreBlueprint(
-      toModuleBlueprint({
-        module: name,
-        workspaceType: "Module",
-        contextScope: "TenantOnly",
-        featureFlag: featureFlag.trim() || undefined,
-        entities: featureEntities,
-      })
-    );
-  }, [name, featureFlag, featureEntities, setStoreBlueprint]);
+    if (showAddFeature) {
+      setStoreBlueprint(
+        toModuleBlueprint({
+          module: name,
+          workspaceType: "Module",
+          contextScope: "TenantOnly",
+          featureFlag: featureFlag.trim() || undefined,
+          entities: featureEntities,
+        })
+      );
+    } else if (moduleBlueprint) {
+      setStoreBlueprint(moduleBlueprint);
+    }
+  }, [name, featureFlag, featureEntities, showAddFeature, moduleBlueprint, setStoreBlueprint]);
 
   const refreshAll = useCallback(async () => {
     if (!connected || !name) return;
@@ -124,10 +147,7 @@ export default function ModuleDetailPage() {
         if (res.blueprint.module.featureFlag) {
           setFeatureFlag(res.blueprint.module.featureFlag);
         }
-        const draft = fromModuleBlueprint(res.blueprint);
-        if (draft.entities.length > 0) {
-          setFeatureEntities(draft.entities);
-        }
+        setModuleBlueprint(res.blueprint);
         setStoreBlueprint(res.blueprint);
       }
     }).catch(() => {});
@@ -321,10 +341,44 @@ export default function ModuleDetailPage() {
   }, [fe, module, activeFilters]);
   const filteredFeTotal = filteredFe ? filteredFe.pages.length + filteredFe.components.length + filteredFe.hooks.length + filteredFe.views.length + filteredFe.services.length : 0;
 
-  const tabs: { id: DetailTab; label: string; count: number }[] = [
+  const filteredEntities = useMemo(() => {
+    if (!module?.entities) return [];
+    if (!entitySearch.trim()) return module.entities;
+    return module.entities.filter((e) => e.toLowerCase().includes(entitySearch.toLowerCase()));
+  }, [module?.entities, entitySearch]);
+
+  const effectiveBlueprint = useMemo(() => {
+    if (moduleBlueprint && moduleBlueprint.entities && moduleBlueprint.entities.length > 0) {
+      return moduleBlueprint;
+    }
+    if (module && module.entities && module.entities.length > 0) {
+      return {
+        module: {
+          name: module.name,
+          namespace: `SCRIPE.Modules.${module.name}`,
+          backendPath: `SCRIPE-Backend/src/Modules/${module.name}`,
+          frontendPath: `src/modules/${module.name.toLowerCase()}`,
+        },
+        entities: module.entities.map((entName) => ({
+          name: entName,
+          tableName: entName,
+          schema: module.name.toLowerCase(),
+          properties: [
+            { name: "Id", type: "guid", isRequired: true, isKey: true },
+            { name: "Title", type: "string", isRequired: true },
+          ],
+          relations: [],
+        })),
+      } as unknown as ModuleBlueprint;
+    }
+    return undefined;
+  }, [moduleBlueprint, module]);
+
+  const tabs: { id: DetailTab; label: string; count?: number }[] = [
     { id: "entities", label: "Entities", count: module?.entities.length ?? 0 },
+    { id: "relations", label: "Relations & ERD", count: effectiveBlueprint?.entities?.reduce((acc, e) => acc + (e.relations?.length ?? 0), 0) ?? 0 },
     { id: "frontend", label: "Frontend", count: feTotal },
-    { id: "actions", label: "Actions", count: 0 },
+    { id: "actions", label: "Actions" },
   ];
 
   const primaryEntity = featureEntities[0];
@@ -351,26 +405,12 @@ export default function ModuleDetailPage() {
             <button
               onClick={() => {
                 const hasNew = featureEntities.some((e) => !existingEntityNames.has(e.name.trim().toLowerCase()));
-                if (!hasNew) {
-                  let nextNum = 1;
-                  while (
-                    existingEntityNames.has(`Entity${nextNum}`.toLowerCase()) ||
-                    featureEntities.some((e) => e.name.toLowerCase() === `Entity${nextNum}`.toLowerCase())
-                  ) {
-                    nextNum++;
-                  }
-                  setFeatureEntities((prev) => [
-                    ...prev,
-                    makeEntity(`Entity${nextNum}`, [
-                      prop("Title", "string"),
-                      prop("Amount", "decimal", { minValue: 0, format: "money", uiWidget: "CurrencyInput" }),
-                      prop("Status", "enum", { enumValues: ["Draft", "Active", "Archived"], defaultValue: "Draft", isIndexed: true, uiWidget: "Badge" }),
-                    ]),
-                  ]);
+                if (!hasNew || featureEntities.length === 0) {
+                  setFeatureEntities(createDefaultFeatureDraft(existingEntityNames));
                 }
                 setShowAddFeature(true);
               }}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-violet-500 text-white hover:bg-violet-600 transition-all cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-violet-600 text-white hover:bg-violet-500 shadow-md shadow-violet-600/30 transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Add Feature
             </button>
@@ -390,42 +430,57 @@ export default function ModuleDetailPage() {
         <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
           className="glass-card p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgb(var(--border-subtle))] pb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-violet-500/10 border border-violet-500/20 flex items-center justify-center text-violet-400">
-                <Blocks className="w-4 h-4" />
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-400">
+                <Plus className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[rgb(var(--text-primary))]">Scaffold Full-Option Feature(s) into {name} — Studio 3.0</h3>
-                <p className="text-xs text-[rgb(var(--text-muted))]">DDD AggregateRoot, Searchable FK Relations, RBAC Matrix, Custom Endpoints, Zod + Zustand + TanStack Query</p>
+                <h3 className="text-base font-bold text-[rgb(var(--text-primary))]">
+                  Add Feature to {name}
+                </h3>
+                <p className="text-xs text-[rgb(var(--text-muted))]">
+                  Define new entity schema, relations, and preview full CQRS code stack
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
-              <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-              {BLUEPRINT_PRESETS.map((p) => (
-                <button key={p.id} type="button" onClick={() => setFeatureEntities(p.build())} title={p.description}
-                  className="px-2 py-1 rounded-lg text-[10px] font-medium border border-violet-500/25 text-violet-300 hover:bg-violet-500/15 cursor-pointer">
-                  {p.label}
-                </button>
-              ))}
-              <input ref={fileRef} type="file" accept=".json,application/json" className="hidden"
-                onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImportBlueprint(f); e.target.value = ""; }} />
-              <button type="button" onClick={() => fileRef.current?.click()}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-medium border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--surface-hover))] cursor-pointer">
-                <Upload className="w-3 h-3" /> Import .scripe-blueprint.json
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleImportBlueprint(f);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-medium border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--surface-hover))] cursor-pointer"
+              >
+                <Upload className="w-3 h-3" /> Import Draft
               </button>
-              <button type="button"
+              <button
+                type="button"
                 onClick={() => downloadBlueprint({ module: name || "Module", workspaceType: "Module", contextScope: "TenantOnly", featureFlag, entities: featureEntities })}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-medium border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--surface-hover))] cursor-pointer">
-                <Download className="w-3 h-3" /> Export
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-medium border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--surface-hover))] cursor-pointer"
+              >
+                <Download className="w-3 h-3" /> Export Draft
               </button>
-              <button onClick={() => setShowAddFeature(false)} className="p-1 rounded-lg hover:bg-[rgb(var(--surface-hover))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))] cursor-pointer">
+              <button
+                onClick={() => setShowAddFeature(false)}
+                className="p-1 rounded-lg hover:bg-[rgb(var(--surface-hover))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))] cursor-pointer"
+                title="Close Add Feature"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left 7 Columns: Full EntityConfigBuilder + Scope & Execution Options */}
+            {/* Left 7 Columns: Full EntityConfigBuilder */}
             <div className="lg:col-span-7 space-y-4 min-w-0">
               <div className="p-4 rounded-xl bg-black/10 border border-[rgb(var(--border-subtle))]">
                 <EntityConfigBuilder
@@ -437,65 +492,6 @@ export default function ModuleDetailPage() {
                   existingModuleEntities={module?.entities ?? []}
                 />
               </div>
-
-              {/* Scope & Execution Flags */}
-              <div className="p-3.5 rounded-xl bg-black/15 border border-[rgb(var(--border-subtle))] space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-[10px] text-[rgb(var(--text-muted))] mb-1 block">Target Scope</label>
-                    <div className="flex gap-1">
-                      {(["full", "backend", "frontend"] as const).map((s) => (
-                        <button key={s} type="button" onClick={() => setFeatureScope(s)}
-                          className={cn(
-                            "flex-1 py-1 rounded-lg text-[10px] font-medium border capitalize cursor-pointer",
-                            featureScope === s
-                              ? "bg-violet-500/20 text-violet-300 border-violet-500/40"
-                              : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))]"
-                          )}>
-                          {s}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-[rgb(var(--text-muted))] mb-1 block">Feature Flag Gate</label>
-                    <input
-                      value={featureFlag}
-                      onChange={e => setFeatureFlag(e.target.value)}
-                      placeholder={`Enable_${name}_${primaryEntity?.name || "Feature"}`}
-                      className="w-full px-2.5 py-1 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-[rgb(var(--text-primary))] outline-none focus:border-violet-500"
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-end gap-1.5">
-                    <label className={cn("px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer",
-                      featureNoController ? "bg-amber-500/15 text-amber-300 border-amber-500/30" : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))]")}>
-                      <input type="checkbox" className="sr-only" checked={featureNoController} onChange={e => setFeatureNoController(e.target.checked)} />
-                      No Controller
-                    </label>
-                    <label className={cn("px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer",
-                      featureNoCleaner ? "bg-amber-500/15 text-amber-300 border-amber-500/30" : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))]")}>
-                      <input type="checkbox" className="sr-only" checked={featureNoCleaner} onChange={e => setFeatureNoCleaner(e.target.checked)} />
-                      No Cleaner Job
-                    </label>
-                    <label className={cn("px-2 py-1 rounded-lg border text-[10px] font-medium cursor-pointer",
-                      featureDryRun ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30" : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))]")}>
-                      <input type="checkbox" className="sr-only" checked={featureDryRun} onChange={e => setFeatureDryRun(e.target.checked)} />
-                      Dry Run
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              <button onClick={handleAddFeature} disabled={addingFeature || !entitiesValid || newEntities.length === 0}
-                className="w-full py-2.5 rounded-xl bg-violet-500 text-white text-sm font-semibold hover:bg-violet-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 shadow-lg shadow-violet-500/20 cursor-pointer">
-                {addingFeature ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Scaffolding {newEntities.length} New Feature{newEntities.length > 1 ? "s" : ""}...</>
-                ) : newEntities.length > 0 ? (
-                  `${featureDryRun ? "Preview (Dry-Run)" : "Scaffold"} ${newEntities.length} Feature${newEntities.length > 1 ? "s" : ""} (${newEntities.map(e => e.name).join(", ")})`
-                ) : (
-                  `All Features Exist · Click "+ Add Entity" to Add New Feature`
-                )}
-              </button>
             </div>
 
             {/* Right 5 Columns: Sticky Locked Live IDE 3.0 Preview */}
@@ -511,6 +507,107 @@ export default function ModuleDetailPage() {
                 targetStack={featureScope}
                 existingEntityNames={existingEntityNames}
               />
+            </div>
+          </div>
+
+          {/* Sleek Compact Bottom Action Bar */}
+          <div className="p-3 bg-black/40 border border-[rgb(var(--border-subtle))] rounded-xl flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-3 flex-wrap">
+              {/* Target Stack Switch */}
+              <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-[rgb(var(--border-subtle))] text-[11px]">
+                <span className="text-[10px] text-[rgb(var(--text-muted))] uppercase font-mono px-1.5">Stack:</span>
+                {(["full", "backend", "frontend"] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setFeatureScope(s)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer capitalize",
+                      featureScope === s
+                        ? "bg-violet-600 text-white shadow-sm"
+                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                    )}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+
+              {/* Execution Chips */}
+              <div className="flex items-center gap-1.5">
+                <label className={cn(
+                  "flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition select-none",
+                  featureDryRun
+                    ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
+                    : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-white/5"
+                )}>
+                  <input
+                    type="checkbox"
+                    className="sr-only"
+                    checked={featureDryRun}
+                    onChange={(e) => setFeatureDryRun(e.target.checked)}
+                  />
+                  <Eye className="w-3 h-3" /> Dry Run
+                </label>
+
+                <label className={cn(
+                  "flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition select-none",
+                  featureNoController
+                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                    : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-white/5"
+                )}>
+                  <input
+                    type="checkbox"
+                    className="sr-only"
+                    checked={featureNoController}
+                    onChange={(e) => setFeatureNoController(e.target.checked)}
+                  />
+                  No Controller
+                </label>
+
+                <label className={cn(
+                  "flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition select-none",
+                  featureNoCleaner
+                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                    : "text-[rgb(var(--text-muted))] border-[rgb(var(--border-subtle))] hover:bg-white/5"
+                )}>
+                  <input
+                    type="checkbox"
+                    className="sr-only"
+                    checked={featureNoCleaner}
+                    onChange={(e) => setFeatureNoCleaner(e.target.checked)}
+                  />
+                  No Cleaner Job
+                </label>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddFeature(false)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[rgb(var(--border-subtle))] text-[rgb(var(--text-secondary))] hover:bg-white/5 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleAddFeature}
+                disabled={addingFeature || !entitiesValid || newEntities.length === 0}
+                className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-md shadow-violet-600/30 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer transition-all"
+              >
+                {addingFeature ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Scaffolding {newEntities[0]?.name}...
+                  </>
+                ) : (
+                  <>
+                    <Hammer className="w-3.5 h-3.5" />
+                    {featureDryRun ? "Preview Dry Run" : "Scaffold Feature"} ({newEntities[0]?.name || "Entity"})
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </motion.div>
@@ -564,7 +661,7 @@ export default function ModuleDetailPage() {
                     : "text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-secondary))]"
                 )}>
                 {t.label}
-                {t.count > 0 && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[rgb(var(--surface-base))]">{t.count}</span>}
+                {(t.count ?? 0) > 0 && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[rgb(var(--surface-base))]">{t.count}</span>}
               </button>
             ))}
           </div>
@@ -573,14 +670,45 @@ export default function ModuleDetailPage() {
           <motion.div key={tab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
             {tab === "entities" ? (
               <div className="glass-card p-5">
-                <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))] mb-3">
-                  Entities ({module.entities.length})
-                </h3>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">
+                      Entities ({module.entities.length})
+                    </h3>
+                    <p className="text-xs text-[rgb(var(--text-muted))]">
+                      Inspecting existing entities in {name}. Click Evolve to add properties or Test to generate test suites.
+                    </p>
+                  </div>
+                  {module.entities.length > 0 && (
+                    <div className="relative w-full sm:w-64">
+                      <Search className="w-3.5 h-3.5 text-[rgb(var(--text-muted))] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={entitySearch}
+                        onChange={(e) => setEntitySearch(e.target.value)}
+                        placeholder="Filter entities..."
+                        className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] placeholder:text-[rgb(var(--text-muted))] focus:outline-none focus:ring-1 focus:ring-violet-500/50"
+                      />
+                      {entitySearch && (
+                        <button
+                          type="button"
+                          onClick={() => setEntitySearch("")}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))] text-xs p-1"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {module.entities.length === 0 ? (
                   <p className="text-xs text-[rgb(var(--text-muted))] text-center py-4">No entities found — add a feature to get started</p>
+                ) : filteredEntities.length === 0 ? (
+                  <p className="text-xs text-[rgb(var(--text-muted))] text-center py-4">No entities match &quot;{entitySearch}&quot;</p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                    {module.entities.map(entity => (
+                    {filteredEntities.map(entity => (
                       <div key={entity}
                         className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-[rgb(var(--surface-base))] hover:bg-[rgb(var(--surface-hover))] transition-colors text-xs group">
                         <FileCode className="w-3.5 h-3.5 text-blue-400 shrink-0" />
@@ -607,6 +735,35 @@ export default function ModuleDetailPage() {
                     ))}
                   </div>
                 )}
+              </div>
+            ) : tab === "relations" ? (
+              <div className="glass-card p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">
+                      Relations &amp; Entity Relationship Diagram (ERD)
+                    </h3>
+                    <p className="text-xs text-[rgb(var(--text-muted))]">
+                      Visual schema for {name} ({effectiveBlueprint?.entities?.length ?? module.entities.length} entities). Double-click or drag nodes to inspect relations.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => router.push(`/architecture?module=${encodeURIComponent(name!)}`)}
+                      className="px-3 py-1.5 rounded-lg border border-[rgb(var(--border-subtle))] hover:bg-white/5 text-xs text-[rgb(var(--text-secondary))] flex items-center gap-1.5 transition-all cursor-pointer"
+                    >
+                      <Workflow className="w-3.5 h-3.5 text-violet-400" /> Open Full Canvas
+                    </button>
+                  </div>
+                </div>
+
+                <div className="h-[640px] rounded-xl border border-[rgb(var(--border-subtle))] bg-slate-950/60 overflow-hidden relative">
+                  <RelationsCanvas
+                    blueprint={effectiveBlueprint}
+                    workspaceModules={allModules.map((m) => ({ module: m.name, entities: m.entities }))}
+                    readOnly={true}
+                  />
+                </div>
               </div>
             ) : tab === "frontend" ? (
               <div className="glass-card p-5 space-y-4">

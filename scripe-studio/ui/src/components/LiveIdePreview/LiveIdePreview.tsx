@@ -72,6 +72,9 @@ export function defaultWidget(p: PropertyItem): string {
 }
 
 export function generateCqrsDiagram(entities: PreviewEntity[]): string {
+  if (!entities || entities.length === 0) {
+    return "flowchart LR\n  empty[\"No entities defined (Bare Skeleton)\"]";
+  }
   const out = ["flowchart LR"];
   for (const e of entities) {
     const n = e.name;
@@ -94,6 +97,85 @@ export function generateCqrsDiagram(entities: PreviewEntity[]): string {
     }
   }
   return out.join("\n");
+}
+
+export function generateSqlDdl(blueprint: ModuleBlueprint): string {
+  const schema = (blueprint.module.name || "App").toLowerCase();
+  const lines: string[] = [
+    `-- =============================================================================`,
+    `-- SCRIPE Migration DDL Preview: ${blueprint.module.name}`,
+    `-- Multi-DB Target: PostgreSQL / SQL Server Compatible`,
+    `-- =============================================================================\n`,
+    `CREATE SCHEMA IF NOT EXISTS "${schema}";\n`,
+  ];
+
+  if (!blueprint.entities || blueprint.entities.length === 0) {
+    lines.push(`-- Bare skeleton: No entity tables defined yet.`);
+    lines.push(`-- Add an entity to preview table schema and indexes.`);
+    return lines.join("\n");
+  }
+
+  for (const entity of blueprint.entities) {
+    const tableName = plural(entity.name);
+    lines.push(`-- Table: ${schema}.${tableName}`);
+    lines.push(`CREATE TABLE IF NOT EXISTS "${schema}"."${tableName}" (`);
+    lines.push(`    "Id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),`);
+    lines.push(`    "TenantId" UUID NOT NULL,`);
+
+    for (const prop of entity.properties || []) {
+      let sqlType = "VARCHAR(255)";
+      if (prop.type === "int") sqlType = "INTEGER";
+      else if (prop.type === "decimal") {
+        const p = prop.precision?.[0] ?? 18;
+        const s = prop.precision?.[1] ?? 2;
+        sqlType = `NUMERIC(${p}, ${s})`;
+      } else if (prop.type === "bool") sqlType = "BOOLEAN";
+      else if (prop.type === "datetime") sqlType = "TIMESTAMP WITH TIME ZONE";
+      else if (prop.type === "guid") sqlType = "UUID";
+      else if (prop.type === "enum") sqlType = "VARCHAR(50)";
+      else if (prop.type === "json") sqlType = "JSONB";
+      else if (prop.type === "string") {
+        sqlType = prop.maxLength ? `VARCHAR(${prop.maxLength})` : "TEXT";
+      }
+
+      const nullability = prop.required && !prop.isNullable ? "NOT NULL" : "NULL";
+      const unique = prop.unique ? " UNIQUE" : "";
+      const defaultVal = prop.defaultValue ? ` DEFAULT '${prop.defaultValue}'` : "";
+      lines.push(`    "${prop.name}" ${sqlType} ${nullability}${unique}${defaultVal},`);
+    }
+
+    lines.push(`    "CreatedAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,`);
+    lines.push(`    "CreatedBy" UUID NULL,`);
+    lines.push(`    "UpdatedAt" TIMESTAMP WITH TIME ZONE NULL,`);
+    lines.push(`    "UpdatedBy" UUID NULL,`);
+    lines.push(`    "IsDeleted" BOOLEAN NOT NULL DEFAULT FALSE,`);
+    lines.push(`    "DeletedAt" TIMESTAMP WITH TIME ZONE NULL,`);
+    lines.push(`    "DeletedBy" UUID NULL,`);
+    lines.push(`    "RowVersion" BYTEA NOT NULL DEFAULT '\\x'`);
+    lines.push(`);\n`);
+
+    // Indexes
+    lines.push(`CREATE INDEX IF NOT EXISTS "IX_${tableName}_TenantId" ON "${schema}"."${tableName}" ("TenantId");`);
+    lines.push(`CREATE INDEX IF NOT EXISTS "IX_${tableName}_IsDeleted" ON "${schema}"."${tableName}" ("IsDeleted");`);
+
+    for (const prop of entity.properties || []) {
+      if (prop.indexed) {
+        lines.push(`CREATE INDEX IF NOT EXISTS "IX_${tableName}_${prop.name}" ON "${schema}"."${tableName}" ("${prop.name}");`);
+      }
+    }
+
+    if (entity.indexes) {
+      for (const idx of entity.indexes) {
+        const cols = idx.columns.map((c) => `"${c}"`).join(", ");
+        const idxName = idx.name || `IX_${tableName}_${idx.columns.join("_")}`;
+        const u = idx.unique ? "UNIQUE " : "";
+        lines.push(`CREATE ${u}INDEX IF NOT EXISTS "${idxName}" ON "${schema}"."${tableName}" (${cols});`);
+      }
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n");
 }
 
 export interface PreviewEntityInput {
@@ -196,7 +278,18 @@ function sampleValue(p: PropertyItem, i: number): string {
   }
 }
 
-function MockupView({ entity }: { entity: PreviewEntity }) {
+function MockupView({ entity }: { entity?: PreviewEntity }) {
+  if (!entity || !entity.properties || entity.properties.length === 0) {
+    return (
+      <div className="p-12 flex flex-col items-center justify-center text-center text-xs text-[rgb(var(--text-muted))] space-y-2">
+        <LayoutTemplate className="w-10 h-10 text-slate-500/50 mb-1" />
+        <p className="font-semibold text-slate-300 text-sm">No Entity Available for UI Mockup</p>
+        <p className="text-[11px] text-slate-400 max-w-sm">
+          Add an entity with properties to preview its auto-generated table, search/filter bars, and forms.
+        </p>
+      </div>
+    );
+  }
   const cols = entity.properties.filter((p) => p.name.trim() && p.showInList !== false && p.relationshipType !== "one-to-many-collection");
   const fields = entity.properties.filter((p) => p.name.trim() && p.showInForm !== false && p.relationshipType !== "one-to-many-collection" && !p.isComputed);
   const [selected, setSelected] = useState<string | null>("0");
@@ -558,12 +651,35 @@ export function LiveIdePreview({
     return combined;
   }, [newFiles, modifiedFiles, targetStack]);
 
-  const er = useMemo(() => renderErdMermaid(blueprint), [blueprint]);
+  const ddlFile: VirtualFile = useMemo(() => {
+    return {
+      id: "schema-ddl-migration",
+      path: `src/Modules/${mod}/${mod}.Infrastructure/Persistence/Migrations/${mod}_DDL_Migration.sql`,
+      name: `${mod}_DDL_Migration.sql`,
+      language: "diff",
+      status: "NEW",
+      content: generateSqlDdl(blueprint),
+    };
+  }, [mod, blueprint]);
+
+  const er = useMemo(() => {
+    if (!blueprint.entities || blueprint.entities.length === 0) {
+      return "erDiagram\n    EMPTY_MODULE {\n        string Status \"No Entities\"\n    }";
+    }
+    return renderErdMermaid(blueprint);
+  }, [blueprint]);
   const cqrs = useMemo(() => generateCqrsDiagram(model), [model]);
 
   const baseFiles = useMemo(() => {
-    return allFiles.filter((f) => (activeTab === "diff" ? f.status === "MODIFIED" : f.status === "NEW"));
-  }, [allFiles, activeTab]);
+    if (activeTab === "diff") {
+      const diffs = allFiles.filter((f) => f.status === "MODIFIED");
+      if (targetStack !== "frontend") {
+        return [ddlFile, ...diffs];
+      }
+      return diffs;
+    }
+    return allFiles.filter((f) => f.status === "NEW");
+  }, [allFiles, activeTab, targetStack, ddlFile]);
 
   const visible = useMemo(() => {
     if (activeTab === "diff") return baseFiles;
@@ -593,7 +709,7 @@ export function LiveIdePreview({
       .map((e) => {
         const dsl = serializeProperties(e.properties);
         const flags: string[] = [];
-        if (e.paradigm === "ddd") flags.push("--paradigm ddd");
+        if (e.paradigm === "standard") flags.push("--paradigm standard");
         if (e.enterprise?.webhooks) flags.push("--with-webhooks");
         if (e.enterprise && !e.enterprise.cache) flags.push("--no-cache");
         if (e.enterprise?.multiTenant) flags.push("--requires-tenant-context");
@@ -661,77 +777,83 @@ export function LiveIdePreview({
 
       {(activeTab === "code" || activeTab === "diff") && (
         <div className="flex-1 flex overflow-hidden">
-          <div className="w-64 border-r border-[rgb(var(--border-subtle))] bg-black/10 overflow-y-auto p-2 space-y-1">
-            <div className="text-[10px] font-mono text-[rgb(var(--text-muted))] uppercase px-2 py-1 flex items-center justify-between">
-              <span className="flex items-center gap-1">
-                <FolderTree className="w-3 h-3 text-violet-400" />
-                {activeTab === "diff" ? "Modified Files" : "Planned Changes"}
-              </span>
-              <span className="text-violet-300 font-mono">({visible.length})</span>
+          <div className="w-64 border-r border-[rgb(var(--border-subtle))] bg-black/10 flex flex-col shrink-0">
+            {/* Pinned Top Header with Title and prominently visible Sub-tabs */}
+            <div className="p-2 border-b border-[rgb(var(--border-subtle))] bg-black/20 space-y-2 shrink-0">
+              <div className="text-[10px] font-mono text-[rgb(var(--text-muted))] uppercase px-1 flex items-center justify-between">
+                <span className="flex items-center gap-1">
+                  <FolderTree className="w-3 h-3 text-violet-400" />
+                  {activeTab === "diff" ? "Diff & Migration DDL" : "Files Tree"}
+                </span>
+                <span className="text-violet-300 font-mono">({visible.length})</span>
+              </div>
+
+              {/* Prominent Stack Sub-tabs for Code tab: All / .NET / TS */}
+              {activeTab === "code" && (
+                <div className="grid grid-cols-3 gap-1 p-1 bg-black/40 rounded-lg border border-[rgb(var(--border-subtle))]">
+                  <button
+                    type="button"
+                    onClick={() => setCodeSubTab("all")}
+                    className={cn(
+                      "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                      codeSubTab === "all"
+                        ? "bg-violet-600 text-white font-semibold shadow-sm"
+                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                    )}
+                    title={`All Files (${baseFiles.length})`}
+                  >
+                    All ({baseFiles.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCodeSubTab("backend")}
+                    className={cn(
+                      "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                      codeSubTab === "backend"
+                        ? "bg-emerald-600 text-white font-semibold shadow-sm"
+                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                    )}
+                    title={`.NET Backend (${baseFiles.filter((f) => isBackendFile(f.path)).length})`}
+                  >
+                    .NET ({baseFiles.filter((f) => isBackendFile(f.path)).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCodeSubTab("frontend")}
+                    className={cn(
+                      "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                      codeSubTab === "frontend"
+                        ? "bg-blue-600 text-white font-semibold shadow-sm"
+                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                    )}
+                    title={`Frontend TS (${baseFiles.filter((f) => isFrontendFile(f.path)).length})`}
+                  >
+                    TS ({baseFiles.filter((f) => isFrontendFile(f.path)).length})
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Sub-tabs for Code tab: All / Backend (.NET) / Frontend (TS) */}
-            {activeTab === "code" && (
-              <div className="grid grid-cols-3 gap-1 p-1 bg-black/30 rounded-lg border border-[rgb(var(--border-subtle))] mb-2">
-                <button
-                  type="button"
-                  onClick={() => setCodeSubTab("all")}
-                  className={cn(
-                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
-                    codeSubTab === "all"
-                      ? "bg-violet-500/25 text-violet-200 border border-violet-500/40"
-                      : "text-[rgb(var(--text-muted))] hover:text-white"
-                  )}
-                  title={`All Files (${baseFiles.length})`}
-                >
-                  All ({baseFiles.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCodeSubTab("backend")}
-                  className={cn(
-                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
-                    codeSubTab === "backend"
-                      ? "bg-emerald-500/25 text-emerald-200 border border-emerald-500/40"
-                      : "text-[rgb(var(--text-muted))] hover:text-white"
-                  )}
-                  title={`.NET Backend Files (${baseFiles.filter((f) => isBackendFile(f.path)).length})`}
-                >
-                  .NET ({baseFiles.filter((f) => isBackendFile(f.path)).length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCodeSubTab("frontend")}
-                  className={cn(
-                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
-                    codeSubTab === "frontend"
-                      ? "bg-blue-500/25 text-blue-200 border border-blue-500/40"
-                      : "text-[rgb(var(--text-muted))] hover:text-white"
-                  )}
-                  title={`Frontend TS Files (${baseFiles.filter((f) => isFrontendFile(f.path)).length})`}
-                >
-                  TS ({baseFiles.filter((f) => isFrontendFile(f.path)).length})
-                </button>
-              </div>
-            )}
-            {visible.length === 0 ? (
-              <div className="p-4 text-center text-xs text-[rgb(var(--text-muted))] space-y-1">
-                <p className="font-semibold text-slate-300">All features already scaffolded</p>
-                <p className="text-[11px]">Click &quot;+ Add Entity&quot; above to preview generated code for new features.</p>
-              </div>
-            ) : (
-              visible.map((file) => (
-                <button key={file.id} type="button" onClick={() => setSelectedFileId(file.id)}
-                  className={cn("w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer",
-                    selected?.id === file.id ? "bg-violet-500/15 border border-violet-500/30 text-violet-200" : "hover:bg-[rgb(var(--surface-elevated))] text-[rgb(var(--text-secondary))]")}>
-                  {file.status === "NEW" ? <FilePlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <FileEdit className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-                  <div className="truncate flex-1">
-                    <div className="font-mono text-[11px] truncate">{file.name}</div>
-                    <div className="text-[9px] text-[rgb(var(--text-muted))] truncate">{file.path}</div>
-                  </div>
-                </button>
-              ))
-            )}
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {visible.length === 0 ? (
+                <div className="p-4 text-center text-xs text-[rgb(var(--text-muted))] space-y-1">
+                  <p className="font-semibold text-slate-300">All features already scaffolded</p>
+                  <p className="text-[11px]">Click &quot;+ Add Feature&quot; above to preview generated code for new features.</p>
+                </div>
+              ) : (
+                visible.map((file) => (
+                  <button key={file.id} type="button" onClick={() => setSelectedFileId(file.id)}
+                    className={cn("w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer",
+                      selected?.id === file.id ? "bg-violet-500/15 border border-violet-500/30 text-violet-200" : "hover:bg-[rgb(var(--surface-elevated))] text-[rgb(var(--text-secondary))]")}>
+                    {file.status === "NEW" ? <FilePlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <FileEdit className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                    <div className="truncate flex-1">
+                      <div className="font-mono text-[11px] truncate">{file.name}</div>
+                      <div className="text-[9px] text-[rgb(var(--text-muted))] truncate">{file.path}</div>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
           </div>
           <div className="flex-1 flex flex-col overflow-hidden">
             {selected ? (
@@ -742,15 +864,30 @@ export function LiveIdePreview({
                 </div>
                 <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed">
                   <pre>
-                    {selected.content.split("\n").map((line, idx) => (
-                      <div key={idx} className={cn("flex gap-3 px-1 rounded",
-                        selected.language === "diff" && line.startsWith("+") && "bg-emerald-500/15 text-emerald-300",
-                        selected.language === "diff" && line.startsWith("-") && "bg-red-500/15 text-red-300",
-                        selected.language === "diff" && line.startsWith("@") && "text-cyan-400 font-bold")}>
-                        <span className="w-8 select-none text-right opacity-50 shrink-0">{idx + 1}</span>
-                        <span className="flex-1 whitespace-pre">{line || " "}</span>
-                      </div>
-                    ))}
+                    {selected.content.split("\n").map((line, idx) => {
+                      const isDiff = selected.language === "diff" || selected.content.includes("@@");
+                      const isAdd = isDiff && line.startsWith("+") && !line.startsWith("+++");
+                      const isDel = isDiff && line.startsWith("-") && !line.startsWith("---");
+                      const isHunk = isDiff && line.startsWith("@");
+                      const isComment = line.startsWith("--");
+                      return (
+                        <div
+                          key={idx}
+                          className={cn(
+                            "flex gap-3 px-1 rounded transition-colors",
+                            isAdd && "bg-emerald-500/15 text-emerald-300 font-medium",
+                            isDel && "bg-rose-500/15 text-rose-300 font-medium",
+                            isHunk && "bg-cyan-950/40 text-cyan-300 font-bold border-y border-cyan-800/40 my-0.5",
+                            isComment && "text-slate-500 italic"
+                          )}
+                        >
+                          <span className="w-8 select-none text-right opacity-40 shrink-0 text-[10px] font-mono">
+                            {idx + 1}
+                          </span>
+                          <span className="flex-1 whitespace-pre font-mono">{line || " "}</span>
+                        </div>
+                      );
+                    })}
                   </pre>
                 </div>
               </>

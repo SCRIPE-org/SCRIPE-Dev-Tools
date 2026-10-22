@@ -93,6 +93,9 @@ export const CustomEndpointSpecSchema = z.object({
   })).optional(),
   responseType: z.string().optional(),
   emitsEvent: z.string().optional(),
+  permission: z.string().optional(),
+  rateLimit: z.string().optional(),
+  requestFields: z.union([z.array(z.string()), z.string()]).optional(),
 });
 
 export const SecuritySpecSchema = z.object({

@@ -165,10 +165,13 @@ public class {{entity.namePlural}}Controller : ControllerBase
     /// {{#if summary}}{{summary}}{{else}}{{name}} endpoint{{/if}}
     /// </summary>
     [Http{{#if (eq method "GET")}}Get{{else if (eq method "POST")}}Post{{else if (eq method "PUT")}}Put{{else if (eq method "DELETE")}}Delete{{else}}Patch{{/if}}("{{route}}")]
-    [PermissionRequired("{{../entity.kebabNamePlural}}.{{#if (eq method "GET")}}view{{else}}update{{/if}}")]
-    public Task<IActionResult> {{name}}(CancellationToken ct = default)
+    {{#if rateLimit}}
+    [EnableRateLimiting("{{rateLimit}}")]
+    {{/if}}
+    [PermissionRequired("{{#if permission}}{{permission}}{{else}}{{../entity.kebabNamePlural}}.{{#if (eq method "GET")}}view{{else}}update{{/if}}{{/if}}")]
+    public Task<IActionResult> {{name}}({{#if hasIdParam}}string id, {{/if}}CancellationToken ct = default)
     {
-        return Task.FromResult<IActionResult>(Ok(new { action = "{{name}}" }));
+        return Task.FromResult<IActionResult>(Ok(new { action = "{{name}}"{{#if hasIdParam}}, id{{/if}} }));
     }
     {{/each}}
 }

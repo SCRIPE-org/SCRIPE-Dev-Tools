@@ -1,7 +1,9 @@
 /**
  * {{module.name}} Module Public Exports
  */
-
+{{#if withNoEntity}}
+// Bare skeleton module - add features with: scripe new-feature {{module.name}} <Entity>
+{{else}}
 // Views
 export { {{entity.name}}ListView } from "./src/presentation/views/{{entity.name}}ListView";
 
@@ -11,3 +13,4 @@ export type { {{entity.name}}Data } from "./src/domain/entities/{{entity.name}}"
 
 // Interfaces
 export type { I{{entity.name}}Repository } from "./src/domain/interfaces/I{{entity.name}}Repository";
+{{/if}}

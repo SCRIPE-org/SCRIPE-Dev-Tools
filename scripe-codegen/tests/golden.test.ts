@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { renderModule } from "../src/renderers/render-module.js";
 import { renderArtifact } from "../src/renderers/render-artifact.js";
+import { getWiringIntentPath, applyWiringIntentToContent } from "../src/wiring-intents.js";
 import { renderErd } from "../src/erd/render-erd.js";
 import type { BlueprintV1 } from "../src/types.js";
 
@@ -634,6 +635,42 @@ describe("renderArtifact comprehensive generator coverage", () => {
     expect(entity).toContain("public decimal UnitPrice { get; set; }");
     expect(config).toBeTruthy();
     expect(config).toContain("builder.Property(e => e.Sku).IsRequired().HasMaxLength(50);");
+  });
+
+  it("wires middleware into MiddlewarePipeline.cs rather than Program.cs", () => {
+    const intent = { kind: "program-middleware" as const, name: "TenantValidation", order: "BeforeAuth" as const };
+    const targetPath = getWiringIntentPath(intent);
+    expect(targetPath).toBe("SCRIPE-Backend/src/Host/API/Extensions/MiddlewarePipeline.cs");
+
+    const samplePipeline = `public static void ConfigureMiddlewarePipeline(this WebApplication app, IConfiguration configuration)\n{\n        app.UseForwardedHeadersConfiguration();\n        app.UseAuthentication();\n        app.UseAuthorization();\n        app.MapControllers();\n}\n`;
+    const wired = applyWiringIntentToContent(intent, samplePipeline);
+    expect(wired).toContain("app.UseMiddleware<API.Middleware.TenantValidationMiddleware>();");
+    expect(wired).toContain("app.UseMiddleware<API.Middleware.TenantValidationMiddleware>();\n        app.UseAuthentication();");
+  });
+
+  it("generates single-sided Range attributes with double.MaxValue and int.MaxValue", () => {
+    const bp: BlueprintV1 = {
+      $schema: "https://scripe.dev/schemas/blueprint.v1.json",
+      version: 1,
+      module: { name: "Store", stack: "full" },
+      entities: [
+        {
+          name: "Product",
+          paradigm: "ddd",
+          properties: [
+            { name: "Price", type: "decimal", required: true, min: 0 },
+            { name: "MinAge", type: "int", required: true, min: 18 },
+            { name: "MaxScore", type: "int", required: true, max: 100 },
+          ],
+        },
+      ],
+    };
+
+    const out = renderModule(bp);
+    const entityCode = findContent(out.files, "Product.cs");
+    expect(entityCode).toContain("[Range(0, double.MaxValue)]");
+    expect(entityCode).toContain("[Range(18, int.MaxValue)]");
+    expect(entityCode).toContain("[Range(int.MinValue, 100)]");
   });
 });
 

@@ -139,15 +139,28 @@ export function applyWiringIntentToContent(intent: WiringIntent, content: string
 
     case "program-middleware": {
       const mwCall = `app.UseMiddleware<API.Middleware.${intent.name}Middleware>();`;
-      if (content.includes(mwCall) || content.includes(`UseMiddleware<${intent.name}Middleware>`)) return content;
+      if (
+        content.includes(mwCall) ||
+        content.includes(`UseMiddleware<${intent.name}Middleware>`) ||
+        content.includes(`UseMiddleware<API.Middleware.${intent.name}Middleware>`) ||
+        content.includes(`app.Use${intent.name}()`)
+      ) {
+        return content;
+      }
       if (intent.order === "BeforeAuth" && content.includes("app.UseAuthentication();")) {
-        return content.replace("app.UseAuthentication();", `${mwCall}\napp.UseAuthentication();`);
+        const target = content.includes("        app.UseAuthentication();") ? "        app.UseAuthentication();" : "app.UseAuthentication();";
+        const indent = target.startsWith("        ") ? "        " : "";
+        return content.replace(target, `${indent}${mwCall}\n${target}`);
       }
       if (intent.order === "AfterAuth" && content.includes("app.UseAuthorization();")) {
-        return content.replace("app.UseAuthorization();", `app.UseAuthorization();\n${mwCall}`);
+        const target = content.includes("        app.UseAuthorization();") ? "        app.UseAuthorization();" : "app.UseAuthorization();";
+        const indent = target.startsWith("        ") ? "        " : "";
+        return content.replace(target, `${target}\n${indent}${mwCall}`);
       }
       if (content.includes("app.MapControllers();")) {
-        return content.replace("app.MapControllers();", `${mwCall}\napp.MapControllers();`);
+        const target = content.includes("        app.MapControllers();") ? "        app.MapControllers();" : "app.MapControllers();";
+        const indent = target.startsWith("        ") ? "        " : "";
+        return content.replace(target, `${indent}${mwCall}\n${target}`);
       }
       return `${content}\n${mwCall}\n`;
     }
@@ -206,8 +219,9 @@ export function getWiringIntentPath(intent: WiringIntent, layout: RepoLayout = D
     case "api-csproj-ref":
       return "SCRIPE-Backend/src/Host/API/API.csproj";
     case "module-registration":
-    case "program-middleware":
       return "SCRIPE-Backend/src/Host/API/Program.cs";
+    case "program-middleware":
+      return "SCRIPE-Backend/src/Host/API/Extensions/MiddlewarePipeline.cs";
     case "appsettings-db":
       return "SCRIPE-Backend/src/Host/API/appsettings.json";
     case "frontend-module-registry":

@@ -152,16 +152,18 @@ export function renderModule(
     });
 
     // 4. Entity Type Catalog & Existence Checker
-    files.push({
-      path: `${backendModule}/${moduleNaming.name}.Infrastructure/Persistence/EntityTypeCatalog.cs`,
-      content: renderBundledTemplate("backend/module/EntityTypeCatalog.cs.hbs", context),
-      status: "NEW",
-    });
-    files.push({
-      path: `${backendModule}/${moduleNaming.name}.Infrastructure/Persistence/EntityExistenceChecker.cs`,
-      content: renderBundledTemplate("backend/module/EntityExistenceChecker.cs.hbs", context),
-      status: "NEW",
-    });
+    if (context.withCustomFields && !context.withNoEntity && firstEntityNaming) {
+      files.push({
+        path: `${backendModule}/${moduleNaming.name}.Infrastructure/Persistence/EntityTypeCatalog.cs`,
+        content: renderBundledTemplate("backend/module/EntityTypeCatalog.cs.hbs", context),
+        status: "NEW",
+      });
+      files.push({
+        path: `${backendModule}/${moduleNaming.name}.Infrastructure/Persistence/EntityExistenceChecker.cs`,
+        content: renderBundledTemplate("backend/module/EntityExistenceChecker.cs.hbs", context),
+        status: "NEW",
+      });
+    }
 
     // 5. Background Cleanup Job
     files.push({

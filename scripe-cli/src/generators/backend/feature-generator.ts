@@ -233,13 +233,23 @@ export async function generateBackendFeature(
                         bpProp?.format === "email" ||
                         p.constraints.some((c) => c.type === "email")
                   ),
-                  hasRange: (p.constraints.some((c) => c.type === "range") || (
-                        ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t)) &&
-                        (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue) !== undefined &&
-                        (p.constraints.find((c) => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue) !== undefined
-                  )),
-                  rangeMin: p.constraints.find((c) => c.type === "range")?.min ?? (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue),
-                  rangeMax: p.constraints.find((c) => c.type === "range")?.max ?? (p.constraints.find((c) => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue),
+                  hasRange: Boolean(
+                        p.constraints.some((c) => c.type === "range") || (
+                              ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t)) &&
+                              ((p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue) !== undefined ||
+                               (p.constraints.find((c) => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue) !== undefined)
+                        )
+                  ),
+                  rangeMin: (() => {
+                        const rMin = p.constraints.find((c) => c.type === "range")?.min ?? (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue);
+                        if (rMin !== undefined && rMin !== null) return rMin;
+                        return p.csharpType.startsWith("int") ? "int.MinValue" : "0";
+                  })(),
+                  rangeMax: (() => {
+                        const rMax = p.constraints.find((c) => c.type === "range")?.max ?? (p.constraints.find((c) => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue);
+                        if (rMax !== undefined && rMax !== null) return rMax;
+                        return p.csharpType.startsWith("int") ? "int.MaxValue" : "double.MaxValue";
+                  })(),
                   minValue: ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t))
                         ? (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue)
                         : undefined,
@@ -366,6 +376,8 @@ export async function generateBackendFeature(
             endpoints: (bpEntity?.endpoints || []).map((ep) => ({
                   ...ep,
                   httpAttr: ep.method === "GET" ? "HttpGet" : ep.method === "POST" ? "HttpPost" : ep.method === "PUT" ? "HttpPut" : ep.method === "PATCH" ? "HttpPatch" : "HttpDelete",
+                  hasIdParam: Boolean(ep.route && ep.route.includes("{id}")),
+                  rateLimit: ep.rateLimit,
             })),
       };
 
