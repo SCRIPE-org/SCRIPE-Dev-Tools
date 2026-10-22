@@ -88,7 +88,12 @@ export function WorkspaceEntitiesSidebar({
                   {mod.entities.map((entity) => (
                     <div
                       key={entity}
-                      className="group flex items-center justify-between px-2 py-1 rounded text-xs hover:bg-muted/60 transition-colors"
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData("application/scripe-entity", JSON.stringify({ module: mod.module, entity }));
+                        e.dataTransfer.effectAllowed = "copy";
+                      }}
+                      className="group flex items-center justify-between px-2 py-1 rounded text-xs hover:bg-muted/60 transition-colors cursor-grab active:cursor-grabbing"
                     >
                       <div className="flex items-center gap-1.5 truncate">
                         <Box className="w-3 h-3 text-muted-foreground group-hover:text-primary shrink-0" />

@@ -20,6 +20,8 @@ import {
   FlaskConical,
   Languages,
   Network,
+  Zap,
+  ArrowRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Capability } from "@/components/Capability/Capability";
@@ -96,6 +98,14 @@ const BASE_ACTIONS = ["View", "Create", "Update", "Delete", "Export"] as const;
 const INPUT =
   "w-full px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] outline-none focus:border-violet-500";
 
+const HTTP_METHOD_STYLES: Record<string, { bg: string; text: string; border: string }> = {
+  GET: { bg: "bg-emerald-500/15", text: "text-emerald-300", border: "border-emerald-500/40" },
+  POST: { bg: "bg-violet-500/15", text: "text-violet-300", border: "border-violet-500/40" },
+  PUT: { bg: "bg-blue-500/15", text: "text-blue-300", border: "border-blue-500/40" },
+  DELETE: { bg: "bg-rose-500/15", text: "text-rose-300", border: "border-rose-500/40" },
+  PATCH: { bg: "bg-amber-500/15", text: "text-amber-300", border: "border-amber-500/40" },
+};
+
 export function EntityConfigBuilder({
   moduleName,
   entities,
@@ -119,7 +129,14 @@ export function EntityConfigBuilder({
     patch(i, { properties, propsString: serializeProperties(properties) });
 
   const addEntity = () => {
-    const n = `Entity${entities.length + 1}`;
+    let nextNum = entities.length + 1;
+    while (
+      entities.some((e) => e.name.toLowerCase() === `Entity${nextNum}`.toLowerCase()) ||
+      existingModuleEntities.some((en) => en.toLowerCase() === `Entity${nextNum}`.toLowerCase())
+    ) {
+      nextNum++;
+    }
+    const n = `Entity${nextNum}`;
     const next = [
       ...entities,
       makeEntity(n, [
@@ -244,6 +261,7 @@ export function EntityConfigBuilder({
       <div className="flex items-center gap-1.5 flex-wrap border-b border-[rgb(var(--border-subtle))] pb-2.5">
         {entities.map((e, i) => {
           const bad = !ENTITY_NAME_RE.test(e.name) || e.properties.filter((p) => p.name.trim()).length === 0;
+          const isExisting = existingModuleEntities.some((en) => en.toLowerCase() === e.name.toLowerCase());
           return (
             <button
               key={e.id}
@@ -253,10 +271,21 @@ export function EntityConfigBuilder({
                 "px-3 py-1.5 rounded-lg text-xs font-mono flex items-center gap-1.5 border transition-all cursor-pointer",
                 i === idx
                   ? "bg-violet-500/20 text-violet-300 border-violet-500/40 shadow-sm"
+                  : isExisting
+                  ? "text-[rgb(var(--text-secondary))] border-emerald-500/20 bg-emerald-500/5 hover:bg-emerald-500/10"
                   : "text-[rgb(var(--text-secondary))] border-[rgb(var(--border-subtle))] hover:bg-[rgb(var(--surface-hover))]",
                 bad && "border-amber-500/50"
               )}
             >
+              {isExisting ? (
+                <span className="text-[9px] px-1.5 py-0.2 rounded font-sans uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-0.5">
+                  <Check className="w-2.5 h-2.5" /> Existing
+                </span>
+              ) : (
+                <span className="text-[9px] px-1.5 py-0.2 rounded font-sans uppercase tracking-wider bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                  New
+                </span>
+              )}
               <span className="font-semibold">{e.name || "(unnamed)"}</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/30 opacity-80">
                 {e.properties.length}
@@ -658,72 +687,98 @@ export function EntityConfigBuilder({
             {(sm?.transitions ?? []).map((t, ti) => (
               <div
                 key={ti}
-                className="flex flex-wrap items-center gap-2 text-xs bg-[rgb(var(--surface-base))] p-2.5 rounded-lg border border-[rgb(var(--border-subtle))]"
+                className="p-3.5 rounded-xl bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] space-y-3"
               >
-                <input
-                  value={t.action}
-                  placeholder="Action (e.g. Approve)"
-                  onChange={(e) => {
-                    const next = [...(sm?.transitions ?? [])];
-                    next[ti] = { ...t, action: e.target.value.trim() };
-                    setTransitions(smProp!.name, next);
-                  }}
-                  className="w-36 px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs"
-                />
-                <span className="text-[10px] text-[rgb(var(--text-muted))]">from</span>
-                <div className="flex flex-wrap gap-1">
-                  {states.map((s) => {
-                    const on = t.from.includes(s);
-                    return (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => {
-                          const from = on ? t.from.filter((x) => x !== s) : [...t.from, s];
-                          const next = [...(sm?.transitions ?? [])];
-                          next[ti] = { ...t, from };
-                          setTransitions(smProp!.name, next);
-                        }}
-                        className={cn(
-                          "px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer",
-                          on
-                            ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                            : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))]"
-                        )}
-                      >
-                        {s}
-                      </button>
-                    );
-                  })}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="p-1.5 rounded-lg bg-cyan-500/20 text-cyan-300">
+                      <Zap className="w-3.5 h-3.5" />
+                    </span>
+                    <input
+                      value={t.action}
+                      placeholder="Action (e.g. Submit, Approve, Reject)"
+                      onChange={(e) => {
+                        const next = [...(sm?.transitions ?? [])];
+                        next[ti] = { ...t, action: e.target.value.trim() };
+                        setTransitions(smProp!.name, next);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs font-semibold text-white w-56"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTransitions(
+                        smProp!.name,
+                        (sm?.transitions ?? []).filter((_, k) => k !== ti)
+                      )
+                    }
+                    className="p-1.5 text-[rgb(var(--text-muted))] hover:text-rose-400 hover:bg-rose-500/10 rounded-lg cursor-pointer transition"
+                    title="Delete Transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <span className="text-[10px] text-[rgb(var(--text-muted))]">→</span>
-                <select
-                  value={t.to}
-                  onChange={(e) => {
-                    const next = [...(sm?.transitions ?? [])];
-                    next[ti] = { ...t, to: e.target.value };
-                    setTransitions(smProp!.name, next);
-                  }}
-                  className="px-2 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs"
-                >
-                  {states.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTransitions(
-                      smProp!.name,
-                      (sm?.transitions ?? []).filter((_, k) => k !== ti)
-                    )
-                  }
-                  className="ml-auto p-1 text-[rgb(var(--text-muted))] hover:text-red-400 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+
+                {/* Visual Transition Flow Cards */}
+                <div className="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-black/20 border border-[rgb(var(--border-subtle))] text-xs">
+                  <div className="space-y-1.5 flex-1 min-w-[200px]">
+                    <span className="text-[10px] uppercase font-semibold text-[rgb(var(--text-muted))] block">
+                      Allowed From States (Click to Toggle)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {states.map((s) => {
+                        const on = t.from.includes(s);
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => {
+                              const from = on ? t.from.filter((x) => x !== s) : [...t.from, s];
+                              const next = [...(sm?.transitions ?? [])];
+                              next[ti] = { ...t, from };
+                              setTransitions(smProp!.name, next);
+                            }}
+                            className={cn(
+                              "px-2.5 py-1 rounded-md text-[11px] font-mono border cursor-pointer transition-all",
+                              on
+                                ? "bg-cyan-500/20 text-cyan-200 border-cyan-500/40 font-semibold shadow-sm"
+                                : "border-[rgb(var(--border-subtle))] text-[rgb(var(--text-muted))] hover:text-white"
+                            )}
+                          >
+                            {s}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-slate-500 shrink-0 px-2">
+                    <span className="text-[10px] font-mono uppercase text-cyan-400 font-semibold">Triggers</span>
+                    <ArrowRight className="w-4 h-4 text-cyan-400" />
+                  </div>
+
+                  <div className="space-y-1.5 shrink-0 min-w-[140px]">
+                    <span className="text-[10px] uppercase font-semibold text-[rgb(var(--text-muted))] block">
+                      Transition Target State
+                    </span>
+                    <select
+                      value={t.to}
+                      onChange={(e) => {
+                        const next = [...(sm?.transitions ?? [])];
+                        next[ti] = { ...t, to: e.target.value };
+                        setTransitions(smProp!.name, next);
+                      }}
+                      className="w-full px-3 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-white font-medium"
+                    >
+                      {states.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
             ))}
           </div>
@@ -747,12 +802,14 @@ export function EntityConfigBuilder({
                     httpMethod: "POST",
                     route: "{id}/process",
                     requestFields: "Notes:string,Reason:string",
+                    summary: `Processes ${cur.name} workflow request`,
                     emitsEvent: `${cur.name}ProcessedEvent`,
                     permission: `${cur.name}s.Process`,
+                    rateLimitPolicy: "per-user",
                   };
                   patch(idx, { customEndpoints: [...customEndpoints, ep] });
                 }}
-                className="px-2.5 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 text-[11px] font-medium text-violet-300 flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 text-[11px] font-medium text-violet-300 flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Plus className="w-3 h-3" /> Add Custom Endpoint
               </button>
@@ -763,71 +820,147 @@ export function EntityConfigBuilder({
                 Add custom REST + CQRS command/query endpoints beyond standard CRUD (e.g., <code className="font-mono">POST /api/v1/{cur.name.toLowerCase()}s/&#123;id&#125;/refund</code>, <code className="font-mono">POST /bulk-import</code>).
               </p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {customEndpoints.map((ep, epIdx) => (
                   <div
                     key={ep.id}
-                    className="p-2.5 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs"
+                    className="p-3.5 rounded-xl bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] space-y-3"
                   >
-                    <select
-                      value={ep.httpMethod}
-                      onChange={(e) => {
-                        const next = customEndpoints.map((item, k) =>
-                          k === epIdx ? { ...item, httpMethod: e.target.value as CustomEndpointDef["httpMethod"] } : item
-                        );
-                        patch(idx, { customEndpoints: next });
-                      }}
-                      className="sm:col-span-2 px-2 py-1.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 font-mono text-xs"
-                    >
-                      <option value="POST">POST</option>
-                      <option value="PATCH">PATCH</option>
-                      <option value="PUT">PUT</option>
-                      <option value="GET">GET</option>
-                    </select>
-                    <input
-                      value={ep.name}
-                      onChange={(e) => {
-                        const next = customEndpoints.map((item, k) =>
-                          k === epIdx ? { ...item, name: e.target.value } : item
-                        );
-                        patch(idx, { customEndpoints: next });
-                      }}
-                      placeholder="Command Name (e.g. Refund)"
-                      className="sm:col-span-3 px-2.5 py-1.5 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs"
-                    />
-                    <input
-                      value={ep.route}
-                      onChange={(e) => {
-                        const next = customEndpoints.map((item, k) =>
-                          k === epIdx ? { ...item, route: e.target.value } : item
-                        );
-                        patch(idx, { customEndpoints: next });
-                      }}
-                      placeholder="Route (e.g. {id}/refund)"
-                      className="sm:col-span-3 px-2.5 py-1.5 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs"
-                    />
-                    <input
-                      value={ep.requestFields}
-                      onChange={(e) => {
-                        const next = customEndpoints.map((item, k) =>
-                          k === epIdx ? { ...item, requestFields: e.target.value } : item
-                        );
-                        patch(idx, { customEndpoints: next });
-                      }}
-                      placeholder="DTO Fields (Reason:string,Amount:decimal)"
-                      className="sm:col-span-3 px-2.5 py-1.5 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        patch(idx, {
-                          customEndpoints: customEndpoints.filter((_, k) => k !== epIdx),
-                        })
-                      }
-                      className="sm:col-span-1 p-1.5 text-[rgb(var(--text-muted))] hover:text-red-400 cursor-pointer justify-self-end"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={ep.httpMethod}
+                        onChange={(e) => {
+                          const next = customEndpoints.map((item, k) =>
+                            k === epIdx ? { ...item, httpMethod: e.target.value as CustomEndpointDef["httpMethod"] } : item
+                          );
+                          patch(idx, { customEndpoints: next });
+                        }}
+                        className={cn(
+                          "px-2.5 py-1 rounded-md border font-mono text-xs font-bold uppercase",
+                          HTTP_METHOD_STYLES[ep.httpMethod]?.bg ?? "bg-violet-500/15",
+                          HTTP_METHOD_STYLES[ep.httpMethod]?.text ?? "text-violet-300",
+                          HTTP_METHOD_STYLES[ep.httpMethod]?.border ?? "border-violet-500/40"
+                        )}
+                      >
+                        <option value="GET" className="bg-slate-900 text-emerald-300">GET</option>
+                        <option value="POST" className="bg-slate-900 text-violet-300">POST</option>
+                        <option value="PUT" className="bg-slate-900 text-blue-300">PUT</option>
+                        <option value="DELETE" className="bg-slate-900 text-rose-300">DELETE</option>
+                        <option value="PATCH" className="bg-slate-900 text-amber-300">PATCH</option>
+                      </select>
+
+                      <div className="flex-1 min-w-[140px]">
+                        <input
+                          value={ep.name}
+                          onChange={(e) => {
+                            const next = customEndpoints.map((item, k) =>
+                              k === epIdx ? { ...item, name: e.target.value } : item
+                            );
+                            patch(idx, { customEndpoints: next });
+                          }}
+                          placeholder="Command Name (e.g. RefundPayment)"
+                          className="w-full px-2.5 py-1 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-white"
+                        />
+                      </div>
+
+                      <div className="flex-1 min-w-[160px]">
+                        <input
+                          value={ep.route}
+                          onChange={(e) => {
+                            const next = customEndpoints.map((item, k) =>
+                              k === epIdx ? { ...item, route: e.target.value } : item
+                            );
+                            patch(idx, { customEndpoints: next });
+                          }}
+                          placeholder="Route (e.g. {id}/refund or bulk-import)"
+                          className="w-full px-2.5 py-1 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-slate-300"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patch(idx, {
+                            customEndpoints: customEndpoints.filter((_, k) => k !== epIdx),
+                          })
+                        }
+                        className="p-1.5 text-[rgb(var(--text-muted))] hover:text-rose-400 hover:bg-rose-500/10 rounded-lg cursor-pointer transition"
+                        title="Delete Endpoint"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Extended Endpoint Metadata Details */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-[rgb(var(--border-subtle))] text-[11px]">
+                      <div>
+                        <label className="text-[10px] text-[rgb(var(--text-muted))] uppercase font-semibold block mb-1">
+                          Summary / Purpose
+                        </label>
+                        <input
+                          value={ep.summary || ""}
+                          onChange={(e) => {
+                            const next = customEndpoints.map((item, k) =>
+                              k === epIdx ? { ...item, summary: e.target.value } : item
+                            );
+                            patch(idx, { customEndpoints: next });
+                          }}
+                          placeholder="e.g. Refunds invoice total"
+                          className="w-full px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-xs text-slate-200"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-[rgb(var(--text-muted))] uppercase font-semibold block mb-1">
+                          Request DTO Fields
+                        </label>
+                        <input
+                          value={ep.requestFields}
+                          onChange={(e) => {
+                            const next = customEndpoints.map((item, k) =>
+                              k === epIdx ? { ...item, requestFields: e.target.value } : item
+                            );
+                            patch(idx, { customEndpoints: next });
+                          }}
+                          placeholder="Reason:string,Amount:decimal"
+                          className="w-full px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-slate-200"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-[rgb(var(--text-muted))] uppercase font-semibold block mb-1">
+                          Emits Domain Event
+                        </label>
+                        <input
+                          value={ep.emitsEvent || ""}
+                          onChange={(e) => {
+                            const next = customEndpoints.map((item, k) =>
+                              k === epIdx ? { ...item, emitsEvent: e.target.value } : item
+                            );
+                            patch(idx, { customEndpoints: next });
+                          }}
+                          placeholder="e.g. PaymentRefundedEvent"
+                          className="w-full px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-cyan-300"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-[rgb(var(--text-muted))] uppercase font-semibold block mb-1">
+                          Permission Policy
+                        </label>
+                        <input
+                          value={ep.permission || ""}
+                          onChange={(e) => {
+                            const next = customEndpoints.map((item, k) =>
+                              k === epIdx ? { ...item, permission: e.target.value } : item
+                            );
+                            patch(idx, { customEndpoints: next });
+                          }}
+                          placeholder="e.g. Invoices.Refund"
+                          className="w-full px-2.5 py-1 rounded bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] font-mono text-xs text-amber-300"
+                        />
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>

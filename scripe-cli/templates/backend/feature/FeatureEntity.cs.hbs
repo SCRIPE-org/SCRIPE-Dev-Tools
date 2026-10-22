@@ -1,4 +1,5 @@
 {{#if isDdd}}
+using System.ComponentModel.DataAnnotations;
 using Core.Domain.Abstractions;
 using Core.Domain.Primitives;
 using {{module.name}}.Domain.Events;
@@ -42,7 +43,26 @@ public class {{entity.name}} : AggregateRoot<Guid>{{#if optimisticConcurrency}},
     {{else}}
     {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
     [AuditRedacted]
-    {{/if}}public {{csharpType}} {{name}} { get; private set; }{{#if (eq csharpType "string")}} = string.Empty;{{/if}}
+    {{/if}}
+    {{#if isRequired}}
+    [Required]
+    {{/if}}
+    {{#if isEmail}}
+    [EmailAddress]
+    {{/if}}
+    {{#if hasMaxLength}}
+    [MaxLength({{maxLengthValue}})]
+    {{/if}}
+    {{#if hasMinLength}}
+    [MinLength({{minLengthValue}})]
+    {{/if}}
+    {{#if hasRange}}
+    [Range({{rangeMin}}, {{rangeMax}})]
+    {{/if}}
+    {{#if hasRegexPattern}}
+    [RegularExpression(@"{{regexPattern}}")]
+    {{/if}}
+    public {{csharpType}} {{name}} { get; private set; }{{#if hasDefaultValue}} = {{csharpDefaultValue}};{{else if (eq csharpType "string")}} = string.Empty;{{/if}}
     {{#if isPhysicalFk}}
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; private set; } = null!;
     {{/if}}
@@ -144,6 +164,7 @@ public class {{entity.name}} : AggregateRoot<Guid>{{#if optimisticConcurrency}},
 {{{stateMachineCode}}}
 }
 {{else}}
+using System.ComponentModel.DataAnnotations;
 using Core.Domain.Abstractions;
 using Core.Domain.Primitives;
 {{#if hasEnums}}
@@ -179,7 +200,26 @@ public class {{entity.name}} : AuditableEntity<Guid>{{#if optimisticConcurrency}
     {{else}}
     {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
     [AuditRedacted]
-    {{/if}}public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
+    {{/if}}
+    {{#if isRequired}}
+    [Required]
+    {{/if}}
+    {{#if isEmail}}
+    [EmailAddress]
+    {{/if}}
+    {{#if hasMaxLength}}
+    [MaxLength({{maxLengthValue}})]
+    {{/if}}
+    {{#if hasMinLength}}
+    [MinLength({{minLengthValue}})]
+    {{/if}}
+    {{#if hasRange}}
+    [Range({{rangeMin}}, {{rangeMax}})]
+    {{/if}}
+    {{#if hasRegexPattern}}
+    [RegularExpression(@"{{regexPattern}}")]
+    {{/if}}
+    public {{csharpType}} {{name}} { get; set; }{{#if hasDefaultValue}} = {{csharpDefaultValue}};{{else if (eq csharpType "string")}} =
       null!;{{/if}}
     {{#if isPhysicalFk}}
     public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;

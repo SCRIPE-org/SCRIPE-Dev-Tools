@@ -63,7 +63,9 @@ export function addOrUpdateRelation(
       const nextRels = index >= 0
         ? existingRels.map((r, i) => (i === index ? cleanRelation : r))
         : [...existingRels, cleanRelation];
-      return { ...entity, relations: nextRels };
+      const fkColumn = `${cleanRelation.name}Id`;
+      const nextProps = (entity.properties || []).filter(p => p.name !== fkColumn);
+      return { ...entity, relations: nextRels, properties: nextProps };
     }),
   };
 }

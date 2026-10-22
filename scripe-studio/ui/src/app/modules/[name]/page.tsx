@@ -211,6 +211,16 @@ export default function ModuleDetailPage() {
     return true;
   }, [featureEntities]);
 
+  const existingEntityNames = useMemo(
+    () => new Set((module?.entities ?? []).map((e) => e.toLowerCase())),
+    [module?.entities]
+  );
+
+  const newEntities = useMemo(
+    () => featureEntities.filter((e) => !existingEntityNames.has(e.name.trim().toLowerCase())),
+    [featureEntities, existingEntityNames]
+  );
+
   const handleImportBlueprint = async (file: File) => {
     try {
       const json = JSON.parse(await file.text());
@@ -228,6 +238,11 @@ export default function ModuleDetailPage() {
       toast.error("Check entity names and make sure each entity has at least one valid property");
       return;
     }
+    const entitiesToScaffold = newEntities;
+    if (entitiesToScaffold.length === 0) {
+      toast.info("All entities in this module are already scaffolded. Click '+ Add Entity' to add a new feature.");
+      return;
+    }
     setAddingFeature(true);
     try {
       const bp = toModuleBlueprint({
@@ -237,7 +252,7 @@ export default function ModuleDetailPage() {
         featureFlag: featureFlag.trim() || undefined,
         entities: featureEntities,
       });
-      for (const e of featureEntities) {
+      for (const e of entitiesToScaffold) {
         const propsDsl = serializeProperties(e.properties);
         await engineApi.addFeature(name, e.name.trim(), propsDsl, {
           paradigm: e.paradigm,
@@ -256,10 +271,9 @@ export default function ModuleDetailPage() {
         });
       }
       toast.success(
-        `${featureDryRun ? "Dry-run preview" : "Scaffolding"} started for ${featureEntities.map(e => e.name).join(", ")}`
+        `${featureDryRun ? "Dry-run preview" : "Scaffolding"} started for ${entitiesToScaffold.map(e => e.name).join(", ")}`
       );
       setShowAddFeature(false);
-      setFeatureEntities(defaultEntities());
       setTimeout(async () => {
         const mods = await engineApi.getModules();
         const m = mods.find(mod => mod.name.toLowerCase() === name.toLowerCase());
@@ -334,8 +348,30 @@ export default function ModuleDetailPage() {
         </div>
         {connected && module && (
           <div className="flex items-center gap-2">
-            <button onClick={() => setShowAddFeature(true)}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-violet-500 text-white hover:bg-violet-600 transition-all cursor-pointer">
+            <button
+              onClick={() => {
+                const hasNew = featureEntities.some((e) => !existingEntityNames.has(e.name.trim().toLowerCase()));
+                if (!hasNew) {
+                  let nextNum = 1;
+                  while (
+                    existingEntityNames.has(`Entity${nextNum}`.toLowerCase()) ||
+                    featureEntities.some((e) => e.name.toLowerCase() === `Entity${nextNum}`.toLowerCase())
+                  ) {
+                    nextNum++;
+                  }
+                  setFeatureEntities((prev) => [
+                    ...prev,
+                    makeEntity(`Entity${nextNum}`, [
+                      prop("Title", "string"),
+                      prop("Amount", "decimal", { minValue: 0, format: "money", uiWidget: "CurrencyInput" }),
+                      prop("Status", "enum", { enumValues: ["Draft", "Active", "Archived"], defaultValue: "Draft", isIndexed: true, uiWidget: "Badge" }),
+                    ]),
+                  ]);
+                }
+                setShowAddFeature(true);
+              }}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-violet-500 text-white hover:bg-violet-600 transition-all cursor-pointer"
+            >
               <Plus className="w-4 h-4" /> Add Feature
             </button>
           </div>
@@ -450,11 +486,15 @@ export default function ModuleDetailPage() {
                 </div>
               </div>
 
-              <button onClick={handleAddFeature} disabled={addingFeature || !entitiesValid}
+              <button onClick={handleAddFeature} disabled={addingFeature || !entitiesValid || newEntities.length === 0}
                 className="w-full py-2.5 rounded-xl bg-violet-500 text-white text-sm font-semibold hover:bg-violet-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 shadow-lg shadow-violet-500/20 cursor-pointer">
-                {addingFeature
-                  ? <><Loader2 className="w-4 h-4 animate-spin" /> Scaffolding Full-Stack Files...</>
-                  : `${featureDryRun ? "Preview (Dry-Run)" : "Scaffold"} ${featureEntities.length} Feature${featureEntities.length > 1 ? "s" : ""} (${featureEntities.map(e => e.name).join(", ")})`}
+                {addingFeature ? (
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Scaffolding {newEntities.length} New Feature{newEntities.length > 1 ? "s" : ""}...</>
+                ) : newEntities.length > 0 ? (
+                  `${featureDryRun ? "Preview (Dry-Run)" : "Scaffold"} ${newEntities.length} Feature${newEntities.length > 1 ? "s" : ""} (${newEntities.map(e => e.name).join(", ")})`
+                ) : (
+                  `All Features Exist · Click "+ Add Entity" to Add New Feature`
+                )}
               </button>
             </div>
 
@@ -468,6 +508,8 @@ export default function ModuleDetailPage() {
                 entities={featureEntities}
                 onChange={setFeatureEntities}
                 workspaceModules={allModules.map((m) => ({ module: m.name, entities: m.entities }))}
+                targetStack={featureScope}
+                existingEntityNames={existingEntityNames}
               />
             </div>
           </div>

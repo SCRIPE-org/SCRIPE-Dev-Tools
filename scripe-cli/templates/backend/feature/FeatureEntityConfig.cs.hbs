@@ -35,20 +35,24 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
         {{#if isEnum}}
         builder.Property(e => e.{{name}})
             .HasConversion<string>()
+            {{#if hasDefaultValue}}.HasDefaultValue({{efDefaultValue}}){{/if}}
             {{#if isRequired}}.IsRequired(){{/if}};
         {{else if (eq csharpType "decimal")}}
         builder.Property(e => e.{{name}})
             .HasPrecision({{precisionValue}}, {{scaleValue}})
+            {{#if hasDefaultValue}}.HasDefaultValue({{efDefaultValue}}){{/if}}
             {{#if isRequired}}.IsRequired(){{/if}};
         {{else}}
         {{#if isRequired}}
         builder.Property(e => e.{{name}})
             .IsRequired(){{#if maxLengthValue}}
-            .HasMaxLength({{maxLengthValue}}){{/if}};
+            .HasMaxLength({{maxLengthValue}}){{/if}}{{#if hasDefaultValue}}
+            .HasDefaultValue({{efDefaultValue}}){{/if}};
         {{else}}
-        {{#if maxLengthValue}}
-        builder.Property(e => e.{{name}})
-            .HasMaxLength({{maxLengthValue}});
+        {{#if (or maxLengthValue hasDefaultValue)}}
+        builder.Property(e => e.{{name}}){{#if maxLengthValue}}
+            .HasMaxLength({{maxLengthValue}}){{/if}}{{#if hasDefaultValue}}
+            .HasDefaultValue({{efDefaultValue}}){{/if}};
         {{/if}}
         {{/if}}
         {{/if}}

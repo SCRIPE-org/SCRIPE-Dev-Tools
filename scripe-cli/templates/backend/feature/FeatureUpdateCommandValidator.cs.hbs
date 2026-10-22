@@ -17,7 +17,8 @@ public sealed class Update{{entity.name}}CommandValidator : AbstractValidator<Up
 {{#if isRequired}}
 {{#if (or (eq csharpType "string") isString)}}
         RuleFor(v => v.{{name}})
-            .NotEmpty().WithMessage("{{name}} is required"){{#if hasMinLength}}
+            .NotEmpty().WithMessage("{{name}} is required"){{#if isEmail}}
+            .EmailAddress().WithMessage("{{name}} is not a valid email address"){{/if}}{{#if hasMinLength}}
             .MinimumLength({{minLengthValue}}).WithMessage("{{name}} must be at least {{minLengthValue}} characters"){{/if}}{{#if hasMaxLength}}
             .MaximumLength({{maxLengthValue}}).WithMessage("{{name}} must not exceed {{maxLengthValue}} characters"){{/if}}{{#if hasRegexPattern}}
             .Matches(@"{{regexPattern}}").WithMessage("{{name}} format is invalid"){{/if}};
@@ -32,10 +33,11 @@ public sealed class Update{{entity.name}}CommandValidator : AbstractValidator<Up
 {{/if}}
 {{else}}
 {{#if (or (eq csharpType "string") isString)}}
-{{#if (or hasMinLength hasMaxLength hasRegexPattern)}}
+{{#if (or hasMinLength hasMaxLength hasRegexPattern isEmail)}}
         When(v => !string.IsNullOrEmpty(v.{{name}}), () =>
         {
-            RuleFor(v => v.{{name}}){{#if hasMinLength}}
+            RuleFor(v => v.{{name}}){{#if isEmail}}
+                .EmailAddress().WithMessage("{{name}} is not a valid email address"){{/if}}{{#if hasMinLength}}
                 .MinimumLength({{minLengthValue}}).WithMessage("{{name}} must be at least {{minLengthValue}} characters"){{/if}}{{#if hasMaxLength}}
                 .MaximumLength({{maxLengthValue}}).WithMessage("{{name}} must not exceed {{maxLengthValue}} characters"){{/if}}{{#if hasRegexPattern}}
                 .Matches(@"{{regexPattern}}").WithMessage("{{name}} format is invalid"){{/if}};
@@ -60,7 +62,8 @@ public sealed class Update{{entity.name}}CommandValidator : AbstractValidator<Up
 {{#if isRequired}}
 {{#if (or (eq csharpType "string") isString)}}
         RuleFor(v => v.{{name}})
-            .NotEmpty().WithMessage("{{name}} is required"){{#if hasMinLength}}
+            .NotEmpty().WithMessage("{{name}} is required"){{#if isEmail}}
+            .EmailAddress().WithMessage("{{name}} is not a valid email address"){{/if}}{{#if hasMinLength}}
             .MinimumLength({{minLengthValue}}).WithMessage("{{name}} must be at least {{minLengthValue}} characters"){{/if}}{{#if hasMaxLength}}
             .MaximumLength({{maxLengthValue}}).WithMessage("{{name}} must not exceed {{maxLengthValue}} characters"){{/if}}{{#if hasRegexPattern}}
             .Matches(@"{{regexPattern}}").WithMessage("{{name}} format is invalid"){{/if}};
@@ -75,10 +78,11 @@ public sealed class Update{{entity.name}}CommandValidator : AbstractValidator<Up
 {{/if}}
 {{else}}
 {{#if (or (eq csharpType "string") isString)}}
-{{#if (or hasMinLength hasMaxLength hasRegexPattern)}}
+{{#if (or hasMinLength hasMaxLength hasRegexPattern isEmail)}}
         When(v => !string.IsNullOrEmpty(v.{{name}}), () =>
         {
-            RuleFor(v => v.{{name}}){{#if hasMinLength}}
+            RuleFor(v => v.{{name}}){{#if isEmail}}
+                .EmailAddress().WithMessage("{{name}} is not a valid email address"){{/if}}{{#if hasMinLength}}
                 .MinimumLength({{minLengthValue}}).WithMessage("{{name}} must be at least {{minLengthValue}} characters"){{/if}}{{#if hasMaxLength}}
                 .MaximumLength({{maxLengthValue}}).WithMessage("{{name}} must not exceed {{maxLengthValue}} characters"){{/if}}{{#if hasRegexPattern}}
                 .Matches(@"{{regexPattern}}").WithMessage("{{name}} format is invalid"){{/if}};

@@ -82,10 +82,10 @@ function InnerRelationsCanvas({
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const [copiedMermaid, setCopiedMermaid] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [externalEntities, setExternalEntities] = useState<{ module: string; entity: EntitySpec }[]>([]);
+  const [externalEntities, setExternalEntities] = useState<{ module: string; entity: EntitySpec; position?: { x: number; y: number } }[]>([]);
 
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
-  const { fitView } = useReactFlow();
+  const { fitView, screenToFlowPosition } = useReactFlow();
 
   const resolveExternalEntitySpec = useCallback(
     (modName: string | undefined, entName: string): EntitySpec => {
@@ -153,6 +153,7 @@ function InnerRelationsCanvas({
                 setSelectedRelation(r);
                 setIsPopoverOpen(true);
               },
+              isCrossModule: isCross,
             } as CrowFootEdgeData,
           });
         }
@@ -166,7 +167,7 @@ function InnerRelationsCanvas({
         initialNodes.push({
           id: extNodeId,
           type: "entityNode",
-          position: { x: 0, y: 0 },
+          position: ext.position || { x: 0, y: 0 },
           data: {
             entity: ext.entity,
             moduleName: ext.module,
@@ -382,12 +383,40 @@ function InnerRelationsCanvas({
     }));
   }, [workspaceModules]);
 
-  // Add external entity from sidebar
-  const handleAddExternalEntity = (module: string, entityName: string) => {
-    if (externalEntities.some((e) => e.module === module && e.entity.name === entityName)) return;
-    const extEntity = resolveExternalEntitySpec(module, entityName);
-    setExternalEntities((prev) => [...prev, { module, entity: extEntity }]);
-  };
+  // Add external entity from sidebar or drag-and-drop
+  const handleAddExternalEntity = useCallback(
+    (module: string, entityName: string, position?: { x: number; y: number }) => {
+      if (externalEntities.some((e) => e.module === module && e.entity.name === entityName)) return;
+      const extEntity = resolveExternalEntitySpec(module, entityName);
+      setExternalEntities((prev) => [...prev, { module, entity: extEntity, position }]);
+    },
+    [externalEntities, resolveExternalEntitySpec]
+  );
+
+  const onDragOver = useCallback((event: React.DragEvent) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }, []);
+
+  const onDrop = useCallback(
+    (event: React.DragEvent) => {
+      event.preventDefault();
+      const raw = event.dataTransfer.getData("application/scripe-entity");
+      if (!raw) return;
+      try {
+        const { module: modName, entity: entityName } = JSON.parse(raw);
+        if (!modName || !entityName) return;
+        const position = screenToFlowPosition({
+          x: event.clientX,
+          y: event.clientY,
+        });
+        handleAddExternalEntity(modName, entityName, position);
+      } catch (err) {
+        console.error("Drop entity failed:", err);
+      }
+    },
+    [screenToFlowPosition, handleAddExternalEntity]
+  );
 
   return (
     <div className="relative w-full h-full min-h-[500px] flex overflow-hidden bg-slate-950 text-slate-100 rounded-lg border border-border">
@@ -400,6 +429,8 @@ function InnerRelationsCanvas({
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onDragOver={onDragOver}
+          onDrop={onDrop}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           fitView
@@ -498,6 +529,7 @@ function InnerRelationsCanvas({
         onUpdate={handleUpdateRelation}
         onDelete={handleDeleteRelation}
         onNormalizeManyToMany={handleNormalizeM2M}
+        currentModule={blueprint?.module.name || ""}
       />
     </div>
   );

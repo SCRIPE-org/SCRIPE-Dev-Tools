@@ -303,6 +303,7 @@ export function propertySpecToParsedProperty(spec: PropertySpec, entityName?: st
   if (spec.max !== undefined) constraints.push({ type: "max", value: spec.max });
   if (spec.min !== undefined) constraints.push({ type: "min", value: spec.min });
   if (spec.pattern !== undefined) constraints.push({ type: "regex", pattern: spec.pattern });
+  if (spec.format === "email") constraints.push({ type: "email" });
 
   zodType = applyZodConstraints(zodType, constraints, spec.type.toLowerCase());
 
@@ -324,6 +325,7 @@ export function propertySpecToParsedProperty(spec: PropertySpec, entityName?: st
     precision: spec.precision ? spec.precision[0] : undefined,
     scale: spec.precision ? spec.precision[1] : spec.scale,
     isPii: spec.isPii,
+    format: spec.format,
     isSearchable: spec.ui?.searchable,
     isFilterable: spec.ui?.filterable,
     isSortable: spec.ui?.sortable,

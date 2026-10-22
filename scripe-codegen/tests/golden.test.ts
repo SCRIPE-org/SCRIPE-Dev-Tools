@@ -69,7 +69,9 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
     // Backend Domain Entity
     const entityFile = findContent(res.files, "Domain/Entities/Item.cs");
     expect(entityFile).toBeTruthy();
+    expect(entityFile).toContain("using System.ComponentModel.DataAnnotations;");
     expect(entityFile).toContain("public class Item : AuditableEntity");
+    expect(entityFile).toContain("[Required]");
     expect(entityFile).toContain("public string Name { get; set; }");
     expect(entityFile).toContain("public string Sku { get; set; }");
     expect(entityFile).toContain("public int Quantity { get; set; }");
@@ -129,7 +131,10 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
 
     const entityFile = findContent(res.files, "Domain/Entities/Order.cs");
     expect(entityFile).toBeTruthy();
+    expect(entityFile).toContain("using System.ComponentModel.DataAnnotations;");
     expect(entityFile).toContain("public class Order : AggregateRoot");
+    expect(entityFile).toContain("[Required]");
+    expect(entityFile).toContain("public string OrderNumber { get; private set; } = string.Empty;");
     expect(entityFile).toContain("public OrderStatus Status { get; private set; }");
     expect(entityFile).toContain("public void Submit()");
     expect(entityFile).toContain("public void Pay()");

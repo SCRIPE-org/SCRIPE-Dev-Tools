@@ -32,17 +32,76 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
           : "border-border hover:border-slate-500"
       }`}
     >
-      {/* Target handle (left) */}
+      {/* Top handles */}
       <Handle
         type="target"
-        position={Position.Left}
-        className="w-2.5 h-2.5 !bg-slate-400 border-2 !border-background hover:!bg-blue-500"
+        position={Position.Top}
+        id="top-target"
+        isConnectable={true}
+        style={{ left: "30%" }}
+        className="w-3 h-3 !bg-blue-400 border-2 !border-slate-900 rounded-full hover:!bg-blue-300 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
-      {/* Source handle (right) */}
+      <Handle
+        type="source"
+        position={Position.Top}
+        id="top-source"
+        isConnectable={true}
+        style={{ left: "70%" }}
+        className="w-3 h-3 !bg-violet-500 border-2 !border-slate-900 rounded-full hover:!bg-violet-400 hover:scale-125 transition-all shadow-sm cursor-crosshair"
+      />
+
+      {/* Right handles */}
       <Handle
         type="source"
         position={Position.Right}
-        className="w-2.5 h-2.5 !bg-slate-400 border-2 !border-background hover:!bg-blue-500"
+        id="right-source"
+        isConnectable={true}
+        style={{ top: "35%" }}
+        className="w-3 h-3 !bg-violet-500 border-2 !border-slate-900 rounded-full hover:!bg-violet-400 hover:scale-125 transition-all shadow-sm cursor-crosshair"
+      />
+      <Handle
+        type="target"
+        position={Position.Right}
+        id="right-target"
+        isConnectable={true}
+        style={{ top: "65%" }}
+        className="w-3 h-3 !bg-blue-400 border-2 !border-slate-900 rounded-full hover:!bg-blue-300 hover:scale-125 transition-all shadow-sm cursor-crosshair"
+      />
+
+      {/* Bottom handles */}
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        id="bottom-source"
+        isConnectable={true}
+        style={{ left: "30%" }}
+        className="w-3 h-3 !bg-violet-500 border-2 !border-slate-900 rounded-full hover:!bg-violet-400 hover:scale-125 transition-all shadow-sm cursor-crosshair"
+      />
+      <Handle
+        type="target"
+        position={Position.Bottom}
+        id="bottom-target"
+        isConnectable={true}
+        style={{ left: "70%" }}
+        className="w-3 h-3 !bg-blue-400 border-2 !border-slate-900 rounded-full hover:!bg-blue-300 hover:scale-125 transition-all shadow-sm cursor-crosshair"
+      />
+
+      {/* Left handles */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="left-target"
+        isConnectable={true}
+        style={{ top: "35%" }}
+        className="w-3 h-3 !bg-blue-400 border-2 !border-slate-900 rounded-full hover:!bg-blue-300 hover:scale-125 transition-all shadow-sm cursor-crosshair"
+      />
+      <Handle
+        type="source"
+        position={Position.Left}
+        id="left-source"
+        isConnectable={true}
+        style={{ top: "65%" }}
+        className="w-3 h-3 !bg-violet-500 border-2 !border-slate-900 rounded-full hover:!bg-violet-400 hover:scale-125 transition-all shadow-sm cursor-crosshair"
       />
 
       {/* Header */}

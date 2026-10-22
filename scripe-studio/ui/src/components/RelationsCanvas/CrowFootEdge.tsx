@@ -12,6 +12,7 @@ import type { RelationSpec } from "@scripe/codegen";
 export interface CrowFootEdgeData extends Record<string, unknown> {
   relation: RelationSpec;
   onSelectRelation?: (rel: RelationSpec) => void;
+  isCrossModule?: boolean;
 }
 
 export function CrowFootEdge({
@@ -38,7 +39,10 @@ export function CrowFootEdge({
   const edgeData = data as CrowFootEdgeData | undefined;
   const rel = edgeData?.relation;
 
-  const isCrossModule = rel?.target.module && rel.target.module !== rel.name;
+  const isCrossModule =
+    edgeData?.isCrossModule !== undefined
+      ? Boolean(edgeData.isCrossModule)
+      : rel?.scope === "cross-module";
   const cardinality = rel?.kind || "ManyToOne";
   const onDelete = rel?.onDelete || "Restrict";
 

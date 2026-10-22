@@ -17,6 +17,8 @@ import {
   type Diagnostic,
   type PropertyType,
   type PropertySpec,
+  type RelationSpec,
+  type DeleteBehavior,
 } from "@scripe/codegen";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -214,12 +216,174 @@ export class CodegenController implements IController {
       }
     });
 
+    const scanEntityRelations = (
+      entityName: string,
+      src: string,
+      configSrc: string | undefined,
+      knownEntityMap: Map<string, string>,
+      baseFields: Set<string>
+    ): RelationSpec[] => {
+      const relations: RelationSpec[] = [];
+      const seenRelations = new Set<string>();
+
+      // 1. Scan Configurations/{entityName}Configuration.cs for EF Core relationships
+      if (configSrc) {
+        const relMatches = configSrc.matchAll(
+          /builder\s*\.\s*HasOne(?:\s*<\s*(\w+)\s*>\s*\([^)]*\)|\s*\(\s*(?:\w+\s*=>\s*\w+\.)?(\w+)\s*\))\s*\.\s*(WithMany|WithOne)\s*\([^)]*\)\s*\.\s*HasForeignKey(?:<[^>]+>)?\s*\(\s*(?:\w+\s*=>\s*\w+\.)?(\w+)\s*\)(?:[^;]*?\.OnDelete\s*\(\s*DeleteBehavior\.(\w+)\s*\))?/gs
+        );
+        for (const rm of relMatches) {
+          const genericTarget = rm[1];
+          const navTarget = rm[2];
+          const cardinalityMethod = rm[3];
+          const fkProp = rm[4];
+          const onDeleteStr = rm[5] as DeleteBehavior | undefined;
+
+          let targetCandidate = genericTarget || "";
+          if (!targetCandidate && navTarget) {
+            targetCandidate = navTarget.replace(/Navigation$/, "");
+          }
+          if (!targetCandidate && fkProp?.endsWith("Id")) {
+            targetCandidate = fkProp.slice(0, -2);
+          }
+
+          const canonicalTarget = knownEntityMap.get(targetCandidate.toLowerCase());
+          if (canonicalTarget) {
+            const relName = navTarget || (fkProp?.endsWith("Id") ? fkProp.slice(0, -2) : canonicalTarget);
+            const key = `${entityName}->${canonicalTarget}:${relName}`;
+            if (!seenRelations.has(key)) {
+              seenRelations.add(key);
+              relations.push({
+                id: `rel-${entityName}-${canonicalTarget}`,
+                name: relName,
+                sourceEntity: entityName,
+                target: { entity: canonicalTarget },
+                kind: cardinalityMethod === "WithOne" ? "OneToOne" : "ManyToOne",
+                required: true,
+                onDelete: onDeleteStr || "Restrict",
+                navigationProperty: navTarget || relName,
+              });
+            }
+          }
+        }
+      }
+
+      // 2. Scan entity C# source for Guid foreign key properties e.g. PriceBookVersionId
+      if (src) {
+        const fkPropertyRegex = /public\s+Guid(\?)?\s+(\w+Id)\s*\{\s*get;/g;
+        for (const fkm of src.matchAll(fkPropertyRegex)) {
+          const isNullableFk = Boolean(fkm[1]);
+          const fkPropName = fkm[2];
+          if (baseFields.has(fkPropName)) continue;
+          if (fkPropName.endsWith("Id")) {
+            const candidate = fkPropName.slice(0, -2);
+            const canonicalTarget = knownEntityMap.get(candidate.toLowerCase());
+            if (canonicalTarget) {
+              const key = `${entityName}->${canonicalTarget}:${candidate}`;
+              if (!seenRelations.has(key)) {
+                seenRelations.add(key);
+                relations.push({
+                  id: `rel-${entityName}-${canonicalTarget}`,
+                  name: candidate,
+                  sourceEntity: entityName,
+                  target: { entity: canonicalTarget },
+                  kind: "ManyToOne",
+                  required: !isNullableFk,
+                  onDelete: "Restrict",
+                  navigationProperty: `${candidate}Navigation`,
+                });
+              }
+            }
+          }
+        }
+
+        // 3. Scan entity C# source for navigation properties
+        const navPropRegex = /public\s+virtual\s+(\w+)(\?)?\s+(\w+)\s*\{\s*get;/g;
+        for (const nm of src.matchAll(navPropRegex)) {
+          const targetType = nm[1];
+          const isNullableNav = Boolean(nm[2]);
+          const navName = nm[3];
+          const canonicalTarget = knownEntityMap.get(targetType.toLowerCase());
+          if (canonicalTarget) {
+            const key = `${entityName}->${canonicalTarget}:${navName}`;
+            if (!seenRelations.has(key)) {
+              seenRelations.add(key);
+              relations.push({
+                id: `rel-${entityName}-${canonicalTarget}`,
+                name: navName.replace(/Navigation$/, "") || canonicalTarget,
+                sourceEntity: entityName,
+                target: { entity: canonicalTarget },
+                kind: "ManyToOne",
+                required: !isNullableNav,
+                onDelete: "Restrict",
+                navigationProperty: navName,
+              });
+            }
+          }
+        }
+      }
+
+      return relations;
+    };
+
+    const enrichBlueprintRelationsFromDisk = (modName: string, bp: BlueprintV1): BlueprintV1 => {
+      const modDir = join(scripeRoot, "SCRIPE-Backend", "src", "Modules", modName);
+      if (!existsSync(modDir)) return bp;
+
+      const entitiesDir = join(modDir, `${modName}.Domain`, "Entities");
+      const configsDir = join(modDir, `${modName}.Infrastructure`, "Persistence", "Configurations");
+      if (!existsSync(entitiesDir)) return bp;
+
+      const knownEntityMap = new Map<string, string>();
+      for (const ent of bp.entities) {
+        knownEntityMap.set(ent.name.toLowerCase(), ent.name);
+      }
+      const baseFields = new Set(["Id", "TenantId", "DepartmentId", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt", "DeletedBy", "DeletedAt"]);
+
+      let modified = false;
+      for (const entity of bp.entities) {
+        if (!entity.relations || entity.relations.length === 0) {
+          const entityFile = join(entitiesDir, `${entity.name}.cs`);
+          const configFile = join(configsDir, `${entity.name}Configuration.cs`);
+          const src = existsSync(entityFile) ? readFileSync(entityFile, "utf-8") : "";
+          const configSrc = existsSync(configFile) ? readFileSync(configFile, "utf-8") : "";
+
+          const scanned = scanEntityRelations(entity.name, src, configSrc, knownEntityMap, baseFields);
+          if (scanned.length > 0) {
+            entity.relations = scanned;
+            modified = true;
+          }
+        }
+
+        // Prune any property that collides with relation name (rel.name + "Id")
+        if (entity.relations && entity.relations.length > 0 && entity.properties) {
+          const relFkNames = new Set(entity.relations.map((r) => `${r.name}Id`));
+          const origLen = entity.properties.length;
+          entity.properties = entity.properties.filter((p) => !relFkNames.has(p.name));
+          if (entity.properties.length !== origLen) {
+            modified = true;
+          }
+        }
+      }
+
+      if (modified) {
+        const bpFile = join(blueprintsDir, `${modName}.blueprint.json`);
+        try {
+          writeFileSync(bpFile, JSON.stringify(bp, null, 2) + "\n", "utf-8");
+        } catch {
+          // Ignore write error
+        }
+      }
+
+      return bp;
+    };
+
     const loadOrSynthesizeBlueprint = (modName: string): BlueprintV1 | null => {
       const bpFile = join(blueprintsDir, `${modName}.blueprint.json`);
       if (existsSync(bpFile)) {
         try {
           const rawBp = JSON.parse(readFileSync(bpFile, "utf-8").replace(/^\uFEFF/, ""));
-          return upgradeBlueprint(rawBp);
+          const upgraded = upgradeBlueprint(rawBp);
+          return enrichBlueprintRelationsFromDisk(modName, upgraded);
         } catch {
           // Fall through to module directory inspection
         }
@@ -230,7 +394,8 @@ export class CodegenController implements IController {
       if (existsSync(legacyBpFile)) {
         try {
           const rawBp = JSON.parse(readFileSync(legacyBpFile, "utf-8").replace(/^\uFEFF/, ""));
-          return upgradeBlueprint(rawBp);
+          const upgraded = upgradeBlueprint(rawBp);
+          return enrichBlueprintRelationsFromDisk(modName, upgraded);
         } catch {
           // Fall through to C# entity synthesis
         }
@@ -297,6 +462,12 @@ export class CodegenController implements IController {
         const csFiles = readdirSync(entitiesDir).filter(
           (f) => f.endsWith(".cs") && !f.endsWith(".StateMachine.cs")
         );
+        const knownEntityMap = new Map<string, string>();
+        for (const csFile of csFiles) {
+          const name = csFile.replace(/\.cs$/, "");
+          knownEntityMap.set(name.toLowerCase(), name);
+        }
+
         for (const csFile of csFiles) {
           const entityName = csFile.replace(/\.cs$/, "");
           const src = readFileSync(join(entitiesDir, csFile), "utf-8");
@@ -406,10 +577,13 @@ export class CodegenController implements IController {
             properties.push({ name: "Name", type: "string", required: true });
           }
 
+          const relations = scanEntityRelations(entityName, src, configSrc, knownEntityMap, baseFields);
+
           entities.push({
             name: entityName,
             paradigm: isDdd ? "ddd" : "anemic",
             properties,
+            relations: relations.length > 0 ? relations : undefined,
           });
         }
       }
@@ -445,8 +619,9 @@ export class CodegenController implements IController {
             try {
               const raw = JSON.parse(readFileSync(join(blueprintsDir, file), "utf-8").replace(/^\uFEFF/, ""));
               const bp = upgradeBlueprint(raw);
-              modules[bp.module.name] = bp;
-              blueprints.push(bp);
+              const enriched = enrichBlueprintRelationsFromDisk(bp.module.name, bp);
+              modules[enriched.module.name] = enriched;
+              blueprints.push(enriched);
             } catch {
               // Skip invalid blueprint file
             }

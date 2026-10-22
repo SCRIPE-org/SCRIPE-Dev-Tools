@@ -294,7 +294,20 @@ export default function ModulesPage() {
                 <div className="sm:col-span-3 flex items-end">
                   <label className={cn("w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg cursor-pointer border text-[11px] font-medium select-none",
                     bareSkeleton ? "bg-blue-500/20 text-blue-400 border-blue-500/30" : CHIP_OFF)}>
-                    <input type="checkbox" className="sr-only" checked={bareSkeleton} onChange={(e) => setBareSkeleton(e.target.checked)} />
+                    <input
+                      type="checkbox"
+                      className="sr-only"
+                      checked={bareSkeleton}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setBareSkeleton(checked);
+                        if (checked) {
+                          setEntities([]);
+                        } else {
+                          setEntities(defaultEntities());
+                        }
+                      }}
+                    />
                     <Box className="w-3.5 h-3.5" /> Bare Skeleton
                   </label>
                 </div>
@@ -410,6 +423,7 @@ export default function ModulesPage() {
                 properties={entities[0]?.properties}
                 onChange={setEntities}
                 workspaceModules={modules.map((m) => ({ module: m.name, entities: m.entities }))}
+                targetStack={createOption}
               />
             </div>
           </div>

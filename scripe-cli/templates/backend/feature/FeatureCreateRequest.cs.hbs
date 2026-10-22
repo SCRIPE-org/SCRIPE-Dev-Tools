@@ -6,32 +6,56 @@ using {{module.name}}.Domain.Enums;
 namespace {{module.name}}.Application.DTOs;
 
 /// <summary>
-      /// Create {{entity.camelName}} request DTO
-      /// </summary>
+/// Create {{entity.camelName}} request DTO
+/// </summary>
 public sealed class Create{{entity.name}}Request
 {
 {{#if writeProperties}}
 {{#each writeProperties}}
-{{#if isRequired}}
-[Required]
-{{/if}}
-{{#each constraints}}{{#if (eq type "max")}}
-[MaxLength({{value}})]
-{{/if}}{{/each}}
-public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} = null!;{{/if}}
+    {{#if isRequired}}
+    [Required]
+    {{/if}}
+    {{#if isEmail}}
+    [EmailAddress]
+    {{/if}}
+    {{#if hasMaxLength}}
+    [MaxLength({{maxLengthValue}})]
+    {{/if}}
+    {{#if hasMinLength}}
+    [MinLength({{minLengthValue}})]
+    {{/if}}
+    {{#if hasRange}}
+    [Range({{rangeMin}}, {{rangeMax}})]
+    {{/if}}
+    {{#if hasRegexPattern}}
+    [RegularExpression(@"{{regexPattern}}")]
+    {{/if}}
+    public {{csharpType}} {{name}} { get; set; }{{#if hasDefaultValue}} = {{csharpDefaultValue}};{{else if (eq csharpType "string")}} = null!;{{/if}}
 
 {{/each}}
 {{else}}
 {{#each properties}}
 {{#unless isComputed}}
 {{#unless formula}}
-{{#if isRequired}}
-[Required]
-{{/if}}
-{{#each constraints}}{{#if (eq type "max")}}
-[MaxLength({{value}})]
-{{/if}}{{/each}}
-public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} = null!;{{/if}}
+    {{#if isRequired}}
+    [Required]
+    {{/if}}
+    {{#if isEmail}}
+    [EmailAddress]
+    {{/if}}
+    {{#if hasMaxLength}}
+    [MaxLength({{maxLengthValue}})]
+    {{/if}}
+    {{#if hasMinLength}}
+    [MinLength({{minLengthValue}})]
+    {{/if}}
+    {{#if hasRange}}
+    [Range({{rangeMin}}, {{rangeMax}})]
+    {{/if}}
+    {{#if hasRegexPattern}}
+    [RegularExpression(@"{{regexPattern}}")]
+    {{/if}}
+    public {{csharpType}} {{name}} { get; set; }{{#if hasDefaultValue}} = {{csharpDefaultValue}};{{else if (eq csharpType "string")}} = null!;{{/if}}
 
 {{/unless}}
 {{/unless}}

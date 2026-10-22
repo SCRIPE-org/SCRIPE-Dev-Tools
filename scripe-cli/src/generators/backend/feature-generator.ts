@@ -159,6 +159,51 @@ export async function generateBackendFeature(
             const enumCsharpType = p.isEnum ? `${entityNaming.name}${p.name}` : p.csharpType;
             const resolvedPrecision = bpProp?.precision?.[0] ?? p.precision;
             const resolvedScale = bpProp?.precision?.[1] ?? bpProp?.scale ?? p.scale;
+
+            const rawDefault = bpProp?.defaultValue ?? p.defaultValue;
+            let csharpDefaultValue: string | undefined;
+            let efDefaultValue: string | undefined;
+
+            if (rawDefault !== undefined && rawDefault !== null && rawDefault !== "") {
+                  if (p.isEnum) {
+                        csharpDefaultValue = `${enumCsharpType}.${rawDefault}`;
+                        efDefaultValue = `${enumCsharpType}.${rawDefault}`;
+                  } else if (p.csharpType.startsWith("string")) {
+                        csharpDefaultValue = JSON.stringify(String(rawDefault));
+                        efDefaultValue = JSON.stringify(String(rawDefault));
+                  } else if (p.csharpType.startsWith("bool")) {
+                        const b = String(rawDefault).toLowerCase() === "true" || rawDefault === "1";
+                        csharpDefaultValue = b ? "true" : "false";
+                        efDefaultValue = b ? "true" : "false";
+                  } else if (p.csharpType.startsWith("decimal")) {
+                        const clean = String(rawDefault).replace(/m$/i, "");
+                        csharpDefaultValue = `${clean}m`;
+                        efDefaultValue = `${clean}m`;
+                  } else if (p.csharpType.startsWith("int")) {
+                        const num = parseInt(String(rawDefault), 10);
+                        csharpDefaultValue = isNaN(num) ? "0" : `${num}`;
+                        efDefaultValue = csharpDefaultValue;
+                  } else if (p.csharpType.startsWith("long")) {
+                        const clean = String(rawDefault).replace(/L$/i, "");
+                        csharpDefaultValue = `${clean}L`;
+                        efDefaultValue = `${clean}L`;
+                  } else if (p.csharpType.startsWith("double")) {
+                        const clean = String(rawDefault).replace(/d$/i, "");
+                        csharpDefaultValue = `${clean}d`;
+                        efDefaultValue = `${clean}d`;
+                  } else if (p.csharpType.startsWith("float")) {
+                        const clean = String(rawDefault).replace(/f$/i, "");
+                        csharpDefaultValue = `${clean}f`;
+                        efDefaultValue = `${clean}f`;
+                  } else if (p.csharpType.startsWith("Guid")) {
+                        csharpDefaultValue = `Guid.Parse("${rawDefault}")`;
+                        efDefaultValue = `Guid.Parse("${rawDefault}")`;
+                  } else {
+                        csharpDefaultValue = String(rawDefault);
+                        efDefaultValue = String(rawDefault);
+                  }
+            }
+
             return {
                   ...p,
                   camelName: toCamelCase(p.name),
@@ -183,6 +228,18 @@ export async function generateBackendFeature(
                         (p.constraints.find((c) => c.type === "max" || c.type === "maxLength")?.value ?? bpProp?.maxLength ?? p.maxLength) !== undefined,
                   regexPattern: p.constraints.find((c) => c.type === "regex")?.pattern ?? bpProp?.pattern ?? p.pattern,
                   hasRegexPattern: Boolean(p.constraints.find((c) => c.type === "regex")?.pattern ?? bpProp?.pattern ?? p.pattern),
+                  isEmail: Boolean(
+                        p.format === "email" ||
+                        bpProp?.format === "email" ||
+                        p.constraints.some((c) => c.type === "email")
+                  ),
+                  hasRange: (p.constraints.some((c) => c.type === "range") || (
+                        ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t)) &&
+                        (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue) !== undefined &&
+                        (p.constraints.find((c) => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue) !== undefined
+                  )),
+                  rangeMin: p.constraints.find((c) => c.type === "range")?.min ?? (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue),
+                  rangeMax: p.constraints.find((c) => c.type === "range")?.max ?? (p.constraints.find((c) => c.type === "max")?.value ?? bpProp?.max ?? p.maxValue),
                   minValue: ["int", "decimal", "long", "double", "float"].some((t) => p.csharpType.startsWith(t))
                         ? (p.constraints.find((c) => c.type === "min")?.value ?? bpProp?.min ?? p.minValue)
                         : undefined,
@@ -196,6 +253,9 @@ export async function generateBackendFeature(
                   isFlags: bpProp?.isFlags ?? p.isFlags ?? false,
                   formula: bpProp?.formula ?? p.formula,
                   isComputed: Boolean(bpProp?.formula ?? p.formula),
+                  hasDefaultValue: csharpDefaultValue !== undefined,
+                  csharpDefaultValue,
+                  efDefaultValue,
                   auditRedacted: bpProp?.isPii ?? p.isPii ?? false,
                   autoSequencePattern: bpProp?.autoSequencePattern ?? p.autoSequencePattern,
                   isPii: bpProp?.isPii ?? p.isPii,

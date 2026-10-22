@@ -26,6 +26,7 @@ import {
 } from "@/lib/blueprint";
 import {
   renderModule,
+  renderFeature,
   renderErdMermaid,
   validateBlueprint,
   type ModuleBlueprint,
@@ -117,6 +118,34 @@ export interface LiveIdePreviewProps {
   entities?: PreviewEntityInput[];
   onChange?: (next: EntityDraft[]) => void;
   workspaceModules?: { module: string; entities: string[] }[];
+  targetStack?: "full" | "backend" | "frontend";
+  existingEntityNames?: Set<string> | string[];
+}
+
+export function isBackendFile(path: string): boolean {
+  const p = path.toLowerCase().replace(/\\/g, "/");
+  return (
+    p.endsWith(".cs") ||
+    p.endsWith(".csproj") ||
+    p.includes("/backend/") ||
+    p.includes(".domain/") ||
+    p.includes(".application/") ||
+    p.includes(".infrastructure/")
+  );
+}
+
+export function isFrontendFile(path: string): boolean {
+  const p = path.toLowerCase().replace(/\\/g, "/");
+  return (
+    p.endsWith(".ts") ||
+    p.endsWith(".tsx") ||
+    p.endsWith(".css") ||
+    p.includes("/frontend/") ||
+    p.includes("src/modules/") ||
+    p.includes("domain/entities/") ||
+    p.includes("presentation/") ||
+    p.includes("locales/")
+  );
 }
 
 type Tab = "code" | "diff" | "diagram" | "mockup";
@@ -317,8 +346,11 @@ export function LiveIdePreview({
   entities,
   onChange,
   workspaceModules,
+  targetStack,
+  existingEntityNames,
 }: LiveIdePreviewProps) {
   const [activeTab, setActiveTab] = useState<Tab>("code");
+  const [codeSubTab, setCodeSubTab] = useState<"all" | "backend" | "frontend">("all");
   const [selectedFileId, setSelectedFileId] = useState("");
   const [diagramKind, setDiagramKind] = useState<"canvas" | "er" | "cqrs">("canvas");
   const [mockupEntity, setMockupEntity] = useState("");
@@ -330,10 +362,16 @@ export function LiveIdePreview({
   const [serverDiagnostics, setServerDiagnostics] = useState<Diagnostic[] | null>(null);
   const [localOverrideBp, setLocalOverrideBp] = useState<ModuleBlueprint | null>(null);
 
+  useEffect(() => {
+    if (targetStack === "backend") setCodeSubTab("backend");
+    else if (targetStack === "frontend") setCodeSubTab("frontend");
+    else setCodeSubTab("all");
+  }, [targetStack]);
+
   const mod = moduleName.trim() || "Inventory";
 
   const model: PreviewEntity[] = useMemo(() => {
-    const source: PreviewEntityInput[] = entities && entities.length > 0
+    const source: PreviewEntityInput[] = Array.isArray(entities)
       ? entities
       : [{ name: entityName?.trim() || "Item", properties: properties ?? [], paradigm }];
     return source.map((e) => ({
@@ -394,9 +432,48 @@ export function LiveIdePreview({
   const errorCount = diagnostics.filter((d) => d.severity === "error").length;
   const warnCount = diagnostics.filter((d) => d.severity === "warning").length;
 
+  const existingSet = useMemo(() => {
+    if (!existingEntityNames) return new Set<string>();
+    if (existingEntityNames instanceof Set) return existingEntityNames;
+    return new Set(existingEntityNames.map((n) => n.toLowerCase()));
+  }, [existingEntityNames]);
+
   // Pure synchronous NEW files from @scripe/codegen
   const newFiles: VirtualFile[] = useMemo(() => {
     try {
+      if (existingSet.size > 0) {
+        // In an existing module, ONLY render features for entities that do NOT exist yet
+        const unScaffoldedEntities = blueprint.entities.filter(
+          (e) => !existingSet.has(e.name.toLowerCase())
+        );
+        if (unScaffoldedEntities.length === 0) {
+          return [];
+        }
+        const renderedFiles: VirtualFile[] = [];
+        for (const ent of unScaffoldedEntities) {
+          const renderedFeature = renderFeature(blueprint, ent.name);
+          for (const file of renderedFeature.files) {
+            if ((file.status ?? "NEW") === "NEW") {
+              renderedFiles.push({
+                id: file.path,
+                path: file.path,
+                name: file.path.split("/").pop() || file.path,
+                language: file.path.endsWith(".cs")
+                  ? "csharp"
+                  : file.path.endsWith(".ts")
+                  ? "typescript"
+                  : file.path.endsWith(".json")
+                  ? "json"
+                  : "diff",
+                status: "NEW" as const,
+                content: file.content,
+              });
+            }
+          }
+        }
+        return renderedFiles;
+      }
+
       const rendered = renderModule(blueprint);
       return rendered.files
         .filter((file) => (file.status ?? "NEW") === "NEW")
@@ -409,10 +486,10 @@ export function LiveIdePreview({
           content: file.content,
         }));
     } catch (err) {
-      console.error("renderModule failed in LiveIdePreview", err);
+      console.error("renderModule/renderFeature failed in LiveIdePreview", err);
       return [];
     }
-  }, [blueprint]);
+  }, [blueprint, existingSet]);
 
   // Debounce-fetch MODIFIED diffs from engine /api/codegen/preview
   useEffect(() => {
@@ -474,12 +551,34 @@ export function LiveIdePreview({
     };
   }, [blueprint, mod, model]);
 
-  const allFiles = useMemo(() => [...newFiles, ...modifiedFiles], [newFiles, modifiedFiles]);
+  const allFiles = useMemo(() => {
+    const combined = [...newFiles, ...modifiedFiles];
+    if (targetStack === "backend") return combined.filter((f) => isBackendFile(f.path));
+    if (targetStack === "frontend") return combined.filter((f) => isFrontendFile(f.path));
+    return combined;
+  }, [newFiles, modifiedFiles, targetStack]);
+
   const er = useMemo(() => renderErdMermaid(blueprint), [blueprint]);
   const cqrs = useMemo(() => generateCqrsDiagram(model), [model]);
 
-  const visible = allFiles.filter((f) => (activeTab === "diff" ? f.status === "MODIFIED" : f.status === "NEW"));
-  const selected = allFiles.find((f) => f.id === selectedFileId && visible.includes(f)) ?? visible[0];
+  const baseFiles = useMemo(() => {
+    return allFiles.filter((f) => (activeTab === "diff" ? f.status === "MODIFIED" : f.status === "NEW"));
+  }, [allFiles, activeTab]);
+
+  const visible = useMemo(() => {
+    if (activeTab === "diff") return baseFiles;
+    const effectiveSubTab = targetStack === "backend" ? "backend" : targetStack === "frontend" ? "frontend" : codeSubTab;
+    if (effectiveSubTab === "backend") return baseFiles.filter((f) => isBackendFile(f.path));
+    if (effectiveSubTab === "frontend") return baseFiles.filter((f) => isFrontendFile(f.path));
+    return baseFiles;
+  }, [baseFiles, activeTab, codeSubTab, targetStack]);
+
+  const activeEntityName = model[0]?.name || entityName || "Item";
+  const preferredFile =
+    visible.find((f) => f.path.endsWith(`Domain/Entities/${activeEntityName}.cs`)) ??
+    visible.find((f) => f.path.endsWith(`${activeEntityName}.cs`)) ??
+    visible[0];
+  const selected = visible.find((f) => f.id === selectedFileId) ?? preferredFile;
   const mockEntity = model.find((e) => e.name === mockupEntity) ?? model[0];
 
   const copySource = activeTab === "diagram" ? (diagramKind === "er" ? er : cqrs) : selected?.content ?? "";
@@ -562,24 +661,80 @@ export function LiveIdePreview({
 
       {(activeTab === "code" || activeTab === "diff") && (
         <div className="flex-1 flex overflow-hidden">
-          <div className="w-60 border-r border-[rgb(var(--border-subtle))] bg-black/10 overflow-y-auto p-2 space-y-1">
-            <div className="text-[10px] font-mono text-[rgb(var(--text-muted))] uppercase px-2 py-1 flex items-center gap-1">
-              <FolderTree className="w-3 h-3 text-violet-400" /> Planned changes ({visible.length})
+          <div className="w-64 border-r border-[rgb(var(--border-subtle))] bg-black/10 overflow-y-auto p-2 space-y-1">
+            <div className="text-[10px] font-mono text-[rgb(var(--text-muted))] uppercase px-2 py-1 flex items-center justify-between">
+              <span className="flex items-center gap-1">
+                <FolderTree className="w-3 h-3 text-violet-400" />
+                {activeTab === "diff" ? "Modified Files" : "Planned Changes"}
+              </span>
+              <span className="text-violet-300 font-mono">({visible.length})</span>
             </div>
-            {visible.map((file) => (
-              <button key={file.id} type="button" onClick={() => setSelectedFileId(file.id)}
-                className={cn("w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer",
-                  selected?.id === file.id ? "bg-violet-500/15 border border-violet-500/30 text-violet-200" : "hover:bg-[rgb(var(--surface-elevated))] text-[rgb(var(--text-secondary))]")}>
-                {file.status === "NEW" ? <FilePlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <FileEdit className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-                <div className="truncate flex-1">
-                  <div className="font-mono text-[11px] truncate">{file.name}</div>
-                  <div className="text-[9px] text-[rgb(var(--text-muted))] truncate">{file.path}</div>
-                </div>
-              </button>
-            ))}
+
+            {/* Sub-tabs for Code tab: All / Backend (.NET) / Frontend (TS) */}
+            {activeTab === "code" && (
+              <div className="grid grid-cols-3 gap-1 p-1 bg-black/30 rounded-lg border border-[rgb(var(--border-subtle))] mb-2">
+                <button
+                  type="button"
+                  onClick={() => setCodeSubTab("all")}
+                  className={cn(
+                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                    codeSubTab === "all"
+                      ? "bg-violet-500/25 text-violet-200 border border-violet-500/40"
+                      : "text-[rgb(var(--text-muted))] hover:text-white"
+                  )}
+                  title={`All Files (${baseFiles.length})`}
+                >
+                  All ({baseFiles.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCodeSubTab("backend")}
+                  className={cn(
+                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                    codeSubTab === "backend"
+                      ? "bg-emerald-500/25 text-emerald-200 border border-emerald-500/40"
+                      : "text-[rgb(var(--text-muted))] hover:text-white"
+                  )}
+                  title={`.NET Backend Files (${baseFiles.filter((f) => isBackendFile(f.path)).length})`}
+                >
+                  .NET ({baseFiles.filter((f) => isBackendFile(f.path)).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCodeSubTab("frontend")}
+                  className={cn(
+                    "px-1 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate",
+                    codeSubTab === "frontend"
+                      ? "bg-blue-500/25 text-blue-200 border border-blue-500/40"
+                      : "text-[rgb(var(--text-muted))] hover:text-white"
+                  )}
+                  title={`Frontend TS Files (${baseFiles.filter((f) => isFrontendFile(f.path)).length})`}
+                >
+                  TS ({baseFiles.filter((f) => isFrontendFile(f.path)).length})
+                </button>
+              </div>
+            )}
+            {visible.length === 0 ? (
+              <div className="p-4 text-center text-xs text-[rgb(var(--text-muted))] space-y-1">
+                <p className="font-semibold text-slate-300">All features already scaffolded</p>
+                <p className="text-[11px]">Click &quot;+ Add Entity&quot; above to preview generated code for new features.</p>
+              </div>
+            ) : (
+              visible.map((file) => (
+                <button key={file.id} type="button" onClick={() => setSelectedFileId(file.id)}
+                  className={cn("w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer",
+                    selected?.id === file.id ? "bg-violet-500/15 border border-violet-500/30 text-violet-200" : "hover:bg-[rgb(var(--surface-elevated))] text-[rgb(var(--text-secondary))]")}>
+                  {file.status === "NEW" ? <FilePlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <FileEdit className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                  <div className="truncate flex-1">
+                    <div className="font-mono text-[11px] truncate">{file.name}</div>
+                    <div className="text-[9px] text-[rgb(var(--text-muted))] truncate">{file.path}</div>
+                  </div>
+                </button>
+              ))
+            )}
           </div>
           <div className="flex-1 flex flex-col overflow-hidden">
-            {selected && (
+            {selected ? (
               <>
                 <div className="px-4 py-2 border-b border-[rgb(var(--border-subtle))] flex items-center justify-between text-xs font-mono">
                   <span className="truncate text-[rgb(var(--text-secondary))]">{selected.path}</span>
@@ -599,6 +754,14 @@ export function LiveIdePreview({
                   </pre>
                 </div>
               </>
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-xs text-[rgb(var(--text-muted))] space-y-2">
+                <Check className="w-8 h-8 text-emerald-400/80 mb-1" />
+                <p className="font-semibold text-slate-200 text-sm">All Module Features Up to Date</p>
+                <p className="max-w-xs text-slate-400">
+                  Every entity in this module is already scaffolded on disk. Add a new entity to preview its generated code and tests.
+                </p>
+              </div>
             )}
           </div>
         </div>

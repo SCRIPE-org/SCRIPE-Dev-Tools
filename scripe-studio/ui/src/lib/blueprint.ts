@@ -114,11 +114,14 @@ export interface CompositeIndexDef {
 export interface CustomEndpointDef {
   id: string;
   name: string;
-  httpMethod: "POST" | "PATCH" | "PUT" | "GET";
+  httpMethod: "POST" | "PATCH" | "PUT" | "GET" | "DELETE";
   route: string;
   requestFields: string;
+  summary?: string;
   emitsEvent?: string;
   permission?: string;
+  rateLimitPolicy?: RateLimitPolicyName | "none";
+  useAstraFlow?: boolean;
 }
 
 export type RowOwnershipPolicy = "TenantScoped" | "OwnerOnly" | "DepartmentScoped" | "PublicRead";
@@ -713,6 +716,7 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
           name: ep.name,
           method: ep.httpMethod,
           route: ep.route,
+          summary: ep.summary || undefined,
           emitsEvent: ep.emitsEvent || undefined,
         })),
         security: {
