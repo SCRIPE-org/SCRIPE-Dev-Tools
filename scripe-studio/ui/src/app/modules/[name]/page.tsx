@@ -17,7 +17,7 @@ import { useRunCommand } from "@/hooks/use-run-command";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { serializeProperties } from "@/components/PropertyBuilder/PropertyBuilder";
 import { EntityConfigBuilder } from "@/components/EntityBuilder/EntityConfigBuilder";
-import { LiveIdePreview, generateCqrsDiagram, generateSqlDdl } from "@/components/LiveIdePreview/LiveIdePreview";
+import { LiveIdePreview, MermaidViewer, generateCqrsDiagram, generateSqlDdl } from "@/components/LiveIdePreview/LiveIdePreview";
 import {
   ENTITY_NAME_RE,
   downloadBlueprint,
@@ -33,30 +33,7 @@ import { renderErdMermaid, renderFeature, type ModuleBlueprint, type EntitySpec 
 import { useBlueprintStore } from "@/stores/use-blueprint-store";
 import { toast } from "sonner";
 
-function MermaidView({ source }: { source: string }) {
-  const [svg, setSvg] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const mermaid = (await import("mermaid")).default;
-        mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict" });
-        const id = `mmd-${Math.random().toString(36).slice(2)}`;
-        const out = await mermaid.render(id, source);
-        if (!cancelled) { setSvg(out.svg); setError(null); }
-      } catch (e) {
-        if (!cancelled) setError((e as Error).message);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [source]);
-  if (error) {
-    return <pre className="text-[11px] text-red-300 whitespace-pre-wrap p-3">Diagram render failed: {error}{"\n\n"}{source}</pre>;
-  }
-  // eslint-disable-next-line react/no-danger -- SVG produced by mermaid with securityLevel "strict"
-  return <div className="p-3 overflow-auto [&_svg]:max-w-none w-full flex justify-center" dangerouslySetInnerHTML={{ __html: svg }} />;
-}
+const MermaidView = MermaidViewer;
 
 type DetailTab = "entities" | "relations" | "frontend" | "actions";
 
@@ -117,6 +94,15 @@ export default function ModuleDetailPage() {
   const [isFullCanvasOpen, setIsFullCanvasOpen] = useState(false);
   const [fullCanvasDiagram, setFullCanvasDiagram] = useState<"canvas" | "erd" | "cqrs">("canvas");
   const [copiedCanvasMermaid, setCopiedCanvasMermaid] = useState(false);
+
+  useEffect(() => {
+    if (!isFullCanvasOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsFullCanvasOpen(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [isFullCanvasOpen]);
 
   // Inspect Entity modal state
   const [inspectingEntity, setInspectingEntity] = useState<string | null>(null);
@@ -270,10 +256,40 @@ export default function ModuleDetailPage() {
     return true;
   }, [featureEntities]);
 
-  const existingEntityNames = useMemo(
-    () => new Set((module?.entities ?? []).map((e) => e.toLowerCase())),
-    [module?.entities]
-  );
+  const effectiveBlueprint = useMemo(() => {
+    if (moduleBlueprint && moduleBlueprint.entities && moduleBlueprint.entities.length > 0) {
+      return moduleBlueprint;
+    }
+    if (module && module.entities && module.entities.length > 0) {
+      return {
+        module: {
+          name: module.name,
+          namespace: `SCRIPE.Modules.${module.name}`,
+          backendPath: `SCRIPE-Backend/src/Modules/${module.name}`,
+          frontendPath: `src/modules/${module.name.toLowerCase()}`,
+        },
+        entities: module.entities.map((entName) => ({
+          name: entName,
+          tableName: entName,
+          schema: module.name.toLowerCase(),
+          properties: [
+            { name: "Id", type: "guid", isRequired: true, isKey: true },
+            { name: "Title", type: "string", isRequired: true },
+          ],
+          relations: [],
+        })),
+      } as unknown as ModuleBlueprint;
+    }
+    return undefined;
+  }, [moduleBlueprint, module]);
+
+  const existingEntityNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const e of module?.entities ?? []) names.add(e.toLowerCase());
+    for (const e of moduleBlueprint?.entities ?? []) names.add(e.name.toLowerCase());
+    for (const e of effectiveBlueprint?.entities ?? []) names.add(e.name.toLowerCase());
+    return names;
+  }, [module?.entities, moduleBlueprint?.entities, effectiveBlueprint?.entities]);
 
   const newEntities = useMemo(
     () => featureEntities.filter((e) => !existingEntityNames.has(e.name.trim().toLowerCase())),
@@ -399,33 +415,6 @@ export default function ModuleDetailPage() {
     if (!entitySearch.trim()) return module.entities;
     return module.entities.filter((e) => e.toLowerCase().includes(entitySearch.toLowerCase()));
   }, [module?.entities, entitySearch]);
-
-  const effectiveBlueprint = useMemo(() => {
-    if (moduleBlueprint && moduleBlueprint.entities && moduleBlueprint.entities.length > 0) {
-      return moduleBlueprint;
-    }
-    if (module && module.entities && module.entities.length > 0) {
-      return {
-        module: {
-          name: module.name,
-          namespace: `SCRIPE.Modules.${module.name}`,
-          backendPath: `SCRIPE-Backend/src/Modules/${module.name}`,
-          frontendPath: `src/modules/${module.name.toLowerCase()}`,
-        },
-        entities: module.entities.map((entName) => ({
-          name: entName,
-          tableName: entName,
-          schema: module.name.toLowerCase(),
-          properties: [
-            { name: "Id", type: "guid", isRequired: true, isKey: true },
-            { name: "Title", type: "string", isRequired: true },
-          ],
-          relations: [],
-        })),
-      } as unknown as ModuleBlueprint;
-    }
-    return undefined;
-  }, [moduleBlueprint, module]);
 
   const isSchemaDirty = useMemo(() => {
     if (studioMode !== "edit_schema" && studioMode !== "edit_entity") return true;
@@ -712,7 +701,7 @@ export default function ModuleDetailPage() {
                 targetStack={featureScope}
                 existingEntityNames={existingEntityNames}
                 baselineBlueprint={moduleBlueprint ?? effectiveBlueprint}
-                isExistingModule={Boolean(module)}
+                isExistingModule={true}
               />
             </div>
           </div>
@@ -1379,10 +1368,11 @@ export default function ModuleDetailPage() {
               <button
                 type="button"
                 onClick={() => setIsFullCanvasOpen(false)}
-                className="p-2 rounded-xl border border-[rgb(var(--border-subtle))] bg-white/5 hover:bg-white/10 text-[rgb(var(--text-muted))] hover:text-white transition cursor-pointer"
-                title="Close Full Canvas"
+                className="px-3 py-1.5 rounded-xl border border-rose-500/40 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 hover:text-white transition cursor-pointer flex items-center gap-1.5 text-xs font-semibold shadow-lg"
+                title="Close Full Canvas (Esc)"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
+                <span>Close (Esc)</span>
               </button>
             </div>
           </div>

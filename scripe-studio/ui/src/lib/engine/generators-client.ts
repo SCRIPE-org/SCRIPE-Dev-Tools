@@ -58,6 +58,7 @@ export const generatorsClient = {
         blueprint,
         targetEntity,
         baseline: baseline ?? undefined,
+        baselineBlueprint: baseline ?? undefined,
         scope: targetEntity ? { kind: "feature", entity: targetEntity } : { kind: "module" },
       }),
     }),

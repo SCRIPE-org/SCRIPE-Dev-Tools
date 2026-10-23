@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   Code2, Copy, Check, GitCommit, Eye, Network, LayoutTemplate, FilePlus, FileEdit,
   FolderTree, Maximize2, Minimize2, Pin, Download, Upload, Trash2, Printer,
-  AlertTriangle, AlertCircle, Info, Terminal, ChevronUp, ChevronDown, Loader2,
+  AlertTriangle, AlertCircle, Info, Terminal, ChevronUp, ChevronDown, Loader2, Search, ZoomIn, ZoomOut, FileCheck, X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { serializeProperties, type PropertyItem } from "../PropertyBuilder/PropertyBuilder";
@@ -26,7 +26,6 @@ import {
 } from "@/lib/blueprint";
 import {
   renderModule,
-  renderFeature,
   renderErdMermaid,
   validateBlueprint,
   type ModuleBlueprint,
@@ -244,9 +243,15 @@ const TABS: { id: Tab; label: string; icon: typeof Eye }[] = [
   { id: "mockup", label: "UI Mockup", icon: LayoutTemplate },
 ];
 
-function MermaidView({ source }: { source: string }) {
+export function MermaidViewer({ source, title: _title }: { source: string; title?: string }) {
   const [svg, setSvg] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [copied, setCopied] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -255,18 +260,197 @@ function MermaidView({ source }: { source: string }) {
         mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict" });
         const id = `mmd-${Math.random().toString(36).slice(2)}`;
         const out = await mermaid.render(id, source);
-        if (!cancelled) { setSvg(out.svg); setError(null); }
+        if (!cancelled) {
+          setSvg(out.svg);
+          setError(null);
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+        }
       } catch (e) {
         if (!cancelled) setError((e as Error).message);
       }
     })();
     return () => { cancelled = true; };
   }, [source]);
+
+  const handleWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 0.88;
+    setZoom((z) => Math.min(Math.max(z * factor, 0.15), 5));
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    setIsDragging(true);
+    setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!isDragging) return;
+    setPan({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
+  };
+
+  const handleMouseUp = () => setIsDragging(false);
+
+  const zoomIn = () => setZoom((z) => Math.min(z * 1.25, 5));
+  const zoomOut = () => setZoom((z) => Math.max(z * 0.8, 0.15));
+  const resetZoom = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
+  const handleCopy = () => {
+    void navigator.clipboard.writeText(source);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
   if (error) {
-    return <pre className="text-[11px] text-red-300 whitespace-pre-wrap p-3">Diagram render failed: {error}{"\n\n"}{source}</pre>;
+    return (
+      <div className="p-4 text-xs text-rose-300 bg-rose-950/20 border border-rose-800/40 rounded-xl space-y-2">
+        <p className="font-semibold flex items-center gap-1.5"><AlertCircle className="w-4 h-4 text-rose-400" /> Diagram Render Error</p>
+        <pre className="text-[11px] whitespace-pre-wrap font-mono opacity-80">{error}</pre>
+        <pre className="text-[10px] whitespace-pre-wrap font-mono p-2 bg-black/40 rounded border border-white/5 max-h-40 overflow-auto">{source}</pre>
+      </div>
+    );
   }
-  // eslint-disable-next-line react/no-danger -- SVG produced by mermaid with securityLevel "strict"
-  return <div className="p-3 overflow-auto [&_svg]:max-w-none" dangerouslySetInnerHTML={{ __html: svg }} />;
+
+  return (
+    <div
+      onWheel={handleWheel}
+      onMouseDown={handleMouseDown}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      onMouseLeave={handleMouseUp}
+      className={cn(
+        "relative w-full h-full min-h-[420px] overflow-hidden select-none bg-slate-950/50 rounded-xl flex items-center justify-center border border-[rgb(var(--border-subtle))]",
+        isDragging ? "cursor-grabbing" : "cursor-grab"
+      )}
+    >
+      {/* Floating Controls Toolbar */}
+      <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 p-1 bg-black/80 backdrop-blur-md border border-white/10 rounded-xl shadow-2xl">
+        <button
+          type="button"
+          onClick={zoomIn}
+          title="Zoom In (+)"
+          className="p-1.5 rounded-lg hover:bg-white/15 text-slate-300 hover:text-white transition cursor-pointer"
+        >
+          <ZoomIn className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={zoomOut}
+          title="Zoom Out (-)"
+          className="p-1.5 rounded-lg hover:bg-white/15 text-slate-300 hover:text-white transition cursor-pointer"
+        >
+          <ZoomOut className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={resetZoom}
+          title="Reset Zoom & Pan (1:1)"
+          className="px-2 py-1 rounded-lg hover:bg-white/15 text-[10px] font-mono text-slate-300 hover:text-white transition cursor-pointer"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <div className="w-[1px] h-4 bg-white/20 my-auto" />
+        <button
+          type="button"
+          onClick={handleCopy}
+          title="Copy Mermaid Code"
+          className="p-1.5 rounded-lg hover:bg-white/15 text-slate-300 hover:text-white transition cursor-pointer"
+        >
+          {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-slate-300" />}
+        </button>
+      </div>
+
+      {/* Floating Navigation Hint */}
+      <div className="absolute bottom-3 left-3 z-20 pointer-events-none px-2.5 py-1 rounded-md bg-black/70 backdrop-blur border border-white/10 text-[10px] font-mono text-slate-400">
+        Drag to Pan · Scroll to Zoom
+      </div>
+
+      {/* Scaled & Translated SVG Container */}
+      <div
+        style={{
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          transformOrigin: "center center",
+          transition: isDragging ? "none" : "transform 0.08s ease-out",
+        }}
+        className="[&_svg]:max-w-none [&_svg]:h-auto flex items-center justify-center p-6"
+        dangerouslySetInnerHTML={{ __html: svg }}
+      />
+    </div>
+  );
+}
+
+const MermaidView = MermaidViewer;
+
+export interface RankedFile {
+  file: VirtualFile;
+  score: number;
+}
+
+export function rankFiles(files: VirtualFile[], query: string): VirtualFile[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return files;
+
+  const scored: { file: VirtualFile; score: number }[] = [];
+
+  for (const file of files) {
+    const name = file.name.toLowerCase();
+    const p = file.path.toLowerCase().replace(/\\/g, "/");
+
+    let score = 0;
+
+    // 1. Exact filename match
+    if (name === q) {
+      score += 2500;
+    } else if (name.startsWith(q)) {
+      score += 1200 + (100 - name.length);
+    } else if (name.includes(q)) {
+      score += 700 + (100 - name.length);
+    } else if (p.includes(q)) {
+      score += 350;
+    } else {
+      // Fuzzy subsequence match in name
+      let qIdx = 0;
+      let consecutive = 0;
+      let matched = false;
+      for (let i = 0; i < name.length; i++) {
+        if (name[i] === q[qIdx]) {
+          qIdx++;
+          consecutive++;
+          score += 15 + consecutive * 8;
+          if (qIdx === q.length) {
+            matched = true;
+            break;
+          }
+        } else {
+          consecutive = 0;
+        }
+      }
+      if (!matched) {
+        // Fuzzy subsequence match in full path
+        qIdx = 0;
+        consecutive = 0;
+        for (let i = 0; i < p.length; i++) {
+          if (p[i] === q[qIdx]) {
+            qIdx++;
+            consecutive++;
+            score += 5 + consecutive * 3;
+            if (qIdx === q.length) {
+              matched = true;
+              break;
+            }
+          } else {
+            consecutive = 0;
+          }
+        }
+      }
+      if (!matched) continue;
+    }
+
+    scored.push({ file, score });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((s) => s.file);
 }
 
 function sampleValue(p: PropertyItem, i: number): string {
@@ -436,6 +620,20 @@ function MockupView({ entity }: { entity?: PreviewEntity }) {
   );
 }
 
+
+function detectEntityFromPath(filePath: string, entities: Array<{ name: string }>): string | null {
+  const norm = filePath.replace(/\\/g, "/");
+  const fileName = norm.split("/").pop() || "";
+  const sorted = [...entities].sort((a, b) => b.name.length - a.name.length);
+  for (const ent of sorted) {
+    const kebab = ent.name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+    if (fileName.includes(ent.name) || norm.includes(`/${kebab}/`) || fileName.startsWith(`${kebab}.`)) {
+      return ent.name;
+    }
+  }
+  return null;
+}
+
 export function LiveIdePreview({
   moduleName,
   entityName,
@@ -470,6 +668,28 @@ export function LiveIdePreview({
   const [serverLoading, setServerLoading] = useState(false);
   const [serverDiagnostics, setServerDiagnostics] = useState<Diagnostic[] | null>(null);
   const [localOverrideBp, setLocalOverrideBp] = useState<ModuleBlueprint | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Quick Open Ctrl+P / Cmd+P listener and Escape listener
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (e.key === "Escape") {
+        if (fullscreen) {
+          setFullscreen(false);
+        } else if (document.activeElement === searchInputRef.current) {
+          setSearchQuery("");
+          searchInputRef.current?.blur();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [fullscreen]);
 
   useEffect(() => {
     if (targetStack === "backend") setCodeSubTab("backend");
@@ -547,44 +767,16 @@ export function LiveIdePreview({
     return new Set(existingEntityNames.map((n) => n.toLowerCase()));
   }, [existingEntityNames]);
 
-  // Pure synchronous fallback for NEW files from @scripe/codegen
+  // Pure synchronous fallback for files from @scripe/codegen
   const newFiles: VirtualFile[] = useMemo(() => {
     try {
-      if (existingSet.size > 0 || isExistingModule) {
-        // In an existing module: if there are new un-scaffolded entities, render only them.
-        const unScaffoldedEntities = blueprint.entities.filter(
-          (e) => !existingSet.has(e.name.toLowerCase())
-        );
-        if (unScaffoldedEntities.length === 0) {
-          return [];
-        }
-        const renderedFiles: VirtualFile[] = [];
-        for (const ent of unScaffoldedEntities) {
-          const renderedFeature = renderFeature(blueprint, ent.name);
-          for (const file of renderedFeature.files) {
-            renderedFiles.push({
-              id: file.path,
-              path: file.path,
-              name: file.path.split("/").pop() || file.path,
-              language: file.path.endsWith(".cs")
-                ? "csharp"
-                : file.path.endsWith(".ts") || file.path.endsWith(".tsx")
-                ? "typescript"
-                : file.path.endsWith(".json")
-                ? "json"
-                : "diff",
-              status: "NEW" as const,
-              content: file.content,
-            });
-          }
-        }
-        return renderedFiles;
-      }
-
       const rendered = renderModule(blueprint);
-      return rendered.files
-        .filter((file) => (file.status ?? "NEW") === "NEW")
-        .map((file) => ({
+      return rendered.files.map((file) => {
+        const matchedEntity = (file as any).entity || detectEntityFromPath(file.path, blueprint.entities);
+        const isEntityExisting = matchedEntity
+          ? (existingSet.size > 0 ? existingSet.has(matchedEntity.toLowerCase()) : isExistingModule)
+          : isExistingModule;
+        return {
           id: file.path,
           path: file.path,
           name: file.path.split("/").pop() || file.path,
@@ -595,11 +787,12 @@ export function LiveIdePreview({
             : file.path.endsWith(".json")
             ? "json"
             : "diff",
-          status: "NEW" as const,
+          status: isEntityExisting ? ("UNCHANGED" as const) : ("NEW" as const),
           content: file.content,
-        }));
+        };
+      });
     } catch (err) {
-      console.error("renderModule/renderFeature failed in LiveIdePreview", err);
+      console.error("renderModule failed in LiveIdePreview", err);
       return [];
     }
   }, [blueprint, existingSet, isExistingModule]);
@@ -724,12 +917,17 @@ export function LiveIdePreview({
     return baseFiles;
   }, [baseFiles, codeSubTab, targetStack]);
 
+  const filteredAndRankedFiles = useMemo(() => {
+    if (!searchQuery.trim()) return visible;
+    return rankFiles(visible, searchQuery);
+  }, [visible, searchQuery]);
+
   const activeEntityName = model[0]?.name || entityName || "Item";
   const preferredFile =
-    visible.find((f) => f.path.endsWith(`Domain/Entities/${activeEntityName}.cs`)) ??
-    visible.find((f) => f.path.endsWith(`${activeEntityName}.cs`)) ??
-    visible[0];
-  const selected = visible.find((f) => f.id === selectedFileId) ?? preferredFile;
+    filteredAndRankedFiles.find((f) => f.path.endsWith(`Domain/Entities/${activeEntityName}.cs`)) ??
+    filteredAndRankedFiles.find((f) => f.path.endsWith(`${activeEntityName}.cs`)) ??
+    filteredAndRankedFiles[0];
+  const selected = filteredAndRankedFiles.find((f) => f.id === selectedFileId) ?? preferredFile;
   const mockEntity = model.find((e) => e.name === mockupEntity) ?? model[0];
 
   const copySource = activeTab === "diagram" ? (diagramKind === "er" ? er : cqrs) : selected?.content ?? "";
@@ -770,6 +968,17 @@ export function LiveIdePreview({
         <div className="flex items-center gap-2">
           <Code2 className="w-4 h-4 text-violet-400" />
           <span className="text-xs font-bold text-[rgb(var(--text-primary))]">Live IDE Preview 3.0</span>
+          {fullscreen && (
+            <button
+              type="button"
+              onClick={() => setFullscreen(false)}
+              className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition shadow-lg mr-1"
+              title="Exit Fullscreen (Esc)"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Exit Fullscreen</span>
+            </button>
+          )}
           {isExistingModule || existingSet.size > 0 ? (
             summary.totalChanges === 0 ? (
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 font-mono flex items-center gap-1">
@@ -845,6 +1054,38 @@ export function LiveIdePreview({
                   {activeTab === "diff" ? "Diff & Migration DDL" : "Files Tree"}
                 </span>
                 <span className="text-violet-300 font-mono">({visible.length})</span>
+              </div>
+
+              {/* VS Code Quick Search (Ctrl+P) */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && filteredAndRankedFiles.length > 0) {
+                      setSelectedFileId(filteredAndRankedFiles[0].id);
+                    }
+                  }}
+                  placeholder="Quick search... (Ctrl+P)"
+                  className="w-full pl-8 pr-14 py-1.5 rounded-lg bg-black/50 border border-[rgb(var(--border-subtle))] text-[11px] font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500 focus:ring-1 focus:ring-violet-500 transition-all"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 hover:text-white p-0.5 rounded cursor-pointer"
+                    title="Clear search (Esc)"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                ) : (
+                  <kbd className="absolute right-2 top-1/2 -translate-y-1/2 text-[8px] font-mono px-1 py-0.5 rounded bg-white/10 text-slate-400 border border-white/10 pointer-events-none">
+                    Ctrl+P
+                  </kbd>
+                )}
               </div>
 
               {/* Filter: Changes vs All Files (for code tab) */}
@@ -933,7 +1174,7 @@ export function LiveIdePreview({
             </div>
 
             <div className="flex-1 overflow-y-auto p-2 space-y-1">
-              {visible.length === 0 ? (
+              {filteredAndRankedFiles.length === 0 ? (
                 <div className="p-4 text-center text-xs text-[rgb(var(--text-muted))] space-y-2">
                   {fileFilter === "changes" && changeFiles.length === 0 ? (
                     <>
@@ -958,7 +1199,7 @@ export function LiveIdePreview({
                   )}
                 </div>
               ) : (
-                visible.map((file) => (
+                filteredAndRankedFiles.map((file) => (
                   <button key={file.id} type="button" onClick={() => setSelectedFileId(file.id)}
                     className={cn("w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition-colors",
                       selected?.id === file.id ? "bg-violet-500/15 border border-violet-500/30 text-violet-200" : "hover:bg-[rgb(var(--surface-elevated))] text-[rgb(var(--text-secondary))]")}>
@@ -969,7 +1210,7 @@ export function LiveIdePreview({
                     ) : file.status === "DELETED" ? (
                       <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                     ) : (
-                      <Code2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <FileCheck className="w-3.5 h-3.5 text-blue-400/80 shrink-0" />
                     )}
                     <div className="truncate flex-1 min-w-0">
                       <div className="font-mono text-[11px] truncate flex items-center justify-between gap-1">
@@ -980,10 +1221,10 @@ export function LiveIdePreview({
                             file.status === "NEW" && "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30",
                             file.status === "MODIFIED" && "bg-amber-500/20 text-amber-300 border border-amber-500/30",
                             file.status === "DELETED" && "bg-rose-500/20 text-rose-300 border border-rose-500/30",
-                            file.status === "UNCHANGED" && "bg-slate-500/20 text-slate-400 border border-slate-500/30"
+                            file.status === "UNCHANGED" && "bg-blue-500/15 text-blue-300 border border-blue-500/30"
                           )}
                         >
-                          {file.status === "UNCHANGED" ? "CLEAN" : file.status === "MODIFIED" ? "MOD" : file.status === "DELETED" ? "DEL" : "NEW"}
+                          {file.status === "UNCHANGED" ? "ON DISK" : file.status === "MODIFIED" ? "MOD" : file.status === "DELETED" ? "DEL" : "+ NEW"}
                         </span>
                       </div>
                       <div className="text-[9px] text-[rgb(var(--text-muted))] truncate">{file.path}</div>

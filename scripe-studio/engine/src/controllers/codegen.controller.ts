@@ -265,7 +265,8 @@ export class CodegenController implements IController {
     // POST /api/codegen/preview
     router.post("/codegen/preview", (req: Request, res: Response) => {
       try {
-        const { blueprint: rawBp, scope, targetEntity, baseline: rawBaseline } = req.body;
+        const { blueprint: rawBp, scope, targetEntity } = req.body;
+        const rawBaseline = req.body.baselineBlueprint ?? req.body.baseline;
         if (!rawBp) {
           res.status(400).json({ error: "Missing 'blueprint' in request body." });
           return;
