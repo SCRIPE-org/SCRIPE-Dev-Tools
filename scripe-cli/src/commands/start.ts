@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync } from "fs";
 import { join, resolve } from "path";
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { spawnPrefixed, cleanEnv } from "../utils/runner.js";
+import { spawnPrefixed, cleanEnv, validatePortNumber } from "../utils/runner.js";
 import { openBrowser } from "../utils/open-browser.js";
 import * as print from "../utils/printer.js";
 import { spawn } from "child_process";
@@ -24,12 +24,21 @@ interface StartOptions {
   browser?: boolean;
   published?: boolean;
   port?: string;
+  backendPort?: string;
   env?: string;
 }
 
 /**
  * Resolve frontend port: CLI flag config scanning env fallback 3000
  */
+
+function resolveBackendPort(overridePort?: string): string | undefined {
+  if (overridePort) {
+    return validatePortNumber(overridePort, "--port / --backend-port");
+  }
+  return undefined;
+}
+
 function resolveFrontendPort(overridePort?: string): string {
   if (overridePort) {
     // `port` is later passed to `pnpm` (a Windows .cmd shim spawned through a
@@ -273,18 +282,26 @@ export async function startCommand(
   }
 
   if (target === "backend") {
+    const backendPort = resolveBackendPort(opts.port || opts.backendPort);
     const theme = getActiveTheme();
     const beDashboardLines: string[] = [
       `${theme.colors.muted("Mode       :")} ${theme.colors.highlight(`PRODUCTION BACKEND SERVER (.NET 10) [${resolved.label}]`)}`,
       `${theme.colors.muted("Execution  :")} ${theme.colors.primary(opts.published ? "Published DLL Binary" : "dotnet run --configuration Release")}`,
+      `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(backendPort ? `http://localhost:${backendPort}` : "http://localhost:5000")}`,
       `${theme.colors.muted("Host Dir   :")} ${theme.colors.muted(config.paths.backend.hostDir)}`,
       `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
       `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • KESTREL SERVER RUNNING")}`,
       `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop server")}`,
     ];
     console.log();
-    console.log(buildFramedCardString(`BACKEND PRODUCTION SERVER • ${resolved.label.toUpperCase()}`, beDashboardLines, theme));
+    console.log(buildFramedCardString(`BACKEND PRODUCTION SERVER • ${resolved.label.toUpperCase()}${backendPort ? ` • PORT ${backendPort}` : ""}`, beDashboardLines, theme));
     console.log();
+
+    const beEnv: NodeJS.ProcessEnv = {
+      ...cleanEnv(),
+      ...resolved.envVars,
+      ...(backendPort ? { ASPNETCORE_URLS: `http://localhost:${backendPort}`, ASPNETCORE_HTTP_PORTS: backendPort } : {}),
+    };
 
     if (opts.published) {
       const publishDir = join(config.paths.backend.hostDir, "bin", "Release");
@@ -296,13 +313,17 @@ export async function startCommand(
       }
 
       console.log(chalk.dim(`  Mode: Published DLL (${dllName})`));
-      console.log(chalk.dim(`  Dir:  ${publishDir}\n`));
+      console.log(chalk.dim(`  Dir:  ${publishDir}`));
+      if (backendPort) console.log(chalk.dim(`  Port: ${backendPort} (http://localhost:${backendPort})\n`));
+      else console.log();
 
-      // dotnet is a real executable and runs fine without a shell.
-      const be = spawn("dotnet", [dllName], {
+      const beArgs = [dllName];
+      if (backendPort) beArgs.push("--urls", `http://localhost:${backendPort}`);
+
+      const be = spawn("dotnet", beArgs, {
         cwd: publishDir,
         stdio: "inherit",
-        env: { ...cleanEnv(), ...resolved.envVars },
+        env: beEnv,
       });
 
       be.on("error", (err) => {
@@ -313,12 +334,17 @@ export async function startCommand(
       await new Promise<void>((resolve) => be.on("close", resolve));
     } else {
       console.log(chalk.dim(`  Mode: dotnet run --configuration Release --no-launch-profile`));
-      console.log(chalk.dim(`  Dir:  ${config.paths.backend.hostDir}\n`));
+      console.log(chalk.dim(`  Dir:  ${config.paths.backend.hostDir}`));
+      if (backendPort) console.log(chalk.dim(`  Port: ${backendPort} (http://localhost:${backendPort})\n`));
+      else console.log();
 
-      const be = spawn("dotnet", ["run", "--configuration", "Release", "--no-launch-profile"], {
+      const beArgs = ["run", "--configuration", "Release", "--no-launch-profile"];
+      if (backendPort) beArgs.push("--urls", `http://localhost:${backendPort}`);
+
+      const be = spawn("dotnet", beArgs, {
         cwd: config.paths.backend.hostDir,
         stdio: "inherit",
-        env: { ...cleanEnv(), ...resolved.envVars },
+        env: beEnv,
       });
 
       be.on("error", (err) => {

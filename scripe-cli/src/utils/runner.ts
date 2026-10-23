@@ -173,3 +173,14 @@ export async function checkPort(host: string, port: number, timeoutMs = 3000): P
             socket.on("error", () => { socket.destroy(); resolve(false); });
       });
 }
+
+/**
+ * Validate port string as a numeric TCP port (1-65535)
+ */
+export function validatePortNumber(portStr: string, flagName = "--port"): string {
+      if (!/^\d{1,5}$/.test(portStr) || Number(portStr) < 1 || Number(portStr) > 65535) {
+            console.error(chalk.red(` Invalid ${flagName} "${portStr}": must be a valid port number (1-65535).`));
+            process.exit(1);
+      }
+      return portStr;
+}

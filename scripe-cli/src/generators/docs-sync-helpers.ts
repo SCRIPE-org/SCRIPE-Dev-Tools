@@ -182,10 +182,100 @@ export function renderSection(section: DocSection, t: (k: string | undefined) =>
       const s = section as FeatureGridSection;
  return s.items.map(item => `### ${item.icon || ''} ${t(item.titleKey)}\n\n${t(item.descriptionKey)}\n\n`).join('');
     }
-    // ── Commercial landing-page UI blocks ──────────────────────────────────
-    // These are purely visual React components (hero, stats, personas, CTAs,
-    // etc.). They have no meaningful plain-text representation for Markdown /
-    // PDF export, so we skip them gracefully instead of throwing.
+    // ── Interactive / Simulation / Commercial blocks ───────────────────────
+    case 'interactive-terminal': {
+      const s = section as any;
+      let md = s.titleKey ? `**${t(s.titleKey)}**\n\n` : '';
+      if (Array.isArray(s.tabs)) {
+        for (const tab of s.tabs) {
+          const out = tab.outputKey ? t(tab.outputKey) : '';
+          md += `#### ${tab.label || tab.tabId}\n\n\`\`\`bash\n$ ${tab.command}\n${out}\n\`\`\`\n\n`;
+        }
+      }
+      return md;
+    }
+    case 'cli-simulator': {
+      const s = section as any;
+      return s.titleKey ? `**${t(s.titleKey)}**\n\n` : '';
+    }
+    case 'file-explorer': {
+      const s = section as any;
+      let md = s.moduleName ? `### ${s.moduleName} File Hierarchy\n\n` : '';
+      if (Array.isArray(s.files)) {
+        md += s.files.map((f: any) => `${'  '.repeat(f.depth || 0)}- \`${f.name || f.path}\` ${f.descriptionKey ? `*(${t(f.descriptionKey)})*` : ''}`).join('\n') + '\n\n';
+      }
+      return md;
+    }
+    case 'interactive-diagram': {
+      const s = section as any;
+      let md = s.titleKey ? `**${t(s.titleKey)}**\n\n` : '';
+      if (Array.isArray(s.nodes)) {
+        md += '```mermaid\ngraph TD\n';
+        for (const n of s.nodes) {
+          const l = n.labelKey ? t(n.labelKey) : (n.label || n.id);
+          md += `    ${n.id}["${l}"]\n`;
+        }
+        if (Array.isArray(s.connections)) {
+          for (const c of s.connections) {
+            const l = c.labelKey ? t(c.labelKey) : (c.label || '');
+            md += `    ${c.from} -->${l ? `|"${l}"|` : ''} ${c.to}\n`;
+          }
+        }
+        md += '```\n\n';
+      }
+      return md;
+    }
+    case 'bilingual-glossary': {
+      const s = section as any;
+      let md = '| English | Arabic | Description |\n|---|---|---|\n';
+      if (Array.isArray(s.terms)) {
+        for (const term of s.terms) {
+          md += `| ${term.termEn} | ${term.termAr} | ${term.descriptionKey ? t(term.descriptionKey) : ''} |\n`;
+        }
+      }
+      return md + '\n';
+    }
+    case 'compatibility-matrix': {
+      const s = section as any;
+      let md = `| ${s.headers?.join(' | ') || ''} |\n| ${s.headers?.map(() => '---').join(' | ') || ''} |\n`;
+      if (Array.isArray(s.rows)) {
+        for (const r of s.rows) {
+          const name = r.nameKey ? t(r.nameKey) : '';
+          const cells = r.cells?.map((c: any) => c.value || c.status) || [];
+          md += `| ${name} | ${cells.join(' | ')} |\n`;
+        }
+      }
+      return md + '\n';
+    }
+    case 'schema-visualizer': {
+      const s = section as any;
+      let md = s.titleKey ? `**${t(s.titleKey)}**\n\n` : '';
+      if (Array.isArray(s.tables)) {
+        for (const tbl of s.tables) {
+          md += `#### Table: \`${tbl.tableName}\`\n\n| Column | Type | PK | FK | Nullable | Notes |\n|---|---|---|---|---|---|\n`;
+          for (const col of tbl.columns || []) {
+            md += `| ${col.name} | ${col.type} | ${col.isPrimaryKey ? 'PK' : ''} | ${col.isForeignKey ? 'FK' : ''} | ${col.nullable ? 'Yes' : 'No'} | ${col.notesKey ? t(col.notesKey) : ''} |\n`;
+          }
+          md += '\n';
+        }
+      }
+      return md;
+    }
+    case 'lifecycle-tracer': {
+      const s = section as any;
+      let md = s.titleKey ? `**${t(s.titleKey)}**\n\n` : '';
+      if (Array.isArray(s.steps)) {
+        for (const step of s.steps) {
+          const l = step.labelKey ? t(step.labelKey) : step.id;
+          const d = step.descriptionKey ? t(step.descriptionKey) : '';
+          md += `- **[${step.actor || 'System'}]** ${l}: ${d}\n`;
+        }
+        md += '\n';
+      }
+      return md;
+    }
+    case 'pipeline-simulator':
+    case 'config-builder':
     case 'landing-hero-block':
     case 'stats-strip-block':
     case 'persona-selector':
@@ -200,7 +290,7 @@ export function renderSection(section: DocSection, t: (k: string | undefined) =>
     case 'pricing-block':
       return ''; // intentionally skipped in sync/export
     default:
-      throw new Error(`Unhandled section type: ${(section as any).type}`);
+      return ''; // gracefully skip unknown blocks in export
   }
 }
 
@@ -259,7 +349,15 @@ export function writeIfChanged(filePath: string, content: string, force: boolean
   const exists = fs.existsSync(filePath);
   if (exists && !force && md5(fs.readFileSync(filePath, 'utf-8')) === md5(content)) return 'unchanged';
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content, 'utf-8');
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      fs.writeFileSync(filePath, content, 'utf-8');
+      break;
+    } catch (err) {
+      if (attempt === 4) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
   return exists ? 'changed' : 'created';
 }
 
