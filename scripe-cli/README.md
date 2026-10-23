@@ -72,7 +72,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd`. All paths are r
 {
   "backend": {
     "root": "./SCRIPE-Backend",
-    "solutionFile": "SCRIPE-Backend.sln",
+    "solutionFile": "SCRIPE-Backend.slnx",
     "modulesDir": "src/Modules",
     "hostDir": "src/Host/API",
     "coreDir": "src/Core"
@@ -151,7 +151,7 @@ scripe new-module Products --dry-run          # Preview without creating files
 
 | File Modified | What's Added |
 |---|---|
-| `SCRIPE-Backend.sln` | 3 project references with GUIDs |
+| `SCRIPE-Backend.slnx` | 3 project references with GUIDs |
 | `API.csproj` | `<ProjectReference>` entries |
 | `Program.cs` | `using` + conditional module registration block |
 | `appsettings.json` | `Database.Modules.{Module}` connection string + `ServiceDiscovery.Services.{Module}` entry |
