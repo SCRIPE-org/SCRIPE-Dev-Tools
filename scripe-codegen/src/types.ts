@@ -273,9 +273,10 @@ export interface Diagnostic {
 export interface RenderedFile {
   path: string;
   content: string;
-  status?: "NEW" | "MODIFIED";
+  status?: "NEW" | "MODIFIED" | "UNCHANGED" | "DELETED";
   beforeContent?: string;
   diff?: string;
+  entity?: string;
 }
 
 /** Repo path layout helper */

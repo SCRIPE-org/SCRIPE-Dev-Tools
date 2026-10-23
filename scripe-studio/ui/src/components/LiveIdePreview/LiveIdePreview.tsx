@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Code2, Copy, Check, GitCommit, Eye, Network, LayoutTemplate, FilePlus, FileEdit,
   FolderTree, Maximize2, Minimize2, Pin, Download, Upload, Trash2, Printer,
-  AlertTriangle, AlertCircle, Info, Terminal, ChevronUp, ChevronDown,
+  AlertTriangle, AlertCircle, Info, Terminal, ChevronUp, ChevronDown, Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { serializeProperties, type PropertyItem } from "../PropertyBuilder/PropertyBuilder";
@@ -52,8 +52,10 @@ export interface VirtualFile {
   path: string;
   name: string;
   language: "csharp" | "typescript" | "json" | "diff";
-  status: "NEW" | "MODIFIED";
+  status: "NEW" | "MODIFIED" | "UNCHANGED" | "DELETED";
   content: string;
+  diff?: string;
+  beforeContent?: string;
 }
 
 export const camel = (s: string) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
@@ -203,6 +205,8 @@ export interface LiveIdePreviewProps {
   workspaceModules?: { module: string; entities: string[] }[];
   targetStack?: "full" | "backend" | "frontend";
   existingEntityNames?: Set<string> | string[];
+  baselineBlueprint?: ModuleBlueprint | null;
+  isExistingModule?: boolean;
 }
 
 export function isBackendFile(path: string): boolean {
@@ -442,9 +446,12 @@ export function LiveIdePreview({
   workspaceModules,
   targetStack,
   existingEntityNames,
+  baselineBlueprint,
+  isExistingModule,
 }: LiveIdePreviewProps) {
   const [activeTab, setActiveTab] = useState<Tab>("code");
   const [codeSubTab, setCodeSubTab] = useState<"all" | "backend" | "frontend">("all");
+  const [fileFilter, setFileFilter] = useState<"changes" | "all">("changes");
   const [selectedFileId, setSelectedFileId] = useState("");
   const [diagramKind, setDiagramKind] = useState<"canvas" | "er" | "cqrs">("canvas");
   const [mockupEntity, setMockupEntity] = useState("");
@@ -452,7 +459,15 @@ export function LiveIdePreview({
   const [copiedCli, setCopiedCli] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
-  const [modifiedFiles, setModifiedFiles] = useState<VirtualFile[]>([]);
+  const [serverFiles, setServerFiles] = useState<VirtualFile[] | null>(null);
+  const [serverSummary, setServerSummary] = useState<{
+    new: number;
+    modified: number;
+    deleted: number;
+    unchanged: number;
+    totalChanges: number;
+  } | null>(null);
+  const [serverLoading, setServerLoading] = useState(false);
   const [serverDiagnostics, setServerDiagnostics] = useState<Diagnostic[] | null>(null);
   const [localOverrideBp, setLocalOverrideBp] = useState<ModuleBlueprint | null>(null);
 
@@ -532,39 +547,35 @@ export function LiveIdePreview({
     return new Set(existingEntityNames.map((n) => n.toLowerCase()));
   }, [existingEntityNames]);
 
-  // Pure synchronous NEW files from @scripe/codegen
+  // Pure synchronous fallback for NEW files from @scripe/codegen
   const newFiles: VirtualFile[] = useMemo(() => {
     try {
-      if (existingSet.size > 0) {
-        // In an existing module: if there are new un-scaffolded entities, render them.
-        // If the user is editing/evolving an existing entity, render the draft entities so live preview is always active!
+      if (existingSet.size > 0 || isExistingModule) {
+        // In an existing module: if there are new un-scaffolded entities, render only them.
         const unScaffoldedEntities = blueprint.entities.filter(
           (e) => !existingSet.has(e.name.toLowerCase())
         );
-        const targetEntities = unScaffoldedEntities.length > 0 ? unScaffoldedEntities : blueprint.entities;
-        if (targetEntities.length === 0) {
+        if (unScaffoldedEntities.length === 0) {
           return [];
         }
         const renderedFiles: VirtualFile[] = [];
-        for (const ent of targetEntities) {
+        for (const ent of unScaffoldedEntities) {
           const renderedFeature = renderFeature(blueprint, ent.name);
           for (const file of renderedFeature.files) {
-            if ((file.status ?? "NEW") === "NEW") {
-              renderedFiles.push({
-                id: file.path,
-                path: file.path,
-                name: file.path.split("/").pop() || file.path,
-                language: file.path.endsWith(".cs")
-                  ? "csharp"
-                  : file.path.endsWith(".ts")
-                  ? "typescript"
-                  : file.path.endsWith(".json")
-                  ? "json"
-                  : "diff",
-                status: "NEW" as const,
-                content: file.content,
-              });
-            }
+            renderedFiles.push({
+              id: file.path,
+              path: file.path,
+              name: file.path.split("/").pop() || file.path,
+              language: file.path.endsWith(".cs")
+                ? "csharp"
+                : file.path.endsWith(".ts") || file.path.endsWith(".tsx")
+                ? "typescript"
+                : file.path.endsWith(".json")
+                ? "json"
+                : "diff",
+              status: "NEW" as const,
+              content: file.content,
+            });
           }
         }
         return renderedFiles;
@@ -577,7 +588,13 @@ export function LiveIdePreview({
           id: file.path,
           path: file.path,
           name: file.path.split("/").pop() || file.path,
-          language: file.path.endsWith(".cs") ? "csharp" : file.path.endsWith(".ts") ? "typescript" : file.path.endsWith(".json") ? "json" : "diff",
+          language: file.path.endsWith(".cs")
+            ? "csharp"
+            : file.path.endsWith(".ts") || file.path.endsWith(".tsx")
+            ? "typescript"
+            : file.path.endsWith(".json")
+            ? "json"
+            : "diff",
           status: "NEW" as const,
           content: file.content,
         }));
@@ -585,74 +602,87 @@ export function LiveIdePreview({
       console.error("renderModule/renderFeature failed in LiveIdePreview", err);
       return [];
     }
-  }, [blueprint, existingSet]);
+  }, [blueprint, existingSet, isExistingModule]);
 
-  // Debounce-fetch MODIFIED diffs from engine /api/codegen/preview
+  // Debounce-fetch disk-compared preview from engine /api/codegen/preview
   useEffect(() => {
     let cancelled = false;
+    setServerLoading(true);
     const timer = setTimeout(async () => {
       try {
-        const data = await engineApi.previewBlueprint(blueprint);
+        const data = await engineApi.previewBlueprint(blueprint, undefined, baselineBlueprint);
         if (cancelled) return;
         if (data.diagnostics) {
           setServerDiagnostics(data.diagnostics);
         }
         if (Array.isArray(data.files)) {
-          const modList = data.files.filter((f) => f.status === "MODIFIED");
-          if (modList.length > 0) {
-            setModifiedFiles(
-              modList.map((m) => ({
-                id: m.path,
-                path: m.path,
-                name: m.path.split("/").pop() || m.path,
-                language: "diff",
-                status: "MODIFIED",
-                content: m.diff || m.content,
-              }))
-            );
-            return;
+          const vFiles: VirtualFile[] = data.files.map((f) => ({
+            id: f.path,
+            path: f.path,
+            name: f.path.split("/").pop() || f.path,
+            language: (f.status === "MODIFIED" || f.status === "DELETED") && f.diff
+              ? "diff"
+              : f.path.endsWith(".cs")
+              ? "csharp"
+              : f.path.endsWith(".ts") || f.path.endsWith(".tsx")
+              ? "typescript"
+              : f.path.endsWith(".json")
+              ? "json"
+              : "diff",
+            status: f.status,
+            content: (f.status === "MODIFIED" || f.status === "DELETED") && f.diff ? f.diff : f.content,
+            diff: f.diff,
+            beforeContent: f.beforeContent,
+          }));
+          setServerFiles(vFiles);
+          if (data.summary) {
+            setServerSummary(data.summary);
           }
         }
       } catch {
-        // Fallback simulated diffs if engine is offline or module not yet on disk
+        // Fallback gracefully if engine is offline or call fails
+      } finally {
+        if (!cancelled) setServerLoading(false);
       }
-
-      if (cancelled) return;
-      const M = mod.toLowerCase();
-      const dbSets = model.map((e) => `+    public DbSet<${e.name}> ${plural(e.name)} => Set<${e.name}>();`).join("\n");
-      const fallbackDiffs: VirtualFile[] = [
-        {
-          id: "dbcontext-diff",
-          path: `src/Modules/${mod}/${mod}.Infrastructure/Persistence/${mod}DbContext.cs`,
-          name: `${mod}DbContext.cs`,
-          language: "diff",
-          status: "MODIFIED",
-          content: `@@ -15,4 +15,${4 + model.length} @@ public class ${mod}DbContext : BaseDbContext\n     protected override string? ModuleName => "${mod}";\n     protected override string? Schema => base.Schema ?? "${M}";\n \n${dbSets}\n+\n     protected override void OnModelCreating(ModelBuilder modelBuilder)\n`,
-        },
-        {
-          id: "di-diff",
-          path: `src/modules/${M}/di.ts`,
-          name: "di.ts",
-          language: "diff",
-          status: "MODIFIED",
-          content: `@@ -8,4 +8,${4 + model.length * 2} @@ export interface ${mod}Container {\n${model.map((e) => `+  ${camel(e.name)}Repository: I${e.name}Repository;`).join("\n")}\n }\n \n export function get${mod}Container(): ${mod}Container {\n${model.map((e) => `+  const ${camel(e.name)}Repository = new ${e.name}Repository(new ${e.name}Service(apiService));`).join("\n")}\n`,
-        },
-      ];
-      setModifiedFiles(fallbackDiffs);
-    }, 400);
+    }, 250);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [blueprint, mod, model]);
+  }, [blueprint, baselineBlueprint]);
+
+  const allCandidateFiles = useMemo(() => {
+    if (serverFiles && serverFiles.length > 0) {
+      return serverFiles;
+    }
+    return newFiles;
+  }, [serverFiles, newFiles]);
 
   const allFiles = useMemo(() => {
-    const combined = [...newFiles, ...modifiedFiles];
-    if (targetStack === "backend") return combined.filter((f) => isBackendFile(f.path));
-    if (targetStack === "frontend") return combined.filter((f) => isFrontendFile(f.path));
-    return combined;
-  }, [newFiles, modifiedFiles, targetStack]);
+    if (targetStack === "backend") return allCandidateFiles.filter((f) => isBackendFile(f.path));
+    if (targetStack === "frontend") return allCandidateFiles.filter((f) => isFrontendFile(f.path));
+    return allCandidateFiles;
+  }, [allCandidateFiles, targetStack]);
+
+  const changeFiles = useMemo(() => {
+    return allFiles.filter((f) => f.status !== "UNCHANGED");
+  }, [allFiles]);
+
+  const summary = useMemo(() => {
+    if (serverSummary) return serverSummary;
+    const n = allFiles.filter((f) => f.status === "NEW").length;
+    const m = allFiles.filter((f) => f.status === "MODIFIED").length;
+    const d = allFiles.filter((f) => f.status === "DELETED").length;
+    const u = allFiles.filter((f) => f.status === "UNCHANGED").length;
+    return {
+      new: n,
+      modified: m,
+      deleted: d,
+      unchanged: u,
+      totalChanges: n + m + d,
+    };
+  }, [serverSummary, allFiles]);
 
   const ddlFile: VirtualFile = useMemo(() => {
     return {
@@ -675,14 +705,17 @@ export function LiveIdePreview({
 
   const baseFiles = useMemo(() => {
     if (activeTab === "diff") {
-      const diffs = allFiles.filter((f) => f.status === "MODIFIED");
-      if (targetStack !== "frontend") {
-        return [ddlFile, ...diffs];
+      const changed = allFiles.filter((f) => f.status !== "UNCHANGED");
+      if (targetStack !== "frontend" && changed.length > 0) {
+        return [ddlFile, ...changed];
       }
-      return diffs;
+      return changed;
     }
-    return allFiles.filter((f) => f.status === "NEW");
-  }, [allFiles, activeTab, targetStack, ddlFile]);
+    if (fileFilter === "all") {
+      return allFiles;
+    }
+    return changeFiles;
+  }, [allFiles, changeFiles, activeTab, fileFilter, targetStack, ddlFile]);
 
   const visible = useMemo(() => {
     const effectiveSubTab = targetStack === "backend" ? "backend" : targetStack === "frontend" ? "frontend" : codeSubTab;
@@ -737,9 +770,33 @@ export function LiveIdePreview({
         <div className="flex items-center gap-2">
           <Code2 className="w-4 h-4 text-violet-400" />
           <span className="text-xs font-bold text-[rgb(var(--text-primary))]">Live IDE Preview 3.0</span>
-          <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-300 font-mono">
-            {model.length} entit{model.length === 1 ? "y" : "ies"} · {allFiles.length} files
-          </span>
+          {isExistingModule || existingSet.size > 0 ? (
+            summary.totalChanges === 0 ? (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 font-mono flex items-center gap-1">
+                <Check className="w-3 h-3 text-emerald-400" />
+                {model.length} entit{model.length === 1 ? "y" : "ies"} · Up to date (0 pending changes)
+              </span>
+            ) : (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-300 font-mono flex items-center gap-1.5">
+                <GitCommit className="w-3 h-3 text-amber-400" />
+                <span>{model.length} entit{model.length === 1 ? "y" : "ies"} · {summary.totalChanges} change{summary.totalChanges === 1 ? "" : "s"}</span>
+                <span className="text-[9px] font-mono opacity-80">
+                  ({summary.new > 0 && <span className="text-emerald-400 font-bold">+{summary.new} </span>}
+                  {summary.modified > 0 && <span className="text-amber-400 font-bold">~{summary.modified} </span>}
+                  {summary.deleted > 0 && <span className="text-rose-400 font-bold">-{summary.deleted}</span>})
+                </span>
+              </span>
+            )
+          ) : (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-300 font-mono">
+              {model.length} entit{model.length === 1 ? "y" : "ies"} · {allFiles.length} files to scaffold
+            </span>
+          )}
+          {serverLoading && (
+            <span title="Checking changes against disk...">
+              <Loader2 className="w-3.5 h-3.5 text-violet-400 animate-spin shrink-0" />
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           <div className="flex items-center p-0.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))]" role="tablist">
@@ -790,7 +847,48 @@ export function LiveIdePreview({
                 <span className="text-violet-300 font-mono">({visible.length})</span>
               </div>
 
-              {/* Prominent Stack Sub-tabs for Code & Diff tabs: All / .NET / TS */}
+              {/* Filter: Changes vs All Files (for code tab) */}
+              {activeTab === "code" && (
+                <div className="grid grid-cols-2 gap-1 p-0.5 bg-black/40 rounded-lg border border-[rgb(var(--border-subtle))]">
+                  <button
+                    type="button"
+                    onClick={() => setFileFilter("changes")}
+                    className={cn(
+                      "px-1.5 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate flex items-center justify-center gap-1.5",
+                      fileFilter === "changes"
+                        ? "bg-violet-600 text-white font-semibold shadow-sm"
+                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                    )}
+                    title={`Pending changes only (${changeFiles.length})`}
+                  >
+                    <span>Changes</span>
+                    <span className={cn(
+                      "text-[9px] px-1 py-0.2 rounded font-mono font-semibold",
+                      changeFiles.length > 0 ? "bg-amber-400/20 text-amber-300 border border-amber-500/30" : "bg-emerald-400/20 text-emerald-300 border border-emerald-500/30"
+                    )}>
+                      {changeFiles.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFileFilter("all")}
+                    className={cn(
+                      "px-1.5 py-1 rounded text-[10px] font-medium transition cursor-pointer text-center truncate flex items-center justify-center gap-1.5",
+                      fileFilter === "all"
+                        ? "bg-violet-600 text-white font-semibold shadow-sm"
+                        : "text-[rgb(var(--text-muted))] hover:text-white hover:bg-white/5"
+                    )}
+                    title={`All module files (${allFiles.length})`}
+                  >
+                    <span>All Files</span>
+                    <span className="text-[9px] px-1 py-0.2 rounded bg-white/10 text-slate-300 font-mono">
+                      {allFiles.length}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {/* Stack Sub-tabs for Code & Diff tabs: All / .NET / TS */}
               <div className="grid grid-cols-3 gap-1 p-1 bg-black/40 rounded-lg border border-[rgb(var(--border-subtle))]">
                 <button
                   type="button"
@@ -836,18 +934,58 @@ export function LiveIdePreview({
 
             <div className="flex-1 overflow-y-auto p-2 space-y-1">
               {visible.length === 0 ? (
-                <div className="p-4 text-center text-xs text-[rgb(var(--text-muted))] space-y-1">
-                  <p className="font-semibold text-slate-300">All features already scaffolded</p>
-                  <p className="text-[11px]">Click &quot;+ Add Feature&quot; above to preview generated code for new features.</p>
+                <div className="p-4 text-center text-xs text-[rgb(var(--text-muted))] space-y-2">
+                  {fileFilter === "changes" && changeFiles.length === 0 ? (
+                    <>
+                      <div className="w-8 h-8 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mx-auto text-emerald-400">
+                        <Check className="w-4 h-4" />
+                      </div>
+                      <p className="font-semibold text-slate-200">Schema Up to Date</p>
+                      <p className="text-[11px] text-slate-400">0 pending changes against disk.</p>
+                      <button
+                        type="button"
+                        onClick={() => setFileFilter("all")}
+                        className="mt-1 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10 text-violet-300 text-[10px] font-mono border border-violet-500/30 cursor-pointer transition"
+                      >
+                        View All Files ({allFiles.length})
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-semibold text-slate-300">No matching files</p>
+                      <p className="text-[11px]">Adjust stack filters or click &quot;+ Add Feature&quot; to define new features.</p>
+                    </>
+                  )}
                 </div>
               ) : (
                 visible.map((file) => (
                   <button key={file.id} type="button" onClick={() => setSelectedFileId(file.id)}
-                    className={cn("w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer",
+                    className={cn("w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer transition-colors",
                       selected?.id === file.id ? "bg-violet-500/15 border border-violet-500/30 text-violet-200" : "hover:bg-[rgb(var(--surface-elevated))] text-[rgb(var(--text-secondary))]")}>
-                    {file.status === "NEW" ? <FilePlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <FileEdit className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-                    <div className="truncate flex-1">
-                      <div className="font-mono text-[11px] truncate">{file.name}</div>
+                    {file.status === "NEW" ? (
+                      <FilePlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    ) : file.status === "MODIFIED" ? (
+                      <FileEdit className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    ) : file.status === "DELETED" ? (
+                      <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    ) : (
+                      <Code2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    )}
+                    <div className="truncate flex-1 min-w-0">
+                      <div className="font-mono text-[11px] truncate flex items-center justify-between gap-1">
+                        <span className="truncate">{file.name}</span>
+                        <span
+                          className={cn(
+                            "text-[8px] px-1 py-0.2 rounded font-mono shrink-0 uppercase font-semibold",
+                            file.status === "NEW" && "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30",
+                            file.status === "MODIFIED" && "bg-amber-500/20 text-amber-300 border border-amber-500/30",
+                            file.status === "DELETED" && "bg-rose-500/20 text-rose-300 border border-rose-500/30",
+                            file.status === "UNCHANGED" && "bg-slate-500/20 text-slate-400 border border-slate-500/30"
+                          )}
+                        >
+                          {file.status === "UNCHANGED" ? "CLEAN" : file.status === "MODIFIED" ? "MOD" : file.status === "DELETED" ? "DEL" : "NEW"}
+                        </span>
+                      </div>
                       <div className="text-[9px] text-[rgb(var(--text-muted))] truncate">{file.path}</div>
                     </div>
                   </button>
@@ -859,7 +997,20 @@ export function LiveIdePreview({
             {selected ? (
               <>
                 <div className="px-4 py-2 border-b border-[rgb(var(--border-subtle))] flex items-center justify-between text-xs font-mono">
-                  <span className="truncate text-[rgb(var(--text-secondary))]">{selected.path}</span>
+                  <div className="flex items-center gap-2 truncate">
+                    <span className="truncate text-[rgb(var(--text-secondary))]">{selected.path}</span>
+                    <span
+                      className={cn(
+                        "text-[9px] px-1.5 py-0.5 rounded font-mono shrink-0 font-semibold uppercase",
+                        selected.status === "NEW" && "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30",
+                        selected.status === "MODIFIED" && "bg-amber-500/20 text-amber-300 border border-amber-500/30",
+                        selected.status === "DELETED" && "bg-rose-500/20 text-rose-300 border border-rose-500/30",
+                        selected.status === "UNCHANGED" && "bg-slate-500/20 text-slate-400 border border-slate-500/30"
+                      )}
+                    >
+                      {selected.status === "UNCHANGED" ? "CLEAN / ON DISK" : selected.status}
+                    </span>
+                  </div>
                   <span className="text-[10px] text-violet-400 bg-violet-500/10 px-2 py-0.5 rounded uppercase">{selected.language}</span>
                 </div>
                 <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed">
@@ -892,12 +1043,24 @@ export function LiveIdePreview({
                 </div>
               </>
             ) : (
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-xs text-[rgb(var(--text-muted))] space-y-2">
-                <Check className="w-8 h-8 text-emerald-400/80 mb-1" />
-                <p className="font-semibold text-slate-200 text-sm">All Module Features Up to Date</p>
-                <p className="max-w-xs text-slate-400">
-                  Every entity in this module is already scaffolded on disk. Add a new entity to preview its generated code and tests.
-                </p>
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-xs text-[rgb(var(--text-muted))] space-y-3">
+                <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+                  <Check className="w-6 h-6" />
+                </div>
+                <div>
+                  <p className="font-semibold text-slate-200 text-sm">Working Tree Clean · 0 Pending Changes</p>
+                  <p className="max-w-md text-slate-400 mt-1 text-xs">
+                    All {model.length} entities and their generated CQRS files match the workspace on disk.
+                    Modify an entity or add a new feature to stage changes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFileFilter("all")}
+                  className="px-3.5 py-1.5 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 text-xs font-medium border border-violet-500/30 cursor-pointer transition"
+                >
+                  Browse All Module Files ({allFiles.length})
+                </button>
               </div>
             )}
           </div>

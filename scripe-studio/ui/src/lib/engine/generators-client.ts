@@ -15,9 +15,20 @@ export type GeneratorPreview =
 
 export interface CodegenPreviewResponse {
   valid?: boolean;
-  files: (RenderedFile & { diff?: string })[];
+  files: (RenderedFile & {
+    diff?: string;
+    beforeContent?: string;
+    status: "NEW" | "MODIFIED" | "UNCHANGED" | "DELETED";
+  })[];
   diagnostics: Diagnostic[];
   erdMermaid: string;
+  summary?: {
+    new: number;
+    modified: number;
+    deleted: number;
+    unchanged: number;
+    totalChanges: number;
+  };
   wiringIntents?: Array<{ targetFile: string; action: string; preview: string }>;
 }
 
@@ -40,12 +51,13 @@ export const generatorsClient = {
     request<{ id: string }>("/generators/run", { method: "POST", body: JSON.stringify({ id, args, dryRun }) }),
 
   // Codegen Blueprint API (/api/codegen/*)
-  previewBlueprint: (blueprint: BlueprintV1, targetEntity?: string) =>
+  previewBlueprint: (blueprint: BlueprintV1, targetEntity?: string, baseline?: BlueprintV1 | null) =>
     request<CodegenPreviewResponse>("/codegen/preview", {
       method: "POST",
       body: JSON.stringify({
         blueprint,
         targetEntity,
+        baseline: baseline ?? undefined,
         scope: targetEntity ? { kind: "feature", entity: targetEntity } : { kind: "module" },
       }),
     }),

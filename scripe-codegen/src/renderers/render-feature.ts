@@ -709,5 +709,9 @@ export function renderFeature(
     });
   }
 
+  for (const f of files) {
+    f.entity = entityNaming.name;
+  }
+
   return { files, wiring };
 }

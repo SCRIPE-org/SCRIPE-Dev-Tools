@@ -57,6 +57,174 @@ function computeUnifiedDiff(relPath: string, beforeText: string, afterText: stri
   return out.join("\n");
 }
 
+function isEntityEqual(a: any, b: any): boolean {
+  if (!a || !b) return false;
+  if (String(a.name).toLowerCase() !== String(b.name).toLowerCase()) return false;
+
+  const normParadigm = (p?: string) => (p === "standard" || p === "anemic" ? "anemic" : "ddd");
+  if (normParadigm(a.paradigm) !== normParadigm(b.paradigm)) return false;
+
+  const getEntityPropMap = (ent: any) => {
+    const map = new Map<
+      string,
+      {
+        type: string;
+        required?: boolean;
+        unique?: boolean;
+        maxLength?: number;
+        precision?: [number, number];
+        defaultValue?: string;
+        enumValues?: string[];
+      }
+    >();
+    for (const p of ent.properties || []) {
+      map.set(String(p.name).toLowerCase(), {
+        type: p.type === "FK" ? "guid" : String(p.type).toLowerCase(),
+        required: p.required !== undefined ? Boolean(p.required) : undefined,
+        unique: Boolean(p.unique),
+        maxLength: p.maxLength,
+        precision: Array.isArray(p.precision) ? [p.precision[0], p.precision[1]] : undefined,
+        defaultValue: p.defaultValue !== undefined ? String(p.defaultValue) : undefined,
+        enumValues: Array.isArray(p.enumValues) ? [...p.enumValues].sort() : undefined,
+      });
+    }
+    for (const r of ent.relations || []) {
+      const fkName = (r.name.endsWith("Id") ? r.name : `${r.name}Id`).toLowerCase();
+      if (!map.has(fkName)) {
+        map.set(fkName, {
+          type: "guid",
+          required: r.required !== undefined ? Boolean(r.required) : undefined,
+          unique: false,
+        });
+      }
+    }
+    return map;
+  };
+
+  const propMapA = getEntityPropMap(a);
+  const propMapB = getEntityPropMap(b);
+
+  if (propMapA.size !== propMapB.size) return false;
+
+  for (const [name, pa] of propMapA) {
+    const pb = propMapB.get(name);
+    if (!pb) return false;
+    if (pa.type !== pb.type) return false;
+    if (pa.required !== undefined && pb.required !== undefined && pa.required !== pb.required) {
+      return false;
+    }
+    if (pa.unique !== pb.unique) return false;
+    if ((pa.maxLength ?? null) !== (pb.maxLength ?? null)) return false;
+    if (JSON.stringify(pa.precision ?? null) !== JSON.stringify(pb.precision ?? null)) return false;
+    if ((pa.defaultValue ?? null) !== (pb.defaultValue ?? null)) return false;
+    if (JSON.stringify(pa.enumValues ?? null) !== JSON.stringify(pb.enumValues ?? null)) return false;
+  }
+
+  // Check relations
+  const getRelMap = (ent: any) => {
+    const map = new Map<string, { target: string; kind?: string; required?: boolean; onDelete?: string }>();
+    for (const r of ent.relations || []) {
+      const targetEnt = typeof r.target === "string" ? r.target : r.target?.entity || "";
+      map.set(String(r.name).toLowerCase(), {
+        target: String(targetEnt).toLowerCase(),
+        kind: r.kind,
+        required: r.required !== undefined ? Boolean(r.required) : undefined,
+        onDelete: r.onDelete,
+      });
+    }
+    return map;
+  };
+
+  const relMapA = getRelMap(a);
+  const relMapB = getRelMap(b);
+  if (relMapA.size !== relMapB.size) return false;
+  for (const [rName, ra] of relMapA) {
+    const rb = relMapB.get(rName);
+    if (!rb) return false;
+    if (ra.target !== rb.target) return false;
+    if (ra.kind && rb.kind && ra.kind !== rb.kind) return false;
+    if (ra.required !== undefined && rb.required !== undefined && ra.required !== rb.required) return false;
+    if (ra.onDelete && rb.onDelete && ra.onDelete !== rb.onDelete) return false;
+  }
+
+  // Check enterprise: only flag if explicit non-default customizations exist
+  const hasEnterpriseCustomization = (ent: any) => {
+    const ep = ent?.enterprise;
+    if (!ep) return false;
+    return (
+      ep.webhooks === true ||
+      ep.cache === false ||
+      ep.customFields === false ||
+      ep.auditTrail === false ||
+      ep.softDelete === false ||
+      ep.multiTenant === false ||
+      ep.outbox === false ||
+      ep.optimisticConcurrency === true
+    );
+  };
+
+  if (hasEnterpriseCustomization(a) !== hasEnterpriseCustomization(b)) return false;
+
+  if (a.stateMachine || b.stateMachine) {
+    if (JSON.stringify(a.stateMachine || {}) !== JSON.stringify(b.stateMachine || {})) return false;
+  }
+
+  if (a.indexes || b.indexes) {
+    if (JSON.stringify(a.indexes || []) !== JSON.stringify(b.indexes || [])) return false;
+  }
+
+  return true;
+}
+
+function isModuleLevelFile(filePath: string): boolean {
+  const norm = filePath.replace(/\\/g, "/");
+  const fileName = norm.split("/").pop() || "";
+  return (
+    norm.includes("Persistence/Migrations/") ||
+    fileName.endsWith("DbContext.cs") ||
+    fileName.endsWith("ModuleSeeder.cs") ||
+    fileName.endsWith("MenuProvider.cs") ||
+    fileName.endsWith("ModuleRegistration.cs") ||
+    fileName.endsWith(".csproj") ||
+    fileName.endsWith(".sln") ||
+    norm.includes("/core/locales/") ||
+    fileName === "di.ts" ||
+    fileName === "index.ts"
+  );
+}
+
+function detectFileEntity(filePath: string, entities: Array<{ name: string }>): string | null {
+  if (isModuleLevelFile(filePath)) return null;
+  const norm = filePath.replace(/\\/g, "/");
+  const fileName = norm.split("/").pop() || "";
+
+  // Sort entities longest-name-first to avoid prefix collisions (e.g. Venue vs VenueProfile)
+  const sortedEntities = [...entities].sort((a, b) => b.name.length - a.name.length);
+
+  for (const ent of sortedEntities) {
+    const kebab = ent.name
+      .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+      .replace(/([A-Z])([A-Z][a-z])/g, "$1-$2")
+      .toLowerCase();
+    if (
+      fileName.includes(ent.name) ||
+      norm.includes(`/${kebab}/`) ||
+      fileName.startsWith(`${kebab}.`) ||
+      fileName.startsWith(`${kebab}-`)
+    ) {
+      return ent.name;
+    }
+  }
+  return null;
+}
+
+function findConfigurationPath(modDir: string, modName: string, entityName: string): string {
+  const c1 = join(modDir, `${modName}.Infrastructure`, "Persistence", "EntityConfigurations", `${entityName}Configuration.cs`);
+  if (existsSync(c1)) return c1;
+  const c2 = join(modDir, `${modName}.Infrastructure`, "Persistence", "Configurations", `${entityName}Configuration.cs`);
+  return c2;
+}
+
 export class CodegenController implements IController {
   readonly name = "Codegen";
 
@@ -75,10 +243,29 @@ export class CodegenController implements IController {
       }
     };
 
+    const resolveModuleLayout = (modName: string) => {
+      const kebab = modName
+        .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+        .replace(/([A-Z])([A-Z][a-z])/g, "$1-$2")
+        .toLowerCase();
+      const directPath = join(scripeRoot, "SCRIPE-Frontend", "src", "modules", kebab);
+      const sharedPath = join(scripeRoot, "SCRIPE-Frontend", "src", "modules", "shared", kebab);
+      let feModPath = `SCRIPE-Frontend/src/modules/${kebab}`;
+      if (existsSync(directPath)) {
+        feModPath = `SCRIPE-Frontend/src/modules/${kebab}`;
+      } else if (existsSync(sharedPath)) {
+        feModPath = `SCRIPE-Frontend/src/modules/shared/${kebab}`;
+      }
+      return {
+        ...DEFAULT_LAYOUT,
+        frontendModulePath: () => feModPath,
+      };
+    };
+
     // POST /api/codegen/preview
     router.post("/codegen/preview", (req: Request, res: Response) => {
       try {
-        const { blueprint: rawBp, scope, targetEntity } = req.body;
+        const { blueprint: rawBp, scope, targetEntity, baseline: rawBaseline } = req.body;
         if (!rawBp) {
           res.status(400).json({ error: "Missing 'blueprint' in request body." });
           return;
@@ -89,57 +276,245 @@ export class CodegenController implements IController {
         const diagnostics: Diagnostic[] = validateBlueprint(bp, knownModules ? { knownModules } : undefined);
         const hasErrors = diagnostics.some((d: Diagnostic) => d.severity === "error");
 
+        const layout = resolveModuleLayout(bp.module.name);
         const featureEntity = (scope?.kind === "feature" && scope?.entity) ? scope.entity : targetEntity;
-        const output = featureEntity ? renderFeature(bp, featureEntity) : renderModule(bp);
+        const output = featureEntity ? renderFeature(bp, featureEntity, layout) : renderModule(bp, layout);
+
+        const baselineBp: BlueprintV1 | null = rawBaseline
+          ? upgradeBlueprint(rawBaseline)
+          : loadOrSynthesizeBlueprint(bp.module.name);
+
+        const baselineEntityMap = new Map<string, any>();
+        if (baselineBp && Array.isArray(baselineBp.entities)) {
+          for (const be of baselineBp.entities) {
+            baselineEntityMap.set(be.name.toLowerCase(), be);
+          }
+        }
+
+        const draftEntityMap = new Map<string, any>();
+        for (const de of bp.entities) {
+          draftEntityMap.set(de.name.toLowerCase(), de);
+        }
+
+        const hasAnyEntityChanges =
+          bp.entities.some((de) => {
+            const be = baselineEntityMap.get(de.name.toLowerCase());
+            return !be || !isEntityEqual(de, be);
+          }) ||
+          (baselineBp?.entities || []).some((be) => !draftEntityMap.has(be.name.toLowerCase()));
 
         const files: Array<{
           path: string;
-          status: "NEW" | "MODIFIED";
+          status: "NEW" | "MODIFIED" | "UNCHANGED" | "DELETED";
           content: string;
           beforeContent?: string;
           diff?: string;
-        }> = output.files.map((f) => ({
-          path: f.path,
-          status: f.status ?? "NEW",
-          content: f.content,
-          beforeContent: f.beforeContent,
-          diff:
-            f.status === "MODIFIED" && f.beforeContent !== undefined
-              ? computeUnifiedDiff(f.path, f.beforeContent, f.content)
-              : undefined,
-        }));
+        }> = [];
+
+        for (const f of output.files) {
+          const fullPath = resolve(scripeRoot, f.path);
+          const fileExistsOnDisk = existsSync(fullPath);
+          const matchedEntityName = (f as any).entity || detectFileEntity(f.path, bp.entities);
+          const draftEnt = matchedEntityName ? draftEntityMap.get(matchedEntityName.toLowerCase()) : null;
+          const baselineEnt = matchedEntityName ? baselineEntityMap.get(matchedEntityName.toLowerCase()) : null;
+
+          const isNewEntity = matchedEntityName ? !baselineEnt : false;
+          const isEntityUnchanged = matchedEntityName
+            ? (baselineEnt ? isEntityEqual(draftEnt, baselineEnt) : false)
+            : !hasAnyEntityChanges;
+
+          if (isEntityUnchanged) {
+            if (fileExistsOnDisk) {
+              try {
+                const diskContent = readFileSync(fullPath, "utf-8");
+                files.push({
+                  path: f.path,
+                  status: "UNCHANGED",
+                  content: diskContent,
+                  beforeContent: diskContent,
+                });
+              } catch {
+                files.push({
+                  path: f.path,
+                  status: "UNCHANGED",
+                  content: f.content,
+                  beforeContent: f.content,
+                });
+              }
+            } else {
+              // Existing entity / file, but specific generated file is not on disk (architecture gap)
+              if (matchedEntityName && baselineEnt) {
+                diagnostics.push({
+                  code: "ARCH_FILE_MISSING",
+                  severity: "warning",
+                  message: `File "${f.path}" does not exist on disk for existing entity "${matchedEntityName}".`,
+                  path: f.path,
+                  entity: matchedEntityName,
+                });
+              }
+              files.push({
+                path: f.path,
+                status: "UNCHANGED",
+                content: f.content,
+                beforeContent: f.content,
+              });
+            }
+          } else if (isNewEntity) {
+            files.push({
+              path: f.path,
+              status: "NEW",
+              content: f.content,
+              diff: computeUnifiedDiff(f.path, "", f.content),
+            });
+          } else if (matchedEntityName) {
+            // Modified entity
+            if (fileExistsOnDisk) {
+              try {
+                const diskContent = readFileSync(fullPath, "utf-8");
+                const normDisk = diskContent.replace(/\r\n/g, "\n");
+                const normRender = f.content.replace(/\r\n/g, "\n");
+                if (normDisk.trim() === normRender.trim()) {
+                  files.push({
+                    path: f.path,
+                    status: "UNCHANGED",
+                    content: diskContent,
+                    beforeContent: diskContent,
+                  });
+                } else {
+                  files.push({
+                    path: f.path,
+                    status: "MODIFIED",
+                    content: f.content,
+                    beforeContent: diskContent,
+                    diff: computeUnifiedDiff(f.path, diskContent, f.content),
+                  });
+                }
+              } catch {
+                files.push({
+                  path: f.path,
+                  status: "MODIFIED",
+                  content: f.content,
+                  diff: computeUnifiedDiff(f.path, "", f.content),
+                });
+              }
+            } else {
+              files.push({
+                path: f.path,
+                status: "NEW",
+                content: f.content,
+                diff: computeUnifiedDiff(f.path, "", f.content),
+              });
+            }
+          } else {
+            // Module-level file in an existing module: keep unchanged (wiring intents will update if needed)
+            if (fileExistsOnDisk) {
+              try {
+                const diskContent = readFileSync(fullPath, "utf-8");
+                files.push({
+                  path: f.path,
+                  status: "UNCHANGED",
+                  content: diskContent,
+                  beforeContent: diskContent,
+                });
+              } catch {
+                files.push({
+                  path: f.path,
+                  status: "UNCHANGED",
+                  content: f.content,
+                  beforeContent: f.content,
+                });
+              }
+            } else {
+              files.push({
+                path: f.path,
+                status: "UNCHANGED",
+                content: f.content,
+                beforeContent: f.content,
+              });
+            }
+          }
+        }
+
+        // Check for deleted entities (in baselineBp but missing in draft bp)
+        if (baselineBp && Array.isArray(baselineBp.entities)) {
+          for (const be of baselineBp.entities) {
+            if (!draftEntityMap.has(be.name.toLowerCase())) {
+              try {
+                const delOutput = renderFeature(baselineBp, be.name, layout);
+                for (const df of delOutput.files) {
+                  const dfFullPath = resolve(scripeRoot, df.path);
+                  if (existsSync(dfFullPath)) {
+                    const diskContent = readFileSync(dfFullPath, "utf-8");
+                    files.push({
+                      path: df.path,
+                      status: "DELETED",
+                      content: "",
+                      beforeContent: diskContent,
+                      diff: computeUnifiedDiff(df.path, diskContent, ""),
+                    });
+                  }
+                }
+              } catch {
+                // Ignore render error for deleted entity
+              }
+            }
+          }
+        }
 
         const wiringIntents: Array<{ targetFile: string; action: string; preview: string }> = [];
 
-        // Process wiring intents
-        for (const intent of output.wiring) {
-          const relPath = getWiringIntentPath(intent, DEFAULT_LAYOUT);
-          const fullPath = resolve(scripeRoot, relPath);
-          let diffPreview = "";
-          if (existsSync(fullPath)) {
-            try {
-              const beforeContent = readFileSync(fullPath, "utf-8");
-              const afterContent = applyWiringIntentToContent(intent, beforeContent);
-              if (afterContent !== beforeContent) {
-                diffPreview = computeUnifiedDiff(relPath, beforeContent, afterContent);
-                files.push({
-                  path: relPath,
-                  status: "MODIFIED",
-                  content: afterContent,
-                  beforeContent,
-                  diff: diffPreview,
-                });
+        // Process wiring intents only when there are actual entity changes in the module
+        if (hasAnyEntityChanges) {
+          for (const intent of output.wiring) {
+            const relPath = getWiringIntentPath(intent, layout);
+            const fullPath = resolve(scripeRoot, relPath);
+            let diffPreview = "";
+            if (existsSync(fullPath)) {
+              try {
+                const beforeContent = readFileSync(fullPath, "utf-8");
+                const afterContent = applyWiringIntentToContent(intent, beforeContent);
+                const normBefore = beforeContent.replace(/\r\n/g, "\n");
+                const normAfter = afterContent.replace(/\r\n/g, "\n");
+                if (normBefore.trim() !== normAfter.trim()) {
+                  diffPreview = computeUnifiedDiff(relPath, beforeContent, afterContent);
+                  const existingIdx = files.findIndex((f) => f.path === relPath);
+                  if (existingIdx >= 0) {
+                    files[existingIdx] = {
+                      path: relPath,
+                      status: "MODIFIED",
+                      content: afterContent,
+                      beforeContent,
+                      diff: diffPreview,
+                    };
+                  } else {
+                    files.push({
+                      path: relPath,
+                      status: "MODIFIED",
+                      content: afterContent,
+                      beforeContent,
+                      diff: diffPreview,
+                    });
+                  }
+                }
+              } catch {
+                // Ignore disk read error for preview
               }
-            } catch {
-              // Ignore disk read error for preview
             }
+            wiringIntents.push({
+              targetFile: relPath,
+              action: intent.kind,
+              preview: diffPreview,
+            });
           }
-          wiringIntents.push({
-            targetFile: relPath,
-            action: intent.kind,
-            preview: diffPreview,
-          });
         }
+
+        const summary = {
+          new: files.filter((f) => f.status === "NEW").length,
+          modified: files.filter((f) => f.status === "MODIFIED").length,
+          deleted: files.filter((f) => f.status === "DELETED").length,
+          unchanged: files.filter((f) => f.status === "UNCHANGED").length,
+          totalChanges: files.filter((f) => f.status !== "UNCHANGED").length,
+        };
 
         const erdMermaid = renderErd(bp);
 
@@ -147,6 +522,7 @@ export class CodegenController implements IController {
           valid: !hasErrors,
           diagnostics,
           files,
+          summary,
           erdMermaid,
           wiringIntents,
         });
@@ -172,10 +548,11 @@ export class CodegenController implements IController {
           return;
         }
 
+        const effectiveLayout = layout || resolveModuleLayout(bp.module.name);
         const featureEntity = (scope?.kind === "feature" && scope?.entity) ? scope.entity : targetEntity;
-        const output = featureEntity ? renderFeature(bp, featureEntity) : renderModule(bp);
+        const output = featureEntity ? renderFeature(bp, featureEntity, effectiveLayout) : renderModule(bp, effectiveLayout);
         const filesWritten = output.files.map((f) => f.path);
-        const filesModified = output.wiring.map((w) => getWiringIntentPath(w, DEFAULT_LAYOUT));
+        const filesModified = output.wiring.map((w) => getWiringIntentPath(w, effectiveLayout));
         const appliedFiles = [...filesWritten, ...filesModified];
 
         mkdirSync(blueprintsDir, { recursive: true });
@@ -224,7 +601,7 @@ export class CodegenController implements IController {
       baseFields: Set<string>
     ): RelationSpec[] => {
       const relations: RelationSpec[] = [];
-      const seenRelations = new Set<string>();
+      const seenRelNames = new Set<string>();
 
       // 1. Scan Configurations/{entityName}Configuration.cs for EF Core relationships
       if (configSrc) {
@@ -249,11 +626,10 @@ export class CodegenController implements IController {
           const canonicalTarget = knownEntityMap.get(targetCandidate.toLowerCase());
           if (canonicalTarget) {
             const relName = navTarget || (fkProp?.endsWith("Id") ? fkProp.slice(0, -2) : canonicalTarget);
-            const key = `${entityName}->${canonicalTarget}:${relName}`;
-            if (!seenRelations.has(key)) {
-              seenRelations.add(key);
+            if (!seenRelNames.has(relName.toLowerCase())) {
+              seenRelNames.add(relName.toLowerCase());
               relations.push({
-                id: `rel-${entityName}-${canonicalTarget}`,
+                id: `rel-${entityName}-${relName}`,
                 name: relName,
                 sourceEntity: entityName,
                 target: { entity: canonicalTarget },
@@ -278,11 +654,10 @@ export class CodegenController implements IController {
             const candidate = fkPropName.slice(0, -2);
             const canonicalTarget = knownEntityMap.get(candidate.toLowerCase());
             if (canonicalTarget) {
-              const key = `${entityName}->${canonicalTarget}:${candidate}`;
-              if (!seenRelations.has(key)) {
-                seenRelations.add(key);
+              if (!seenRelNames.has(candidate.toLowerCase())) {
+                seenRelNames.add(candidate.toLowerCase());
                 relations.push({
-                  id: `rel-${entityName}-${canonicalTarget}`,
+                  id: `rel-${entityName}-${candidate}`,
                   name: candidate,
                   sourceEntity: entityName,
                   target: { entity: canonicalTarget },
@@ -304,12 +679,12 @@ export class CodegenController implements IController {
           const navName = nm[3];
           const canonicalTarget = knownEntityMap.get(targetType.toLowerCase());
           if (canonicalTarget) {
-            const key = `${entityName}->${canonicalTarget}:${navName}`;
-            if (!seenRelations.has(key)) {
-              seenRelations.add(key);
+            const relName = navName.replace(/Navigation$/, "") || canonicalTarget;
+            if (!seenRelNames.has(relName.toLowerCase())) {
+              seenRelNames.add(relName.toLowerCase());
               relations.push({
-                id: `rel-${entityName}-${canonicalTarget}`,
-                name: navName.replace(/Navigation$/, "") || canonicalTarget,
+                id: `rel-${entityName}-${relName}`,
+                name: relName,
                 sourceEntity: entityName,
                 target: { entity: canonicalTarget },
                 kind: "ManyToOne",
@@ -330,7 +705,6 @@ export class CodegenController implements IController {
       if (!existsSync(modDir)) return bp;
 
       const entitiesDir = join(modDir, `${modName}.Domain`, "Entities");
-      const configsDir = join(modDir, `${modName}.Infrastructure`, "Persistence", "Configurations");
       if (!existsSync(entitiesDir)) return bp;
 
       const knownEntityMap = new Map<string, string>();
@@ -343,7 +717,7 @@ export class CodegenController implements IController {
       for (const entity of bp.entities) {
         if (!entity.relations || entity.relations.length === 0) {
           const entityFile = join(entitiesDir, `${entity.name}.cs`);
-          const configFile = join(configsDir, `${entity.name}Configuration.cs`);
+          const configFile = findConfigurationPath(modDir, modName, entity.name);
           const src = existsSync(entityFile) ? readFileSync(entityFile, "utf-8") : "";
           const configSrc = existsSync(configFile) ? readFileSync(configFile, "utf-8") : "";
 
@@ -356,10 +730,17 @@ export class CodegenController implements IController {
 
         // Prune any property that collides with relation name (rel.name + "Id")
         if (entity.relations && entity.relations.length > 0 && entity.properties) {
-          const relFkNames = new Set(entity.relations.map((r) => `${r.name}Id`));
+          const relFkNames = new Set(entity.relations.map((r) => `${r.name}Id`.toLowerCase()));
           const origLen = entity.properties.length;
-          entity.properties = entity.properties.filter((p) => !relFkNames.has(p.name));
-          if (entity.properties.length !== origLen) {
+          const filtered = entity.properties.filter((p) => !relFkNames.has(p.name.toLowerCase()));
+          if (filtered.length > 0) {
+            entity.properties = filtered;
+            if (entity.properties.length !== origLen) {
+              modified = true;
+            }
+          } else {
+            // Keep at least 1 property
+            entity.properties = [{ name: "Name", type: "string", required: true }];
             modified = true;
           }
         }
@@ -474,13 +855,7 @@ export class CodegenController implements IController {
           const isDdd = /:\s*AggregateRoot\b/.test(src);
           const properties: PropertySpec[] = [];
 
-          const configPath = join(
-            modDir,
-            `${modName}.Infrastructure`,
-            "Persistence",
-            "Configurations",
-            `${entityName}Configuration.cs`
-          );
+          const configPath = findConfigurationPath(modDir, modName, entityName);
           let configSrc = "";
           if (existsSync(configPath)) {
             try {
@@ -578,6 +953,16 @@ export class CodegenController implements IController {
           }
 
           const relations = scanEntityRelations(entityName, src, configSrc, knownEntityMap, baseFields);
+
+          // Prune properties colliding with relations while ensuring properties.length >= 1
+          if (relations.length > 0 && properties.length > 0) {
+            const relFkNames = new Set(relations.map((r) => `${r.name}Id`.toLowerCase()));
+            const filtered = properties.filter((p) => !relFkNames.has(p.name.toLowerCase()));
+            if (filtered.length > 0) {
+              properties.length = 0;
+              properties.push(...filtered);
+            }
+          }
 
           entities.push({
             name: entityName,
@@ -699,13 +1084,7 @@ export class CodegenController implements IController {
 
         const modDir = join(scripeRoot, "SCRIPE-Backend", "src", "Modules", modName);
         const entityFilePath = join(modDir, `${modName}.Domain`, "Entities", `${entitySpec.name}.cs`);
-        const configFilePath = join(
-          modDir,
-          `${modName}.Infrastructure`,
-          "Persistence",
-          "Configurations",
-          `${entitySpec.name}Configuration.cs`
-        );
+        const configFilePath = findConfigurationPath(modDir, modName, entitySpec.name);
 
         let entitySource = "";
         if (existsSync(entityFilePath)) {

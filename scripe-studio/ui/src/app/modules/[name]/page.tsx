@@ -94,6 +94,7 @@ export default function ModuleDetailPage() {
   const [addingFeature, setAddingFeature] = useState(false);
   const [studioMode, setStudioMode] = useState<"add_feature" | "edit_entity" | "edit_schema">("add_feature");
   const [editingEntityName, setEditingEntityName] = useState<string | null>(null);
+  const [baselineDrafts, setBaselineDrafts] = useState<EntityDraft[] | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Frontend mapping state (one backend → many frontends)
@@ -291,13 +292,7 @@ export default function ModuleDetailPage() {
     }
   };
 
-  const canSubmitFeature = useMemo(() => {
-    if (addingFeature || !entitiesValid) return false;
-    if (studioMode === "edit_entity" || studioMode === "edit_schema") {
-      return featureEntities.length > 0;
-    }
-    return newEntities.length > 0;
-  }, [addingFeature, entitiesValid, studioMode, featureEntities.length, newEntities.length]);
+
 
   const handleAddFeature = async () => {
     if (!entitiesValid || !name) {
@@ -432,17 +427,52 @@ export default function ModuleDetailPage() {
     return undefined;
   }, [moduleBlueprint, module]);
 
+  const isSchemaDirty = useMemo(() => {
+    if (studioMode !== "edit_schema" && studioMode !== "edit_entity") return true;
+    if (!baselineDrafts || baselineDrafts.length === 0) return true;
+    if (featureEntities.length !== baselineDrafts.length) return true;
+    const baseMap = new Map(baselineDrafts.map((b) => [b.name.toLowerCase(), b]));
+    for (const fe of featureEntities) {
+      const match = baseMap.get(fe.name.toLowerCase());
+      if (!match) return true;
+      if (fe.properties.length !== match.properties.length) return true;
+      const bPropMap = new Map(match.properties.map((p) => [p.name.toLowerCase(), p]));
+      for (const p of fe.properties) {
+        const bp = bPropMap.get(p.name.toLowerCase());
+        if (!bp) return true;
+        const normFeType = (p.type === "FK" ? "guid" : p.type).toLowerCase();
+        const normBpType = (bp.type === "FK" ? "guid" : bp.type).toLowerCase();
+        if (normBpType !== normFeType) return true;
+        if (Boolean(bp.isRequired) !== Boolean(p.isRequired)) return true;
+        if (Boolean(bp.isUnique) !== Boolean(p.isUnique)) return true;
+        if (bp.maxLength !== p.maxLength) return true;
+      }
+    }
+    return false;
+  }, [studioMode, baselineDrafts, featureEntities]);
+
+  const canSubmitFeature = useMemo(() => {
+    if (addingFeature || !entitiesValid) return false;
+    if (studioMode === "edit_schema" || studioMode === "edit_entity") {
+      return isSchemaDirty && featureEntities.length > 0;
+    }
+    return newEntities.length > 0;
+  }, [addingFeature, entitiesValid, studioMode, isSchemaDirty, featureEntities.length, newEntities.length]);
+
   const handleEditEntityInStudio = useCallback(
     (entityName: string) => {
       if (effectiveBlueprint) {
         const drafts = entitiesFromBlueprint(effectiveBlueprint);
         const targetDraft = drafts.find((d) => d.name.toLowerCase() === entityName.toLowerCase());
         if (targetDraft) {
+          setBaselineDrafts([targetDraft]);
           setFeatureEntities([targetDraft]);
         } else {
+          setBaselineDrafts(null);
           setFeatureEntities([makeEntity(entityName, [prop("Title", "string")])]);
         }
       } else {
+        setBaselineDrafts(null);
         setFeatureEntities([makeEntity(entityName, [prop("Title", "string")])]);
       }
       setStudioMode("edit_entity");
@@ -552,7 +582,9 @@ export default function ModuleDetailPage() {
                 onClick={() => {
                   setStudioMode("edit_schema");
                   setEditingEntityName(null);
-                  setFeatureEntities(entitiesFromBlueprint(effectiveBlueprint));
+                  const drafts = entitiesFromBlueprint(effectiveBlueprint);
+                  setBaselineDrafts(drafts);
+                  setFeatureEntities(drafts);
                   setShowAddFeature(true);
                 }}
                 className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium border border-[rgb(var(--border-subtle))] hover:bg-white/5 text-[rgb(var(--text-secondary))] transition-all cursor-pointer"
@@ -679,6 +711,8 @@ export default function ModuleDetailPage() {
                 workspaceModules={allModules.map((m) => ({ module: m.name, entities: m.entities }))}
                 targetStack={featureScope}
                 existingEntityNames={existingEntityNames}
+                baselineBlueprint={moduleBlueprint ?? effectiveBlueprint}
+                isExistingModule={Boolean(module)}
               />
             </div>
           </div>
@@ -771,7 +805,12 @@ export default function ModuleDetailPage() {
                 type="button"
                 onClick={handleAddFeature}
                 disabled={!canSubmitFeature}
-                className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-md shadow-violet-600/30 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer transition-all"
+                className={cn(
+                  "px-5 py-2 rounded-xl text-xs font-semibold shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer transition-all",
+                  studioMode === "edit_schema" && !isSchemaDirty
+                    ? "bg-emerald-600/20 text-emerald-300 border border-emerald-500/30"
+                    : "bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/30"
+                )}
               >
                 {addingFeature ? (
                   <>
@@ -779,6 +818,11 @@ export default function ModuleDetailPage() {
                     {studioMode === "edit_entity"
                       ? `Updating ${editingEntityName || primaryEntity?.name}...`
                       : `Scaffolding ${(studioMode === "edit_schema" ? featureEntities[0] : newEntities[0])?.name}...`}
+                  </>
+                ) : studioMode === "edit_schema" && !isSchemaDirty ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    Schema Up to Date
                   </>
                 ) : (
                   <>
