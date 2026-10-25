@@ -325,7 +325,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
       writeFileSync(join(infraRoot, `${module.name}.Infrastructure.csproj`),
         `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.12" /></ItemGroup></Project>`);
       writeFileSync(join(infraRoot, "Persistence", `${module.name}DbContext.cs`),
-        `using Microsoft.EntityFrameworkCore;\nnamespace ${module.name}.Infrastructure.Persistence;\npublic sealed class ${module.name}DbContext(DbContextOptions<${module.name}DbContext> options) : DbContext(options) { }\n`);
+        `using Microsoft.EntityFrameworkCore;\nnamespace ${module.name}.Infrastructure.Persistence;\npublic sealed class ${module.name}DbContext(DbContextOptions<${module.name}DbContext> options) : DbContext(options) { protected override bool IncludeOutboxInMigrations => true; }\n`);
       writeFileSync(join(infraRoot, "DependencyInjection.cs"),
         `using Microsoft.Extensions.DependencyInjection;\nnamespace ${module.name}.Infrastructure;\npublic static class DependencyInjection { public static IServiceCollection Add${module.name}Module(IServiceCollection services) { return services; } }\n`);
       writeFileSync(join(appRoot, "DependencyInjection.cs"),
@@ -443,7 +443,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
       const dbContextDir = join(config.paths.backend.modulesDir, module.name, `${module.name}.Infrastructure`, "Persistence");
       mkdirSync(dbContextDir, { recursive: true });
       writeFileSync(join(dbContextDir, `${module.name}DbContext.cs`),
-        "modelBuilder.Entity<Existing>().HasQueryFilter(row => row.IsActive);\n");
+        "public class WorkOrderDbContext { protected override bool IncludeOutboxInMigrations => true; void Configure() { modelBuilder.Entity<Existing>().HasQueryFilter(row => row.IsActive); } }\n");
 
       await expect(generateBackendFeature(
         module.name,
@@ -469,7 +469,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
       const dbContextDir = join(infraRoot, "Persistence");
       const configDir = join(dbContextDir, "Configurations");
       mkdirSync(configDir, { recursive: true });
-      writeFileSync(join(dbContextDir, `${module.name}DbContext.cs`), "namespace WorkOrder.Infrastructure.Persistence;\npublic class WorkOrderDbContext { }\n");
+      writeFileSync(join(dbContextDir, `${module.name}DbContext.cs`), "namespace WorkOrder.Infrastructure.Persistence;\npublic class WorkOrderDbContext { protected override bool IncludeOutboxInMigrations => true; }\n");
       writeFileSync(join(configDir, "ExistingConfiguration.cs"),
         "builder.HasQueryFilter(row => row.IsActive);\n");
 
@@ -531,7 +531,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
       writeFileSync(join(testsRoot, `${module.name}.Application.Tests.csproj`), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.1" /></ItemGroup></Project>`);
       writeFileSync(join(infraRoot, `${module.name}.Infrastructure.csproj`), `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.12" /></ItemGroup></Project>`);
       writeFileSync(join(infraRoot, "Persistence", `${module.name}DbContext.cs`),
-        `using Microsoft.EntityFrameworkCore;\nnamespace ${module.name}.Infrastructure.Persistence;\npublic sealed class ${module.name}DbContext(DbContextOptions<${module.name}DbContext> options) : DbContext(options) { public DbSet<Existing> Existings => Set<Existing>(); }\n`);
+        `using Microsoft.EntityFrameworkCore;\nnamespace ${module.name}.Infrastructure.Persistence;\npublic sealed class ${module.name}DbContext(DbContextOptions<${module.name}DbContext> options) : DbContext(options) { protected override bool IncludeOutboxInMigrations => true; public DbSet<Existing> Existings => Set<Existing>(); }\n`);
       writeFileSync(join(infraRoot, "DependencyInjection.cs"),
         `using Microsoft.Extensions.DependencyInjection;\nnamespace ${module.name}.Infrastructure;\npublic static class DependencyInjection { public static IServiceCollection Add${module.name}Module(IServiceCollection services) { return services; } }\n`);
       writeFileSync(join(appRoot, "DependencyInjection.cs"),

@@ -82,6 +82,10 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
     expect(specFile).toBeTruthy();
     expect(specFile).toContain("public sealed class ItemSearchSpec : Specification<Item>");
 
+    // Pure renderer stays aligned with the CLI's ADR-011 migration ownership template.
+    const dbContext = findContent(res.files, "Infrastructure/Persistence/InventoryDbContext.cs");
+    expect(dbContext).toContain("protected override bool IncludeOutboxInMigrations => true;");
+
     // Backend EF Configuration
     const configFile = findContent(res.files, "Configurations/ItemConfiguration.cs");
     expect(configFile).toBeTruthy();

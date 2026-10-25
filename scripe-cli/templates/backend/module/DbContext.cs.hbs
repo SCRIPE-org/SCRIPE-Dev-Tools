@@ -32,6 +32,12 @@ ICurrentUser? currentUser = null)
     /// </summary>
     protected override string? Schema => base.Schema ?? "{{lower module.name}}";
 
+    /// <summary>
+    /// ADR-011 assigns module provider migrations ownership of the shared Outbox/Inbox entities
+    /// mapped by BaseDbContext. Keep this enabled for every generated module context.
+    /// </summary>
+    protected override bool IncludeOutboxInMigrations => true;
+
 {{#unless withNoEntity}}
 // ── DbSets ──────────────────────────────────────────────
 public DbSet<{{entity.name}}> {{entity.namePlural}} => Set<{{entity.name}}>();

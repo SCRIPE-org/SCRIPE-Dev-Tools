@@ -250,6 +250,10 @@ describe("Layer 2: Studio ↔ CLI Byte-Identical Parity Suite", () => {
       const backendModDir = join(tmpRoot, "SCRIPE-Backend", "src", "Modules");
       const frontendModDir = join(tmpRoot, "SCRIPE-Frontend", "src", "modules");
       mkdirSync(join(backendModDir, "Procurement"), { recursive: true });
+      const persistenceDir = join(backendModDir, "Procurement", "Procurement.Infrastructure", "Persistence");
+      mkdirSync(persistenceDir, { recursive: true });
+      writeFileSync(join(persistenceDir, "ProcurementDbContext.cs"),
+        "public abstract class ProcurementDbContext { protected override bool IncludeOutboxInMigrations => true; }\n", "utf-8");
       mkdirSync(join(frontendModDir, "shared", "procurement"), { recursive: true });
       writeFileSync(join(frontendModDir, "shared", "procurement", "di.ts"), "// stub\n", "utf-8");
 

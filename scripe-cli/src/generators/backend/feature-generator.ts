@@ -78,6 +78,58 @@ export function findModuleQueryFilter(infrastructureDir: string): string | undef
       return undefined;
 }
 
+function csharpClassBody(source: string, className: string): string | undefined {
+      const declaration = new RegExp(`\\bclass\\s+${className}\\b`).exec(source);
+      if (!declaration) return undefined;
+      const openBrace = source.indexOf("{", declaration.index);
+      if (openBrace < 0) return undefined;
+      let depth = 0;
+      for (let index = openBrace; index < source.length; index++) {
+            if (source[index] === "{") depth++;
+            else if (source[index] === "}" && --depth === 0) return source.slice(openBrace, index + 1);
+      }
+      return undefined;
+}
+
+/**
+ * ADR-011 requires the module's generated provider migration models to include Core's
+ * mapped Outbox/Inbox tables. Accept a base-context override inherited by all providers,
+ * or explicit overrides on every provider context. Partial provider ownership is unsafe.
+ */
+export function hasCompleteOutboxMigrationOwnership(infrastructureDir: string, moduleName: string): boolean {
+      const persistenceDir = join(infrastructureDir, "Persistence");
+      const pending = [persistenceDir];
+      const sources: string[] = [];
+      while (pending.length > 0) {
+            const directory = pending.pop()!;
+            let entries;
+            try {
+                  entries = readdirSync(directory, { withFileTypes: true });
+            } catch {
+                  return false;
+            }
+            for (const entry of entries) {
+                  const path = join(directory, entry.name);
+                  if (entry.isSymbolicLink()) return false;
+                  if (["bin", "obj", ".git"].includes(entry.name)) continue;
+                  if (entry.isDirectory()) pending.push(path);
+                  else if (entry.isFile() && entry.name.toLowerCase().endsWith(".cs")) {
+                        try { sources.push(readFileSync(path, "utf-8")); } catch { return false; }
+                  }
+            }
+      }
+
+      const owns = (body: string | undefined) => Boolean(body && /IncludeOutboxInMigrations\s*=>\s*true\b/.test(body));
+      const baseClass = sources
+            .map((source) => csharpClassBody(source, `${moduleName}DbContext`))
+            .find((body) => body !== undefined);
+      if (owns(baseClass)) return true;
+
+      return ["SqlServer", "Oracle", "PostgreSql"].every((provider) =>
+            sources.some((source) => owns(csharpClassBody(source, `${provider}${moduleName}DbContext`)))
+      );
+}
+
 /**
  * Generate a complete CRUD feature (entity) within an existing backend module.
  */
@@ -105,6 +157,7 @@ export async function generateBackendFeature(
       const withWebhooks = bpEntity?.enterprise?.webhooks !== undefined ? bpEntity.enterprise.webhooks : featureOptions.withWebhooks === true;
       const withCustomFields = bpEntity?.enterprise?.customFields !== undefined ? bpEntity.enterprise.customFields : featureOptions.withCustomFields !== false;
       const lookupProvider = featureOptions.lookupProvider === true;
+      const isDdd = featureOptions.isDdd !== false; // default true
       if (lookupProvider && !withCustomFields) {
             throw new Error("--lookup-provider requires an entity-type catalog. Enable custom fields or add an explicit catalog registration first.");
       }
@@ -188,13 +241,22 @@ export async function generateBackendFeature(
             );
       }
 
+      if (isDdd && !dryRun) {
+            const infrastructureDir = join(moduleDir, `${moduleNaming.name}.Infrastructure`);
+            if (!hasCompleteOutboxMigrationOwnership(infrastructureDir, moduleNaming.name)) {
+                  throw new Error(
+                        `DDD feature generation emits transactional domain events, but ${moduleNaming.name} provider DbContexts do not all declare IncludeOutboxInMigrations => true. ` +
+                        "ADR-011 requires module-owned Outbox/Inbox migration models. Add the reviewed context override, generate and inspect provider migrations with the official scripe db workflow, then retry. No files were written."
+                  );
+            }
+      }
+
       const result: BackendFeatureResult = {
             filesCreated: [],
             filesModified: [],
       };
 
       // Build template context with property information
-      const isDdd = featureOptions.isDdd !== false; // default true
       const enrichedProperties = properties.map((p) => {
             const bpProp = bpEntity?.properties.find((bp) => bp.name.toLowerCase() === p.name.toLowerCase());
             const enumCsharpType = p.isEnum ? `${entityNaming.name}${p.name}` : p.csharpType;
