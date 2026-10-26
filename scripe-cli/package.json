@@ -19,7 +19,7 @@
     "@clack/prompts": "^1.8.1",
     "@scripe/codegen": "file:../scripe-codegen",
     "@types/marked": "^5.0.2",
-    "chalk": "^5.4.1",
+    "chalk": "^6.0.1",
     "commander": "^13.1.0",
     "docx": "^9.6.1",
     "handlebars": "^4.7.8",
