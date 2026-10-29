@@ -177,10 +177,16 @@ describe("SCRIPE Agentic Engineering System v6.0 Acceptance Scenarios", () => {
     expect(dbBackup?.implementationStatus).toBe("KNOWN_DEFECT");
     expect(dbBackup?.knownLimitations).toContain("SQL Server");
 
+    // Verify known stub annotation (scripe db anonymize)
+    const dbAnonymize = manifest.commands.find(c => c.fullName === "scripe db anonymize");
+    expect(dbAnonymize?.implementationStatus).toBe("KNOWN_STUB");
+    expect(dbAnonymize?.knownLimitations).toContain("anonymization strategy only");
+
     // Verify status counts exist
     expect(manifest.statusCounts["VERIFIED"]).toBeGreaterThan(0);
     expect(manifest.statusCounts["TESTED"]).toBeGreaterThan(0);
     expect(manifest.statusCounts["DOCUMENTED"]).toBeGreaterThan(0);
+    expect(manifest.statusCounts["KNOWN_STUB"]).toBe(2);
     expect(manifest.statusCounts["KNOWN_DEFECT"]).toBe(2);
   });
 });

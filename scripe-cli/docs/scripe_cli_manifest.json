@@ -1,7 +1,7 @@
 {
   "version": "5.0.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-10-29T14:27:51.809Z",
+  "generatedAt": "2026-10-29T14:55:33.768Z",
   "totalNamespaces": 99,
   "totalLeafCommands": 167,
   "tierCounts": {
@@ -11,10 +11,11 @@
     "DESTRUCTIVE": 8
   },
   "statusCounts": {
-    "REGISTERED": 67,
+    "REGISTERED": 64,
     "TESTED": 31,
     "VERIFIED": 21,
-    "DOCUMENTED": 46,
+    "DOCUMENTED": 47,
+    "KNOWN_STUB": 2,
     "KNOWN_DEFECT": 2
   },
   "categoryCounts": {
@@ -1257,7 +1258,8 @@
         }
       ],
       "safetyTier": "READ_ONLY",
-      "implementationStatus": "REGISTERED",
+      "implementationStatus": "KNOWN_STUB",
+      "knownLimitations": "Prints anonymization strategy only; does not modify or scrub database records.",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1428,7 +1430,8 @@
         }
       ],
       "safetyTier": "READ_ONLY",
-      "implementationStatus": "REGISTERED",
+      "implementationStatus": "DOCUMENTED",
+      "knownLimitations": "SQL format executes dotnet ef script; default --format json is not yet implemented.",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1522,7 +1525,8 @@
         }
       ],
       "safetyTier": "READ_ONLY",
-      "implementationStatus": "REGISTERED",
+      "implementationStatus": "KNOWN_STUB",
+      "knownLimitations": "Validates that target file exists; does not parse or execute SQL/data import.",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"

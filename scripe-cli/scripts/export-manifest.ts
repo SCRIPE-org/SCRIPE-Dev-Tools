@@ -133,6 +133,24 @@ function determineSafetyTier(fullName: string, name: string): CommandEntry["safe
 }
 
 function determineStatus(fullName: string): { status: ImplementationStatus; limitations?: string } {
+  if (fullName === "scripe db anonymize") {
+    return {
+      status: "KNOWN_STUB",
+      limitations: "Prints anonymization strategy only; does not modify or scrub database records.",
+    };
+  }
+  if (fullName === "scripe db import") {
+    return {
+      status: "KNOWN_STUB",
+      limitations: "Validates that target file exists; does not parse or execute SQL/data import.",
+    };
+  }
+  if (fullName === "scripe db export") {
+    return {
+      status: "DOCUMENTED",
+      limitations: "SQL format executes dotnet ef script; default --format json is not yet implemented.",
+    };
+  }
   if (fullName === "scripe db backup" || fullName === "scripe db restore") {
     return {
       status: "KNOWN_DEFECT",
