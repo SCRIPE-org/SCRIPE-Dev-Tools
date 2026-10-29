@@ -11,6 +11,7 @@ import { registerQualityCommands } from "./quality.js";
 import { registerInfraCommands } from "./infrastructure.js";
 import { registerEnterpriseCommands } from "./enterprise.js";
 import { registerCryptoCommands } from "./crypto.js";
+import { registerMobileCommands } from "./mobile.js";
 
 /**
  * Registers all CLI commands onto the given Commander program.
@@ -25,4 +26,5 @@ export function registerAllCommands(program: Command): void {
   registerInfraCommands(program);         // docker, release, health, monitoring, arch
   registerEnterpriseCommands(program);    // locale, env, secrets, tenants, cache, security
   registerCryptoCommands(program);        // crypto status, rotate, rewrap, verify, revoke, all
+  registerMobileCommands(program);        // mobile check, new-bloc, new-screen
 }

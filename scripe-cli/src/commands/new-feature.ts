@@ -51,6 +51,9 @@ interface NewFeatureOptions {
       /** State-machine spec, see utils/state-machine.ts */
       stateMachine?: string;
       dryRun?: boolean;
+      withMobile?: boolean;
+      permissionPreset?: "admin" | "tenant" | "coach" | "public";
+      noTests?: boolean;
 }
 
 function propertySpecsToDsl(properties: PropertySpec[]): string {
@@ -274,6 +277,19 @@ export async function newFeatureCommand(
             }
       }
 
+      // ── Mobile (SCRIPE-Coach-App) ──
+      let mobileCount = 0;
+      if (opts.withMobile) {
+            try {
+                  const { newScreenCommand, newBlocCommand } = await import("./mobile.js");
+                  const blocRes = await newBlocCommand(moduleName, entityName, { dryRun: opts.dryRun });
+                  const screenRes = await newScreenCommand(moduleName, entityName, { dryRun: opts.dryRun });
+                  mobileCount = blocRes.filesCreated.length + screenRes.filesCreated.length;
+            } catch (error) {
+                  log.error(`Mobile generation failed: ${(error as Error).message}`);
+            }
+      }
+
       // ── Frontend ──
       if (!opts.backendOnly) {
             try {
@@ -304,6 +320,9 @@ export async function newFeatureCommand(
       }
       if (!opts.backendOnly) {
             summaryItems.push({ label: "Frontend files created", value: frontendCount });
+      }
+      if (opts.withMobile) {
+            summaryItems.push({ label: "Mobile files created", value: mobileCount });
       }
       summaryItems.push({ label: "Existing files modified", value: modifiedCount });
       summaryItems.push({ label: "Properties parsed", value: properties.length });

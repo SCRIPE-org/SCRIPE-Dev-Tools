@@ -22,6 +22,7 @@ import { infoCommand } from "../src/commands/info.js";
 import { doctorCommand } from "../src/commands/doctor.js";
 import { listCommand } from "../src/commands/list.js";
 import { undoCommand } from "../src/commands/undo.js";
+import { skillFindCommand, skillListCommand } from "../src/commands/skill.js";
 import { findProjectRoot } from "../src/config/scripe-config.js";
 import { isJournaledCommand, startJournal } from "../src/utils/journal.js";
 
@@ -120,6 +121,25 @@ program.command("undo").description("Revert the most recent generator/scaffold r
   .option("--dry-run", "Show what would be reverted")
   .option("--force", "Also revert files that were edited after generation")
   .action((opts) => undoCommand(opts));
+
+const skillCmd = program.command("skill").description("SCRIPE Skills & Capabilities discovery engine");
+skillCmd.command("find <query>")
+  .description("Search SCRIPE skills, commands, and rules for a task")
+  .option("--json", "Output structured JSON")
+  .option("--limit <N>", "Maximum results to return", "5")
+  .action((query: string, opts: Record<string, unknown>) => skillFindCommand(query, opts as any));
+
+skillCmd.command("list")
+  .description("List all 18 SCRIPE skills categorized by architectural domain")
+  .option("--domain <name>", "Filter by domain name")
+  .option("--json", "Output structured JSON")
+  .action((opts: Record<string, unknown>) => skillListCommand(opts as any));
+
+program.command("find-skill <query>")
+  .description("Convenient shortcut for scripe skill find")
+  .option("--json", "Output structured JSON")
+  .option("--limit <N>", "Maximum results to return", "5")
+  .action((query: string, opts: Record<string, unknown>) => skillFindCommand(query, opts as any));
 
 program.command("list").description("Discover resources (modules, routes, permissions, etc.)")
   .argument("<type>", "modules | features | routes | permissions | endpoints | events | seeders | middleware | bg-jobs")

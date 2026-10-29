@@ -32,6 +32,7 @@ export interface ArchReport {
   overallScore: number;
   frontendScore: number | null;
   backendScore: number | null;
+  mobileScore?: number | null;
   totalViolations: number;
   bySeverity: { critical: number; warning: number; info: number };
   modules: Array<{
@@ -51,11 +52,11 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
-    "FE-010", "FE-013", "FE-021", "FE-025"
+    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "MO-003", "MO-004"
   ];
 
   let archScore = 100, patternScore = 100, orgScore = 100;
@@ -635,6 +636,30 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
         }
       }
     });
+  }
+
+  // FE-027: Raw Form Element Prohibited
+  const viewsDir = join(srcPath, "presentation", "views");
+  if (existsSync(viewsDir)) {
+    for (const file of findFiles(viewsDir, ".tsx")) {
+      const content = readFileSync(file, "utf-8");
+      // Match raw HTML elements not inside comments or strings
+      const rawTagMatches = content.match(/<(button|input|select|textarea)(\s|>)/g);
+      if (rawTagMatches && !file.includes(".test.") && !file.includes(".spec.")) {
+        violations.push({
+          id: vid(),
+          severity: "warning",
+          module: moduleName,
+          feature: featureName,
+          rule: "FE-027: Raw Form Element Prohibited",
+          message: `File ${basename(file)} contains raw HTML form element '${rawTagMatches[0].trim()}'`,
+          file,
+          actual: rawTagMatches[0].trim(),
+          expected: "Use standardized UI primitives from @core/ui/* (Button, Input, Select, etc.)",
+          fix: "Replace native HTML element with corresponding @core/ui/* primitive"
+        });
+      }
+    }
   }
 
   return violations;
@@ -1485,8 +1510,131 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   }
 
+  // BE-033: Cross-Module EF Navigation Prohibited
+  const infraPersistenceDir = join(infrastructure, "Persistence", "Configurations");
+  if (existsSync(infraPersistenceDir)) {
+    for (const file of findFiles(infraPersistenceDir, ".cs")) {
+      const content = readFileSync(file, "utf-8");
+      const crossUsingMatch = content.match(/using\s+Scripe\.Module\.([a-zA-Z0-9]+)\.(Domain|Infrastructure)/g);
+      if (crossUsingMatch) {
+        for (const m of crossUsingMatch) {
+          const parts = m.split(".");
+          if (parts.length >= 3) {
+            const referencedModule = parts[2];
+            if (referencedModule.toLowerCase() !== moduleName.toLowerCase()) {
+              violations.push({
+                id: vid(),
+                severity: "critical",
+                module: moduleName,
+                rule: "BE-033: Cross-Module EF Navigation Prohibited",
+                message: `EF Configuration in ${basename(file)} directly references external module '${referencedModule}'`,
+                file,
+                actual: m,
+                expected: "Zero cross-module physical EF navigation or foreign keys; use logical Guid ID",
+                fix: "Replace physical navigation property with logical Guid property"
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
   // Suppress scripeRoot unused warning
   void scripeRoot;
+
+  return violations;
+}
+
+
+// ── Mobile Scanner (SCRIPE-Coach-App) ─────────────────────────────
+
+export function scanMobileApp(mobileRoot: string): Violation[] {
+  const violations: Violation[] = [];
+  let idCounter = 0;
+  const vid = () => `MO-V${String(++idCounter).padStart(3, "0")}`;
+
+  const featuresDir = join(mobileRoot, "lib", "features");
+  if (!existsSync(featuresDir)) return violations;
+
+  const features = readdirSync(featuresDir, { withFileTypes: true })
+    .filter(d => d.isDirectory())
+    .map(d => d.name);
+
+  for (const feat of features) {
+    const featDir = join(featuresDir, feat);
+    const presDir = join(featDir, "presentation");
+
+    // MO-005: Feature Structure
+    if (!existsSync(presDir)) {
+      violations.push({
+        id: vid(),
+        severity: "info",
+        module: `mobile/${feat}`,
+        feature: feat,
+        rule: "MO-005: Mobile Feature Structure",
+        message: `Mobile feature "${feat}" does not have a presentation/ directory`,
+        fix: `Create lib/features/${feat}/presentation/ with views/ and blocs/`
+      });
+    }
+
+    if (existsSync(presDir)) {
+      const presFiles = findFiles(presDir, ".dart");
+      for (const file of presFiles) {
+        const content = readFileSync(file, "utf-8");
+
+        // MO-001: Direct Dio calls prohibited in presentation
+        if (content.includes("package:dio/dio.dart") || /\bDio\b/.test(content)) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: `mobile/${feat}`,
+            feature: feat,
+            rule: "MO-001: Direct Dio Calls Prohibited",
+            message: `Presentation file ${basename(file)} imports or accesses Dio directly`,
+            file,
+            actual: "Dio accessed in presentation layer",
+            expected: "Access data through an injected repository",
+            fix: "Move network calls to a repository in data/ and inject into the BLoC"
+          });
+        }
+
+        // MO-002: Direct Drift calls prohibited in presentation
+        if (content.includes("package:drift/drift.dart")) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: `mobile/${feat}`,
+            feature: feat,
+            rule: "MO-002: Direct Drift Calls Prohibited",
+            message: `Presentation file ${basename(file)} imports Drift directly`,
+            file,
+            actual: "package:drift/drift.dart imported in presentation",
+            expected: "Access local persistence via repository abstraction",
+            fix: "Wrap database queries in a repository and access via BLoC"
+          });
+        }
+
+        // MO-003: SafeBloc Inheritance Mandate
+        if (file.endsWith("_bloc.dart")) {
+          if (content.includes("extends Bloc<") && !content.includes("extends SafeBloc<")) {
+            violations.push({
+              id: vid(),
+              severity: "warning",
+              module: `mobile/${feat}`,
+              feature: feat,
+              rule: "MO-003: SafeBloc Inheritance Mandate",
+              message: `BLoC in ${basename(file)} extends raw Bloc instead of SafeBloc`,
+              file,
+              actual: "extends Bloc<",
+              expected: "extends SafeBloc<",
+              fix: "Inherit from SafeBloc to ensure proper tenant boundary cleanup and cancellation"
+            });
+          }
+        }
+      }
+    }
+  }
 
   return violations;
 }

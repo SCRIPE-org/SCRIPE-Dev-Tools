@@ -84,6 +84,9 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--feature-flag <flag>", "License gating feature flag for this menu item")
     .option("--paradigm <paradigm>", "Entity paradigm: ddd | standard (default: ddd)")
     .option("--state-machine <spec>", "Domain actions on an enum field: Field:Action=From1|From2~To/Action2=From~To")
+    .option("--with-mobile", "Also scaffold Flutter Coach App feature skeleton")
+    .option("--permission-preset <preset>", "PBAC permission preset: admin | tenant | coach | public (default: tenant)")
+    .option("--no-tests", "Skip unit test generation (default: generated)")
     .option("--dry-run", "Preview files without creating them")
     .action(async (module?: string, entity?: string, opts: Record<string, unknown> = {}) => {
       await newFeatureCommand(module, entity, {
@@ -100,6 +103,9 @@ export function registerScaffoldingCommands(program: Command): void {
         requiresTenantContext: opts.requiresTenantContext as boolean | undefined,
         requiresPlatformContext: opts.requiresPlatformContext as boolean | undefined,
         featureFlag: opts.featureFlag as string | undefined,
+        withMobile: opts.withMobile as boolean | undefined,
+        permissionPreset: opts.permissionPreset as any,
+        noTests: opts.tests === false,
       });
     });
 

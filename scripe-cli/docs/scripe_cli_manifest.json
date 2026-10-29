@@ -1,29 +1,29 @@
 {
   "version": "5.0.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-10-29T14:55:33.768Z",
-  "totalNamespaces": 99,
-  "totalLeafCommands": 167,
+  "generatedAt": "2026-10-29T15:55:59.932Z",
+  "totalNamespaces": 103,
+  "totalLeafCommands": 173,
   "tierCounts": {
-    "READ_ONLY": 99,
-    "GENERATIVE_MUTATING": 31,
-    "OPERATIONAL_MUTATING": 29,
+    "READ_ONLY": 102,
+    "GENERATIVE_MUTATING": 33,
+    "OPERATIONAL_MUTATING": 30,
     "DESTRUCTIVE": 8
   },
   "statusCounts": {
-    "REGISTERED": 64,
+    "REGISTERED": 69,
     "TESTED": 31,
-    "VERIFIED": 21,
+    "VERIFIED": 22,
     "DOCUMENTED": 47,
     "KNOWN_STUB": 2,
     "KNOWN_DEFECT": 2
   },
   "categoryCounts": {
-    "Diagnostics & Introspection": 45,
-    "Code Generation": 26,
+    "Diagnostics & Introspection": 48,
+    "Code Generation": 28,
     "Quality & Verification": 8,
     "Enterprise & Environment": 15,
-    "Build & Dev": 13,
+    "Build & Dev": 14,
     "Infrastructure & Operations": 12,
     "Cryptographic Lifecycle": 6,
     "Database": 21,
@@ -492,6 +492,38 @@
       "aliases": [],
       "arguments": [],
       "options": [],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "VERIFIED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Build & Dev"
+    },
+    {
+      "id": "scripe_build_mobile",
+      "name": "mobile",
+      "fullName": "scripe build mobile",
+      "namespace": "build",
+      "description": "Flutter Coach App compilation & analysis",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--apk",
+          "long": "--apk",
+          "description": "Build Android APK",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--ios",
+          "long": "--ios",
+          "description": "Build iOS bundle",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
       "safetyTier": "OPERATIONAL_MUTATING",
       "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
@@ -4659,6 +4691,74 @@
       "registrarCategory": "Infrastructure & Operations"
     },
     {
+      "id": "scripe_mobile_check",
+      "name": "check",
+      "fullName": "scripe mobile check",
+      "namespace": "mobile",
+      "description": "Run static analysis (flutter analyze) and unit tests for SCRIPE-Coach-App",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--analyze-only",
+          "long": "--analyze-only",
+          "description": "Run only static analysis",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--tests-only",
+          "long": "--tests-only",
+          "description": "Run only unit/widget tests",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Diagnostics & Introspection"
+    },
+    {
+      "id": "scripe_new-bloc",
+      "name": "new-bloc",
+      "fullName": "scripe new-bloc",
+      "description": "Generate a new BLoC triad in SCRIPE-Coach-App",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "feature",
+          "description": "Target feature domain",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "blocName",
+          "description": "Name of the BLoC",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Preview files without writing to disk",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Code Generation"
+    },
+    {
       "id": "scripe_new-component",
       "name": "new-component",
       "fullName": "scripe new-component",
@@ -5118,6 +5218,30 @@
           "bool": false
         },
         {
+          "flags": "--with-mobile",
+          "long": "--with-mobile",
+          "description": "Also scaffold Flutter Coach App feature skeleton",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--permission-preset <preset>",
+          "long": "--permission-preset",
+          "description": "PBAC permission preset: admin | tenant | coach | public (default: tenant)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--no-tests",
+          "long": "--no-tests",
+          "description": "Skip unit test generation (default: generated)",
+          "required": false,
+          "optional": false,
+          "bool": false
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview files without creating them",
@@ -5571,6 +5695,42 @@
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview files",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Code Generation"
+    },
+    {
+      "id": "scripe_new-screen",
+      "name": "new-screen",
+      "fullName": "scripe new-screen",
+      "description": "Generate a Flutter screen and body widget in SCRIPE-Coach-App",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "feature",
+          "description": "Target feature domain (e.g., Tactical, Trials, Attendance)",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "screenName",
+          "description": "Name of the screen (e.g., PitchEditor, SessionDetail)",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Preview files without writing to disk",
           "required": false,
           "optional": false,
           "bool": true
@@ -6827,6 +6987,78 @@
       "registrarCategory": "Enterprise & Environment"
     },
     {
+      "id": "scripe_skill_find",
+      "name": "find",
+      "fullName": "scripe skill find",
+      "namespace": "skill",
+      "description": "Search SCRIPE skills, commands, and rules for a task",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "query",
+          "description": "",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "Output structured JSON",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--limit <N>",
+          "long": "--limit",
+          "description": "Maximum results to return",
+          "required": true,
+          "optional": false,
+          "bool": false,
+          "defaultValue": "5"
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Diagnostics & Introspection"
+    },
+    {
+      "id": "scripe_skill_list",
+      "name": "list",
+      "fullName": "scripe skill list",
+      "namespace": "skill",
+      "description": "List all 18 SCRIPE skills categorized by architectural domain",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--domain <name>",
+          "long": "--domain",
+          "description": "Filter by domain name",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "Output structured JSON",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Diagnostics & Introspection"
+    },
+    {
       "id": "scripe_start",
       "name": "start",
       "fullName": "scripe start",
@@ -7177,7 +7409,7 @@
       "arguments": [
         {
           "name": "target",
-          "description": "frontend | backend | docs | e2e (default: all)",
+          "description": "frontend | backend | docs | mobile | e2e (default: all)",
           "required": false,
           "variadic": false
         }

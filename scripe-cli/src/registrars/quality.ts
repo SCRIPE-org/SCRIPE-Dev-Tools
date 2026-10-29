@@ -10,7 +10,7 @@ import { addPackageCommand, removePackageCommand, outdatedCommand } from "../com
 
 export function registerQualityCommands(program: Command): void {
   program.command("test").description("Run tests")
-    .argument("[target]", "frontend | backend | docs | e2e (default: all)")
+    .argument("[target]", "frontend | backend | docs | mobile | e2e (default: all)")
     .option("--coverage", "With coverage report")
     .option("--watch", "Watch mode")
     .option("--verbose", "Verbose output")

@@ -36,6 +36,12 @@ export interface ScripeConfig {
             contentDir: string;
             localesDir: string;
       };
+      mobile?: {
+            root: string;
+            featuresDir?: string;
+            coreDir?: string;
+            pubspecFile?: string;
+      };
       defaults: {
             targetFramework: string;
             languages: string[];
@@ -76,6 +82,12 @@ export interface ResolvedConfig extends ScripeConfig {
                   root: string;
                   contentDir: string;
                   localesDir: string;
+            };
+            mobile: {
+                  root: string;
+                  featuresDir: string;
+                  coreDir: string;
+                  pubspecFile: string;
             };
             cli: {
                   templatesDir: string;
@@ -138,6 +150,7 @@ export function loadConfig(): ResolvedConfig {
       const backendRoot = resolve(rootDir, config.backend.root);
       const frontendRoot = resolve(rootDir, config.frontend.root);
       const docsRoot = resolve(rootDir, config.docs?.root || "./SCRIPE-Docs-Portal");
+      const mobileRoot = resolve(rootDir, config.mobile?.root || "./SCRIPE-Coach-App");
 
       // Find the CLI tools dir dynamically
       let cliDir = resolveDevToolDir(rootDir, "scripe-cli");
@@ -185,6 +198,12 @@ export function loadConfig(): ResolvedConfig {
                         root: docsRoot,
                         contentDir: join(docsRoot, config.docs?.contentDir || "src/data/content"),
                         localesDir: join(docsRoot, config.docs?.localesDir || "src/locales"),
+                  },
+                  mobile: {
+                        root: mobileRoot,
+                        featuresDir: join(mobileRoot, config.mobile?.featuresDir || "lib/features"),
+                        coreDir: join(mobileRoot, config.mobile?.coreDir || "lib/core"),
+                        pubspecFile: join(mobileRoot, config.mobile?.pubspecFile || "pubspec.yaml"),
                   },
                   cli: {
                         templatesDir: join(cliDir, "templates"),

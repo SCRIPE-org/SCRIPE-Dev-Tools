@@ -26,6 +26,7 @@ import {
   calculateScore,
   discoverFrontendModules, scanFrontendFeature,
   discoverBackendModules,  scanBackendModule,
+  scanMobileApp,
 } from "./arch-check-scanner.js";
 
 interface ArchCheckCliOpts {
@@ -229,7 +230,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     console.log("");
   }
 
-  const target = (opts.target as "all" | "frontend" | "backend") ?? "all";
+  const target = (opts.target as "all" | "frontend" | "backend" | "mobile") ?? "all";
   const depth  = (opts.depth  as "quick" | "standard" | "deep") ?? "deep";
 
   if (!opts.json) {
@@ -307,14 +308,35 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       }
     }
 
+    // ── Mobile Scan (SCRIPE-Coach-App) ──
+    if (target === "all" || target === "mobile") {
+      if (existsSync(config.paths.mobile.root)) {
+        const mobViolations = scanMobileApp(config.paths.mobile.root);
+        allViolations.push(...mobViolations);
+        if (mobViolations.length > 0 || target === "mobile") {
+          const ms = calculateScore(mobViolations);
+          const mc = mobViolations.filter(v => v.severity === "critical").length;
+          const mw = mobViolations.filter(v => v.severity === "warning").length;
+          const mi = mobViolations.filter(v => v.severity === "info").length;
+          moduleScores.push({
+            module: "CoachApp", target: "mobile", score: ms,
+            criticalCount: mc, warningCount: mw, infoCount: mi,
+            featureScores: [{ feature: "CoachApp", score: ms, criticalCount: mc, warningCount: mw, infoCount: mi }],
+          });
+        }
+      }
+    }
+
     const durationMs = Date.now() - startTime;
 
     // ── Build report ──
     const feMods = moduleScores.filter(m => m.target === "frontend");
     const beMods = moduleScores.filter(m => m.target === "backend");
+    const moMods = moduleScores.filter(m => m.target === "mobile");
     const feScore = feMods.length > 0 ? Math.round(feMods.reduce((s, m) => s + m.score, 0) / feMods.length) : null;
     const beScore = beMods.length > 0 ? Math.round(beMods.reduce((s, m) => s + m.score, 0) / beMods.length) : null;
-    const scores = [feScore, beScore].filter((s): s is number => s !== null);
+    const moScore = moMods.length > 0 ? Math.round(moMods.reduce((s, m) => s + m.score, 0) / moMods.length) : null;
+    const scores = [feScore, beScore, moScore].filter((s): s is number => s !== null);
     const overallScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 100;
 
     const report: ArchReport = {
