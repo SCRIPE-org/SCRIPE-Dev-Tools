@@ -15,7 +15,15 @@ const __dirname = path.dirname(__filename);
 const cliRootDir = path.resolve(__dirname, "..");
 const outputJsonPath = path.resolve(cliRootDir, "docs", "scripe_cli_manifest.json");
 
-interface CommandOption {
+export type ImplementationStatus =
+  | "REGISTERED"
+  | "DOCUMENTED"
+  | "TESTED"
+  | "VERIFIED"
+  | "KNOWN_STUB"
+  | "KNOWN_DEFECT";
+
+export interface CommandOption {
   flags: string;
   short?: string;
   long?: string;
@@ -26,7 +34,7 @@ interface CommandOption {
   defaultValue?: unknown;
 }
 
-interface CommandArgument {
+export interface CommandArgument {
   name: string;
   description: string;
   required: boolean;
@@ -34,7 +42,7 @@ interface CommandArgument {
   defaultValue?: unknown;
 }
 
-interface CommandEntry {
+export interface CommandEntry {
   id: string;
   name: string;
   fullName: string;
@@ -44,18 +52,21 @@ interface CommandEntry {
   arguments: CommandArgument[];
   options: CommandOption[];
   safetyTier: "READ_ONLY" | "GENERATIVE_MUTATING" | "OPERATIONAL_MUTATING" | "DESTRUCTIVE";
+  implementationStatus: ImplementationStatus;
+  knownLimitations?: string;
   supportsDryRun: boolean;
   supportsConfirm: boolean;
   registrarCategory: string;
 }
 
-interface ManifestOutput {
+export interface ManifestOutput {
   version: string;
   schemaVersion: string;
   generatedAt: string;
   totalNamespaces: number;
   totalLeafCommands: number;
   tierCounts: Record<string, number>;
+  statusCounts: Record<string, number>;
   categoryCounts: Record<string, number>;
   commands: CommandEntry[];
 }
@@ -121,6 +132,106 @@ function determineSafetyTier(fullName: string, name: string): CommandEntry["safe
   return "READ_ONLY";
 }
 
+function determineStatus(fullName: string): { status: ImplementationStatus; limitations?: string } {
+  if (fullName === "scripe db backup" || fullName === "scripe db restore") {
+    return {
+      status: "KNOWN_DEFECT",
+      limitations: "Native provider backup/restore currently only implemented for SQL Server; throws for PostgreSql and Oracle.",
+    };
+  }
+
+  const verifiedList = [
+    "scripe arch-check",
+    "scripe build",
+    "scripe build backend",
+    "scripe build frontend",
+    "scripe build docs",
+    "scripe build all",
+    "scripe test",
+    "scripe test backend",
+    "scripe test frontend",
+    "scripe test --all",
+    "scripe list",
+    "scripe info",
+    "scripe doctor",
+    "scripe check",
+    "scripe new-module",
+    "scripe new-feature",
+    "scripe evolve-entity",
+    "scripe undo",
+    "scripe config",
+    "scripe config get",
+    "scripe config set",
+    "scripe config reset",
+    "scripe config manifest",
+    "scripe db status",
+    "scripe secrets generate",
+  ];
+  if (verifiedList.some(v => fullName === v || fullName.startsWith(v + " "))) {
+    return { status: "VERIFIED" };
+  }
+
+  const testedPrefixes = [
+    "scripe new-spec",
+    "scripe new-validator",
+    "scripe new-event",
+    "scripe new-component",
+    "scripe new-hook",
+    "scripe new-page",
+    "scripe new-cqrs",
+    "scripe new-dto",
+    "scripe new-enum",
+    "scripe new-mapper",
+    "scripe new-state-machine",
+    "scripe new-contract",
+    "scripe new-job",
+    "scripe new-middleware",
+    "scripe new-controller",
+    "scripe add-bg-service",
+    "scripe remove-bg-service",
+    "scripe remove-feature",
+    "scripe remove-module",
+    "scripe db add-migration",
+    "scripe db update",
+    "scripe db remove-migration",
+    "scripe db reset",
+    "scripe sync-api",
+    "scripe blueprint",
+    "scripe audit",
+    "scripe validate-locales",
+    "scripe dev",
+  ];
+  if (testedPrefixes.some(p => fullName.startsWith(p))) {
+    return { status: "TESTED" };
+  }
+
+  const documentedPrefixes = [
+    "scripe docker",
+    "scripe crypto",
+    "scripe db outbox",
+    "scripe db seed",
+    "scripe db list-backups",
+    "scripe db prune-backups",
+    "scripe release",
+    "scripe rebrand",
+    "scripe env",
+    "scripe locale",
+    "scripe docs",
+    "scripe studio",
+    "scripe health",
+    "scripe logs",
+    "scripe add-pkg",
+    "scripe remove-pkg",
+    "scripe outdated",
+    "scripe deps",
+  ];
+  if (documentedPrefixes.some(p => fullName.startsWith(p))) {
+    return { status: "DOCUMENTED" };
+  }
+
+  return { status: "REGISTERED" };
+}
+
 function determineRegistrar(fullName: string): string {
   if (fullName.startsWith("scripe new-module") || fullName.startsWith("scripe new-feature") || fullName.startsWith("scripe remove-") || fullName.startsWith("scripe rebrand")) {
     return "Scaffolding";
@@ -134,7 +245,7 @@ function determineRegistrar(fullName: string): string {
   if (fullName.startsWith("scripe build") || fullName.startsWith("scripe dev") || fullName.startsWith("scripe start") || fullName.startsWith("scripe install") || fullName.startsWith("scripe restore") || fullName.startsWith("scripe clean")) {
     return "Build & Dev";
   }
-  if (fullName.startsWith("scripe test") || fullName.startsWith("scripe lint") || fullName.startsWith("scripe format") || fullName.startsWith("scripe check") || fullName.startsWith("scripe e2e") || fullName.startsWith("scripe arch-check") || fullName.startsWith("scripe analyze") || fullName.startsWith("scripe storybook")) {
+  if (fullName.startsWith("scripe check") || fullName.startsWith("scripe arch-check") || fullName.startsWith("scripe test") || fullName.startsWith("scripe lint") || fullName.startsWith("scripe format") || fullName.startsWith("scripe e2e") || fullName.startsWith("scripe storybook") || fullName.startsWith("scripe analyze")) {
     return "Quality & Verification";
   }
   if (fullName.startsWith("scripe docker") || fullName.startsWith("scripe release") || fullName.startsWith("scripe health") || fullName.startsWith("scripe logs") || fullName.startsWith("scripe config")) {
@@ -237,6 +348,7 @@ export function generateManifest(): ManifestOutput {
     const hasConfirm = options.some(o => o.flags.includes("--confirm") || o.flags.includes("-y") || o.flags.includes("--force"));
     const safetyTier = determineSafetyTier(fullName, name);
     const category = determineRegistrar(fullName);
+    const { status, limitations } = determineStatus(fullName);
 
     leafCommands.push({
       id: fullName.replace(/\s+/g, "_"),
@@ -248,6 +360,8 @@ export function generateManifest(): ManifestOutput {
       arguments: args,
       options,
       safetyTier,
+      implementationStatus: status,
+      knownLimitations: limitations,
       supportsDryRun: hasDryRun,
       supportsConfirm: hasConfirm,
       registrarCategory: category,
@@ -262,10 +376,12 @@ export function generateManifest(): ManifestOutput {
   leafCommands.sort((a, b) => a.fullName.localeCompare(b.fullName));
 
   const tierCounts: Record<string, number> = {};
+  const statusCounts: Record<string, number> = {};
   const categoryCounts: Record<string, number> = {};
 
   for (const item of leafCommands) {
     tierCounts[item.safetyTier] = (tierCounts[item.safetyTier] || 0) + 1;
+    statusCounts[item.implementationStatus] = (statusCounts[item.implementationStatus] || 0) + 1;
     categoryCounts[item.registrarCategory] = (categoryCounts[item.registrarCategory] || 0) + 1;
   }
 
@@ -276,6 +392,7 @@ export function generateManifest(): ManifestOutput {
     totalNamespaces: topLevelNamespaces.size,
     totalLeafCommands: leafCommands.length,
     tierCounts,
+    statusCounts,
     categoryCounts,
     commands: leafCommands,
   };
@@ -286,6 +403,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   fs.mkdirSync(path.dirname(outputJsonPath), { recursive: true });
   fs.writeFileSync(outputJsonPath, JSON.stringify(manifest, null, 2), "utf8");
 
+  // Also sync copy to scripe-scaffolding references for agent access
+  const skillsManifestPath = path.resolve(cliRootDir, "..", "..", ".agents", "skills", "scripe-scaffolding", "references", "scripe_cli_manifest.json");
+  if (fs.existsSync(path.dirname(skillsManifestPath))) {
+    fs.writeFileSync(skillsManifestPath, JSON.stringify(manifest, null, 2), "utf8");
+  }
+
   console.log("=================================================");
   console.log("SCRIPE CLI Machine-Readable Manifest Exported");
   console.log("=================================================");
@@ -295,6 +418,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log("Safety Tiers:");
   for (const [tier, count] of Object.entries(manifest.tierCounts)) {
     console.log(`  - ${tier}: ${count}`);
+  }
+  console.log("Implementation Statuses:");
+  for (const [st, count] of Object.entries(manifest.statusCounts)) {
+    console.log(`  - ${st}: ${count}`);
   }
   console.log("Domain Categories:");
   for (const [cat, count] of Object.entries(manifest.categoryCounts)) {

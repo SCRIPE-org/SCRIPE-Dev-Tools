@@ -1,7 +1,7 @@
 {
   "version": "5.0.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-10-29T14:11:17.314Z",
+  "generatedAt": "2026-10-29T14:27:51.809Z",
   "totalNamespaces": 99,
   "totalLeafCommands": 167,
   "tierCounts": {
@@ -9,6 +9,13 @@
     "GENERATIVE_MUTATING": 31,
     "OPERATIONAL_MUTATING": 29,
     "DESTRUCTIVE": 8
+  },
+  "statusCounts": {
+    "REGISTERED": 67,
+    "TESTED": 31,
+    "VERIFIED": 21,
+    "DOCUMENTED": 46,
+    "KNOWN_DEFECT": 2
   },
   "categoryCounts": {
     "Diagnostics & Introspection": 45,
@@ -82,6 +89,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -111,6 +119,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -148,6 +157,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
@@ -239,6 +249,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
@@ -284,6 +295,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -323,6 +335,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -347,6 +360,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -377,6 +391,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -400,6 +415,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -431,6 +447,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -445,6 +462,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -459,6 +477,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -473,6 +492,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -512,6 +532,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -526,6 +547,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -558,6 +580,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -596,6 +619,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
@@ -620,6 +644,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -657,6 +682,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -680,6 +706,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -710,6 +737,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -732,6 +760,7 @@
       ],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -759,6 +788,7 @@
       ],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -790,6 +820,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -813,6 +844,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -837,6 +869,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -870,6 +903,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Cryptographic Lifecycle"
@@ -920,6 +954,7 @@
         }
       ],
       "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": true,
       "registrarCategory": "Cryptographic Lifecycle"
@@ -978,6 +1013,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Cryptographic Lifecycle"
@@ -1045,6 +1081,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Cryptographic Lifecycle"
@@ -1086,6 +1123,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Cryptographic Lifecycle"
@@ -1128,6 +1166,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Cryptographic Lifecycle"
@@ -1185,6 +1224,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1217,6 +1257,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1291,6 +1332,8 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "KNOWN_DEFECT",
+      "knownLimitations": "Native provider backup/restore currently only implemented for SQL Server; throws for PostgreSql and Oracle.",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1333,6 +1376,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1384,6 +1428,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1420,6 +1465,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1444,6 +1490,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1475,6 +1522,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1507,6 +1555,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1564,6 +1613,7 @@
         }
       ],
       "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1621,6 +1671,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1670,6 +1721,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1726,6 +1778,7 @@
         }
       ],
       "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Database"
@@ -1784,6 +1837,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": true,
       "registrarCategory": "Database"
@@ -1833,6 +1887,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -1890,6 +1945,7 @@
         }
       ],
       "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Database"
@@ -1946,6 +2002,8 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "KNOWN_DEFECT",
+      "knownLimitations": "Native provider backup/restore currently only implemented for SQL Server; throws for PostgreSql and Oracle.",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Database"
@@ -2003,6 +2061,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -2036,6 +2095,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -2085,6 +2145,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Database"
@@ -2175,6 +2236,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": true,
       "registrarCategory": "Database"
@@ -2221,6 +2283,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -2278,6 +2341,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -2311,6 +2375,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -2343,6 +2408,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -2375,6 +2441,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -2405,6 +2472,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -2443,6 +2511,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -2491,6 +2560,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -2530,6 +2600,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -2553,6 +2624,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -2633,6 +2705,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -2706,6 +2779,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -2754,6 +2828,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -2803,6 +2878,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -2851,6 +2927,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -2974,6 +3051,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -3040,6 +3118,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -3131,6 +3210,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -3208,6 +3288,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -3255,6 +3336,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -3321,6 +3403,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -3370,6 +3453,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -3499,6 +3583,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Documentation"
@@ -3564,6 +3649,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Documentation"
@@ -3602,6 +3688,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -3655,6 +3742,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
@@ -3770,6 +3858,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -3801,6 +3890,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Enterprise & Environment"
@@ -3832,6 +3922,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -3876,6 +3967,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -3907,6 +3999,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -3961,6 +4054,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -4006,6 +4100,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
@@ -4051,6 +4146,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -4082,6 +4178,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -4127,6 +4224,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -4149,6 +4247,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -4162,6 +4261,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -4182,6 +4282,7 @@
       ],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -4211,6 +4312,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -4225,6 +4327,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -4278,6 +4381,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
@@ -4313,6 +4417,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -4351,6 +4456,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -4384,6 +4490,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -4416,6 +4523,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -4448,6 +4556,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -4488,6 +4597,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -4539,6 +4649,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -4583,6 +4694,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -4618,6 +4730,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -4653,6 +4766,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -4697,6 +4811,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -4740,6 +4855,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -4781,6 +4897,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -4825,6 +4942,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5005,6 +5123,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Scaffolding"
@@ -5040,6 +5159,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5069,6 +5189,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5114,6 +5235,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5149,6 +5271,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5194,6 +5317,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5375,6 +5499,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Scaffolding"
@@ -5412,6 +5537,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5447,6 +5573,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5482,6 +5609,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5517,6 +5645,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5560,6 +5689,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5612,6 +5742,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5647,6 +5778,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5692,6 +5824,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5736,6 +5869,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5780,6 +5914,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5815,6 +5950,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -5835,6 +5971,7 @@
       ],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -5892,6 +6029,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -5949,6 +6087,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -5998,6 +6137,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6027,6 +6167,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -6051,6 +6192,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6083,6 +6225,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6146,6 +6289,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Scaffolding"
@@ -6191,6 +6335,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Infrastructure & Operations"
@@ -6228,6 +6373,7 @@
         }
       ],
       "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Scaffolding"
@@ -6287,6 +6433,7 @@
         }
       ],
       "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Scaffolding"
@@ -6348,6 +6495,7 @@
         }
       ],
       "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Scaffolding"
@@ -6401,6 +6549,7 @@
         }
       ],
       "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Scaffolding"
@@ -6433,6 +6582,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6462,6 +6612,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -6515,6 +6666,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6554,6 +6706,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6567,6 +6720,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6663,6 +6817,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Enterprise & Environment"
@@ -6726,6 +6881,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
@@ -6748,6 +6904,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6778,6 +6935,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
@@ -6792,6 +6950,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "DOCUMENTED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Studio Visual UI"
@@ -6862,6 +7021,7 @@
         }
       ],
       "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Code Generation"
@@ -6893,6 +7053,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6933,6 +7094,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6956,6 +7118,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -6996,6 +7159,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7041,6 +7205,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
@@ -7064,6 +7229,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7087,6 +7253,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7117,6 +7284,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7138,6 +7306,7 @@
       ],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7162,6 +7331,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7208,6 +7378,7 @@
         }
       ],
       "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "VERIFIED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7241,6 +7412,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7254,6 +7426,7 @@
       "arguments": [],
       "options": [],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7333,6 +7506,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
@@ -7355,6 +7529,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
@@ -7385,6 +7560,7 @@
         }
       ],
       "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Diagnostics & Introspection"
