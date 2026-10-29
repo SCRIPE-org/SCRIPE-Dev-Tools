@@ -15,7 +15,7 @@ import { initializeContainer } from "./container.js";
 import { executeCommand, getRunningCommands } from "./services/cli-executor.js";
 import { logger, requestLogger, errorHandler } from "./middleware/index.js";
 import { sanitizeArgs } from "./utils/sanitize.js";
-import { createEngineAuthenticationMiddleware, ENGINE_HOST } from "./security.js";
+import { createEngineAuthenticationMiddleware, ENGINE_HOST, validateConfiguredEngineToken } from "./security.js";
 import type { ClientToServerEvents, ServerToClientEvents } from "./types/index.js";
 
 const ENGINE_PORT = parseInt(process.env.STUDIO_ENGINE_PORT ?? "4201");
@@ -26,10 +26,11 @@ const SCRIPE_ROOT = process.env.SCRIPE_ROOT ?? resolve(process.cwd(), "..", ".."
 
 // ─── Authentication Token ─────────────────────────────────────────
 // Generate a session token on startup. UI reads it from .studio/token
+const CONFIGURED_ENGINE_TOKEN = validateConfiguredEngineToken(process.env.STUDIO_ENGINE_TOKEN);
+const ENGINE_TOKEN = CONFIGURED_ENGINE_TOKEN ?? randomBytes(32).toString("hex");
 const STUDIO_DIR = join(process.cwd(), ".studio");
 if (!existsSync(STUDIO_DIR)) mkdirSync(STUDIO_DIR, { recursive: true });
 
-const ENGINE_TOKEN = process.env.STUDIO_ENGINE_TOKEN ?? randomBytes(32).toString("hex");
 writeFileSync(join(STUDIO_DIR, "token"), ENGINE_TOKEN, "utf-8");
 
 // ─── CORS Origins ─────────────────────────────────────────────────

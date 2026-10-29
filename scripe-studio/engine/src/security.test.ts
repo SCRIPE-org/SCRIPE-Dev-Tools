@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { NextFunction, Request, Response } from "express";
-import { createEngineAuthenticationMiddleware, ENGINE_HOST } from "./security.js";
+import { createEngineAuthenticationMiddleware, ENGINE_HOST, validateConfiguredEngineToken } from "./security.js";
 
 function invokeMiddleware(path: string, authorization?: string) {
   let statusCode: number | undefined;
@@ -59,4 +59,18 @@ test("health stays available without the engine token", () => {
 
 test("Studio Engine defaults to an IPv4 loopback listener", () => {
   assert.equal(ENGINE_HOST, "127.0.0.1");
+});
+
+test("an explicitly configured empty or whitespace-only engine token is rejected", () => {
+  assert.throws(() => validateConfiguredEngineToken(""), /STUDIO_ENGINE_TOKEN must not be empty or whitespace/);
+  assert.throws(() => validateConfiguredEngineToken(" \t\r\n"), /STUDIO_ENGINE_TOKEN must not be empty or whitespace/);
+});
+
+test("a valid configured engine token is preserved and an unset token uses the generated fallback", () => {
+  assert.equal(validateConfiguredEngineToken("existing-cli-compatible-token"), "existing-cli-compatible-token");
+  assert.equal(validateConfiguredEngineToken(undefined), undefined);
+});
+
+test("configured token whitespace is normalized for Studio and CLI clients", () => {
+  assert.equal(validateConfiguredEngineToken("  existing-cli-compatible-token \t"), "existing-cli-compatible-token");
 });
