@@ -15,6 +15,7 @@ import { initializeContainer } from "./container.js";
 import { executeCommand, getRunningCommands } from "./services/cli-executor.js";
 import { logger, requestLogger, errorHandler } from "./middleware/index.js";
 import { sanitizeArgs } from "./utils/sanitize.js";
+import { createEngineAuthenticationMiddleware, ENGINE_HOST } from "./security.js";
 import type { ClientToServerEvents, ServerToClientEvents } from "./types/index.js";
 
 const ENGINE_PORT = parseInt(process.env.STUDIO_ENGINE_PORT ?? "4201");
@@ -84,20 +85,8 @@ app.use((req, res, next) => {
 });
 
 // ─── Auth Middleware ───────────────────────────────────────────────
-// Health and token endpoints are public. Everything else requires token.
-app.use("/api", (req, res, next) => {
-  // Allow health endpoint and CLI ingest/reconcile without auth (localhost-only internal endpoints)
-  if (req.path === "/health" || req.path === "/docs/ingest" || req.path === "/docs/reconcile") return next();
-
-  const authHeader = req.headers.authorization;
-  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-
-  if (token !== ENGINE_TOKEN) {
-    res.status(401).json({ error: "Unauthorized — invalid or missing engine token" });
-    return;
-  }
-  next();
-});
+// Health is public; all other API routes, including docs mutations, require the token.
+app.use("/api", createEngineAuthenticationMiddleware(ENGINE_TOKEN));
 
 // ─── HTTP Server + Socket.io ──────────────────────────────────────
 const server = createServer(app);
@@ -164,14 +153,14 @@ io.on("connection", (socket) => {
 });
 
 // ─── Start Server ─────────────────────────────────────────────────
-server.listen(ENGINE_PORT, () => {
+server.listen(ENGINE_PORT, ENGINE_HOST, () => {
   console.log("");
   console.log(chalk.bold.cyan("  ╔══════════════════════════════════════════╗"));
   console.log(chalk.bold.cyan("  ║        SCRIPE Studio Engine v4.0        ║"));
   console.log(chalk.bold.cyan("  ╚══════════════════════════════════════════╝"));
   console.log("");
-  console.log(chalk.white("  🚀 Engine:     ") + chalk.green(`http://localhost:${ENGINE_PORT}`));
-  console.log(chalk.white("  📡 WebSocket:  ") + chalk.green(`ws://localhost:${ENGINE_PORT}`));
+  console.log(chalk.white("  🚀 Engine:     ") + chalk.green(`http://${ENGINE_HOST}:${ENGINE_PORT}`));
+  console.log(chalk.white("  📡 WebSocket:  ") + chalk.green(`ws://${ENGINE_HOST}:${ENGINE_PORT}`));
   console.log(chalk.white("  📁 SCRIPE Root:") + chalk.yellow(` ${SCRIPE_ROOT}`));
   console.log(chalk.white("  🗄️  Database:   ") + chalk.yellow(`.studio/studio.db`));
   console.log(chalk.white("  🔐 Auth Token: ") + chalk.gray(`.studio/token`));

@@ -2,7 +2,7 @@
 // Shared auth token management and HTTP request helper.
 // Used by all domain-specific clients.
 
-const ENGINE_URL = process.env.NEXT_PUBLIC_ENGINE_URL ?? "http://localhost:4201";
+const ENGINE_URL = process.env.NEXT_PUBLIC_ENGINE_URL ?? "http://127.0.0.1:4201";
 
 export function getEnginePort(): string {
   try {
