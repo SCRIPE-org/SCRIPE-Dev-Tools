@@ -10,8 +10,17 @@ import {
   newZodSchemaCommand, newZustandStoreCommand, newContractCommand, newStateMachineCommand,
   newStorybookCommand, newE2eSpecCommand, evolveEntityCommand, genPreviewCommand,
 } from "../commands/codegen-advanced.js";
+import { newCqrsCommand } from "../commands/codegen-cqrs.js";
 
 export function registerCodegenCommands(program: Command): void {
+  program.command("new-cqrs").description("Generate AstraFlow CQRS command/query + handler pair returning Result<T>")
+    .argument("<module>", "Module name (e.g., Venue, Academy)")
+    .argument("<name>", "Operation name (e.g., ApproveBooking, GetAvailableCourts)")
+    .option("-t, --type <type>", "Operation type: command | query (default: command)", "command")
+    .option("-p, --properties <props>", "Properties (e.g., 'CourtId:Guid,Notes:string?')")
+    .option("-r, --returns <type>", "Return type for Result<T> (default: Guid for command, object for query)")
+    .option("--dry-run", "Preview files without writing to disk")
+    .action(async (m, n, o) => { await newCqrsCommand(m, n, o); });
   program.command("new-event").description("Generate an event contract + logging handler only. Producer transaction and consequential consumer Inbox dedup are module-owned; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<event>", "Event name (e.g., UserCreated)")
     .option("-p, --properties <props>", 'Properties (e.g., "UserId:Guid,Email:string")')

@@ -1,28 +1,28 @@
 {
   "version": "5.0.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-10-29T15:55:59.932Z",
-  "totalNamespaces": 103,
-  "totalLeafCommands": 173,
+  "generatedAt": "2026-10-29T16:37:39.553Z",
+  "totalNamespaces": 105,
+  "totalLeafCommands": 176,
   "tierCounts": {
-    "READ_ONLY": 102,
-    "GENERATIVE_MUTATING": 33,
+    "READ_ONLY": 104,
+    "GENERATIVE_MUTATING": 34,
     "OPERATIONAL_MUTATING": 30,
     "DESTRUCTIVE": 8
   },
   "statusCounts": {
-    "REGISTERED": 69,
-    "TESTED": 31,
+    "REGISTERED": 71,
+    "TESTED": 32,
     "VERIFIED": 22,
     "DOCUMENTED": 47,
     "KNOWN_STUB": 2,
     "KNOWN_DEFECT": 2
   },
   "categoryCounts": {
-    "Diagnostics & Introspection": 48,
-    "Code Generation": 28,
+    "Diagnostics & Introspection": 49,
+    "Code Generation": 29,
     "Quality & Verification": 8,
-    "Enterprise & Environment": 15,
+    "Enterprise & Environment": 16,
     "Build & Dev": 14,
     "Infrastructure & Operations": 12,
     "Cryptographic Lifecycle": 6,
@@ -529,6 +529,46 @@
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Build & Dev"
+    },
+    {
+      "id": "scripe_cache_clear",
+      "name": "clear",
+      "fullName": "scripe cache clear",
+      "namespace": "cache",
+      "description": "Flush/clear cache keys (alias for flush)",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--tenant <id>",
+          "long": "--tenant",
+          "description": "Tenant-specific flush",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--prefix <key>",
+          "long": "--prefix",
+          "description": "Key prefix to flush",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--all",
+          "long": "--all",
+          "description": "Flush entire cache",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Enterprise & Environment"
     },
     {
       "id": "scripe_cache_flush",
@@ -3964,6 +4004,45 @@
       "registrarCategory": "Enterprise & Environment"
     },
     {
+      "id": "scripe_eval-agent",
+      "name": "eval-agent",
+      "fullName": "scripe eval-agent",
+      "description": "Run synthetic agent evaluation benchmarks and emit scorecard",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--suite <name>",
+          "long": "--suite",
+          "description": "Benchmark suite name",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save JSON scorecard to file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "Emit structured JSON scorecard",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Diagnostics & Introspection"
+    },
+    {
       "id": "scripe_evolve-entity",
       "name": "evolve-entity",
       "fullName": "scripe evolve-entity",
@@ -4864,6 +4943,70 @@
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview files",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "GENERATIVE_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Code Generation"
+    },
+    {
+      "id": "scripe_new-cqrs",
+      "name": "new-cqrs",
+      "fullName": "scripe new-cqrs",
+      "description": "Generate AstraFlow CQRS command/query + handler pair returning Result<T>",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "module",
+          "description": "Module name (e.g., Venue, Academy)",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "name",
+          "description": "Operation name (e.g., ApproveBooking, GetAvailableCourts)",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "-t, --type <type>",
+          "short": "-t",
+          "long": "--type",
+          "description": "Operation type: command | query (default: command)",
+          "required": true,
+          "optional": false,
+          "bool": false,
+          "defaultValue": "command"
+        },
+        {
+          "flags": "-p, --properties <props>",
+          "short": "-p",
+          "long": "--properties",
+          "description": "Properties (e.g., 'CourtId:Guid,Notes:string?')",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "-r, --returns <type>",
+          "short": "-r",
+          "long": "--returns",
+          "description": "Return type for Result<T> (default: Guid for command, object for query)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Preview files without writing to disk",
           "required": false,
           "optional": false,
           "bool": true

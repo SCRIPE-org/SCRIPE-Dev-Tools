@@ -52,7 +52,7 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "MO-001", "MO-002", "MO-005"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "BE-034", "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
@@ -676,6 +676,37 @@ export function discoverBackendModules(backendRoot: string): string[] {
   });
 }
 
+export function discoverAllEntityOwnership(backendRoot: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const modulesDir = join(backendRoot, "src", "Modules");
+  if (existsSync(modulesDir)) {
+    const mods = readdirSync(modulesDir).filter(d => statSync(join(modulesDir, d)).isDirectory());
+    for (const m of mods) {
+      const entitiesDir = join(modulesDir, m, `${m}.Domain`, "Entities");
+      if (existsSync(entitiesDir)) {
+        for (const file of readdirSync(entitiesDir).filter(f => f.endsWith(".cs"))) {
+          const fileContent = readFileSync(join(entitiesDir, file), "utf-8");
+          if (fileContent.includes("class ") && !fileContent.includes("enum ") && !fileContent.includes("abstract class")) {
+            map.set(file.replace(".cs", ""), m);
+          }
+        }
+      }
+    }
+  }
+
+  const coreEntitiesDir = join(backendRoot, "src", "Core", "Core.Domain", "Entities");
+  if (existsSync(coreEntitiesDir)) {
+    for (const file of readdirSync(coreEntitiesDir).filter(f => f.endsWith(".cs"))) {
+      const fileContent = readFileSync(join(coreEntitiesDir, file), "utf-8");
+      if (fileContent.includes("class ") && !fileContent.includes("enum ") && !fileContent.includes("abstract class")) {
+        map.set(file.replace(".cs", ""), "Core");
+      }
+    }
+  }
+
+  return map;
+}
+
 export function discoverAllEntityNames(backendRoot: string): string[] {
   const entityNames: string[] = [];
   
@@ -784,6 +815,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   // BE-015: Virtual Navigation Properties in C# Entities (DDD enforcement)
   if (existsSync(entitiesDir)) {
     const entityNames = discoverAllEntityNames(backendRoot);
+    const entityOwnership = discoverAllEntityOwnership(backendRoot);
 
     for (const file of readdirSync(entitiesDir).filter(f => f.endsWith(".cs"))) {
       const content = readFileSync(join(entitiesDir, file), "utf-8");
@@ -816,7 +848,21 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
           }
 
           if (isNav) {
-            if (!isVirtual) {
+            const targetModule = entityOwnership.get(targetEntity);
+            if (targetModule && targetModule !== "Core" && targetModule !== moduleName) {
+              violations.push({
+                id: vid(),
+                severity: "critical",
+                module: moduleName,
+                rule: "BE-034: Cross-Module Persistence Navigation",
+                message: `Navigation property '${propName}' of type '${cleanType}' in ${file} references entity '${targetEntity}' from module '${targetModule}' (violates Modular Monolith physical decoupling)`,
+                file: join(entitiesDir, file),
+                line: idx + 1,
+                actual: line.trim(),
+                expected: `public Guid ${targetEntity}Id { get; set; }`,
+                fix: `Remove physical navigation property. Use logical foreign key 'public Guid ${targetEntity}Id { get; set; }' and query cross-module data synchronously via I${targetEntity}Contract or asynchronously via Outbox events.`
+              });
+            } else if (!isVirtual) {
               violations.push({
                 id: vid(),
                 severity: "critical", // Missing virtual keyword on EF navigation properties breaks lazy loading proxies

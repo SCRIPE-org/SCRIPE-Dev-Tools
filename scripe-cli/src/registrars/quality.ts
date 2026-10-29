@@ -7,8 +7,15 @@ import { checkCommand } from "../commands/check.js";
 import { runTestsCommand } from "../commands/run-tests.js";
 import { storybookCommand, e2eCommand, depsCommand, analyzeCommand } from "../commands/advanced.js";
 import { addPackageCommand, removePackageCommand, outdatedCommand } from "../commands/packages.js";
+import { evalAgentCommand } from "../commands/eval-agent.js";
 
 export function registerQualityCommands(program: Command): void {
+  program.command("eval-agent").description("Run synthetic agent evaluation benchmarks and emit scorecard")
+    .option("--suite <name>", "Benchmark suite name")
+    .option("--out <file>", "Save JSON scorecard to file")
+    .option("--json", "Emit structured JSON scorecard")
+    .action((opts) => evalAgentCommand(opts));
+
   program.command("test").description("Run tests")
     .argument("[target]", "frontend | backend | docs | mobile | e2e (default: all)")
     .option("--coverage", "With coverage report")

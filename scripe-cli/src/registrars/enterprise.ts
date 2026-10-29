@@ -137,6 +137,12 @@ export function registerEnterpriseCommands(program: Command): void {
 
   // ── Cache ──
   const cache = program.command("cache").description("Redis cache management");
+  cache.command("clear").description("Flush/clear cache keys (alias for flush)")
+    .option("--tenant <id>", "Tenant-specific flush")
+    .option("--prefix <key>", "Key prefix to flush")
+    .option("--all", "Flush entire cache")
+    .action((opts) => cacheFlushCommand(opts));
+
   cache.command("flush").description("Flush cache keys")
     .option("--tenant <id>", "Tenant-specific flush")
     .option("--prefix <key>", "Key prefix to flush")
