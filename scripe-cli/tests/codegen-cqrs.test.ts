@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newCqrsCommand } from "../src/commands/codegen-cqrs.js";
 
-describe("scripe new-cqrs generator", () => {
+describe("scripe new-cqrs: AstraFlow & Result Pattern Generator", () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -43,5 +43,17 @@ describe("scripe new-cqrs generator", () => {
     expect(result.commandFile).toContain("GetAvailableCourtsQuery.cs");
     expect(result.handlerFile).toContain("GetAvailableCourtsQueryHandler.cs");
     expect(result.validatorFile).toBeUndefined();
+  });
+
+  it("generates void return Command implementing ICommand and returning Result", async () => {
+    const result = await newCqrsCommand("Venue", "CancelCourtBooking", {
+      type: "command",
+      properties: "BookingId:Guid",
+      returns: "void",
+      dryRun: true,
+    });
+
+    expect(result.commandFile).toContain("CancelCourtBookingCommand.cs");
+    expect(result.handlerFile).toContain("CancelCourtBookingCommandHandler.cs");
   });
 });

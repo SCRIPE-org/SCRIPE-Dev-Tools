@@ -44,10 +44,6 @@ export async function newCqrsCommand(
     returnType = isQuery ? "object" : "Guid";
   }
   const isVoidResult = returnType.toLowerCase() === "void";
-  const resultInterface = isVoidResult
-    ? (isQuery ? "IQuery<Result>" : "ICommand<Result>")
-    : (isQuery ? `IQuery<Result<${returnType}>>` : `ICommand<Result<${returnType}>>`);
-  const handlerResultType = isVoidResult ? "Result" : `Result<${returnType}>`;
 
   const subDir = isQuery ? "Queries" : "Commands";
   const appDir = join(config.paths.backend.modulesDir, module, `${module}.Application`, subDir);
@@ -57,29 +53,55 @@ export async function newCqrsCommand(
   const validatorFile = isQuery ? undefined : join(appDir, `${cleanName}Validator.cs`);
 
   // 1. Command / Query Definition
-  const requestContent = `using AstraFlow.Mediator;
-using Core.Domain.Results;
+  let requestContent = "";
+  if (isQuery) {
+    requestContent = `using System;
+using System.Collections.Generic;
+using AstraFlow.Mediator;
+using Core.Application.Abstractions;
+using Core.Application.Common;
 
 namespace ${module}.Application.${subDir};
 
 /// <summary>
-/// ${cleanName} CQRS ${typeLabel.toLowerCase()}.
+/// ${cleanName} query.
 /// </summary>
-public sealed record ${cleanName}(${paramList}) : ${resultInterface};
+public sealed record ${cleanName}(${paramList}) : IQuery<Result<${returnType}>>;
 `;
+  } else {
+    const baseInterface = isVoidResult ? "ICommand" : `ICommand<${returnType}>`;
+    requestContent = `using System;
+using System.Collections.Generic;
+using AstraFlow.Mediator;
+using Core.Application.Abstractions;
+using Core.Application.Common;
+
+namespace ${module}.Application.${subDir};
+
+/// <summary>
+/// ${cleanName} command.
+/// </summary>
+public sealed record ${cleanName}(${paramList}) : ${baseInterface};
+`;
+  }
 
   // 2. Handler Implementation
-  const handlerContent = `using AstraFlow.Mediator;
-using Core.Domain.Results;
+  const handlerResultType = isVoidResult ? "Result" : `Result<${returnType}>`;
+  const successExpr = isVoidResult ? "Result.Success()" : `Result.Success(default(${returnType})!)`;
+
+  const handlerContent = `using System;
+using System.Threading;
+using System.Threading.Tasks;
+using AstraFlow.Mediator;
+using Core.Application.Common;
 using Microsoft.Extensions.Logging;
 
 namespace ${module}.Application.${subDir};
 
 /// <summary>
 /// Handler for <see cref="${cleanName}"/>.
-/// Returns <see cref="${handlerResultType}"/>.
 /// </summary>
-public sealed class ${cleanName}Handler : I${typeLabel}Handler<${cleanName}, ${handlerResultType}>
+public sealed class ${cleanName}Handler : IRequestHandler<${cleanName}, ${handlerResultType}>
 {
     private readonly ILogger<${cleanName}Handler> _logger;
 
@@ -95,7 +117,7 @@ public sealed class ${cleanName}Handler : I${typeLabel}Handler<${cleanName}, ${h
         // TODO: Implement domain operation
         await Task.CompletedTask;
 
-        ${isVoidResult ? "return Result.Success();" : `return Result.Success(default(${returnType})!);`}
+        return ${successExpr};
     }
 }
 `;
@@ -108,7 +130,8 @@ public sealed class ${cleanName}Handler : I${typeLabel}Handler<${cleanName}, ${h
       .map((p) => `        RuleFor(x => x.${p.name})\n            .NotEmpty().WithMessage("${p.name} is required.");`)
       .join("\n\n");
 
-    validatorContent = `using FluentValidation;
+    validatorContent = `using System;
+using FluentValidation;
 
 namespace ${module}.Application.${subDir};
 
@@ -147,6 +170,6 @@ ${rules || "        // Add validation rules here"}
     print.fileAction("CREATE", validatorFile);
   }
 
-  print.done(`Generated ${typeLabel} ${cleanName} in ${module}.Application.${subDir}`);
+  print.success(`Generated ${typeLabel} ${cleanName} in ${module}.Application`);
   return { commandFile: requestFile, handlerFile, validatorFile };
 }

@@ -188,6 +188,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
 
   if (depth === "quick") return violations;
 
+
   // ── Standard checks (import violations) ──
   const scanFilesForImport = (dir: string, pattern: RegExp): Array<{ file: string; line: number; text: string }> => {
     const hits: Array<{ file: string; line: number; text: string }> = [];
@@ -752,6 +753,8 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const infrastructure = join(modDir, `${moduleName}.Infrastructure`);
 
   const backendRoot = resolve(modulesDir, "..", "..");
+  const entityNames = discoverAllEntityNames(backendRoot);
+  const entityOwnership = discoverAllEntityOwnership(backendRoot);
   let controllersDir = "";
   for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
     const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", moduleName);
@@ -814,8 +817,6 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   // BE-015: Virtual Navigation Properties in C# Entities (DDD enforcement)
   if (existsSync(entitiesDir)) {
-    const entityNames = discoverAllEntityNames(backendRoot);
-    const entityOwnership = discoverAllEntityOwnership(backendRoot);
 
     for (const file of readdirSync(entitiesDir).filter(f => f.endsWith(".cs"))) {
       const content = readFileSync(join(entitiesDir, file), "utf-8");
@@ -823,17 +824,39 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
       const lines = content.split("\n");
       lines.forEach((line, idx) => {
-        const propMatch = line.match(/public\s+([\w<>\?\[\]\s]+)\s+(\w+)\s*\{\s*get;\s*set;\s*\}/);
+        // BE-034: Check for [ForeignKey] attribute referencing cross-module entity
+        const fkAttrMatch = line.match(/\[ForeignKey\s*\(\s*(?:"(\w+)"|nameof\s*\(\s*(\w+)\s*\))\s*\)\]/);
+        if (fkAttrMatch) {
+          const referenced = fkAttrMatch[1] || fkAttrMatch[2];
+          const targetModule = entityOwnership.get(referenced);
+          if (targetModule && targetModule !== "Core" && targetModule !== moduleName) {
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-034: Cross-Module Persistence Navigation",
+              message: `[ForeignKey] attribute references entity '${referenced}' from module '${targetModule}' in ${file} (violates Modular Monolith physical decoupling)`,
+              file: join(entitiesDir, file),
+              line: idx + 1,
+              actual: line.trim(),
+              expected: `Logical foreign key 'public Guid ${referenced}Id { get; set; }' without [ForeignKey] attribute`,
+              fix: `Remove physical [ForeignKey] attribute. Cross-module data must be accessed logically via contracts or domain events.`
+            });
+          }
+        }
+
+        // BE-015 / BE-034: Detect all accessor patterns ({ get; set; }, { get; init; }, { get; private set; }, etc.)
+        const propMatch = line.match(/public\s+([\w<>\?\[\]\s]+)\s+(\w+)\s*\{\s*get\s*;(?:\s*(?:private|protected|internal)?\s*(?:set|init)\s*;)?\s*\}/);
         if (propMatch) {
           const typeAndModifiers = propMatch[1].trim();
           const propName = propMatch[2].trim();
           const isVirtual = typeAndModifiers.includes("virtual ");
 
-          const cleanType = typeAndModifiers.replace("virtual ", "").trim();
+          const cleanType = typeAndModifiers.replace(/\bvirtual\s+/, "").trim();
           const rawType = cleanType.replace(/\?$/, ""); // remove nullable ?
 
-          // Check if collection of entities (e.g., ICollection<Role>)
-          const collMatch = rawType.match(/^(?:ICollection|List|ISet|IReadOnlyCollection|IEnumerable|HashSet)<(\w+)>/);
+          // Check if collection of entities (e.g., ICollection<Role>, List<Role>, ISet<Role?>)
+          const collMatch = rawType.match(/^(?:ICollection|List|ISet|IReadOnlyCollection|IEnumerable|HashSet)<(\w+)\??>/);
           let isNav = false;
           let targetEntity = "";
 
@@ -1092,6 +1115,30 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     for (const file of readdirSync(confDir).filter(f => f.endsWith(".cs"))) {
       const content = readFileSync(join(confDir, file), "utf-8");
       const lines = content.split(/\r?\n/);
+
+      // BE-034: Cross-Module Persistence Relationships in EF Fluent API
+      lines.forEach((line, idx) => {
+        const fluentRelMatch = line.match(/\.(?:HasOne|HasMany|WithOne|WithMany)\s*<\s*(\w+)\s*>\s*\(/);
+        if (fluentRelMatch) {
+          const targetEntity = fluentRelMatch[1];
+          const targetModule = entityOwnership.get(targetEntity);
+          if (targetModule && targetModule !== "Core" && targetModule !== moduleName) {
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-034: Cross-Module Persistence Navigation",
+              message: `EF Configuration in ${basename(file)} configures physical relationship with entity '${targetEntity}' from module '${targetModule}' via Fluent API (violates Modular Monolith physical decoupling)`,
+              file: join(confDir, file),
+              line: idx + 1,
+              actual: line.trim(),
+              expected: `Logical foreign key 'public Guid ${targetEntity}Id { get; set; }' with independent index`,
+              fix: `Remove physical EF relationship builder.HasOne<${targetEntity}>/HasMany<${targetEntity}>. Cross-module data must be accessed logically via contracts or domain events.`
+            });
+          }
+        }
+      });
+
       const configEntityMatch = content.match(/IEntityTypeConfiguration<(\w+)>/);
       if (configEntityMatch) {
         const entityName = configEntityMatch[1];
