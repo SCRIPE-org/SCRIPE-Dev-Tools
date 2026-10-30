@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import test from "node:test";
+import express from "express";
 import type { NextFunction, Request, Response } from "express";
-import { createEngineAuthenticationMiddleware, ENGINE_HOST, validateConfiguredEngineToken } from "./security.js";
+import { createEngineAuthenticationMiddleware, ENGINE_HOST, isValidEngineSocketToken, mountEngineApiAuthentication, validateConfiguredEngineToken } from "./security.js";
 
 function invokeMiddleware(path: string, authorization?: string) {
   let statusCode: number | undefined;
@@ -57,6 +60,66 @@ test("health stays available without the engine token", () => {
   assert.equal(result.continued, true);
 });
 
+test("only the exact health route is public", () => {
+  const result = invokeMiddleware("/health/extra");
+
+  assert.equal(result.statusCode, 401);
+  assert.equal(result.continued, false);
+});
+
+test("every non-health API path requires a bearer token", () => {
+  for (const path of ["/docs/ingest", "/docs/reconcile", "/commands/execute"]) {
+    const result = invokeMiddleware(path);
+
+    assert.equal(result.statusCode, 401, `${path} should reject a missing token`);
+    assert.equal(result.continued, false, `${path} must not reach its route`);
+  }
+});
+
+test("Socket.IO handshake accepts only the exact engine token", () => {
+  assert.equal(isValidEngineSocketToken("test-engine-token", "test-engine-token"), true);
+  assert.equal(isValidEngineSocketToken(undefined, "test-engine-token"), false);
+  assert.equal(isValidEngineSocketToken("", "test-engine-token"), false);
+  assert.equal(isValidEngineSocketToken("wrong-token", "test-engine-token"), false);
+  assert.equal(isValidEngineSocketToken(123, "test-engine-token"), false);
+});
+
+test("mounted API authentication protects documentation routes and leaves health public", async (t) => {
+  const app = express();
+  mountEngineApiAuthentication(app, "integration-engine-token");
+  app.post("/api/docs/ingest", (_request, response) => response.sendStatus(204));
+  app.get("/api/health", (_request, response) => response.sendStatus(200));
+
+  const server = createServer(app);
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error) => reject(error);
+    server.once("error", onError);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", onError);
+      resolve();
+    });
+  });
+  t.after(() => new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  const unauthorizedMutation = await fetch(`${baseUrl}/api/docs/ingest`, { method: "POST" });
+  assert.equal(unauthorizedMutation.status, 401);
+
+  const authorizedMutation = await fetch(`${baseUrl}/api/docs/ingest`, {
+    method: "POST",
+    headers: { Authorization: "Bearer integration-engine-token" },
+  });
+  assert.equal(authorizedMutation.status, 204);
+
+  const health = await fetch(`${baseUrl}/api/health`);
+  assert.equal(health.status, 200);
+});
+
 test("Studio Engine defaults to an IPv4 loopback listener", () => {
   assert.equal(ENGINE_HOST, "127.0.0.1");
 });
@@ -73,4 +136,13 @@ test("a valid configured engine token is preserved and an unset token uses the g
 
 test("configured token whitespace is normalized for Studio and CLI clients", () => {
   assert.equal(validateConfiguredEngineToken("  existing-cli-compatible-token \t"), "existing-cli-compatible-token");
+});
+
+test("Studio UI dev and production servers bind to IPv4 loopback", () => {
+  const uiPackage = JSON.parse(
+    readFileSync(new URL("../../ui/package.json", import.meta.url), "utf8"),
+  ) as { scripts: Record<string, string> };
+
+  assert.match(uiPackage.scripts.dev, /(?:^|\s)-H\s+127\.0\.0\.1(?:\s|$)/);
+  assert.match(uiPackage.scripts.start, /(?:^|\s)-H\s+127\.0\.0\.1(?:\s|$)/);
 });

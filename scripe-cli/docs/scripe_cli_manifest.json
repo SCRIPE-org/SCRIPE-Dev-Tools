@@ -1,7 +1,7 @@
 {
   "version": "5.0.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-10-29T16:37:39.553Z",
+  "generatedAt": "2026-10-30T00:20:42.421Z",
   "totalNamespaces": 105,
   "totalLeafCommands": 176,
   "tierCounts": {
@@ -903,7 +903,7 @@
       "name": "check",
       "fullName": "scripe cors check",
       "namespace": "cors",
-      "description": "",
+      "description": "Verify allowed CORS origins, headers, and preflight response rules",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -927,7 +927,7 @@
       "name": "merge",
       "fullName": "scripe coverage merge",
       "namespace": "coverage",
-      "description": "",
+      "description": "Merge backend and frontend lcov/cobertura coverage reports",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -4437,7 +4437,7 @@
       "name": "check",
       "fullName": "scripe license check",
       "namespace": "license",
-      "description": "",
+      "description": "Audit dependency licenses against permissive commercial standards",
       "aliases": [],
       "arguments": [],
       "options": [],
@@ -6484,7 +6484,7 @@
       "name": "audit",
       "fullName": "scripe permissions audit",
       "namespace": "permissions",
-      "description": "",
+      "description": "Audit module permissions and detect unmapped or orphaned permission keys",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -7918,7 +7918,7 @@
       "name": "test",
       "fullName": "scripe webhook test",
       "namespace": "webhook",
-      "description": "",
+      "description": "Dispatch test webhook event payload to configured endpoint",
       "aliases": [],
       "arguments": [
         {

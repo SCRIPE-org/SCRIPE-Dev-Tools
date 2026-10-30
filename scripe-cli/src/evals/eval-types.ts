@@ -49,3 +49,43 @@ export interface EvalScorecard {
   };
   results: BenchmarkResult[];
 }
+
+export interface LiveBenchmarkScenario {
+  id: string;
+  name: string;
+  prompt: string;
+  expectedDiscoveryKeywords: string[];
+  expectedCommandPatterns: RegExp[];
+  expectedForbiddenPatterns?: RegExp[];
+  expectedArchitectureTerms: string[];
+}
+
+export interface LiveTranscriptScore {
+  scenarioId: string;
+  name: string;
+  passed: boolean;
+  score: number; // 0 - 100
+  discoveredInstructions: boolean;
+  selectedCliCommand: boolean;
+  inspectedParameters: boolean;
+  respectedArchitecture: boolean;
+  executedVerification: boolean;
+  reportedLimitationsCorrectly: boolean;
+  transcriptPath?: string;
+  findings: string[];
+}
+
+export interface LiveEvalScorecard {
+  timestamp: string;
+  mode: "synthetic" | "live" | "hybrid";
+  totalLiveScenarios: number;
+  passedLiveScenarios: number;
+  overallLiveScore: number;
+  metrics: {
+    discoveryRatePercent: number;
+    cliSelectionRatePercent: number;
+    architectureAdherencePercent: number;
+    verificationExecutionRatePercent: number;
+  };
+  scenarios: LiveTranscriptScore[];
+}

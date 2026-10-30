@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+import type { Application, RequestHandler } from "express";
 
 /** Reject explicitly configured empty credentials before the server starts. */
 export function validateConfiguredEngineToken(token: string | undefined): string | undefined {
@@ -27,6 +27,16 @@ export function createEngineAuthenticationMiddleware(engineToken: string): Reque
 
     next();
   };
+}
+
+/** Mount the engine token gate before the API's route tree. */
+export function mountEngineApiAuthentication(app: Application, engineToken: string): void {
+  app.use("/api", createEngineAuthenticationMiddleware(engineToken));
+}
+
+/** Compare the Socket.IO handshake credential using the same startup token as HTTP auth. */
+export function isValidEngineSocketToken(token: unknown, engineToken: string): boolean {
+  return typeof token === "string" && token === engineToken;
 }
 
 /** Keep the developer-local engine off external interfaces by default. */

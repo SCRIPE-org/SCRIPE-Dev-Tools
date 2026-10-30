@@ -15,7 +15,7 @@ import { initializeContainer } from "./container.js";
 import { executeCommand, getRunningCommands } from "./services/cli-executor.js";
 import { logger, requestLogger, errorHandler } from "./middleware/index.js";
 import { sanitizeArgs } from "./utils/sanitize.js";
-import { createEngineAuthenticationMiddleware, ENGINE_HOST, validateConfiguredEngineToken } from "./security.js";
+import { ENGINE_HOST, isValidEngineSocketToken, mountEngineApiAuthentication, validateConfiguredEngineToken } from "./security.js";
 import type { ClientToServerEvents, ServerToClientEvents } from "./types/index.js";
 
 const ENGINE_PORT = parseInt(process.env.STUDIO_ENGINE_PORT ?? "4201");
@@ -87,7 +87,7 @@ app.use((req, res, next) => {
 
 // ─── Auth Middleware ───────────────────────────────────────────────
 // Health is public; all other API routes, including docs mutations, require the token.
-app.use("/api", createEngineAuthenticationMiddleware(ENGINE_TOKEN));
+mountEngineApiAuthentication(app, ENGINE_TOKEN);
 
 // ─── HTTP Server + Socket.io ──────────────────────────────────────
 const server = createServer(app);
@@ -102,7 +102,7 @@ const io = new SocketServer<ClientToServerEvents, ServerToClientEvents>(server, 
 // ─── WebSocket Authentication ─────────────────────────────────────
 io.use((socket, next) => {
   const token = socket.handshake.auth?.token;
-  if (token === ENGINE_TOKEN) {
+  if (isValidEngineSocketToken(token, ENGINE_TOKEN)) {
     next();
   } else {
     next(new Error("Unauthorized — invalid engine token"));

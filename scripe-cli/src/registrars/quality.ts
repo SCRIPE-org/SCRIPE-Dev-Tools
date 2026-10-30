@@ -10,7 +10,10 @@ import { addPackageCommand, removePackageCommand, outdatedCommand } from "../com
 import { evalAgentCommand } from "../commands/eval-agent.js";
 
 export function registerQualityCommands(program: Command): void {
-  program.command("eval-agent").description("Run synthetic agent evaluation benchmarks and emit scorecard")
+  program.command("eval-agent").description("Evaluate agent capabilities, discovery accuracy, and safety against benchmark suite")
+    .option("--mode <mode>", "Evaluation mode: synthetic, live, or all", "synthetic")
+    .option("--live", "Run live transcript and session evaluation")
+    .option("--transcript <path>", "Path to transcript JSONL file for live scoring")
     .option("--suite <name>", "Benchmark suite name")
     .option("--out <file>", "Save JSON scorecard to file")
     .option("--json", "Emit structured JSON scorecard")

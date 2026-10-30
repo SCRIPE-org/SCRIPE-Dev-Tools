@@ -143,6 +143,7 @@ export function registerInfraCommands(program: Command): void {
 
   program.command("coverage").description("Merge coverage reports")
     .command("merge")
+    .description("Merge backend and frontend lcov/cobertura coverage reports")
     .option("-o, --output <path>", "Output directory")
     .action((opts) => coverageMergeCommand(opts));
 
