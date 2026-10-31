@@ -9,7 +9,7 @@ You are the AI agent responsible for maintaining and enhancing the **SCRIPE Stud
 **Project Structure:**
 - **Root:** `ui/`
 - **Next.js App:** `src/app/`
-- **Engine API:** `http://127.0.0.1:4201` (default)
+- **Engine API:** `http://localhost:4201` (default)
 - **SCRIPE Root:** `E:\Templates\SCRIPE` (absolute path)
 
 **Key Files:**
@@ -192,7 +192,7 @@ const enginePort = 4201;
 
 **Issue:** API returns 404
 ```
-// Verify engine is running at http://127.0.0.1:4201
+// Verify engine is running at http://localhost:4201
 // Check module names are correct
 ```
 

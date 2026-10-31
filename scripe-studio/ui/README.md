@@ -45,7 +45,7 @@ ui/src/
 Create `.env.local` with:
 
 ```env
-NEXT_PUBLIC_ENGINE_URL=http://127.0.0.1:4201
+NEXT_PUBLIC_ENGINE_URL=http://localhost:4201
 ```
 
 ## Engine Connection
