@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import type { NextFunction, Request, Response } from "express";
 import { createEngineAuthenticationMiddleware, ENGINE_HOST } from "./security.js";
 
@@ -59,4 +60,13 @@ test("health stays available without the engine token", () => {
 
 test("Studio Engine defaults to an IPv4 loopback listener", () => {
   assert.equal(ENGINE_HOST, "127.0.0.1");
+});
+
+test("Studio UI dev and production servers bind only to IPv4 loopback", () => {
+  const uiPackage = JSON.parse(
+    readFileSync(new URL("../../ui/package.json", import.meta.url), "utf-8"),
+  ) as { scripts: { dev: string; start: string } };
+
+  assert.match(uiPackage.scripts.dev, /--hostname\s+127\.0\.0\.1(?:\s|$)/);
+  assert.match(uiPackage.scripts.start, /--hostname\s+127\.0\.0\.1(?:\s|$)/);
 });

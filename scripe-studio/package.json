@@ -10,9 +10,9 @@
     "build": "pnpm --filter @scripe/studio-engine build && pnpm --filter ui build",
     "build:engine": "pnpm --filter @scripe/studio-engine build",
     "build:ui": "pnpm --filter ui build",
-    "start": "concurrently -n engine,ui -c cyan,magenta \"pnpm --filter @scripe/studio-engine start\" \"pnpm --filter ui start -p 4200\"",
+    "start": "concurrently -n engine,ui -c cyan,magenta \"pnpm --filter @scripe/studio-engine start\" \"pnpm --filter ui start\"",
     "start:engine": "pnpm --filter @scripe/studio-engine start",
-    "start:ui": "pnpm --filter ui start -p 4200",
+    "start:ui": "pnpm --filter ui start",
     "typecheck": "pnpm --filter @scripe/studio-engine exec tsc --noEmit && pnpm --filter ui exec tsc --noEmit"
   },
   "devDependencies": {
