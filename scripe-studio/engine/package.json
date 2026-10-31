@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "tsc",
-    "test": "npm run build && node --test dist/security.test.js",
+    "test": "npm run build && node --test dist/security.test.js && node --import tsx --test ../ui/src/lib/token-access.test.ts ../ui/src/app/api/token/route.test.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

@@ -4,7 +4,7 @@
 
 import { readFileSync, existsSync } from "fs";
 import { join, resolve } from "path";
-import { NextResponse } from "next/server";
+import { createEngineTokenHandler } from "../../../lib/engine-token-route";
 
 function findToken(): string {
   // The engine writes .studio/token relative to its OWN cwd (engine/ dir).
@@ -32,11 +32,4 @@ function findToken(): string {
   throw new Error("Token file not found in any expected location");
 }
 
-export async function GET() {
-  try {
-    const token = findToken();
-    return NextResponse.json({ token });
-  } catch {
-    return NextResponse.json({ token: "" }, { status: 500 });
-  }
-}
+export const GET = createEngineTokenHandler(findToken);
