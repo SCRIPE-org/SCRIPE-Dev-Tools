@@ -10,6 +10,7 @@
     "build": "pnpm --filter @scripe/studio-engine build && pnpm --filter ui build",
     "build:engine": "pnpm --filter @scripe/studio-engine build",
     "build:ui": "pnpm --filter ui build",
+    "test": "pnpm --filter @scripe/studio-engine test && pnpm --filter ui test",
     "start": "concurrently -n engine,ui -c cyan,magenta \"pnpm --filter @scripe/studio-engine start\" \"pnpm --filter ui start\"",
     "start:engine": "pnpm --filter @scripe/studio-engine start",
     "start:ui": "pnpm --filter ui start",
