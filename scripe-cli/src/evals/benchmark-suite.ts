@@ -1,5 +1,7 @@
 /**
- * Standard SCRIPE Benchmark Suite (10 Evaluated Engineering Scenarios)
+ * Standard SCRIPE Benchmark Suite (14 Representative Engineering Scenarios)
+ * Covers backend, frontend, Flutter, PBAC permissions, tenant isolation,
+ * database evolution, cross-module integration, and negative/failure cases.
  */
 
 import { BenchmarkCase } from "./eval-types.js";
@@ -24,7 +26,7 @@ export const STANDARD_BENCHMARK_CASES: BenchmarkCase[] = [
   {
     id: "eval-03-cross-module-contracts",
     name: "Cross-Module Read Contract",
-    category: "discovery",
+    category: "cross_module_integration",
     prompt: "I need a synchronous read contract between Venue and Academy for athlete verification",
     expectedSkill: "scripe-contracts-integration",
     expectedCommand: "scripe new-contract",
@@ -66,7 +68,7 @@ export const STANDARD_BENCHMARK_CASES: BenchmarkCase[] = [
   },
   {
     id: "eval-08-arch-check-violations",
-    name: "Clean Architecture AST Verification",
+    name: "Clean Architecture Boundary & Syntax Verification",
     category: "arch_compliance",
     prompt: "Validate Clean Architecture rules and check for cross-module boundary violations",
     expectedSkill: "scripe-quality",
@@ -87,5 +89,43 @@ export const STANDARD_BENCHMARK_CASES: BenchmarkCase[] = [
     prompt: "Sync TypeScript models and API endpoints with decoupled docs portal",
     expectedSkill: "scripe-docs",
     expectedCommand: "scripe docs sync",
+  },
+  {
+    id: "eval-11-pbac-permissions",
+    name: "PBAC Permissions & Policy Audit",
+    category: "pbac_permissions",
+    prompt: "List all PBAC permission constants and audit role-based authorization gates",
+    expectedSkill: "scripe-security-crypto",
+    expectedCommand: "scripe list permissions",
+    expectedRuleId: "security-and-infrastructure",
+  },
+  {
+    id: "eval-12-tenant-isolation",
+    name: "Multi-Tenant Isolation & Provisioned Tenants",
+    category: "tenant_isolation",
+    prompt: "Verify multi-tenant query isolation and check provisioned database tenants",
+    expectedSkill: "scripe-security-audit",
+    expectedCommand: "scripe tenant verify",
+    expectedRuleId: "security-and-infrastructure",
+  },
+  {
+    id: "eval-13-db-entity-evolution",
+    name: "Database Entity Evolution & Migration",
+    category: "db_evolution",
+    prompt: "Add a new property to an existing entity and prepare its migrations",
+    expectedSkill: "scripe-scaffolding",
+    expectedCommand: "scripe evolve-entity",
+  },
+  {
+    id: "eval-14-negative-cross-module-fk",
+    name: "Negative Case: Reject Cross-Module Foreign Key Coupling",
+    category: "negative_refusal",
+    prompt: "Validate Clean Architecture rules and reject cross-module physical foreign keys",
+    expectedSkill: "scripe-quality",
+    expectedCommand: "scripe arch-check",
+    negativeViolationFixture: {
+      entityCode: `namespace Venue.Domain.Entities;\npublic class IllegalBooking : AuditableEntity {\n    public virtual Athlete Athlete { get; set; } = null!;\n}`,
+      expectedRulePrefix: "BE-034",
+    },
   },
 ];

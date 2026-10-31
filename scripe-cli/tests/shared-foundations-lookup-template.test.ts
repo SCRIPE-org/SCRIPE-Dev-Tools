@@ -9,7 +9,7 @@ import { wireDI } from "../src/generators/backend/feature-wirers.js";
 import { generateBackendFeature } from "../src/generators/backend/feature-generator.js";
 import { generateBackendModule } from "../src/generators/backend/module-generator.js";
 import { parseProperties } from "../src/parsers/property-parser.js";
-import { loadConfig } from "../src/config/scripe-config.js";
+import { createIsolatedConfig } from "../src/config/scripe-config.js";
 import { Command } from "commander";
 import { registerScaffoldingCommands } from "../src/registrars/scaffolding.js";
 import { registerCodegenCommands } from "../src/registrars/codegen.js";
@@ -185,14 +185,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
   it("keeps a newly generated module free of lookup infrastructure by default", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-lookup-module-default-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
-      config.paths.backend.hostDir = join(config.paths.backend.root, "src", "Host", "API");
-      config.paths.backend.solutionFile = join(config.paths.backend.root, "SCRIPE-Backend.slnx");
-      config.paths.backend.apiCsproj = join(config.paths.backend.hostDir, "API.csproj");
-      config.paths.backend.moduleRegistrationCs = join(config.paths.backend.hostDir, "ModuleRegistration.cs");
-      config.paths.cli.templatesDir = templatesDir;
+      const config = createIsolatedConfig(root, templatesDir);
 
       await generateBackendModule("Catalog", config, false, { entityName: "Asset" });
 
@@ -310,13 +303,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
   it("keeps the existing-module feature default free of lookup artifacts and dependencies", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-lookup-feature-default-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
-      config.paths.backend.hostDir = join(config.paths.backend.root, "src", "Host", "API");
-      config.paths.backend.apiCsproj = join(config.paths.backend.hostDir, "API.csproj");
-      config.paths.backend.moduleRegistrationCs = join(config.paths.backend.hostDir, "ModuleRegistration.cs");
-      config.paths.cli.templatesDir = templatesDir;
+      const config = createIsolatedConfig(root, templatesDir);
       const infraRoot = join(config.paths.backend.modulesDir, module.name, `${module.name}.Infrastructure`);
       const appRoot = join(config.paths.backend.modulesDir, module.name, `${module.name}.Application`);
       const testsRoot = join(config.paths.backend.root, "tests", `${module.name}.Application.Tests`);
@@ -439,10 +426,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
   it("refuses exact-scope lookup generation when the existing DbContext declares custom query filters", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-lookup-custom-filter-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
-      config.paths.cli.templatesDir = templatesDir;
+      const config = createIsolatedConfig(root, templatesDir);
       const dbContextDir = join(config.paths.backend.modulesDir, module.name, `${module.name}.Infrastructure`, "Persistence");
       mkdirSync(dbContextDir, { recursive: true });
       writeFileSync(join(dbContextDir, `${module.name}DbContext.cs`),
@@ -464,10 +448,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
   it("refuses filters declared by an Infrastructure entity configuration before writing feature files", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-lookup-configuration-filter-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
-      config.paths.cli.templatesDir = templatesDir;
+      const config = createIsolatedConfig(root, templatesDir);
       const infraRoot = join(config.paths.backend.modulesDir, module.name, `${module.name}.Infrastructure`);
       const dbContextDir = join(infraRoot, "Persistence");
       const configDir = join(dbContextDir, "Configurations");
@@ -519,11 +500,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
   it("generates the selected feature files into a disposable project fixture", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-lookup-generated-fixture-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(root, "backend", "src", "Modules");
-      config.paths.backend.hostDir = join(root, "backend", "src", "Host", "API");
-      config.paths.cli.templatesDir = templatesDir;
+      const config = createIsolatedConfig(root, templatesDir);
       const moduleRoot = join(config.paths.backend.modulesDir, module.name);
       const infraRoot = join(moduleRoot, `${module.name}.Infrastructure`);
       const appRoot = join(moduleRoot, `${module.name}.Application`);
@@ -586,14 +563,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
   it("generates the selected Name-only provider in a new-module fixture", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-lookup-new-module-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(root, "backend", "src", "Modules");
-      config.paths.backend.hostDir = join(root, "backend", "src", "Host", "API");
-      config.paths.backend.solutionFile = join(root, "backend", "SCRIPE-Backend.slnx");
-      config.paths.backend.apiCsproj = join(config.paths.backend.hostDir, "API.csproj");
-      config.paths.backend.moduleRegistrationCs = join(config.paths.backend.hostDir, "ModuleRegistration.cs");
-      config.paths.cli.templatesDir = templatesDir;
+      const config = createIsolatedConfig(root, templatesDir);
 
       await generateBackendModule("Inventory", config, false, { lookupProvider: true, entityName: "Asset" });
 

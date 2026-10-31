@@ -3,7 +3,7 @@ import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { loadConfig } from "../src/config/scripe-config.js";
+import { createIsolatedConfig } from "../src/config/scripe-config.js";
 import { generateBackendModule } from "../src/generators/backend/module-generator.js";
 import { generateBackendFeature } from "../src/generators/backend/feature-generator.js";
 import { parseProperties } from "../src/parsers/property-parser.js";
@@ -14,14 +14,7 @@ describe("ADR-011 generated module migration ownership", () => {
   it("opts the shared module context into provider-owned Outbox and Inbox migrations", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-adr011-module-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
-      config.paths.backend.hostDir = join(config.paths.backend.root, "src", "Host", "API");
-      config.paths.backend.solutionFile = join(config.paths.backend.root, "SCRIPE-Backend.slnx");
-      config.paths.backend.apiCsproj = join(config.paths.backend.hostDir, "API.csproj");
-      config.paths.backend.moduleRegistrationCs = join(config.paths.backend.hostDir, "ModuleRegistration.cs");
-      config.paths.cli.templatesDir = templatesDir;
+      const config = createIsolatedConfig(root, templatesDir);
 
       await generateBackendModule("Catalog", config, false, { entityName: "Asset" });
 
@@ -53,13 +46,10 @@ describe("ADR-011 generated module migration ownership", () => {
   it("refuses DDD add-feature before writing when existing provider contexts omit ADR-011 ownership", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-adr011-feature-"));
     try {
-      const config = loadConfig();
-      const moduleDir = join(root, "backend", "src", "Modules", "Catalog");
+      const config = createIsolatedConfig(root, templatesDir);
+      const moduleDir = join(config.paths.backend.modulesDir, "Catalog");
       const infrastructureDir = join(moduleDir, "Catalog.Infrastructure");
       const persistenceDir = join(infrastructureDir, "Persistence");
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(root, "backend", "src", "Modules");
-      config.paths.cli.templatesDir = templatesDir;
       mkdirSync(persistenceDir, { recursive: true });
       writeFileSync(join(persistenceDir, "CatalogDbContext.cs"), "public abstract class CatalogDbContext { }\n");
       writeFileSync(join(persistenceDir, "ProviderDbContexts.cs"), [

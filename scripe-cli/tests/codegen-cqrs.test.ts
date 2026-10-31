@@ -56,4 +56,23 @@ describe("scripe new-cqrs: AstraFlow & Result Pattern Generator", () => {
     expect(result.commandFile).toContain("CancelCourtBookingCommand.cs");
     expect(result.handlerFile).toContain("CancelCourtBookingCommandHandler.cs");
   });
+
+  it("supports --feature sub-folder and auto-wires RowVersion (BE-025), IInvalidatesCache (BE-031), and XML docs (BE-032) on Update/Delete commands", async () => {
+    const result = await newCqrsCommand("Venue", "UpdateCourtPricing", {
+      type: "command",
+      feature: "Courts",
+      properties: "CourtId:Guid,HourlyRate:decimal",
+      returns: "Guid",
+      dryRun: true,
+    });
+
+    expect(result.commandFile).toMatch(/Commands[\\/]Courts[\\/]UpdateCourtPricingCommand\.cs$/);
+    expect(result.requestContent).toContain("namespace Venue.Application.Commands.Courts;");
+    expect(result.requestContent).toContain("byte[] RowVersion");
+    expect(result.requestContent).toContain("IInvalidatesCache");
+    expect(result.requestContent).toContain('CachePrefixesToInvalidate => ["venue:"];');
+    expect(result.handlerContent).toContain("/// <summary>");
+    expect(result.validatorContent).toContain("/// <summary>");
+  });
 });
+
