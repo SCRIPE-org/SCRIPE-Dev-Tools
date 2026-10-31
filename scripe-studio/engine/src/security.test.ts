@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { NextFunction, Request, Response } from "express";
 import { createEngineAuthenticationMiddleware, ENGINE_HOST } from "./security.js";
 
-function invokeMiddleware(path: string, authorization?: string) {
+function invokeMiddleware(path: string, authorization?: string, engineToken = "test-engine-token") {
   let statusCode: number | undefined;
   let responseBody: unknown;
   let continued = false;
@@ -27,7 +27,7 @@ function invokeMiddleware(path: string, authorization?: string) {
     continued = true;
   };
 
-  createEngineAuthenticationMiddleware("test-engine-token")(request, response, next);
+  createEngineAuthenticationMiddleware(engineToken)(request, response, next);
   return { statusCode, responseBody, continued };
 }
 
@@ -40,6 +40,13 @@ test("docs mutation endpoints reject a request without the engine token", () => 
 
 test("docs mutation endpoints reject an incorrect engine token", () => {
   const result = invokeMiddleware("/docs/reconcile", "Bearer wrong-token");
+
+  assert.equal(result.statusCode, 401);
+  assert.equal(result.continued, false);
+});
+
+test("docs mutation endpoints fail closed when the configured token is empty", () => {
+  const result = invokeMiddleware("/docs/ingest", "Bearer ", "");
 
   assert.equal(result.statusCode, 401);
   assert.equal(result.continued, false);

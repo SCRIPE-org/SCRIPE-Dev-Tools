@@ -29,7 +29,7 @@ const SCRIPE_ROOT = process.env.SCRIPE_ROOT ?? resolve(process.cwd(), "..", ".."
 const STUDIO_DIR = join(process.cwd(), ".studio");
 if (!existsSync(STUDIO_DIR)) mkdirSync(STUDIO_DIR, { recursive: true });
 
-const ENGINE_TOKEN = process.env.STUDIO_ENGINE_TOKEN ?? randomBytes(32).toString("hex");
+const ENGINE_TOKEN = process.env.STUDIO_ENGINE_TOKEN?.trim() || randomBytes(32).toString("hex");
 writeFileSync(join(STUDIO_DIR, "token"), ENGINE_TOKEN, "utf-8");
 
 // ─── CORS Origins ─────────────────────────────────────────────────

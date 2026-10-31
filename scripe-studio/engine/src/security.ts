@@ -10,7 +10,7 @@ export function createEngineAuthenticationMiddleware(engineToken: string): Reque
 
     const authHeader = req.headers.authorization;
     const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-    if (token !== engineToken) {
+    if (!engineToken || !token || token !== engineToken) {
       res.status(401).json({ error: "Unauthorized — invalid or missing engine token" });
       return;
     }
