@@ -4,7 +4,7 @@
  * Parses the SCRIPE property definition syntax into structured data
  * that can be used by both backend and frontend generators.
  *
- * Syntax: "Name:type:constraint1:constraint2, ..."
+ * Syntax: "Name:type:constraint1:constraint2, ..." (comma-separated or space-separated)
  *
  * Examples:
  *   Title:string:required:max(200)
@@ -162,9 +162,11 @@ const TYPE_MAP: Record<string, TypeMapping> = {
 
 /**
  * Parse a full properties string into structured property definitions.
+ * Supports both comma-separated and space-separated property definitions at top-level depth.
  *
  * @param input - The properties string, e.g.,
  *   "Title:string:required:max(200), Amount:decimal:required:min(0)"
+ *   or "Title:string:required:max(200) Amount:decimal:required:min(0)"
  */
 export function parseProperties(input: string): ParsedProperty[] {
       const cleaned = input
@@ -177,7 +179,8 @@ export function parseProperties(input: string): ParsedProperty[] {
       const tokens: string[] = [];
       let current = "";
       let depth = 0;
-      for (const ch of cleaned) {
+      for (let i = 0; i < cleaned.length; i++) {
+            const ch = cleaned[i];
             if (ch === "(") {
                   depth++;
                   current += ch;
@@ -185,6 +188,14 @@ export function parseProperties(input: string): ParsedProperty[] {
                   depth = Math.max(0, depth - 1);
                   current += ch;
             } else if (ch === "," && depth === 0) {
+                  if (current.trim()) tokens.push(current.trim());
+                  current = "";
+            } else if (
+                  ch === " " &&
+                  depth === 0 &&
+                  current.trim().includes(":") &&
+                  /^[A-Za-z_]\w*:/.test(cleaned.slice(i + 1).trimStart())
+            ) {
                   if (current.trim()) tokens.push(current.trim());
                   current = "";
             } else {
@@ -214,9 +225,10 @@ function parseOneProperty(definition: string): ParsedProperty {
       const rawType = parts[1];
       const modifiers = parts.slice(2);
 
-      // Detect nullable (trailing ?)
-      const isNullable = rawType.endsWith("?");
-      const baseType = isNullable ? rawType.slice(0, -1) : rawType;
+      // Detect nullable (trailing ? or explicit :optional / :nullable modifier)
+      const hasExplicitOptional = modifiers.some((m) => m.toLowerCase() === "optional" || m.toLowerCase() === "nullable");
+      const isNullable = rawType.endsWith("?") || hasExplicitOptional;
+      const baseType = rawType.endsWith("?") ? rawType.slice(0, -1) : rawType;
 
       // Detect array (trailing [])
       const isArray = baseType.endsWith("[]");

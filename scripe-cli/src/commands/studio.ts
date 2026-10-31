@@ -75,8 +75,8 @@ export function registerStudioCommand(program: any) {
       if (options.dev) {
         // ── Dev Mode ──
         console.log(chalk.cyan.bold("\n SCRIPE Studio Dev Mode\n"));
-        console.log(chalk.dim("  Engine:  ") + chalk.cyan(`http://localhost:${options.enginePort}`));
-        console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://localhost:${options.port}`));
+        console.log(chalk.dim("  Engine:  ") + chalk.cyan(`http://127.0.0.1:${options.enginePort}`));
+        console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://127.0.0.1:${options.port}`));
         console.log(chalk.dim("  Press Ctrl+C to stop\n"));
 
         const studio = spawn("pnpm run dev", [], {
@@ -99,8 +99,8 @@ export function registerStudioCommand(program: any) {
         // Auto-open browser after dev server has time to start
         if (!noBrowser) {
           setTimeout(() => {
-            console.log(chalk.cyan(`\n Opening http://localhost:${options.port}...\n`));
-            openBrowser(`http://localhost:${options.port}`);
+            console.log(chalk.cyan(`\n Opening http://127.0.0.1:${options.port}...\n`));
+            openBrowser(`http://127.0.0.1:${options.port}`);
           }, 5000);
         }
       } else {
@@ -122,8 +122,8 @@ export function registerStudioCommand(program: any) {
         }
 
         console.log(chalk.green.bold("\n SCRIPE Studio Production Mode\n"));
-        console.log(chalk.dim("  Engine:  ") + chalk.cyan(`http://localhost:${options.enginePort}`));
-        console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://localhost:${options.port}`));
+        console.log(chalk.dim("  Engine:  ") + chalk.cyan(`http://127.0.0.1:${options.enginePort}`));
+        console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://127.0.0.1:${options.port}`));
         console.log(chalk.dim("  Press Ctrl+C to stop\n"));
 
         const studio = spawn("pnpm run start", [], {
@@ -146,8 +146,8 @@ export function registerStudioCommand(program: any) {
         // Auto-open browser after production server has time to start
         if (!noBrowser) {
           setTimeout(() => {
-            console.log(chalk.cyan(`\n Opening http://localhost:${options.port}...\n`));
-            openBrowser(`http://localhost:${options.port}`);
+            console.log(chalk.cyan(`\n Opening http://127.0.0.1:${options.port}...\n`));
+            openBrowser(`http://127.0.0.1:${options.port}`);
           }, 4000);
         }
       }

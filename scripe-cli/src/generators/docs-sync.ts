@@ -6,6 +6,7 @@ import {
   renderSection, scoreHealth, writeIfChanged,
   countWords, scanMdFiles, generateCategoryReadme, generateRootReadme,
 } from './docs-sync-helpers.js';
+import { readStudioEngineToken } from './docs-sync-studio-client.js';
 
 // ESM __dirname polyfill (tsx also provides this natively)
 const __filename = fileURLToPath(import.meta.url);
@@ -236,10 +237,23 @@ async function main() {
     });
     await Promise.allSettled(LANGS.map(lang => {
       const body = JSON.stringify({ pages, lang });
-      return fetch('http://localhost:4201/api/docs/ingest', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+      const scripeRoot = process.env.SCRIPE_ROOT
+        ? path.resolve(process.env.SCRIPE_ROOT)
+        : path.resolve(__dirname, '../../../..');
+      const token = readStudioEngineToken(scripeRoot);
+      const portText = process.env.STUDIO_ENGINE_PORT ?? '4201';
+      if (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) return;
+      const studioEngineUrl = `http://127.0.0.1:${portText}`;
+      return fetch(`${studioEngineUrl}/api/docs/ingest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body,
         signal: AbortSignal.timeout(5000),
-      }).then(() => {
+      }).then(response => {
+        if (!response.ok) return;
         if (!OPT_QUIET && !OPT_JSON) console.log(`  Ingested ${pages.length} pages -> Studio (${lang})`);
       }).catch(() => {});
     }));

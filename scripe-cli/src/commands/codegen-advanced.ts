@@ -93,24 +93,33 @@ export const ${hook} = create<${name}StoreState>()((set) => ({
 `;
 }
 
-export function renderContract(module: string, name: string): string {
+export function normalizeContractBaseName(name: string): string {
+      const pascal = toPascalCase(name);
+      return pascal.replace(/^I(?=[A-Z])/, "").replace(/Contract$/, "") || pascal;
+}
+
+export function renderContract(module: string, name: string, properties?: ParsedProperty[]): string {
+      const baseName = normalizeContractBaseName(name);
+      const summaryFields = properties && properties.length > 0
+            ? ["Guid Id", ...properties.filter((p) => p.name.toLowerCase() !== "id").map((p) => `${!p.isRequired && p.csharpType === "string" ? "string?" : p.csharpType} ${toPascalCase(p.name)}`)].join(", ")
+            : "Guid Id, string DisplayName, bool IsActive";
       return `namespace ${module}.Application.Contracts;
 
 /// <summary>
-/// Cross-module read contract for ${name}. Other modules depend on this interface only —
+/// Cross-module read contract for ${baseName}. Other modules depend on this interface only —
 /// never on ${module} entities or DbContext (no cross-module physical coupling).
 /// </summary>
-public interface I${name}Contract
+public interface I${baseName}Contract
 {
-    Task<${name}Summary?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<${baseName}Summary?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<${name}Summary>> GetByIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<${baseName}Summary>> GetByIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default);
 
     Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Stable, minimal projection exposed to other modules.</summary>
-public sealed record ${name}Summary(Guid Id, string DisplayName, bool IsActive);
+public sealed record ${baseName}Summary(${summaryFields});
 `;
 }
 
@@ -263,10 +272,13 @@ export function evolveEntitySource(
       if (fresh.length === 0) return { entity: entitySource, config: configSource, added: [] };
 
       const eol = entitySource.includes("\r\n") ? "\r\n" : "\n";
-      const ctorIdx = entitySource.search(new RegExp(`private\\s+${entity}\\s*\\(\\s*\\)`));
-      if (ctorIdx < 0) throw new Error(`Cannot find the private ${entity}() constructor in the entity file`);
-      const lineStart = entitySource.lastIndexOf("\n", ctorIdx) + 1;
-      // insert the declarations just before the doc-comment/ctor block
+      const ctorIdx = entitySource.search(new RegExp(`(?:private|protected|public)\\s+${entity}\\s*\\(`));
+      const hasEntityClass = new RegExp(`\\bclass\\s+${entity}\\b`).test(entitySource);
+      const fallbackIdx = hasEntityClass ? entitySource.lastIndexOf("}") : -1;
+      const insertAnchorIdx = ctorIdx >= 0 ? ctorIdx : fallbackIdx;
+      if (insertAnchorIdx < 0) throw new Error(`Cannot find the private ${entity}() constructor in the entity file`);
+      const lineStart = entitySource.lastIndexOf("\n", insertAnchorIdx) + 1;
+      // insert the declarations just before the doc-comment/ctor block (or class closing brace)
       const block = fresh.map((p) => csField(p, entity)).join(eol) + eol + eol;
       const entityOut = entitySource.slice(0, lineStart) + block + entitySource.slice(lineStart);
 
@@ -323,11 +335,12 @@ export async function newZustandStoreCommand(module: string, name: string, opts:
       writeAll([{ path: fePath(config, module, "src", "presentation", "stores", `use${n}Store.ts`), content: renderZustandStore(n) }], opts, `Created use${n}Store`);
 }
 
-export async function newContractCommand(module: string, name: string, opts: Common): Promise<void> {
+export async function newContractCommand(module: string, name: string, opts: Common & { properties?: string }): Promise<void> {
       const config = loadConfig();
-      const n = toPascalCase(name);
+      const n = normalizeContractBaseName(name);
+      const parsedProps = opts.properties ? parseProperties(opts.properties) : undefined;
       const dir = join(config.paths.backend.modulesDir, module, `${module}.Application`, "Contracts");
-      writeAll([{ path: join(dir, `I${n}Contract.cs`), content: renderContract(module, n) }], opts, `Created I${n}Contract`);
+      writeAll([{ path: join(dir, `I${n}Contract.cs`), content: renderContract(module, n, parsedProps) }], opts, `Created I${n}Contract`);
 }
 
 export async function newStateMachineCommand(module: string, entity: string, opts: Common & { spec?: string; properties?: string }): Promise<void> {
@@ -357,13 +370,19 @@ export async function newE2eSpecCommand(module: string, entity: string, opts: Co
       writeAll([{ path: join(config.paths.frontend.root, "e2e", `${createNamingContext(e).kebabName}.spec.ts`), content: renderE2eSpec(e, route) }], opts, `Created ${e} e2e spec`);
 }
 
+function resolveEntityConfigurationFile(infraDir: string, module: string, entity: string): string {
+      const entityConfigsPath = join(infraDir, `${module}.Infrastructure`, "Persistence", "EntityConfigurations", `${entity}Configuration.cs`);
+      if (existsSync(entityConfigsPath)) return entityConfigsPath;
+      return join(infraDir, `${module}.Infrastructure`, "Persistence", "Configurations", `${entity}Configuration.cs`);
+}
+
 export async function evolveEntityCommand(module: string, entity: string, opts: Common & { properties?: string }): Promise<void> {
       const config = loadConfig();
       const e = toPascalCase(entity);
       if (!opts.properties) throw new Error("--properties is required");
       const infra = join(config.paths.backend.modulesDir, module);
       const entityFile = join(infra, `${module}.Domain`, "Entities", `${e}.cs`);
-      const configFile = join(infra, `${module}.Infrastructure`, "Persistence", "Configurations", `${e}Configuration.cs`);
+      const configFile = resolveEntityConfigurationFile(infra, module, e);
       for (const f of [entityFile, configFile]) if (!existsSync(f)) throw new Error(`Not found: ${f}`);
       const result = evolveEntitySource(readFileSync(entityFile, "utf-8"), readFileSync(configFile, "utf-8"), e, parseProperties(opts.properties));
       if (result.added.length === 0) { print.warn("All properties already exist - nothing to evolve"); return; }
@@ -433,21 +452,38 @@ export const GENERATOR_CATALOG: CatalogEntry[] = [
 export async function runGenerator(id: string, a: Record<string, string | boolean | undefined>, dryRun = false): Promise<void> {
       let entityContent: string | undefined;
       let configContent: string | undefined;
+      let entityFilePath: string | undefined;
+      let configFilePath: string | undefined;
+      const normalizedArgs = { ...a };
+      if (id === "contract" && normalizedArgs.name) {
+            normalizedArgs.name = normalizeContractBaseName(String(normalizedArgs.name));
+      }
       if (id === "evolve-entity") {
             try {
                   const config = loadConfig();
                   const mod = String(a.module ?? "");
                   const entity = toPascalCase(String(a.entity ?? ""));
                   const infra = join(config.paths.backend.modulesDir, mod);
-                  const entityFile = join(infra, `${mod}.Domain`, "Entities", `${entity}.cs`);
-                  const configFile = join(infra, `${mod}.Infrastructure`, "Persistence", "Configurations", `${entity}Configuration.cs`);
-                  if (existsSync(entityFile)) entityContent = readFileSync(entityFile, "utf-8");
-                  if (existsSync(configFile)) configContent = readFileSync(configFile, "utf-8");
+                  entityFilePath = join(infra, `${mod}.Domain`, "Entities", `${entity}.cs`);
+                  configFilePath = resolveEntityConfigurationFile(infra, mod, entity);
+                  if (existsSync(entityFilePath)) entityContent = readFileSync(entityFilePath, "utf-8");
+                  if (existsSync(configFilePath)) configContent = readFileSync(configFilePath, "utf-8");
             } catch { /* ignore */ }
       }
 
+      if (id === "evolve-entity" && entityContent && configContent && entityFilePath && configFilePath) {
+            const entity = toPascalCase(String(a.entity ?? ""));
+            const props = parseProperties(String(a.properties ?? ""));
+            const evolved = evolveEntitySource(entityContent, configContent, entity, props);
+            if (!dryRun) {
+                  emitFile(entityFilePath, evolved.entity);
+                  emitFile(configFilePath, evolved.config);
+            }
+            return;
+      }
+
       const { renderArtifact, getWiringIntentPath, applyWiringIntentToContent } = await import("@scripe/codegen");
-      const output = renderArtifact(id, { ...a, entityContent, configContent });
+      const output = renderArtifact(id, { ...normalizedArgs, entityContent, configContent });
       if (!dryRun) {
             for (const f of output.files) {
                   emitFile(f.path, f.content);

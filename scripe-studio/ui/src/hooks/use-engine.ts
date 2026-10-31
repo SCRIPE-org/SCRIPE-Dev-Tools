@@ -8,7 +8,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { io as socketIO, type Socket } from "socket.io-client";
 import { engineApi, getEnginePort, type ActivityItem } from "@/lib/engine-client";
 
-const ENGINE_URL = process.env.NEXT_PUBLIC_ENGINE_URL ?? "http://localhost:4201";
+const ENGINE_URL = process.env.NEXT_PUBLIC_ENGINE_URL ?? "http://127.0.0.1:4201";
 
 interface CommandOutput {
   id: string;

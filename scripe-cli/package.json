@@ -10,6 +10,7 @@
     "build": "tsc",
     "dev": "tsx bin/scripe.ts",
     "start": "node dist/bin/scripe.js",
+    "export:manifest": "tsx scripts/export-manifest.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "postinstall": "npm run build",

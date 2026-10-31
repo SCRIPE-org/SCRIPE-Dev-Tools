@@ -36,6 +36,12 @@ export interface ScripeConfig {
             contentDir: string;
             localesDir: string;
       };
+      mobile?: {
+            root: string;
+            featuresDir?: string;
+            coreDir?: string;
+            pubspecFile?: string;
+      };
       defaults: {
             targetFramework: string;
             languages: string[];
@@ -76,6 +82,12 @@ export interface ResolvedConfig extends ScripeConfig {
                   root: string;
                   contentDir: string;
                   localesDir: string;
+            };
+            mobile: {
+                  root: string;
+                  featuresDir: string;
+                  coreDir: string;
+                  pubspecFile: string;
             };
             cli: {
                   templatesDir: string;
@@ -138,6 +150,7 @@ export function loadConfig(): ResolvedConfig {
       const backendRoot = resolve(rootDir, config.backend.root);
       const frontendRoot = resolve(rootDir, config.frontend.root);
       const docsRoot = resolve(rootDir, config.docs?.root || "./SCRIPE-Docs-Portal");
+      const mobileRoot = resolve(rootDir, config.mobile?.root || "./SCRIPE-Coach-App");
 
       // Find the CLI tools dir dynamically
       let cliDir = resolveDevToolDir(rootDir, "scripe-cli");
@@ -186,12 +199,71 @@ export function loadConfig(): ResolvedConfig {
                         contentDir: join(docsRoot, config.docs?.contentDir || "src/data/content"),
                         localesDir: join(docsRoot, config.docs?.localesDir || "src/locales"),
                   },
+                  mobile: {
+                        root: mobileRoot,
+                        featuresDir: join(mobileRoot, config.mobile?.featuresDir || "lib/features"),
+                        coreDir: join(mobileRoot, config.mobile?.coreDir || "lib/core"),
+                        pubspecFile: join(mobileRoot, config.mobile?.pubspecFile || "pubspec.yaml"),
+                  },
                   cli: {
                         templatesDir: join(cliDir, "templates"),
                   },
             },
       };
 }
+
+/**
+ * Create a fully sandboxed ResolvedConfig rooted inside a temporary directory.
+ * Guarantees that all backend, frontend, docs, and mobile paths resolve strictly
+ * inside `scratchRoot` while preserving real Handlebars templates in `paths.cli.templatesDir`.
+ */
+export function createIsolatedConfig(scratchRoot: string, templatesDirOverride?: string): ResolvedConfig {
+      const base = loadConfig();
+      const backendRoot = join(scratchRoot, "SCRIPE-Backend");
+      const frontendRoot = join(scratchRoot, "SCRIPE-Frontend");
+      const docsRoot = join(scratchRoot, "SCRIPE-Docs-Portal");
+      const mobileRoot = join(scratchRoot, "SCRIPE-Coach-App");
+      const hostDir = join(backendRoot, "src", "Host", "API");
+
+      return {
+            ...base,
+            rootDir: scratchRoot,
+            paths: {
+                  backend: {
+                        root: backendRoot,
+                        solutionFile: join(backendRoot, "SCRIPE-Backend.slnx"),
+                        modulesDir: join(backendRoot, "src", "Modules"),
+                        hostDir,
+                        programCs: join(hostDir, "Program.cs"),
+                        moduleRegistrationCs: join(hostDir, "Extensions", "ModuleRegistration.cs"),
+                        apiCsproj: join(hostDir, "API.csproj"),
+                        coreDir: join(backendRoot, "src", "Core"),
+                  },
+                  frontend: {
+                        root: frontendRoot,
+                        modulesDir: join(frontendRoot, "src", "modules"),
+                        appDir: join(frontendRoot, "src", "app"),
+                        coreDir: join(frontendRoot, "src", "core"),
+                        localesDir: join(frontendRoot, "src", "locales"),
+                  },
+                  docs: {
+                        root: docsRoot,
+                        contentDir: join(docsRoot, "src", "data", "content"),
+                        localesDir: join(docsRoot, "src", "locales"),
+                  },
+                  mobile: {
+                        root: mobileRoot,
+                        featuresDir: join(mobileRoot, "lib", "features"),
+                        coreDir: join(mobileRoot, "lib", "core"),
+                        pubspecFile: join(mobileRoot, "pubspec.yaml"),
+                  },
+                  cli: {
+                        templatesDir: templatesDirOverride || base.paths.cli.templatesDir,
+                  },
+            },
+      };
+}
+
 
 /**
  * Load diagnostics defaults from scripe.config.json.

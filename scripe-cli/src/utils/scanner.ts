@@ -4,7 +4,7 @@
  */
 
 import { readdirSync, existsSync, readFileSync, statSync } from "fs";
-import { join, relative } from "path";
+import { join } from "path";
 import type { ResolvedConfig } from "../config/scripe-config.js";
 
 export interface ModuleInfo {
@@ -39,8 +39,6 @@ export function discoverModules(config: ResolvedConfig): ModuleInfo[] {
             }
       }
 
-
-
       // Scan frontend modules
       if (existsSync(config.paths.frontend.modulesDir)) {
             const findFrontendModules = (baseDir: string): { name: string; path: string }[] => {
@@ -48,12 +46,12 @@ export function discoverModules(config: ResolvedConfig): ModuleInfo[] {
                   for (const first of readdirSync(baseDir, { withFileTypes: true })) {
                         if (!first.isDirectory() || first.name.startsWith("_")) continue;
                         const firstPath = join(baseDir, first.name);
-                        
-                        // Check if this directory is a module (has di.ts or contains src)
-                        const isModule = existsSync(join(firstPath, "di.ts")) || 
+
+                        // Check if this directory is a module (has di.ts or contains src or index.ts)
+                        const isModule = existsSync(join(firstPath, "di.ts")) ||
                                          existsSync(join(firstPath, "src")) ||
                                          existsSync(join(firstPath, "index.ts"));
-                                         
+
                         if (isModule) {
                               results.push({ name: first.name, path: firstPath });
                         } else {
@@ -61,7 +59,7 @@ export function discoverModules(config: ResolvedConfig): ModuleInfo[] {
                               for (const second of readdirSync(firstPath, { withFileTypes: true })) {
                                     if (!second.isDirectory() || second.name.startsWith("_")) continue;
                                     const secondPath = join(firstPath, second.name);
-                                    const isSubModule = existsSync(join(secondPath, "di.ts")) || 
+                                    const isSubModule = existsSync(join(secondPath, "di.ts")) ||
                                                         existsSync(join(secondPath, "src")) ||
                                                         existsSync(join(secondPath, "index.ts"));
                                     if (isSubModule) {
@@ -127,14 +125,45 @@ export function scanRoutes(appDir: string, prefix = ""): string[] {
 }
 
 /**
- * Scan permissions from permissions.ts
+ * Scan permissions from frontend permissions.ts and backend *PermissionProvider.cs / *Permissions.cs
  */
-export function scanPermissions(coreDir: string): string[] {
+export function scanPermissions(coreDir: string, backendModulesDir?: string): string[] {
+      const discovered = new Set<string>();
       const permFile = join(coreDir, "common", "types", "permissions.ts");
-      if (!existsSync(permFile)) return [];
-      const content = readFileSync(permFile, "utf-8");
-      const matches = content.match(/"[a-z_]+\.[a-z_]+"/g);
-      return matches ? matches.map((m) => m.replace(/"/g, "")) : [];
+      if (existsSync(permFile)) {
+            const content = readFileSync(permFile, "utf-8");
+            const matches = content.match(/"[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+"/g);
+            if (matches) {
+                  for (const m of matches) discovered.add(m.replace(/"/g, ""));
+            }
+      }
+
+      if (backendModulesDir && existsSync(backendModulesDir)) {
+            const walkBackend = (dir: string) => {
+                  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                        const fullPath = join(dir, entry.name);
+                        if (entry.isDirectory()) {
+                              if (entry.name !== "bin" && entry.name !== "obj" && entry.name !== "Migrations") {
+                                    walkBackend(fullPath);
+                              }
+                        } else if (entry.name.endsWith("PermissionProvider.cs") || entry.name.endsWith("Permissions.cs")) {
+                              const content = readFileSync(fullPath, "utf-8");
+                              const matches = content.match(/"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+"/g);
+                              if (matches) {
+                                    for (const m of matches) {
+                                          const token = m.replace(/"/g, "");
+                                          if (!token.startsWith("Microsoft.") && !token.startsWith("System.") && !token.includes("/")) {
+                                                discovered.add(token);
+                                          }
+                                    }
+                              }
+                        }
+                  }
+            };
+            walkBackend(backendModulesDir);
+      }
+
+      return Array.from(discovered).sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -299,23 +328,56 @@ export function scanSubmodules(modulePath: string): string[] {
             .map((e) => e.name);
 }
 
+function normalizeKebabPath(moduleSpec: string): string[] {
+      return moduleSpec
+            .replace(/\\/g, "/")
+            .split("/")
+            .filter(Boolean)
+            .map((seg) => seg.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase());
+}
+
 /**
  * Dynamically resolve the absolute path of a frontend module, supporting both grouped and ungrouped layouts.
  */
 export function resolveFrontendModulePath(modulesDir: string, moduleKebab: string): string {
-      const directPath = join(modulesDir, moduleKebab);
-      if (existsSync(join(directPath, "di.ts")) || existsSync(join(directPath, "src")) || existsSync(join(directPath, "index.ts"))) {
+      const segments = normalizeKebabPath(moduleKebab);
+      const rootMod = segments[0] || moduleKebab.toLowerCase();
+      const subParts = segments.slice(1);
+
+      const directPath = join(modulesDir, rootMod, ...subParts);
+      if (existsSync(directPath)) {
             return directPath;
       }
-      
+
       if (existsSync(modulesDir)) {
             for (const first of readdirSync(modulesDir, { withFileTypes: true })) {
                   if (!first.isDirectory() || first.name.startsWith("_")) continue;
-                  const nestedPath = join(modulesDir, first.name, moduleKebab);
-                  if (existsSync(join(nestedPath, "di.ts")) || existsSync(join(nestedPath, "src")) || existsSync(join(nestedPath, "index.ts"))) {
+                  const nestedPath = join(modulesDir, first.name, rootMod, ...subParts);
+                  if (existsSync(nestedPath)) {
                         return nestedPath;
                   }
             }
       }
-      return directPath;
+      return join(modulesDir, ...segments);
+}
+
+/**
+ * Resolve the target sub-module directory for frontend component/hook generation (`ARCH-FE-001` safe).
+ * If a module root uses sub-module isolation (e.g. `src/modules/venue/core/` without a root `src/`),
+ * automatically targets the `core/` sub-module unless an explicit sub-module path (`venue/bookings`) was provided.
+ */
+export function resolveFrontendSubmoduleTarget(modulesDir: string, moduleSpec: string): string {
+      const resolved = resolveFrontendModulePath(modulesDir, moduleSpec);
+      if (existsSync(join(resolved, "src"))) {
+            return resolved;
+      }
+      if (existsSync(join(resolved, "core", "src")) || existsSync(join(resolved, "core"))) {
+            return join(resolved, "core");
+      }
+      // If module hasn't been created yet and no sub-module was specified, default to `<module>/core`
+      const segments = normalizeKebabPath(moduleSpec);
+      if (segments.length === 1) {
+            return join(resolved, "core");
+      }
+      return resolved;
 }

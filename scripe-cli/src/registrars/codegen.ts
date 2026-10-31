@@ -10,8 +10,20 @@ import {
   newZodSchemaCommand, newZustandStoreCommand, newContractCommand, newStateMachineCommand,
   newStorybookCommand, newE2eSpecCommand, evolveEntityCommand, genPreviewCommand,
 } from "../commands/codegen-advanced.js";
+import { newCqrsCommand } from "../commands/codegen-cqrs.js";
 
 export function registerCodegenCommands(program: Command): void {
+  program.command("new-cqrs").description("Generate AstraFlow CQRS command/query + handler pair returning Result<T>")
+    .argument("<module>", "Module name (e.g., Venue, Academy)")
+    .argument("<name>", "Operation name (e.g., ApproveBooking, GetAvailableCourts)")
+    .option("-t, --type <type>", "Operation type: command | query (default: command)", "command")
+    .option("-p, --properties <props>", "Properties (e.g., 'CourtId:Guid,Notes:string?')")
+    .option("-r, --returns <type>", "Return type for Result<T> (default: Guid for command, object for query)")
+    .option("-f, --feature <feature>", "Feature sub-folder under Commands/Queries")
+    .option("--row-version", "Include byte[] RowVersion concurrency token on command")
+    .option("--cache-invalidate", "Implement IInvalidatesCache on command")
+    .option("--dry-run", "Preview files without writing to disk")
+    .action(async (m, n, o) => { await newCqrsCommand(m, n, o); });
   program.command("new-event").description("Generate an event contract + logging handler only. Producer transaction and consequential consumer Inbox dedup are module-owned; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<event>", "Event name (e.g., UserCreated)")
     .option("-p, --properties <props>", 'Properties (e.g., "UserId:Guid,Email:string")')
@@ -100,8 +112,9 @@ export function registerCodegenCommands(program: Command): void {
   program.command("new-job").description("Generate background job class")
     .argument("<module>", "Module name").argument("<name>", "Job name")
     .option("-s, --schedule <cron>", "Cron schedule", "0 3 * * *")
+    .option("--cron <cron>", "Cron schedule alias (matches cli-tools.md)")
     .option("--dry-run", "Preview files")
-    .action((m, n, o) => newJobCommand(m, n, o));
+    .action((m, n, o) => newJobCommand(m, n, { ...o, schedule: o.cron || o.schedule }));
 
   program.command("new-integration-test").description("Generate integration test project")
     .argument("<module>", "Module name")
@@ -120,7 +133,8 @@ export function registerCodegenCommands(program: Command): void {
     .action((m, n, o) => newZustandStoreCommand(m, n, o));
 
   program.command("new-contract").description("Generate a cross-module read contract (interface + summary record)")
-    .argument("<module>", "Owning module").argument("<name>", "Contract name (e.g., Customer)")
+    .argument("<module>", "Owning module").argument("<name>", "Contract name (e.g., Customer or ICustomerContract)")
+    .option("-p, --properties <props>", "Optional summary record properties")
     .option("--dry-run", "Preview files")
     .action((m, n, o) => newContractCommand(m, n, o));
 
@@ -145,6 +159,7 @@ export function registerCodegenCommands(program: Command): void {
   program.command("evolve-entity").description("Add properties to an existing entity and EF configuration; run required schema changes through scripe db. Search-index/backfill policy is module-owned; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")
     .requiredOption("-p, --properties <props>", "New property definitions")
+    .option("--migrate", "Prepare migration command hint after evolving entity")
     .option("--dry-run", "Preview changes")
     .action((m, e, o) => evolveEntityCommand(m, e, o));
 

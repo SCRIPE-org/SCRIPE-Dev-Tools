@@ -1,3 +1,4 @@
+import { existsSync } from "fs";
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { isDockerRunning } from "../utils/coverage-checker.js";
@@ -5,10 +6,10 @@ import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
 import { log } from "../utils/logger.js";
 
 export async function runTestsCommand(
-  target?: "backend" | "frontend" | "docs" | "e2e" | "all",
+  target?: "backend" | "frontend" | "docs" | "mobile" | "e2e" | "all",
   options: { watch?: boolean; coverage?: boolean } = {}
 ) {
-  const scope = (target || "all").toLowerCase() as "backend" | "frontend" | "docs" | "e2e" | "all";
+  const scope = (target || "all").toLowerCase() as "backend" | "frontend" | "docs" | "mobile" | "e2e" | "all";
   const config = loadConfig();
   const theme = getActiveTheme();
   let hasError = false;
@@ -100,7 +101,31 @@ export async function runTestsCommand(
     if (!docsRes.ok) hasError = true;
   }
 
-  // 4. E2E Tests
+  // 4. Mobile Flutter Tests
+  if (scope === "all" || scope === "mobile") {
+    if (existsSync(config.paths.mobile.root)) {
+      const flutterArgs = ["test"];
+      if (options.coverage) flutterArgs.push("--coverage");
+
+      const mobRes = await executeWithTelemetry({
+        title: "SCRIPE Coach App Flutter Test Suites",
+        command: "flutter",
+        args: flutterArgs,
+        mode: "generic",
+        cwd: config.paths.mobile.root,
+      });
+
+      testResults.push({
+        name: "Mobile Flutter Tests",
+        passed: mobRes.ok,
+        duration: `${(mobRes.durationMs / 1000).toFixed(2)}s`,
+      });
+
+      if (!mobRes.ok) hasError = true;
+    }
+  }
+
+  // 5. E2E Tests
   if (scope === "all" || scope === "e2e") {
     const playwrightArgs = ["playwright", "test"];
     if (options.watch) playwrightArgs.push("--ui");

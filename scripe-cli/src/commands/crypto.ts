@@ -172,8 +172,19 @@ export async function cryptoVerifyCommand(opts: { env?: string; tenant?: string;
 
 export async function cryptoRevokeCommand(opts: { tenant: string; version: number; confirm?: boolean }): Promise<void> {
   print.header("Emergency Key Revocation", "🚨");
+  if (!opts.tenant || typeof opts.tenant !== "string" || !opts.tenant.trim()) {
+    print.error("A valid tenant code is required for emergency revocation.");
+    process.exitCode = 1;
+    return;
+  }
+  if (opts.version === undefined || opts.version === null || Number.isNaN(opts.version) || opts.version <= 0) {
+    print.error("A positive key version number is required for emergency revocation.");
+    process.exitCode = 1;
+    return;
+  }
   if (!opts.confirm) {
     print.error("Emergency revocation requires explicit confirmation. Pass --confirm to proceed.");
+    process.exitCode = 1;
     return;
   }
   print.warn("Revoked keys cannot be used for encryption or decryption.");

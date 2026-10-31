@@ -64,6 +64,23 @@ export function registerBuildDevCommands(program: Command): void {
       if (!res.ok) process.exit(res.exitCode);
     });
 
+  build.command("mobile").description("Flutter Coach App compilation & analysis")
+    .option("--apk", "Build Android APK")
+    .option("--ios", "Build iOS bundle")
+    .action(async (opts: Record<string, unknown>) => {
+      const { executeWithTelemetry } = await import("../ui/index.js");
+      const mobileConfig = loadConfig().paths.mobile;
+      const args = opts.apk ? ["build", "apk"] : opts.ios ? ["build", "ios", "--no-codesign"] : ["analyze", "--no-fatal-infos"];
+      const res = await executeWithTelemetry({
+        title: "SCRIPE Coach App Build (Flutter)",
+        command: "flutter",
+        args,
+        mode: "generic",
+        cwd: mobileConfig.root,
+      });
+      if (!res.ok) process.exit(res.exitCode);
+    });
+
   build.command("all").description("Build backend, frontend, and docs with unified telemetry")
     .option("--release", "Build backend in Release configuration")
     .action(async (opts: Record<string, unknown>) => {
