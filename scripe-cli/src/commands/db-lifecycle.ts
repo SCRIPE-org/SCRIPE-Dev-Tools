@@ -82,14 +82,20 @@ export async function dbResetCommand(opts: {
       verbose?: boolean;
 }): Promise<void> {
       const config = loadConfig();
-      ensureRestore();
       const resolved = resolveEnvironment(opts.env);
-      const apiProjectDir = config.paths.backend.hostDir;
-      const provider = detectDatabaseProviderForEnv(apiProjectDir, opts.env);
 
       if (!opts.module && !opts.all) {
             print.error("Specify -m <module> or --all");
+            process.exitCode = 1;
             process.exit(1);
+            return;
+      }
+
+      const targetEnv = (opts.env || resolved.aspnetEnv || "").toLowerCase();
+      if (targetEnv === "production" || targetEnv === "prod") {
+            print.error("Database reset is permanently disabled for production environments.");
+            process.exitCode = 1;
+            return;
       }
 
       const modules = getTargetModules(config, opts.module, opts.all);
@@ -104,16 +110,16 @@ export async function dbResetCommand(opts: {
             return;
       }
 
-      if (resolved.aspnetEnv?.toLowerCase() === "production") {
-            print.error("Database reset is disabled for production environments.");
+      if (!opts.confirm) {
+            print.warn("This will rebuild all migration-owned data for the selected module(s)! Use --confirm to proceed.");
             process.exitCode = 1;
+            process.exit(1);
             return;
       }
 
-      if (!opts.confirm) {
-            print.warn("This will rebuild all migration-owned data for the selected module(s)! Use --confirm to proceed.");
-            process.exit(1);
-      }
+      ensureRestore();
+      const apiProjectDir = config.paths.backend.hostDir;
+      const provider = detectDatabaseProviderForEnv(apiProjectDir, opts.env);
 
       const diagFlags = resolveDiagnosticFlags(opts);
 

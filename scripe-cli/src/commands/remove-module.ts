@@ -35,9 +35,17 @@ interface RemoveModuleOptions {
 }
 
 /** Core modules that --last should never auto-select */
-const PROTECTED_MODULES = ["Identity"];
+export const PROTECTED_MODULES = ["Identity"];
 /** Pre-existing frontend modules that --last should never auto-select */
-const PROTECTED_FRONTEND_MODULES = ["_template", "auth", "docs", "home", "profile", "system"];
+export const PROTECTED_FRONTEND_MODULES = ["_template", "auth", "docs", "home", "profile", "system"];
+
+export function isProtectedModule(moduleNameRaw: string): boolean {
+      const clean = moduleNameRaw.trim().toLowerCase();
+      return (
+            PROTECTED_MODULES.some(p => p.toLowerCase() === clean) ||
+            PROTECTED_FRONTEND_MODULES.some(p => p.toLowerCase() === clean)
+      );
+}
 
 export async function removeModuleCommand(
       name: string | undefined,
@@ -71,6 +79,12 @@ export async function removeModuleCommand(
 
       const moduleName = toPascalCase(resolvedName);
       const naming = createNamingContext(moduleName);
+
+      if (isProtectedModule(naming.name)) {
+            log.error(`Refusing to remove protected core module "${naming.name}". Core platform infrastructure cannot be deleted.`);
+            process.exitCode = 1;
+            return;
+      }
 
  log.header(`SCRIPE CLI Remove Module: ${naming.name}`);
 

@@ -33,6 +33,20 @@ interface RemoveFeatureOptions {
       frontendOnly?: boolean;
 }
 
+export const PROTECTED_CORE_ENTITIES: Record<string, string[]> = {
+  Identity: ["User", "Role", "Tenant", "Permission", "RefreshToken"],
+};
+
+export function isProtectedEntity(moduleName: string, entityName: string): boolean {
+  const modKey = Object.keys(PROTECTED_CORE_ENTITIES).find(
+    k => k.toLowerCase() === moduleName.toLowerCase()
+  );
+  if (!modKey) return false;
+  return PROTECTED_CORE_ENTITIES[modKey].some(
+    e => e.toLowerCase() === entityName.toLowerCase()
+  );
+}
+
 export async function removeFeatureCommand(
       moduleName: string,
       entityName: string | undefined,
@@ -82,6 +96,12 @@ export async function removeFeatureCommand(
       }
 
       const entity = createNamingContext(toPascalCase(resolvedEntity));
+
+      if (isProtectedEntity(module.name, entity.name)) {
+            log.error(`Refusing to remove protected core entity "${entity.name}" from module "${module.name}". Core platform infrastructure cannot be deleted.`);
+            process.exitCode = 1;
+            return;
+      }
 
  log.header(`SCRIPE CLI Remove Feature: ${entity.name} from ${module.name}`);
 
