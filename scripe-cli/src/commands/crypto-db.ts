@@ -111,6 +111,20 @@ function runDbQuery(connString: string, provider: string, sqlPg: string, sqlMs: 
   return executeSqlserverQuery(connString, sqlMs);
 }
 
+function resolvePgTable(connString: string, candidates: string[]): string | null {
+  for (const candidate of candidates) {
+    try {
+      const reg = executePgQuery(connString, `SELECT COALESCE(to_regclass('${candidate}')::text, '');`);
+      if (reg && reg.trim().length > 0) {
+        return candidate;
+      }
+    } catch {
+      // ignore and try next candidate
+    }
+  }
+  return null;
+}
+
 export async function getRealCustomFieldsCount(
   envFlag?: string,
   tenant?: string
@@ -120,10 +134,22 @@ export async function getRealCustomFieldsCount(
     const filter = tenant ? `WHERE tenant_id = '${tenant}' OR tenant_code = '${tenant}'` : "";
     const filterMs = tenant ? `WHERE [TenantId] = '${tenant}'` : "";
 
-    const sqlPg = `SELECT COUNT(*) FROM custom_field_values ${filter};`;
-    const sqlMs = `SELECT COUNT(*) FROM [CustomFieldValues] ${filterMs};`;
+    if (provider.toLowerCase() === "postgresql") {
+      const table = resolvePgTable(connString, [
+        "custom_fields.custom_field_values",
+        "customfields.custom_field_values",
+        "public.custom_field_values",
+      ]);
+      if (!table) {
+        return { success: true, count: 0, provider };
+      }
+      const raw = executePgQuery(connString, `SELECT COUNT(*) FROM ${table} ${filter};`);
+      const count = parseInt(raw, 10);
+      return { success: true, count: isNaN(count) ? 0 : count, provider };
+    }
 
-    const raw = runDbQuery(connString, provider, sqlPg, sqlMs);
+    const sqlMs = `SELECT COUNT(*) FROM [custom_fields].[CustomFieldValues] ${filterMs};`;
+    const raw = executeSqlserverQuery(connString, sqlMs);
     const count = parseInt(raw, 10);
     return { success: true, count: isNaN(count) ? 0 : count, provider };
   } catch (err: any) {
@@ -141,10 +167,25 @@ export async function getRealEncryptedSamples(
     const tenantFilter = tenant ? `AND tenant_id = '${tenant}'` : "";
     const tenantFilterMs = tenant ? `AND [TenantId] = '${tenant}'` : "";
 
-    const sqlPg = `SELECT value_text FROM custom_field_values WHERE value_text LIKE 'AgAA%' ${tenantFilter} LIMIT ${sampleSize};`;
-    const sqlMs = `SELECT TOP (${sampleSize}) [ValueText] FROM [CustomFieldValues] WHERE [ValueText] LIKE 'AgAA%' ${tenantFilterMs};`;
+    if (provider.toLowerCase() === "postgresql") {
+      const table = resolvePgTable(connString, [
+        "custom_fields.custom_field_values",
+        "customfields.custom_field_values",
+        "public.custom_field_values",
+      ]);
+      if (!table) {
+        return { success: true, records: [], provider };
+      }
+      const raw = executePgQuery(
+        connString,
+        `SELECT value_text FROM ${table} WHERE value_text LIKE 'AgAA%' ${tenantFilter} LIMIT ${sampleSize};`
+      );
+      const lines = raw ? raw.split("\n").map((l) => l.trim()).filter(Boolean) : [];
+      return { success: true, records: lines, provider };
+    }
 
-    const raw = runDbQuery(connString, provider, sqlPg, sqlMs);
+    const sqlMs = `SELECT TOP (${sampleSize}) [ValueText] FROM [custom_fields].[CustomFieldValues] WHERE [ValueText] LIKE 'AgAA%' ${tenantFilterMs};`;
+    const raw = executeSqlserverQuery(connString, sqlMs);
     const lines = raw ? raw.split("\n").map((l) => l.trim()).filter(Boolean) : [];
     return { success: true, records: lines, provider };
   } catch (err: any) {
@@ -158,10 +199,29 @@ export async function getRealTenantKey(
 ): Promise<TenantKeyDbResult> {
   try {
     const { provider, connString } = resolveDbConnection(envFlag);
-    const sqlPg = `SELECT active_version, status, last_rotated_at FROM custom_field_tenant_encryption_keys WHERE tenant_code = '${tenant}' OR tenant_id::text = '${tenant}' ORDER BY active_version DESC LIMIT 1;`;
-    const sqlMs = `SELECT TOP (1) [ActiveVersion], [Status], [LastRotatedAt] FROM [CustomFieldTenantEncryptionKeys] WHERE [TenantCode] = '${tenant}' OR [TenantId] = '${tenant}' ORDER BY [ActiveVersion] DESC;`;
+    if (provider.toLowerCase() === "postgresql") {
+      const table = resolvePgTable(connString, [
+        "custom_fields.custom_field_tenant_encryption_keys",
+        "customfields.custom_field_tenant_encryption_keys",
+        "public.custom_field_tenant_encryption_keys",
+      ]);
+      if (!table) return { success: true, found: false };
+      const sqlPg = `SELECT active_version, status, last_rotated_at FROM ${table} WHERE tenant_code = '${tenant}' OR tenant_id::text = '${tenant}' ORDER BY active_version DESC LIMIT 1;`;
+      const raw = executePgQuery(connString, sqlPg);
+      if (!raw) return { success: true, found: false };
+      const parts = raw.split("|").map((p) => p.trim());
+      const activeVersion = parseInt(parts[0], 10);
+      return {
+        success: true,
+        found: true,
+        activeVersion: isNaN(activeVersion) ? 1 : activeVersion,
+        status: parts[1] === "1" ? "Active" : "Retained",
+        lastRotatedAt: parts[2] || undefined,
+      };
+    }
 
-    const raw = runDbQuery(connString, provider, sqlPg, sqlMs);
+    const sqlMs = `SELECT TOP (1) [ActiveVersion], [Status], [LastRotatedAt] FROM [custom_fields].[CustomFieldTenantEncryptionKeys] WHERE [TenantCode] = '${tenant}' OR [TenantId] = '${tenant}' ORDER BY [ActiveVersion] DESC;`;
+    const raw = executeSqlserverQuery(connString, sqlMs);
     if (!raw) return { success: true, found: false };
 
     const parts = raw.split("|").map((p) => p.trim());

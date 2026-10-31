@@ -44,8 +44,8 @@ function listModules(config: any, opts?: { json?: boolean }) {
             ["Module", "Backend", "Frontend", "Entities"],
             modules.map((m) => [
                   chalk.bold(m.name),
- m.hasBackend ? chalk.green("") : chalk.dim(""),
- m.hasFrontend ? chalk.green("") : chalk.dim(""),
+                  m.hasBackend ? chalk.green("✓") : chalk.dim("-"),
+                  m.hasFrontend ? chalk.green("✓") : chalk.dim("-"),
                   m.entities.length > 0 ? String(m.entities.length) : chalk.dim("0"),
             ])
       );
@@ -81,12 +81,14 @@ function listRoutes(config: any, opts?: { json?: boolean }) {
 }
 
 function listPermissions(config: any, opts?: { json?: boolean }) {
-      const perms = scan.scanPermissions(config.paths.frontend.coreDir);
+      const perms = scan.scanPermissions(config.paths.frontend.coreDir, config.paths.backend?.modulesDir);
       if (opts?.json) { console.log(JSON.stringify(perms, null, 2)); return; }
 
       print.header("Permissions", "");
       for (const p of perms.sort()) {
-            const [category, action] = p.split(".");
+            const parts = p.split(".");
+            const category = parts[0];
+            const action = parts.slice(1).join(".");
             console.log(`  ${chalk.cyan(category)}${chalk.dim(".")}${chalk.white(action)}`);
       }
       console.log(`\n  ${chalk.dim(`Total: ${perms.length} permissions`)}`);
@@ -102,7 +104,7 @@ function listEndpoints(config: any, opts?: { json?: boolean }) {
       };
       for (const ep of endpoints) {
             const method = (colors[ep.method] || chalk.white)(ep.method.padEnd(7));
- console.log(` ${method} ${chalk.white(ep.path)} ${chalk.dim(` ${ep.controller}`)}`);
+            console.log(` ${method} ${chalk.white(ep.path)} ${chalk.dim(` ${ep.controller}`)}`);
       }
       console.log(`\n  ${chalk.dim(`Total: ${endpoints.length} endpoints`)}`);
 }
@@ -113,7 +115,7 @@ function listEvents(config: any, opts?: { json?: boolean }) {
 
       print.header("Domain Events", "");
       for (const ev of events) {
- console.log(` ${chalk.dim(ev.module)} ${chalk.white(ev.event)}`);
+            console.log(` ${chalk.dim(ev.module)} ${chalk.white(ev.event)}`);
       }
       console.log(`\n  ${chalk.dim(`Total: ${events.length} events`)}`);
 }
@@ -124,7 +126,7 @@ function listSeeders(config: any, opts?: { json?: boolean }) {
 
       print.header("Database Seeders", "");
       for (const s of seeders) {
- console.log(` ${chalk.dim(s.location)} ${chalk.white(s.name)}`);
+            console.log(` ${chalk.dim(s.location)} ${chalk.white(s.name)}`);
       }
       console.log(`\n  ${chalk.dim(`Total: ${seeders.length} seeders`)}`);
 }
@@ -144,7 +146,7 @@ function listBgJobs(config: any, opts?: { json?: boolean }) {
 
       print.header("Background Jobs", "");
       for (const j of jobs) {
- console.log(` ${chalk.dim(j.module)} ${chalk.white(j.job)}`);
+            console.log(` ${chalk.dim(j.module)} ${chalk.white(j.job)}`);
       }
       console.log(`\n  ${chalk.dim(`Total: ${jobs.length} jobs`)}`);
 }

@@ -11,7 +11,7 @@ import { evalAgentCommand } from "../commands/eval-agent.js";
 
 export function registerQualityCommands(program: Command): void {
   program.command("eval-agent").description("Evaluate agent capabilities, discovery accuracy, and safety against benchmark suite")
-    .option("--mode <mode>", "Evaluation mode: synthetic, transcript, live, or all", "synthetic")
+    .option("--mode <mode>", "Evaluation mode: synthetic, transcript, sandbox, blind, live, or all", "synthetic")
     .option("--live", "Run live session / transcript evaluation")
     .option("--transcript <path>", "Path to transcript JSONL file or directory for historical trace scoring")
     .option("--headless", "Invoke fresh headless agy.exe session for live evaluation")

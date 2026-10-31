@@ -3,8 +3,8 @@
  *
  * Provides dedicated tooling for SCRIPE-Coach-App (Flutter, BLoC, Drift SQLite):
  * - scripe mobile check
- * - scripe new-bloc <feature> <blocName>
- * - scripe new-screen <feature> <screenName>
+ * - scripe new-bloc <feature> [blocName]
+ * - scripe new-screen <feature> [screenName] [--with-bloc] [--with-repository]
  */
 
 import { existsSync, mkdirSync, writeFileSync } from "fs";
@@ -26,6 +26,7 @@ export interface NewBlocOptions {
 export interface NewScreenOptions {
   dryRun?: boolean;
   withBloc?: boolean;
+  withRepository?: boolean;
 }
 
 /**
@@ -292,20 +293,46 @@ class ${bodyPascal} extends StatelessWidget {
     log.info(`[DRY-RUN] Would create: ${viewFilePath}`);
     log.info(`[DRY-RUN] Would create: ${bodyFilePath}`);
     filesCreated.push(viewFilePath, bodyFilePath);
-    return { filesCreated };
+  } else {
+    if (!existsSync(widgetsDir)) {
+      mkdirSync(widgetsDir, { recursive: true });
+    }
+    writeFileSync(viewFilePath, viewContent, "utf-8");
+    log.created(`${screenSnake}_view.dart`);
+    filesCreated.push(viewFilePath);
+
+    writeFileSync(bodyFilePath, bodyContent, "utf-8");
+    log.created(`widgets/${screenSnake}_view_body.dart`);
+    filesCreated.push(bodyFilePath);
   }
 
-  if (!existsSync(widgetsDir)) {
-    mkdirSync(widgetsDir, { recursive: true });
+  if (opts.withBloc) {
+    const blocRes = await newBlocCommand(feature, screenSnake, { dryRun: opts.dryRun });
+    filesCreated.push(...blocRes.filesCreated);
   }
 
-  writeFileSync(viewFilePath, viewContent, "utf-8");
-  log.created(`${screenSnake}_view.dart`);
-  filesCreated.push(viewFilePath);
-
-  writeFileSync(bodyFilePath, bodyContent, "utf-8");
-  log.created(`widgets/${screenSnake}_view_body.dart`);
-  filesCreated.push(bodyFilePath);
+  if (opts.withRepository) {
+    const repoDir = join(mobileRoot, "lib", "features", featureSnake, "data", "repositories");
+    const repoFilePath = join(repoDir, `${screenSnake}_repository.dart`);
+    const repoPascal = `${toPascalCase(screenSnake)}Repository`;
+    const repoContent = `/// Offline-first repository for ${toPascalCase(screenSnake)}.
+/// Coordinates local SQLite/Drift persistence with remote API synchronization.
+class ${repoPascal} {
+  const ${repoPascal}();
+}
+`;
+    if (opts.dryRun) {
+      log.info(`[DRY-RUN] Would create: ${repoFilePath}`);
+      filesCreated.push(repoFilePath);
+    } else {
+      if (!existsSync(repoDir)) {
+        mkdirSync(repoDir, { recursive: true });
+      }
+      writeFileSync(repoFilePath, repoContent, "utf-8");
+      log.created(`data/repositories/${screenSnake}_repository.dart`);
+      filesCreated.push(repoFilePath);
+    }
+  }
 
   return { filesCreated };
 }

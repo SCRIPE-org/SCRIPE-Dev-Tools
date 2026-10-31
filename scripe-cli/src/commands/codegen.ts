@@ -3,14 +3,13 @@
  * scripe new-event / new-spec / new-validator / new-enum / new-middleware / new-hook / new-component / new-page
  */
 
-import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { existsSync, mkdirSync, readFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { emitFile } from "../utils/emit.js";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { ensureDir, parseSimpleProperties as parseProperties, parseValidationProps } from "./codegen-helpers.js";
-import { resolveFrontendModulePath } from "../utils/scanner.js";
+import { resolveFrontendSubmoduleTarget } from "../utils/scanner.js";
 
 // ── Event Generator ──
 
@@ -313,10 +312,10 @@ export async function newHookCommand(
 ): Promise<void> {
       const config = loadConfig();
 
-      // Determine if system submodule or standalone module
+      // Determine if system submodule or standalone module (sub-module isolation safe)
       const hookDir = module === "system"
             ? join(config.paths.frontend.root, "src", "core", "hooks")
-            : join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "viewmodels");
+            : join(resolveFrontendSubmoduleTarget(config.paths.frontend.modulesDir, module), "src", "presentation", "viewmodels");
 
       const hookFile = join(hookDir, `${hookName}.ts`);
 
@@ -324,8 +323,7 @@ export async function newHookCommand(
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-
-const QUERY_KEY = ["${hookName.replace("use", "").toLowerCase()}"];
+const QUERY_KEY = ["${hookName.replace(/^use/i, "").toLowerCase()}"];
 
 export function ${hookName}<T = unknown>(fetcher: () => Promise<T[]>) {
   const queryClient = useQueryClient();
@@ -368,9 +366,10 @@ export async function newComponentCommand(
       const config = loadConfig();
       const type = opts.type ?? "ui";
 
+      const targetSubmodule = resolveFrontendSubmoduleTarget(config.paths.frontend.modulesDir, module);
       const compDir = type === "view"
-            ? join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "views")
-            : join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "components");
+            ? join(targetSubmodule, "src", "presentation", "views")
+            : join(targetSubmodule, "src", "presentation", "components");
 
       const compFile = join(compDir, `${componentName}.tsx`);
       const content = componentTemplate(type, componentName);
@@ -389,6 +388,8 @@ function componentTemplate(type: ComponentType, componentName: string): string {
                   return `"use client";
 
 import { useState, type FormEvent } from "react";
+import { Button } from "@core/ui/button";
+import { Input } from "@core/ui/input";
 
 type ${componentName}Values = Record<string, string>;
 
@@ -414,22 +415,22 @@ export function ${componentName}({ fields, initialValues = {}, onSubmit }: ${com
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-3">
+    <form onSubmit={handleSubmit} className="space-y-4 bg-[var(--nx-surface)] border border-nx-line p-4 rounded-lg">
       {fields.map((field) => (
-        <label key={field.name} className="block text-xs text-[rgb(var(--text-muted))]">
+        <label key={field.name} className="block text-xs text-[var(--nx-ink-2)]">
           {field.label}
-          <input
+          <Input
             type={field.type ?? "text"}
             required={field.required}
             value={values[field.name] ?? ""}
             onChange={(e) => setValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
-            className="mt-1 w-full px-3 py-2 rounded-lg bg-[rgb(var(--surface-base))] border border-[rgb(var(--border-subtle))] text-sm"
+            className="mt-1 w-full"
           />
         </label>
       ))}
-      <button type="submit" className="px-4 py-2 rounded-lg bg-violet-500 text-white text-sm font-medium hover:bg-violet-600 transition-all">
+      <Button type="submit" variant="primary">
         Submit
-      </button>
+      </Button>
     </form>
   );
 }
@@ -438,6 +439,7 @@ export function ${componentName}({ fields, initialValues = {}, onSubmit }: ${com
                   return `"use client";
 
 import type { ReactNode } from "react";
+import { Card } from "@core/ui/card";
 
 interface ${componentName}Props {
   title?: string;
@@ -446,10 +448,10 @@ interface ${componentName}Props {
 
 export function ${componentName}({ title = "${componentName}", children }: ${componentName}Props) {
   return (
-    <div className="glass-card p-4">
-      <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">{title}</h3>
-      {children}
-    </div>
+    <Card className="bg-[var(--nx-surface)] border border-nx-line hover:border-nx-line-hi p-4">
+      <h3 className="text-sm font-semibold text-[var(--nx-ink)]">{title}</h3>
+      <div className="mt-2 text-sm text-[var(--nx-ink-2)]">{children}</div>
+    </Card>
   );
 }
 `;
@@ -457,6 +459,7 @@ export function ${componentName}({ title = "${componentName}", children }: ${com
                   return `"use client";
 
 import type { ReactNode } from "react";
+import { Card } from "@core/ui/card";
 
 interface ${componentName}Props<T> {
   items: T[];
@@ -466,15 +469,15 @@ interface ${componentName}Props<T> {
 
 export function ${componentName}<T>({ items, renderItem, emptyText = "No items" }: ${componentName}Props<T>) {
   if (items.length === 0) {
-    return <p className="text-xs text-[rgb(var(--text-muted))]">{emptyText}</p>;
+    return <p className="text-xs text-[var(--nx-ink-3)]">{emptyText}</p>;
   }
 
   return (
     <div className="space-y-2">
       {items.map((item, i) => (
-        <div key={i} className="glass-card p-3">
+        <Card key={i} className="bg-[var(--nx-surface)] border border-nx-line hover:border-nx-line-hi p-3">
           {renderItem(item, i)}
-        </div>
+        </Card>
       ))}
     </div>
   );
@@ -484,6 +487,8 @@ export function ${componentName}<T>({ items, renderItem, emptyText = "No items" 
                   return `"use client";
 
 import type { ReactNode } from "react";
+import { Dialog } from "@core/ui/dialog";
+import { Button } from "@core/ui/button";
 
 interface ${componentName}Props {
   open: boolean;
@@ -496,15 +501,17 @@ export function ${componentName}({ open, onClose, title, children }: ${component
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="glass-card p-6 max-w-md w-full">
-        {title && <h3 className="text-sm font-semibold mb-2">{title}</h3>}
-        {children}
-        <button onClick={onClose} className="mt-4 px-4 py-2 rounded-lg bg-[rgb(var(--surface-hover))] text-sm">
-          Close
-        </button>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <div className="bg-[var(--nx-surface)] border border-nx-line p-6 max-w-md w-full rounded-lg">
+        {title && <h3 className="text-sm font-semibold text-[var(--nx-ink)] mb-2">{title}</h3>}
+        <div className="text-sm text-[var(--nx-ink-2)]">{children}</div>
+        <div className="mt-4 flex justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
 `;
@@ -514,6 +521,7 @@ export function ${componentName}({ open, onClose, title, children }: ${component
                   return `"use client";
 
 import type { ReactNode } from "react";
+import { Card } from "@core/ui/card";
 
 interface ${componentName}Props {
   className?: string;
@@ -522,10 +530,10 @@ interface ${componentName}Props {
 
 export function ${componentName}({ className, children }: ${componentName}Props) {
   return (
-    <div className={className}>
-      <h2>${componentName}</h2>
-      {children}
-    </div>
+    <Card className={className ?? "bg-[var(--nx-surface)] border border-nx-line p-6"}>
+      <h2 className="text-base font-semibold text-[var(--nx-ink)]">${componentName}</h2>
+      <div className="mt-3 text-sm text-[var(--nx-ink-2)]">{children}</div>
+    </Card>
   );
 }
 `;
@@ -576,5 +584,3 @@ export async function newPageCommand(
             print.warn(`Remember to add "${opts.permission}" to permissions.ts and PAGE_PERMISSIONS`);
       }
 }
-
-// ── Helpers ──

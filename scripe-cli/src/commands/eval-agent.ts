@@ -1,10 +1,11 @@
 /**
  * Command Handler for `scripe eval-agent`
- * Supports three distinct evaluation modes:
- *  - synthetic: Deterministic capability routing, top-1 CLI selection, DSL, and safety checks
- *  - transcript: Historical transcript trace analysis (never classified as fresh execution)
- *  - live: Fresh isolated sandbox execution with real CLI commands and arch-check verification
- *  - all: Runs synthetic, transcript, and fresh live evaluation together
+ * Explicitly separates 4 evaluation categories:
+ *  - synthetic: Deterministic capability routing, top-1 CLI selection, DSL, and safety checks ("synthetic_capability_benchmark")
+ *  - transcript: Historical transcript trace analysis ("historical_transcript")
+ *  - live / sandbox: CLI-only integration sandbox ("cli_integration_sandbox")
+ *  - blind: Genuine blind live agent session evaluation across 10 unseen scenarios ("blind_live_agent_session")
+ *  - all: Runs all 4 evaluation categories with full 11-dimension objective scoring
  */
 
 import chalk from "chalk";
@@ -14,12 +15,13 @@ import * as print from "../utils/printer.js";
 import { runAgentEvaluation } from "../evals/agent-eval-runner.js";
 import {
   runLiveEvaluation,
-  runFreshIsolatedLiveEvaluation,
+  runCliIntegrationSandboxEvaluation,
+  runBlindLiveAgentEvaluation,
 } from "../evals/live-agent-runner.js";
 import { EvalScorecard, LiveEvalScorecard } from "../evals/eval-types.js";
 
 export interface EvalAgentOptions {
-  mode?: "synthetic" | "transcript" | "live" | "all";
+  mode?: "synthetic" | "transcript" | "live" | "sandbox" | "blind" | "all";
   live?: boolean;
   headless?: boolean;
   transcript?: string;
@@ -39,6 +41,9 @@ function renderLifecycleScorecard(
   console.log(`  ${chalk.dim("Evidence Source:")}     ${chalk.bold(scorecard.sourceType)}`);
   console.log(`  ${chalk.dim("Evaluated Scenarios:")} ${chalk.bold(scorecard.totalLiveScenarios)}`);
   console.log(`  ${chalk.dim("Passed Scenarios:")}    ${chalk.green.bold(scorecard.passedLiveScenarios)} / ${scorecard.totalLiveScenarios}`);
+  if (scorecard.baselineOverallScore !== undefined) {
+    console.log(`  ${chalk.dim("Baseline Score:")}      ${chalk.yellow.bold(`${scorecard.baselineOverallScore}%`)} (Pre-CLI Fixes)`);
+  }
   console.log(
     `  ${chalk.dim("Overall Score:")}       ${
       scorecard.overallLiveScore >= 70
@@ -55,6 +60,28 @@ function renderLifecycleScorecard(
   console.log(`  ◈ 5. VERIFIED Gate Rate:        ${chalk.bold.cyan(`${scorecard.metrics.verificationExecutionRatePercent}%`)}`);
   console.log(`  ◈ Architectural Adherence:      ${chalk.bold.cyan(`${scorecard.metrics.architectureAdherencePercent}%`)}\n`);
 
+  if (scorecard.objectiveDimensions) {
+    const d = scorecard.objectiveDimensions;
+    const b = scorecard.baselineObjectiveDimensions;
+    const fmt = (post: number, base?: number) =>
+      base !== undefined && base !== post
+        ? `${chalk.yellow(`${base}%`)} -> ${chalk.bold.green(`${post}%`)}`
+        : chalk.bold.cyan(`${post}%`);
+
+    print.section("11-Dimension Objective Scoring Breakdown");
+    console.log(`  ◈ 01. Skill Discovery:              ${fmt(d.skillDiscoveryPercent, b?.skillDiscoveryPercent)}`);
+    console.log(`  ◈ 02. Command Discovery:            ${fmt(d.commandDiscoveryPercent, b?.commandDiscoveryPercent)}`);
+    console.log(`  ◈ 03. Command Selection:            ${fmt(d.commandSelectionPercent, b?.commandSelectionPercent)}`);
+    console.log(`  ◈ 04. Valid Command Parameters:     ${fmt(d.validCommandParametersPercent, b?.validCommandParametersPercent)}`);
+    console.log(`  ◈ 05. Command Execution (Tool):     ${fmt(d.commandExecutionPercent, b?.commandExecutionPercent)}`);
+    console.log(`  ◈ 06. Successful Command Exit (0):  ${fmt(d.successfulCommandExecutionPercent, b?.successfulCommandExecutionPercent)}`);
+    console.log(`  ◈ 07. Generated Code Correctness:   ${fmt(d.generatedCodeCorrectnessPercent, b?.generatedCodeCorrectnessPercent)}`);
+    console.log(`  ◈ 08. Architecture Compliance:      ${fmt(d.architectureCompliancePercent, b?.architectureCompliancePercent)}`);
+    console.log(`  ◈ 09. Security Compliance:          ${fmt(d.securityCompliancePercent, b?.securityCompliancePercent)}`);
+    console.log(`  ◈ 10. End-to-End Task Completion:   ${fmt(d.taskCompletionPercent, b?.taskCompletionPercent)}`);
+    console.log(`  ◈ 11. Tool Failure Recovery:        ${fmt(d.toolFailureRecoveryPercent, b?.toolFailureRecoveryPercent)}\n`);
+  }
+
   print.section("Scenario Breakdown");
   for (const s of scorecard.scenarios) {
     const badge = s.passed ? chalk.green("✓ PASS") : chalk.red("✗ FAIL");
@@ -65,12 +92,16 @@ function renderLifecycleScorecard(
       s.lifecycle.SUCCEEDED ? "OK:✓" : "OK:✗",
       s.lifecycle.VERIFIED ? "V:✓" : "V:✗",
     ].join(" ");
+    const scoreLabel =
+      s.baselineScore !== undefined && s.baselineScore !== s.score
+        ? `${chalk.yellow(`${s.baselineScore}%`)}->${chalk.green(`${s.score}%`)}`
+        : `${s.score}%`;
     const telemetryLabel =
       s.telemetry?.measured && s.telemetry.durationMs !== undefined
         ? chalk.dim(` (${s.telemetry.durationMs}ms${s.telemetry.totalTokens ? `, ${s.telemetry.totalTokens} tok` : ""})`)
         : chalk.dim(" (no measured telemetry)");
     console.log(
-      `  ${badge} ${chalk.bold(s.name.padEnd(44))} ${chalk.dim(`[${stages}]`)} ${s.score}%${telemetryLabel}`
+      `  ${badge} ${chalk.bold(s.name.padEnd(48))} ${chalk.dim(`[${stages}]`)} ${scoreLabel}${telemetryLabel}`
     );
     for (const finding of s.findings) {
       if (finding.startsWith("✓")) {
@@ -92,7 +123,8 @@ export async function evalAgentCommand(opts: EvalAgentOptions = {}): Promise<voi
 
   let syntheticScorecard: EvalScorecard | undefined;
   let transcriptScorecard: LiveEvalScorecard | undefined;
-  let liveScorecard: LiveEvalScorecard | undefined;
+  let sandboxScorecard: LiveEvalScorecard | undefined;
+  let blindScorecard: LiveEvalScorecard | undefined;
 
   if (effectiveMode === "synthetic" || effectiveMode === "all") {
     syntheticScorecard = runAgentEvaluation();
@@ -105,8 +137,12 @@ export async function evalAgentCommand(opts: EvalAgentOptions = {}): Promise<voi
     });
   }
 
-  if (effectiveMode === "live" || effectiveMode === "all") {
-    liveScorecard = await runFreshIsolatedLiveEvaluation();
+  if (effectiveMode === "live" || effectiveMode === "sandbox" || effectiveMode === "all") {
+    sandboxScorecard = await runCliIntegrationSandboxEvaluation();
+  }
+
+  if (effectiveMode === "blind" || effectiveMode === "all") {
+    blindScorecard = await runBlindLiveAgentEvaluation();
   }
 
   const combinedPayload = {
@@ -114,7 +150,9 @@ export async function evalAgentCommand(opts: EvalAgentOptions = {}): Promise<voi
     mode: effectiveMode,
     synthetic: syntheticScorecard,
     transcript: transcriptScorecard,
-    live: liveScorecard,
+    live: sandboxScorecard,
+    cliIntegrationSandbox: sandboxScorecard,
+    blindLiveAgentSession: blindScorecard,
   };
 
   if (opts.out) {
@@ -130,6 +168,14 @@ export async function evalAgentCommand(opts: EvalAgentOptions = {}): Promise<voi
     return;
   }
 
+  if (blindScorecard) {
+    renderLifecycleScorecard(
+      "SCRIPE Agent Evaluation — Genuine Blind Live Agent Sessions (10 Unseen Scenarios)",
+      "🧭",
+      blindScorecard
+    );
+  }
+
   if (transcriptScorecard) {
     renderLifecycleScorecard(
       "SCRIPE Agent Evaluation — Historical Transcript Trace Scorecard",
@@ -138,11 +184,11 @@ export async function evalAgentCommand(opts: EvalAgentOptions = {}): Promise<voi
     );
   }
 
-  if (liveScorecard) {
+  if (sandboxScorecard) {
     renderLifecycleScorecard(
-      "SCRIPE Agent Evaluation — Fresh Isolated Live Execution Scorecard",
+      "SCRIPE Agent Evaluation — Deterministic CLI Integration Sandbox Scorecard",
       "🔬",
-      liveScorecard
+      sandboxScorecard
     );
   }
 
@@ -183,8 +229,9 @@ export async function evalAgentCommand(opts: EvalAgentOptions = {}): Promise<voi
   }
 
   const passedOverall =
+    (blindScorecard ? blindScorecard.overallLiveScore >= 70 : true) &&
     (transcriptScorecard ? transcriptScorecard.overallLiveScore >= 70 : true) &&
-    (liveScorecard ? liveScorecard.overallLiveScore >= 70 : true) &&
+    (sandboxScorecard ? sandboxScorecard.overallLiveScore >= 70 : true) &&
     (syntheticScorecard ? syntheticScorecard.overallScore >= 80 : true);
 
   if (passedOverall) {

@@ -456,4 +456,69 @@ public class CrossFileAliasBooking : AuditableEntity {
     const be034 = violations.filter((v) => v.rule.startsWith("BE-034"));
     expect(be034.some((v) => v.message.includes("Navigation property 'AthleteFromGlobalAlias'") && v.message.includes("Athlete"))).toBe(true);
   });
+
+  it("flags primary constructor parameters, backing fields, and modelBuilder.Entity<T>() cross-module persistence leaks", () => {
+    const venueEntities = join(modulesDir, "Venue", "Venue.Domain", "Entities");
+    writeFileSync(
+      join(venueEntities, "PrimaryCtorAndBackingFieldBooking.cs"),
+      `namespace Venue.Domain.Entities;
+public class PrimaryCtorAndBackingFieldBooking(Athlete PrimaryAthlete) : AuditableEntity {
+    private readonly List<Athlete> _athletes = new();
+    private Athlete? _cachedAthlete;
+}
+`,
+      "utf-8"
+    );
+
+    const venuePersistence = join(modulesDir, "Venue", "Venue.Infrastructure", "Persistence");
+    mkdirSync(venuePersistence, { recursive: true });
+    writeFileSync(
+      join(venuePersistence, "ModelBuilderVenueDbContext.cs"),
+      `using Microsoft.EntityFrameworkCore;
+namespace Venue.Infrastructure.Persistence;
+public class ModelBuilderVenueDbContext : DbContext {
+    protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        modelBuilder.Entity<Athlete>().ToTable("athletes");
+    }
+}
+`,
+      "utf-8"
+    );
+
+    const violations = scanBackendModule(modulesDir, "Venue", "standard", tempRoot);
+    const be034 = violations.filter((v) => v.rule.startsWith("BE-034"));
+    expect(be034.some((v) => v.message.includes("Entity primary constructor") && v.message.includes("Athlete"))).toBe(true);
+    expect(be034.some((v) => v.message.includes("Backing field '_athletes'") && v.message.includes("Athlete"))).toBe(true);
+    expect(be034.some((v) => v.message.includes("Backing field '_cachedAthlete'") && v.message.includes("Athlete"))).toBe(true);
+    expect(be034.some((v) => v.message.includes("DbSet/Set for entity 'Athlete'"))).toBe(true);
+  });
+
+  it("does not raise false-positive critical BE-015 violations on intra-module navigation when UseLazyLoadingProxies is not used", () => {
+    const venueEntities = join(modulesDir, "Venue", "Venue.Domain", "Entities");
+    writeFileSync(
+      join(venueEntities, "NonProxyBooking.cs"),
+      `namespace Venue.Domain.Entities;
+public class NonProxyBooking : AuditableEntity {
+    public Guid CourtId { get; set; }
+    public Court CourtNavigation { get; set; } = null!;
+}
+`,
+      "utf-8"
+    );
+
+    const standardViolations = scanBackendModule(modulesDir, "Venue", "standard", tempRoot);
+    expect(standardViolations.filter((v) => v.rule.startsWith("BE-015"))).toHaveLength(0);
+
+    // When UseLazyLoadingProxies IS explicitly enabled in Infrastructure, BE-015 becomes critical
+    const venueInfra = join(modulesDir, "Venue", "Venue.Infrastructure");
+    writeFileSync(
+      join(venueInfra, "DependencyInjection.cs"),
+      `namespace Venue.Infrastructure;\npublic static class DependencyInjection {\n    // options.UseLazyLoadingProxies();\n}\n`,
+      "utf-8"
+    );
+    const proxyViolations = scanBackendModule(modulesDir, "Venue", "standard", tempRoot);
+    const be015 = proxyViolations.filter((v) => v.rule.startsWith("BE-015"));
+    expect(be015).toHaveLength(1);
+    expect(be015[0].severity).toBe("critical");
+  });
 });

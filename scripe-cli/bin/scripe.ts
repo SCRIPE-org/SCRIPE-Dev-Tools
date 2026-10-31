@@ -47,7 +47,9 @@ program
   .option("--no-errors", "Suppress error diagnostic callout boxes")
   .option("--no-summary", "Suppress executive audit scorecard")
   .option("-q, --quiet", "Quiet mode (suppress warnings and summaries)")
-  .option("-v, --verbose", "Enable verbose telemetry and output streams");
+  .option("-v, --verbose", "Enable verbose telemetry and output streams")
+  .option("-y, --confirm", "Bypass interactive confirmation prompts")
+  .option("--force", "Force execution without interactive confirmation prompts");
 
 // ── Universal Pre-Action Hook: Centered Hero Banner & Execution Context Card ──
 program.hook("preAction", (_thisCommand, actionCommand) => {

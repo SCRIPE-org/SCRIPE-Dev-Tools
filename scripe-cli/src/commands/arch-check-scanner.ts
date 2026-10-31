@@ -898,8 +898,12 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   // BE-000: AstraFlow-owned mediator and mapper only (MediatR/AutoMapper are retired)
   const backendFiles = [...findFiles(modDir, ".cs"), ...findFiles(modDir, ".csproj")];
+  let moduleUsesLazyLoadingProxies = false;
   for (const file of backendFiles) {
     const content = readFileSync(file, "utf-8");
+    if (content.includes("UseLazyLoadingProxies") || content.includes("Microsoft.EntityFrameworkCore.Proxies")) {
+      moduleUsesLazyLoadingProxies = true;
+    }
     if (/\busing\s+(MediatR|AutoMapper)\s*;/.test(content) || /PackageReference\s+Include="(?:MediatR|MediatR\.Contracts|AutoMapper|AutoMapper\.Extensions[^"]*)"/.test(content)) {
       violations.push({
         id: vid(),
@@ -987,11 +991,36 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
         }
       }
 
-      // 1b. Class base type / generic inheritance referencing another module's entity
-      const classHeaderRegex = /\bclass\s+\w+\s*:\s*([^{]+)/g;
+      // 1b. Class base type / generic inheritance or primary constructor referencing another module's entity
+      const classHeaderRegex = /\bclass\s+\w+(?:\s*\(([^)]*)\))?\s*(?::\s*([^{]+))?/g;
       let clsMatch: RegExpExecArray | null;
       while ((clsMatch = classHeaderRegex.exec(stripped)) !== null) {
-        const baseClause = clsMatch[1];
+        const primaryCtorParams = clsMatch[1] || "";
+        const baseClause = clsMatch[2] || "";
+        if (primaryCtorParams) {
+          for (const paramPart of primaryCtorParams.split(",").map(s => s.trim()).filter(Boolean)) {
+            const paramTokens = paramPart.split(/\s+/);
+            const paramTypeExpr = paramTokens.slice(0, -1).join(" ");
+            for (const candidate of extractCandidateTypeTokens(paramTypeExpr, fileAliases)) {
+              const targetModule = entityOwnership.get(candidate);
+              if (targetModule && targetModule !== "Core" && targetModule !== moduleName) {
+                const lineNum = getLineNumberAtOffset(stripped, clsMatch.index);
+                violations.push({
+                  id: vid(),
+                  severity: "critical",
+                  module: moduleName,
+                  rule: "BE-034: Cross-Module Persistence Navigation",
+                  message: `Entity primary constructor in ${file} references cross-module entity '${candidate}' from module '${targetModule}' (violates Modular Monolith physical decoupling)`,
+                  file: fullPath,
+                  line: lineNum,
+                  actual: (rawLines[lineNum - 1] || clsMatch[0]).trim(),
+                  expected: `Accept 'Guid ${candidate.charAt(0).toLowerCase() + candidate.slice(1)}Id' instead of cross-module entity '${candidate}'`,
+                  fix: `Replace cross-module entity parameter '${candidate}' with logical foreign key 'Guid'.`
+                });
+              }
+            }
+          }
+        }
         for (const basePart of baseClause.split(",").map(s => s.trim()).filter(Boolean)) {
           for (const candidate of extractCandidateTypeTokens(basePart, fileAliases)) {
             const targetModule = entityOwnership.get(candidate);
@@ -1010,6 +1039,33 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
                 fix: `Remove cross-module entity reference '${candidate}' from base class declaration.`
               });
             }
+          }
+        }
+      }
+
+      // 1c. Backing field declarations (private/protected/internal fields referencing cross-module entities)
+      const backingFieldRegex = /\b(?:private|protected|internal)\s+(?:readonly\s+)?([\w.<>?[\],\s]+?)\s+(_?\w+)\s*(?:=\s*[^;]+)?;/g;
+      let bfMatch: RegExpExecArray | null;
+      while ((bfMatch = backingFieldRegex.exec(stripped)) !== null) {
+        const fieldTypeExpr = bfMatch[1].trim();
+        const fieldName = bfMatch[2].trim();
+        if (fieldTypeExpr === "Guid" || fieldTypeExpr === "System.Guid") continue;
+        for (const candidate of extractCandidateTypeTokens(fieldTypeExpr, fileAliases)) {
+          const targetModule = entityOwnership.get(candidate);
+          if (targetModule && targetModule !== "Core" && targetModule !== moduleName) {
+            const lineNum = getLineNumberAtOffset(stripped, bfMatch.index);
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-034: Cross-Module Persistence Navigation",
+              message: `Backing field '${fieldName}' of type '${fieldTypeExpr}' in ${file} references entity '${candidate}' from module '${targetModule}' (violates Modular Monolith physical decoupling)`,
+              file: fullPath,
+              line: lineNum,
+              actual: (rawLines[lineNum - 1] || bfMatch[0]).trim(),
+              expected: `private Guid _${candidate.charAt(0).toLowerCase() + candidate.slice(1)}Id;`,
+              fix: `Remove cross-module entity backing field '${fieldName}'. Store only logical Guid IDs.`
+            });
           }
         }
       }
@@ -1074,18 +1130,20 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
               fix: `Remove physical navigation property. Use logical foreign key 'public Guid ${targetEntity}Id { get; set; }' and query cross-module data synchronously via I${targetEntity}Contract or asynchronously via Outbox events.`
             });
           } else {
-            if (!isVirtual) {
+            if (!isVirtual && (moduleUsesLazyLoadingProxies || depth === "deep")) {
               violations.push({
                 id: vid(),
-                severity: "critical",
+                severity: moduleUsesLazyLoadingProxies ? "critical" : "info",
                 module: moduleName,
                 rule: "BE-015: Virtual Navigation",
-                message: `Navigation property '${propName}' of type '${cleanType}' in ${file} must be marked as virtual`,
+                message: moduleUsesLazyLoadingProxies
+                  ? `Navigation property '${propName}' of type '${cleanType}' in ${file} must be marked as virtual because UseLazyLoadingProxies is enabled`
+                  : `Navigation property '${propName}' of type '${cleanType}' in ${file} omits 'virtual' (optional since SCRIPE uses AsNoTracking() + explicit Select projections without lazy-loading proxies)`,
                 file: fullPath,
                 line: lineNum,
                 actual: actualSnippet,
                 expected: `public virtual ${cleanType} ${propName} { get; set; }`,
-                fix: `Add the 'virtual' keyword to allow Entity Framework lazy loading proxies`
+                fix: `Optional unless EF Core lazy-loading proxies (UseLazyLoadingProxies) are enabled.`
               });
             }
 
@@ -1424,11 +1482,11 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     const fileAliases = parseCSharpTypeAliases(strippedFile, moduleGlobalAliases);
     const rawLines = rawContent.split(/\r?\n/);
 
-    // Check DbSet<CrossModuleEntity> or .Set<CrossModuleEntity>()
-    const dbSetRegex = /(?:\bDbSet<\s*([\w.]+)\s*>|\.Set<\s*([\w.]+)\s*>\s*\()/g;
+    // Check DbSet<CrossModuleEntity>, .Set<CrossModuleEntity>(), or modelBuilder.Entity<CrossModuleEntity>()
+    const dbSetRegex = /(?:\bDbSet<\s*([\w.]+)\s*>|\.Set<\s*([\w.]+)\s*>\s*\(|\bmodelBuilder\s*\.\s*Entity<\s*([\w.]+)\s*>\s*\()/g;
     let dsMatch: RegExpExecArray | null;
     while ((dsMatch = dbSetRegex.exec(strippedFile)) !== null) {
-      const targetEntity = resolveSimpleEntityType(dsMatch[1] || dsMatch[2] || "", fileAliases);
+      const targetEntity = resolveSimpleEntityType(dsMatch[1] || dsMatch[2] || dsMatch[3] || "", fileAliases);
       const targetModule = entityOwnership.get(targetEntity);
       if (targetModule && targetModule !== "Core" && targetModule !== moduleName) {
         const lineNum = getLineNumberAtOffset(strippedFile, dsMatch.index);

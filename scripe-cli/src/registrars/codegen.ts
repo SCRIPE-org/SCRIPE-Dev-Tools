@@ -133,7 +133,8 @@ export function registerCodegenCommands(program: Command): void {
     .action((m, n, o) => newZustandStoreCommand(m, n, o));
 
   program.command("new-contract").description("Generate a cross-module read contract (interface + summary record)")
-    .argument("<module>", "Owning module").argument("<name>", "Contract name (e.g., Customer)")
+    .argument("<module>", "Owning module").argument("<name>", "Contract name (e.g., Customer or ICustomerContract)")
+    .option("-p, --properties <props>", "Optional summary record properties")
     .option("--dry-run", "Preview files")
     .action((m, n, o) => newContractCommand(m, n, o));
 
@@ -158,6 +159,7 @@ export function registerCodegenCommands(program: Command): void {
   program.command("evolve-entity").description("Add properties to an existing entity and EF configuration; run required schema changes through scripe db. Search-index/backfill policy is module-owned; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")
     .requiredOption("-p, --properties <props>", "New property definitions")
+    .option("--migrate", "Prepare migration command hint after evolving entity")
     .option("--dry-run", "Preview changes")
     .action((m, e, o) => evolveEntityCommand(m, e, o));
 
