@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { loadConfig } from "../src/config/scripe-config.js";
+import { createIsolatedConfig, loadConfig } from "../src/config/scripe-config.js";
 import { generateBackendModule } from "../src/generators/backend/module-generator.js";
 import { generateBackendFeature } from "../src/generators/backend/feature-generator.js";
 import { generateFrontendModule } from "../src/generators/frontend/module-generator.js";
@@ -15,13 +15,7 @@ describe("SCRIPE Agentic Engineering System v6.0 Acceptance Scenarios", () => {
   it("Scenario 1: Scaffolds clean 3-project module boundary in disposable workspace", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-acc-s1-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
-      config.paths.backend.hostDir = join(config.paths.backend.root, "src", "Host", "API");
-      config.paths.backend.solutionFile = join(config.paths.backend.root, "SCRIPE-Backend.slnx");
-      config.paths.backend.apiCsproj = join(config.paths.backend.hostDir, "API.csproj");
-      config.paths.backend.moduleRegistrationCs = join(config.paths.backend.hostDir, "ModuleRegistration.cs");
+      const config = createIsolatedConfig(root);
 
       await generateBackendModule("Tournament", config, false, {
         entityName: "Match",
@@ -47,13 +41,7 @@ describe("SCRIPE Agentic Engineering System v6.0 Acceptance Scenarios", () => {
   it("Scenario 2: Scaffolds end-to-end CRUD feature returning Result<T> without business exceptions", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-acc-s2-"));
     try {
-      const config = loadConfig();
-      config.paths.backend.root = join(root, "backend");
-      config.paths.backend.modulesDir = join(config.paths.backend.root, "src", "Modules");
-      config.paths.backend.hostDir = join(config.paths.backend.root, "src", "Host", "API");
-      config.paths.backend.solutionFile = join(config.paths.backend.root, "SCRIPE-Backend.slnx");
-      config.paths.backend.apiCsproj = join(config.paths.backend.hostDir, "API.csproj");
-      config.paths.backend.moduleRegistrationCs = join(config.paths.backend.hostDir, "ModuleRegistration.cs");
+      const config = createIsolatedConfig(root);
 
       // Generate base module first
       await generateBackendModule("Tournament", config, false, { entityName: "Match" });
@@ -132,9 +120,7 @@ describe("SCRIPE Agentic Engineering System v6.0 Acceptance Scenarios", () => {
   it("Scenario 5: Generates frontend sub-module following MVVM and @core/ui/* mandate", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-acc-s5-"));
     try {
-      const config = loadConfig();
-      config.paths.frontend.root = join(root, "frontend");
-      config.paths.frontend.modulesDir = join(config.paths.frontend.root, "src", "modules");
+      const config = createIsolatedConfig(root);
       mkdirSync(config.paths.frontend.modulesDir, { recursive: true });
 
       // Generate frontend module first
@@ -189,4 +175,46 @@ describe("SCRIPE Agentic Engineering System v6.0 Acceptance Scenarios", () => {
     expect(manifest.statusCounts["KNOWN_STUB"]).toBe(2);
     expect(manifest.statusCounts["KNOWN_DEFECT"]).toBe(2);
   });
+
+  it("Scenario 7: Guarantees generator tests using createIsolatedConfig never write into live SCRIPE product directories", async () => {
+    const liveConfig = loadConfig();
+    const watchedFiles = [
+      join(liveConfig.paths.frontend.coreDir, "common", "types", "permissions.ts"),
+      join(liveConfig.paths.frontend.coreDir, "services", "api-factory.ts"),
+      join(liveConfig.paths.frontend.root, ".env.example"),
+      liveConfig.paths.backend.solutionFile,
+      liveConfig.paths.backend.apiCsproj,
+      liveConfig.paths.backend.moduleRegistrationCs,
+    ].filter((p) => existsSync(p));
+
+    const beforeSnapshots = new Map<string, string>(
+      watchedFiles.map((p) => [p, readFileSync(p, "utf8")])
+    );
+
+    const root = mkdtempSync(join(tmpdir(), "scripe-acc-isolation-"));
+    try {
+      const isolated = createIsolatedConfig(root);
+      expect(isolated.rootDir).toBe(root);
+      expect(isolated.paths.backend.root.startsWith(root)).toBe(true);
+      expect(isolated.paths.frontend.root.startsWith(root)).toBe(true);
+      expect(isolated.paths.frontend.appDir.startsWith(root)).toBe(true);
+      expect(isolated.paths.frontend.coreDir.startsWith(root)).toBe(true);
+      expect(isolated.paths.frontend.localesDir.startsWith(root)).toBe(true);
+
+      await generateBackendModule("SandboxCheck", isolated, false, { entityName: "Probe" });
+      await generateFrontendModule("SandboxCheck", isolated, false);
+      const props = parseProperties("Label:string:required");
+      await generateBackendFeature("SandboxCheck", "Probe", props, isolated, false);
+      await generateFrontendFeature("SandboxCheck", "Probe", props, isolated, false);
+
+      for (const [filePath, beforeContent] of beforeSnapshots.entries()) {
+        expect(readFileSync(filePath, "utf8")).toBe(beforeContent);
+      }
+      expect(existsSync(join(liveConfig.paths.frontend.appDir, "(modules)", "sandbox-check"))).toBe(false);
+      expect(existsSync(join(liveConfig.paths.backend.modulesDir, "SandboxCheck"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
+

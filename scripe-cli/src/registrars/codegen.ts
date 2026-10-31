@@ -19,6 +19,9 @@ export function registerCodegenCommands(program: Command): void {
     .option("-t, --type <type>", "Operation type: command | query (default: command)", "command")
     .option("-p, --properties <props>", "Properties (e.g., 'CourtId:Guid,Notes:string?')")
     .option("-r, --returns <type>", "Return type for Result<T> (default: Guid for command, object for query)")
+    .option("-f, --feature <feature>", "Feature sub-folder under Commands/Queries")
+    .option("--row-version", "Include byte[] RowVersion concurrency token on command")
+    .option("--cache-invalidate", "Implement IInvalidatesCache on command")
     .option("--dry-run", "Preview files without writing to disk")
     .action(async (m, n, o) => { await newCqrsCommand(m, n, o); });
   program.command("new-event").description("Generate an event contract + logging handler only. Producer transaction and consequential consumer Inbox dedup are module-owned; see docs/shared-foundations-generation.md.")
@@ -109,8 +112,9 @@ export function registerCodegenCommands(program: Command): void {
   program.command("new-job").description("Generate background job class")
     .argument("<module>", "Module name").argument("<name>", "Job name")
     .option("-s, --schedule <cron>", "Cron schedule", "0 3 * * *")
+    .option("--cron <cron>", "Cron schedule alias (matches cli-tools.md)")
     .option("--dry-run", "Preview files")
-    .action((m, n, o) => newJobCommand(m, n, o));
+    .action((m, n, o) => newJobCommand(m, n, { ...o, schedule: o.cron || o.schedule }));
 
   program.command("new-integration-test").description("Generate integration test project")
     .argument("<module>", "Module name")

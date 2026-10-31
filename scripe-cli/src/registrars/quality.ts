@@ -11,9 +11,10 @@ import { evalAgentCommand } from "../commands/eval-agent.js";
 
 export function registerQualityCommands(program: Command): void {
   program.command("eval-agent").description("Evaluate agent capabilities, discovery accuracy, and safety against benchmark suite")
-    .option("--mode <mode>", "Evaluation mode: synthetic, live, or all", "synthetic")
-    .option("--live", "Run live transcript and session evaluation")
-    .option("--transcript <path>", "Path to transcript JSONL file for live scoring")
+    .option("--mode <mode>", "Evaluation mode: synthetic, transcript, live, or all", "synthetic")
+    .option("--live", "Run live session / transcript evaluation")
+    .option("--transcript <path>", "Path to transcript JSONL file or directory for historical trace scoring")
+    .option("--headless", "Invoke fresh headless agy.exe session for live evaluation")
     .option("--suite <name>", "Benchmark suite name")
     .option("--out <file>", "Save JSON scorecard to file")
     .option("--json", "Emit structured JSON scorecard")
@@ -21,10 +22,11 @@ export function registerQualityCommands(program: Command): void {
 
   program.command("test").description("Run tests")
     .argument("[target]", "frontend | backend | docs | mobile | e2e (default: all)")
+    .option("-a, --all", "Run all test suites across backend and frontend")
     .option("--coverage", "With coverage report")
     .option("--watch", "Watch mode")
     .option("--verbose", "Verbose output")
-    .action((target, opts) => runTestsCommand(target, opts));
+    .action((target, opts) => runTestsCommand(opts.all ? "all" : target, opts));
 
   program.command("lint").description("Lint code (oxlint for TypeScript, Roslynator for C#)")
     .argument("[target]", "frontend | backend | docs (default: all)")
@@ -67,7 +69,7 @@ export function registerQualityCommands(program: Command): void {
     .action((suite, opts) => e2eCommand(suite, opts));
 
   // ── Packages ──
-  program.command("add").description("Add packages to frontend, backend, or CLI")
+  program.command("add").alias("add-pkg").description("Add packages to frontend, backend, or CLI")
     .argument("<target>", "frontend | backend | cli")
     .argument("<packages...>", "Package names to add")
     .option("-D, --dev", "Dev dependency (frontend only)")

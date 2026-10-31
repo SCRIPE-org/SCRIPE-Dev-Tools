@@ -119,7 +119,7 @@ export function registerEnterpriseCommands(program: Command): void {
     .action((opts) => permissionsAuditCommand(opts));
 
   // ── Tenants ──
-  const tenant = program.command("tenant").description("Multi-tenant management");
+  const tenant = program.command("tenant").alias("tenants").description("Multi-tenant management");
   tenant.command("list").description("List all tenants")
     .option("--json", "JSON output")
     .action((opts) => tenantListCommand(opts));

@@ -365,6 +365,7 @@ export function wireGatewayDockerEnv(dockerPath: string, naming: NamingContext):
  * Wire frontend .env and .env.example with module-specific API URL.
  */
 export function wireFrontendEnv(frontendRoot: string, naming: NamingContext, port?: number): void {
+  if (!existsSync(frontendRoot)) return;
   const envPath = join(frontendRoot, ".env");
   const envExamplePath = join(frontendRoot, ".env.example");
   const envVarName = `NEXT_PUBLIC_${naming.name.toUpperCase()}_API_URL`;

@@ -1,7 +1,7 @@
 {
   "version": "5.0.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-10-30T00:20:42.421Z",
+  "generatedAt": "2026-10-31T00:31:52.462Z",
   "totalNamespaces": 105,
   "totalLeafCommands": 176,
   "tierCounts": {
@@ -37,7 +37,9 @@
       "name": "add",
       "fullName": "scripe add",
       "description": "Add packages to frontend, backend, or CLI",
-      "aliases": [],
+      "aliases": [
+        "add-pkg"
+      ],
       "arguments": [
         {
           "name": "target",
@@ -4007,10 +4009,43 @@
       "id": "scripe_eval-agent",
       "name": "eval-agent",
       "fullName": "scripe eval-agent",
-      "description": "Run synthetic agent evaluation benchmarks and emit scorecard",
+      "description": "Evaluate agent capabilities, discovery accuracy, and safety against benchmark suite",
       "aliases": [],
       "arguments": [],
       "options": [
+        {
+          "flags": "--mode <mode>",
+          "long": "--mode",
+          "description": "Evaluation mode: synthetic, transcript, live, or all",
+          "required": true,
+          "optional": false,
+          "bool": false,
+          "defaultValue": "synthetic"
+        },
+        {
+          "flags": "--live",
+          "long": "--live",
+          "description": "Run live session / transcript evaluation",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--transcript <path>",
+          "long": "--transcript",
+          "description": "Path to transcript JSONL file or directory for historical trace scoring",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--headless",
+          "long": "--headless",
+          "description": "Invoke fresh headless agy.exe session for live evaluation",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
         {
           "flags": "--suite <name>",
           "long": "--suite",
@@ -5004,6 +5039,31 @@
           "bool": false
         },
         {
+          "flags": "-f, --feature <feature>",
+          "short": "-f",
+          "long": "--feature",
+          "description": "Feature sub-folder under Commands/Queries",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--row-version",
+          "long": "--row-version",
+          "description": "Include byte[] RowVersion concurrency token on command",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--cache-invalidate",
+          "long": "--cache-invalidate",
+          "description": "Implement IInvalidatesCache on command",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview files without writing to disk",
@@ -5495,6 +5555,14 @@
           "optional": false,
           "bool": false,
           "defaultValue": "0 3 * * *"
+        },
+        {
+          "flags": "--cron <cron>",
+          "long": "--cron",
+          "description": "Cron schedule alias (matches cli-tools.md)",
+          "required": true,
+          "optional": false,
+          "bool": false
         },
         {
           "flags": "--dry-run",
@@ -7558,6 +7626,15 @@
         }
       ],
       "options": [
+        {
+          "flags": "-a, --all",
+          "short": "-a",
+          "long": "--all",
+          "description": "Run all test suites across backend and frontend",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
         {
           "flags": "--coverage",
           "long": "--coverage",
