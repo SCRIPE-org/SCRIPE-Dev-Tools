@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const triMaterialTheme: CliTheme = {
+  id: "tri-material",
+  directionNumber: 8,
+  name: "SCRIPE Tri-Material Relay Monolith",
+  tagline: "The Authentic Flagship SCRIPE Relay Grid Master Mark",
+  philosophy:
+    "The authentic tier-1 brand mark of SCRIPE. Exact tri-material harmony from the Relay Grid: Signal Lime #C6FF00 (live active signal), Mineral Silver #D7D8D6 (titanium contrast), and Graphite Slate #3F4347 (structural carbon frame) on Deep Void #050506.",
+  colors: {
+    primary: (text: string) => chalk.hex("#C6FF00").bold(text),
+    secondary: (text: string) => chalk.hex("#D7D8D6")(text),
+    accent: (text: string) => chalk.hex("#FFFFFF").bold(text),
+    muted: (text: string) => chalk.hex("#71717A")(text),
+    success: (text: string) => chalk.hex("#C6FF00").bold(text),
+    warning: (text: string) => chalk.hex("#FBBF24").bold(text),
+    error: (text: string) => chalk.hex("#EF4444").bold(text),
+    border: (text: string) => chalk.hex("#3F4347")(text),
+    text: (text: string) => chalk.hex("#F7F8F5")(text),
+    highlight: (text: string) => chalk.hex("#C6FF00").bold(text),
+    badge: (text: string) => chalk.bgHex("#C6FF00").hex("#0D0D0E").bold(` ${text} `),
+  },
+  glyphs: {
+    bullet: "◆",
+    bulletSub: "▌",
+    success: "■ ✓",
+    warning: "▲ ⚠",
+    error: "▼ ✗",
+    info: "◈",
+    pending: "░",
+    progressFill: "█",
+    progressEmpty: "░",
+    diamond: "◆",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "▛",
+    topRight: "▜",
+    bottomLeft: "▙",
+    bottomRight: "▟",
+    horizontal: "━",
+    vertical: "▌",
+    ruleCappedLeft: "▛▀ ",
+    ruleCappedRight: " ▀▜",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "▛  S C R I P E   T R I - M A T E R I A L   R E L A Y  ▜",
+    "Signal Lime • Mineral Silver • Graphite Slate • Sovereign OS",
+  ],
+};

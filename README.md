@@ -161,7 +161,7 @@ Create a new full-stack module (backend 3-project structure + frontend module).
 
 | File Modified | What's Added |
 |---|---|
-| `SCRIPE-Backend.sln` | 3 project references with VS GUIDs |
+| `SCRIPE-Backend.slnx` | 3 project references with VS GUIDs |
 | `API.csproj` | `<ProjectReference>` entries for Domain/Application/Infrastructure |
 | `Program.cs` | `using` + conditional module registration block |
 | `appsettings.json` | `Database.Modules.{Module}` connection string + `ServiceDiscovery.Services.{Module}` URL |

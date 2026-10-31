@@ -1,17 +1,241 @@
+{{#if isDdd}}
+using System.ComponentModel.DataAnnotations;
+using Core.Domain.Abstractions;
 using Core.Domain.Primitives;
+using {{module.name}}.Domain.Events;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Domain.Entities;
 
 /// <summary>
-      /// {{entity.name}} entity
-      /// </summary>
-public class {{entity.name}} : AuditableEntity<Guid>
-      {
-      {{#each properties}}
-      public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} =
+/// {{entity.name}} DDD Aggregate Root
+/// </summary>
+{{#if gdprRetention}}
+[GdprRetention({{gdprRetention.days}}, AnonymizePii = {{#if gdprRetention.anonymizePii}}true{{else}}false{{/if}})]
+{{/if}}
+public class {{entity.name}} : AggregateRoot<Guid>{{#if optimisticConcurrency}}, IConcurrencyAwareEntity{{/if}}{{#if multiTenant}}, ITenantAwareEntity{{else if hasTenantScope}}, ITenantAwareEntity{{else if (eq rowFilter "TenantOnly")}}, ITenantAwareEntity{{else if (eq rowFilter "TenantAndOwner")}}, ITenantAwareEntity{{/if}}{{#if (or (eq rowFilter "OwnerOnly") (eq rowFilter "TenantAndOwner"))}}, IOwnerScopedEntity{{/if}}{{#if (or (eq rowFilter "Department") (eq rowFilter "DepartmentScoped"))}}, IDepartmentScopedEntity{{/if}}
+{
+    // Private parameterless constructor for EF Core materialization
+    private {{entity.name}}() { }
+
+    {{#if multiTenant}}
+    public Guid? TenantId { get; set; }
+    {{else if hasTenantScope}}
+    {{#if generateTenantIdProperty}}
+    public Guid? TenantId { get; set; }
+    {{/if}}
+    {{else if generateTenantIdProperty}}
+    public Guid? TenantId { get; set; }
+    {{/if}}
+    {{#if (or (eq rowFilter "Department") (eq rowFilter "DepartmentScoped"))}}
+    public Guid? DepartmentId { get; set; }
+    {{/if}}
+    {{#if optimisticConcurrency}}
+    public byte[]? RowVersion { get; private set; }
+    public void AdvanceRowVersion() => RowVersion = Guid.NewGuid().ToByteArray();
+    {{/if}}
+
+    {{#each properties}}
+    {{#if formula}}
+    public {{csharpType}} {{name}} => {{formula}};
+    {{else}}
+    {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
+    [AuditRedacted]
+    {{/if}}
+    {{#if isRequired}}
+    [Required]
+    {{/if}}
+    {{#if isEmail}}
+    [EmailAddress]
+    {{/if}}
+    {{#if hasMaxLength}}
+    [MaxLength({{maxLengthValue}})]
+    {{/if}}
+    {{#if hasMinLength}}
+    [MinLength({{minLengthValue}})]
+    {{/if}}
+    {{#if hasRange}}
+    [Range({{rangeMin}}, {{rangeMax}})]
+    {{/if}}
+    {{#if hasRegexPattern}}
+    [RegularExpression(@"{{regexPattern}}")]
+    {{/if}}
+    public {{csharpType}} {{name}} { get; private set; }{{#if hasDefaultValue}} = {{csharpDefaultValue}};{{else if (eq csharpType "string")}} = string.Empty;{{/if}}
+    {{#if isPhysicalFk}}
+    public virtual {{fkEntity}} {{fkEntity}}Navigation { get; private set; } = null!;
+    {{/if}}
+    {{/if}}
+    {{/each}}
+    {{#each relations}}
+    {{#if isCrossModule}}
+    /// <remarks>Cross-module logical reference to {{target.module}}.{{target.entity}} (Guid only, no physical FK)</remarks>
+    public Guid{{#unless required}}?{{/unless}} {{name}}Id { get; private set; }
+    {{else if (eq kind "OneToMany")}}
+    public virtual ICollection<{{target.entity}}> {{name}} { get; private set; } = new List<{{target.entity}}>();
+    {{else}}
+    public Guid{{#unless required}}?{{/unless}} {{name}}Id { get; private set; }
+    public virtual {{target.entity}}{{#unless required}}?{{/unless}} {{name}}Navigation { get; private set; } = null!;
+    {{/if}}
+    {{/each}}
+
+    /// <summary>
+    /// Factory method for creating a new {{entity.name}} aggregate instance.
+    /// </summary>
+    public static {{entity.name}} Create(
+        {{#if writeProperties}}
+        {{#each writeProperties}}
+        {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
+        {{/each}}
+        {{else}}
+        {{#each properties}}
+        {{#unless formula}}
+        {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
+        {{/unless}}
+        {{/each}}
+        {{/if}}
+    )
+    {
+        var entity = new {{entity.name}}
+        {
+            Id = Guid.NewGuid(),
+            {{#if writeProperties}}
+            {{#each writeProperties}}
+            {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}},
+            {{/each}}
+            {{else}}
+            {{#each properties}}
+            {{#unless formula}}
+            {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}},
+            {{/unless}}
+            {{/each}}
+            {{/if}}
+        };
+
+        entity.AddDomainEvent(new {{entity.name}}CreatedEvent(entity.Id));
+        return entity;
+    }
+
+    /// <summary>
+    /// Updates the details of {{entity.name}} and raises a domain update event.
+    /// </summary>
+    public void UpdateDetails(
+        {{#if writeProperties}}
+        {{#each writeProperties}}
+        {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
+        {{/each}}
+        {{else}}
+        {{#each properties}}
+        {{#unless formula}}
+        {{csharpType}} {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}}{{#unless @last}},{{/unless}}
+        {{/unless}}
+        {{/each}}
+        {{/if}}
+    )
+    {
+        {{#if writeProperties}}
+        {{#each writeProperties}}
+        {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}};
+        {{/each}}
+        {{else}}
+        {{#each properties}}
+        {{#unless formula}}
+        {{name}} = {{#if camelName}}{{camelName}}{{else}}{{lowerFirst name}}{{/if}};
+        {{/unless}}
+        {{/each}}
+        {{/if}}
+
+        AddDomainEvent(new {{entity.name}}UpdatedEvent(Id));
+    }
+    {{#each properties}}
+    {{#if isEnum}}
+
+    /// <summary>
+    /// Transitions {{../name}} {{name}} to a new state and registers domain event.
+    /// </summary>
+    public void Transition{{name}}({{csharpType}} new{{name}})
+    {
+        {{name}} = new{{name}};
+        AddDomainEvent(new {{../entity.name}}UpdatedEvent(Id));
+    }
+    {{/if}}
+    {{/each}}
+{{{stateMachineCode}}}
+}
+{{else}}
+using System.ComponentModel.DataAnnotations;
+using Core.Domain.Abstractions;
+using Core.Domain.Primitives;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
+
+namespace {{module.name}}.Domain.Entities;
+
+{{#if gdprRetention}}
+[GdprRetention({{gdprRetention.days}}, AnonymizePii = {{#if gdprRetention.anonymizePii}}true{{else}}false{{/if}})]
+{{/if}}
+public class {{entity.name}} : AuditableEntity<Guid>{{#if optimisticConcurrency}}, IConcurrencyAwareEntity{{/if}}{{#if multiTenant}}, ITenantAwareEntity{{else if hasTenantScope}}, ITenantAwareEntity{{else if (eq rowFilter "TenantOnly")}}, ITenantAwareEntity{{else if (eq rowFilter "TenantAndOwner")}}, ITenantAwareEntity{{/if}}{{#if (or (eq rowFilter "OwnerOnly") (eq rowFilter "TenantAndOwner"))}}, IOwnerScopedEntity{{/if}}{{#if (or (eq rowFilter "Department") (eq rowFilter "DepartmentScoped"))}}, IDepartmentScopedEntity{{/if}}
+{
+    {{#if multiTenant}}
+    public Guid? TenantId { get; set; }
+    {{else if hasTenantScope}}
+    {{#if generateTenantIdProperty}}
+    public Guid? TenantId { get; set; }
+    {{/if}}
+    {{else if generateTenantIdProperty}}
+    public Guid? TenantId { get; set; }
+    {{/if}}
+    {{#if (or (eq rowFilter "Department") (eq rowFilter "DepartmentScoped"))}}
+    public Guid? DepartmentId { get; set; }
+    {{/if}}
+    {{#if optimisticConcurrency}}
+    public byte[]? RowVersion { get; private set; }
+    public void AdvanceRowVersion() => RowVersion = Guid.NewGuid().ToByteArray();
+    {{/if}}
+    {{#each properties}}
+    {{#if formula}}
+    public {{csharpType}} {{name}} => {{formula}};
+    {{else}}
+    {{#if isPii}}/// <remarks>PII - excluded from list responses; mask in logs and UI.</remarks>
+    [AuditRedacted]
+    {{/if}}
+    {{#if isRequired}}
+    [Required]
+    {{/if}}
+    {{#if isEmail}}
+    [EmailAddress]
+    {{/if}}
+    {{#if hasMaxLength}}
+    [MaxLength({{maxLengthValue}})]
+    {{/if}}
+    {{#if hasMinLength}}
+    [MinLength({{minLengthValue}})]
+    {{/if}}
+    {{#if hasRange}}
+    [Range({{rangeMin}}, {{rangeMax}})]
+    {{/if}}
+    {{#if hasRegexPattern}}
+    [RegularExpression(@"{{regexPattern}}")]
+    {{/if}}
+    public {{csharpType}} {{name}} { get; set; }{{#if hasDefaultValue}} = {{csharpDefaultValue}};{{else if (eq csharpType "string")}} =
       null!;{{/if}}
-      {{#if isForeignKey}}
-      public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;
-      {{/if}}
-      {{/each}}
-      }
+    {{#if isPhysicalFk}}
+    public virtual {{fkEntity}} {{fkEntity}}Navigation { get; set; } = null!;
+    {{/if}}
+    {{/if}}
+    {{/each}}
+    {{#each relations}}
+    {{#if isCrossModule}}
+    /// <remarks>Cross-module logical reference to {{target.module}}.{{target.entity}} (Guid only, no physical FK)</remarks>
+    public Guid{{#unless required}}?{{/unless}} {{name}}Id { get; set; }
+    {{else if (eq kind "OneToMany")}}
+    public virtual ICollection<{{target.entity}}> {{name}} { get; set; } = new List<{{target.entity}}>();
+    {{else}}
+    public Guid{{#unless required}}?{{/unless}} {{name}}Id { get; set; }
+    public virtual {{target.entity}}{{#unless required}}?{{/unless}} {{name}}Navigation { get; set; } = null!;
+    {{/if}}
+    {{/each}}
+}
+{{/if}}

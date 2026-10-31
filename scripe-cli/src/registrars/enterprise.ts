@@ -8,9 +8,13 @@ import { localeAddCommand, localeSyncCommand } from "../commands/advanced.js";
 import { localeStatsCommand, localeFixUndefinedCommand, localeExportCommand } from "../commands/locale-commands.js";
 import { envInitCommand, envValidateCommand, envGenerateCommand } from "../commands/env.js";
 import { secretsGenerateCommand, auditCommand } from "../commands/security.js";
-import { tenantListCommand, tenantCloneCommand, tenantExportCommand, cacheFlushCommand, cacheStatsCommand, webhookTestCommand, featureToggleCommand, featureListCommand, licenseCheckCommand, secretScanCommand, corsCheckCommand, permissionsAuditCommand } from "../commands/enterprise.js";
+import { tenantListCommand, tenantCloneCommand, tenantExportCommand, tenantVerifyCommand, cacheFlushCommand, cacheStatsCommand, webhookTestCommand, featureToggleCommand, featureListCommand, licenseCheckCommand, secretScanCommand, corsCheckCommand, permissionsAuditCommand } from "../commands/enterprise.js";
+
+import { registerThemeCommands } from "../commands/theme.js";
 
 export function registerEnterpriseCommands(program: Command): void {
+  // ── Visual UI Themes (5 Directions) ──
+  registerThemeCommands(program);
   // ── Localization ──
   program.command("validate-locales").description("Deep locale health audit: parity, usage, and dead key detection")
     .option("--docs", "Also check docs 7-language parity")
@@ -96,6 +100,7 @@ export function registerEnterpriseCommands(program: Command): void {
 
   program.command("license").description("License management")
     .command("check")
+    .description("Audit dependency licenses against permissive commercial standards")
     .action(() => licenseCheckCommand());
 
   program.command("secret-scan").description("Scan for accidentally committed secrets")
@@ -103,19 +108,26 @@ export function registerEnterpriseCommands(program: Command): void {
 
   program.command("cors").description("CORS configuration")
     .command("check")
+    .description("Verify allowed CORS origins, headers, and preflight response rules")
     .option("--url <url>", "Target URL")
     .action((opts) => corsCheckCommand(opts));
 
   program.command("permissions").description("Permission management")
     .command("audit")
+    .description("Audit module permissions and detect unmapped or orphaned permission keys")
     .option("-m, --module <name>", "Specific module")
     .action((opts) => permissionsAuditCommand(opts));
 
   // ── Tenants ──
-  const tenant = program.command("tenant").description("Multi-tenant management");
+  const tenant = program.command("tenant").alias("tenants").description("Multi-tenant management");
   tenant.command("list").description("List all tenants")
     .option("--json", "JSON output")
     .action((opts) => tenantListCommand(opts));
+  tenant.command("verify").description("Audit multi-tenant boundary and EF query filters across modules")
+    .option("-m, --module <name>", "Specific module")
+    .option("--strict", "Strict mode (fails on un-scoped entities)")
+    .option("--json", "JSON output")
+    .action((opts) => tenantVerifyCommand(opts));
   tenant.command("clone").description("Deep clone a tenant for debugging")
     .argument("<id>", "Tenant ID")
     .option("--target <env>", "Target environment", "dev")
@@ -128,6 +140,12 @@ export function registerEnterpriseCommands(program: Command): void {
 
   // ── Cache ──
   const cache = program.command("cache").description("Redis cache management");
+  cache.command("clear").description("Flush/clear cache keys (alias for flush)")
+    .option("--tenant <id>", "Tenant-specific flush")
+    .option("--prefix <key>", "Key prefix to flush")
+    .option("--all", "Flush entire cache")
+    .action((opts) => cacheFlushCommand(opts));
+
   cache.command("flush").description("Flush cache keys")
     .option("--tenant <id>", "Tenant-specific flush")
     .option("--prefix <key>", "Key prefix to flush")
@@ -139,6 +157,7 @@ export function registerEnterpriseCommands(program: Command): void {
   // ── Webhooks & Features ──
   program.command("webhook").description("Webhook management")
     .command("test")
+    .description("Dispatch test webhook event payload to configured endpoint")
     .argument("<event-type>", "Event type to dispatch")
     .option("--url <url>", "Target webhook URL")
     .action((eventType, opts) => webhookTestCommand(eventType, opts));

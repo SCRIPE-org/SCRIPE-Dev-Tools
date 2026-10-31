@@ -10,6 +10,7 @@
 import { exec } from "child_process";
 import { promisify } from "util";
 import { join } from "path";
+import { existsSync, readdirSync } from "fs";
 import { saveToHistory } from "./arch-rules/history.js";
 import type { ArchCheckReport } from "./arch-rules/report-builder.js";
 
@@ -34,6 +35,30 @@ function overallExplanation(score: number, report: { criticalCount: number; warn
   return `Critical architectural issues detected. Immediate attention required on layer boundaries and dependency direction before adding new features.`;
 }
 
+function resolveCliScript(scripeRoot: string): string {
+  const candidates = [
+    join(scripeRoot, "SCRIPE-Dev-Tools", "scripe-cli", "dist", "bin", "scripe.js"),
+    join(scripeRoot, "tools", "scripe-cli", "dist", "bin", "scripe.js"),
+  ];
+  for (const cand of candidates) {
+    if (existsSync(cand)) return cand;
+  }
+  try {
+    const devToolsDir = join(scripeRoot, "SCRIPE-Dev-Tools");
+    if (existsSync(devToolsDir)) {
+      const toolEntries = readdirSync(devToolsDir);
+      const cliFolder = toolEntries.find((e: string) => e.endsWith("-cli"));
+      if (cliFolder) {
+        const p = join(devToolsDir, cliFolder, "dist", "bin", "scripe.js");
+        if (existsSync(p)) return p;
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return join(scripeRoot, "SCRIPE-Dev-Tools", "scripe-cli", "dist", "bin", "scripe.js");
+}
+
 // ── Public API ────────────────────────────────────────
 
 export async function runArchCheck(
@@ -49,7 +74,13 @@ export async function runArchCheck(
     rules: options.rules,
   };
 
-  const scriptPath = join(scripeRoot, "tools/scripe-cli/dist/bin/scripe.js");
+  const scriptPath = resolveCliScript(scripeRoot);
+  if (!existsSync(scriptPath)) {
+    throw new Error(
+      `CLI binary not found at "${scriptPath}". Please build the CLI first by running "scripe build cli" or "npm run build" in SCRIPE-Dev-Tools/scripe-cli.`
+    );
+  }
+
   let cmd = `node "${scriptPath}" arch-check --target ${opts.target} --depth ${opts.depth} --json`;
 
   if (opts.modules?.length) {

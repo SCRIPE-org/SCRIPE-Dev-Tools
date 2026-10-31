@@ -68,4 +68,24 @@ export const enterpriseClient = {
     request<{ id: string }>("/locale/fix-undefined", { method: "POST", body: JSON.stringify(options ?? {}) }),
   localeExport: (options?: { module?: string; output?: string }) =>
     request<{ id: string }>("/locale/export", { method: "POST", body: JSON.stringify(options ?? {}) }),
+
+  // Cryptography & Key Management
+  getCryptoStatus: () =>
+    request<{
+      platform: {
+        activeKeyId: number;
+        algorithm: string;
+        wireFormat: string;
+        keyring: Array<{ id: number; status: "Active" | "Retained" | "Revoked"; createdUtc: string; materialMasked: string }>;
+        filePath: string;
+        envLabel: string;
+      };
+      tenant: string | null;
+      dbStats: {
+        connected: boolean;
+        provider: string;
+        recordCount: number;
+        error: string | null;
+      };
+    }>("/crypto/status"),
 };

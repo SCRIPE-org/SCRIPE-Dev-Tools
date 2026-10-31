@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const solarPlasmaTheme: CliTheme = {
+  id: "solar-plasma",
+  directionNumber: 15,
+  name: "SCRIPE Thermonuclear Plasma Core",
+  tagline: "AstraFlow Fusion Dispatch & Cadmium Orange Thermonuclear Bus",
+  philosophy:
+    "Thermonuclear tokamak plasma fusion, ultra-high-throughput AstraFlow event processing, magnetic containment barriers, and white-hot ignition core.",
+  colors: {
+    primary: (text: string) => chalk.hex("#F97316").bold(text),
+    secondary: (text: string) => chalk.hex("#FDE047")(text),
+    accent: (text: string) => chalk.hex("#FFFFFF").bold(text),
+    muted: (text: string) => chalk.hex("#71717A")(text),
+    success: (text: string) => chalk.hex("#FACC15").bold(text),
+    warning: (text: string) => chalk.hex("#FB923C").bold(text),
+    error: (text: string) => chalk.hex("#DC2626").bold(text),
+    border: (text: string) => chalk.hex("#EA580C")(text),
+    text: (text: string) => chalk.hex("#FEF08A")(text),
+    highlight: (text: string) => chalk.hex("#FFFBEB").bold(text),
+    badge: (text: string) => chalk.bgHex("#EA580C").hex("#FFFFFF").bold(` ⚡ ${text} ☼ `),
+  },
+  glyphs: {
+    bullet: "☼",
+    bulletSub: "✹",
+    success: "⚡ ✓",
+    warning: "▲ ⚠",
+    error: "✖ ✗",
+    info: "✺",
+    pending: "░",
+    progressFill: "▓",
+    progressEmpty: "░",
+    diamond: "⚡",
+    treeBranch: "╠═",
+    treeLast: "╚═",
+    treeVertical: "║ ",
+  },
+  box: {
+    topLeft: "╔",
+    topRight: "╗",
+    bottomLeft: "╚",
+    bottomRight: "╝",
+    horizontal: "═",
+    vertical: "║",
+    ruleCappedLeft: "╔══ ⌒ ☼ ",
+    ruleCappedRight: " ☼ ⌒ ══╗",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "╔══  S C R I P E   S O L A R   P L A S M A   C O R E  ══╗",
+    "AstraFlow Bus • Tokamak Confinement • High-Throughput Power",
+  ],
+};

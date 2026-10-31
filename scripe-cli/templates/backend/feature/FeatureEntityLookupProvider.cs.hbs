@@ -1,0 +1,70 @@
+using Core.Application.Abstractions;
+using Core.Application.Common;
+using {{module.name}}.Domain.Entities;
+using {{module.name}}.Domain.Interfaces;
+
+namespace {{module.name}}.Application.Services;
+
+/// <summary>
+/// Opt-in, tenant-scoped lookup adapter for {{entity.name}}. The selected fields are explicit
+/// generator inputs; owner/department-only scope is rejected by the generator.
+/// </summary>
+public sealed class {{entity.name}}EntityLookupProvider(
+    I{{entity.name}}Repository repository,
+    IRestrictedFieldsResolver restrictedFields) : IEntityLookupProvider
+{
+    public IReadOnlyList<string> HandledKeys { get; } = ["{{entityTypeModulePrefix}}.{{entity.kebabName}}"];
+
+    public bool EnforcesScopeInSearchQuery => true;
+    public bool EnforcesFieldVisibilityForResolution => true;
+
+    private static readonly HashSet<string> SearchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        {{#each lookupSearchProperties}}nameof({{../entity.name}}.{{name}}){{#unless @last}}, {{/unless}}{{/each}}
+    };
+
+    private static readonly HashSet<string> ProjectionFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof({{entity.name}}.{{lookupDisplayField}}),
+        {{#if lookupHasIsActive}}nameof({{entity.name}}.IsActive),{{/if}}
+    };
+
+    public async Task<PagedResult<EntityLookupRow>> SearchAsync(
+        EntityLookupRequest request, EntityLookupScope scope, CancellationToken ct)
+    {
+        if (!string.Equals(request.EntityTypeKey, HandledKeys[0], StringComparison.OrdinalIgnoreCase))
+            return PagedResult<EntityLookupRow>.Empty(request.Page, request.PageSize);
+
+        var restricted = await restrictedFields.GetRestrictedFieldsAsync("{{entity.kebabNamePlural}}", ct);
+        if (restricted.Overlaps(SearchFields) || restricted.Overlaps(ProjectionFields))
+            return PagedResult<EntityLookupRow>.Empty(request.Page, request.PageSize);
+
+        var (items, totalCount, mayHaveMoreResults) = await repository.GetLookupPagedAsync(
+            request.Page, request.PageSize, request.Search, scope.TenantIds, scope.AllowsPlatformRows, ct);
+
+        return new PagedResult<EntityLookupRow>(items.Select(Project).ToList(), totalCount,
+            request.Page, request.PageSize, mayHaveMoreResults);
+    }
+
+    public async Task<EntityLookupRow?> ResolveAsync(
+        string entityTypeKey, Guid entityId, EntityLookupScope scope, CancellationToken ct)
+    {
+        if (!string.Equals(entityTypeKey, HandledKeys[0], StringComparison.OrdinalIgnoreCase)) return null;
+        var restricted = await restrictedFields.GetRestrictedFieldsAsync("{{entity.kebabNamePlural}}", ct);
+        if (restricted.Overlaps(ProjectionFields)) return null;
+
+        var entity = await repository.GetLookupByIdAsync(entityId, scope.TenantIds, scope.AllowsPlatformRows, ct);
+        return entity is null ? null : Project(entity);
+    }
+
+    private static EntityLookupRow Project({{entity.name}} entity)
+    {
+        var displayName = entity.{{lookupDisplayField}}?.Trim();
+        return new EntityLookupRow(
+            new EntityLookupItem(entity.Id,
+                string.IsNullOrWhiteSpace(displayName) ? entity.Id.ToString() : displayName,
+                Secondary: null,
+                IsActive: {{#if lookupHasIsActive}}{{#if lookupIsActiveNullable}}entity.IsActive == true{{else}}entity.IsActive{{/if}}{{else}}true{{/if}}),
+            entity.TenantId);
+    }
+}

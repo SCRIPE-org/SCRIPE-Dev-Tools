@@ -1,0 +1,22 @@
+using Core.Domain.Events;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
+
+namespace {{module.name}}.Domain.Events;
+
+/// <summary>
+/// Domain event raised when a new {{entity.name}} is created.
+/// </summary>
+public sealed record {{entity.name}}CreatedEvent(
+    Guid {{entity.name}}Id,
+    Guid? TenantId = null
+) : DomainEvent;
+
+/// <summary>
+/// Domain event raised when {{entity.name}} details are updated.
+/// </summary>
+public sealed record {{entity.name}}UpdatedEvent(
+    Guid {{entity.name}}Id,
+    Guid? TenantId = null
+) : DomainEvent;

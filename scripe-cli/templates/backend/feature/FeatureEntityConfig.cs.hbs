@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using {{module.name}}.Domain.Entities;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Infrastructure.Persistence.Configurations;
 
@@ -10,22 +13,77 @@ public class {{entity.name}}Configuration : IEntityTypeConfiguration<{{entity.na
     {
         builder.HasKey(e => e.Id);
 
+        {{#if isDdd}}
+        // AggregateRoot DomainEvents should not be mapped to EF database schema
+        builder.Ignore(e => e.DomainEvents);
+        {{/if}}
+
+        {{#if optimisticConcurrency}}
+        builder.Property(e => e.RowVersion).IsConcurrencyToken();
+        {{/if}}
+
         {{#each properties}}
-        {{#if isRequired}}
-        builder.Property(e => e.{{name}})
-            .IsRequired(){{#each constraints}}{{#if (eq type "max")}}
-            .HasMaxLength({{value}}){{/if}}{{/each}};
-        {{else if isForeignKey}}
+        {{#if formula}}
+        builder.Ignore(e => e.{{name}});
+        {{else}}
+        {{#if isPhysicalFk}}
         builder.HasOne(e => e.{{fkEntity}}Navigation)
             .WithMany()
             .HasForeignKey(e => e.{{name}})
             .OnDelete(DeleteBehavior.Restrict);
-        {{else}}
-        {{#each constraints}}{{#if (eq type "max")}}
-        builder.Property(e => e.{{../name}})
-            .HasMaxLength({{value}});
-        {{/if}}{{/each}}
         {{/if}}
+        {{#if isEnum}}
+        builder.Property(e => e.{{name}})
+            .HasConversion<string>()
+            {{#if hasDefaultValue}}.HasDefaultValue({{efDefaultValue}}){{/if}}
+            {{#if isRequired}}.IsRequired(){{/if}};
+        {{else if (eq csharpType "decimal")}}
+        builder.Property(e => e.{{name}})
+            .HasPrecision({{precisionValue}}, {{scaleValue}})
+            {{#if hasDefaultValue}}.HasDefaultValue({{efDefaultValue}}){{/if}}
+            {{#if isRequired}}.IsRequired(){{/if}};
+        {{else}}
+        {{#if isRequired}}
+        builder.Property(e => e.{{name}})
+            .IsRequired(){{#if maxLengthValue}}
+            .HasMaxLength({{maxLengthValue}}){{/if}}{{#if hasDefaultValue}}
+            .HasDefaultValue({{efDefaultValue}}){{/if}};
+        {{else}}
+        {{#if (or maxLengthValue hasDefaultValue)}}
+        builder.Property(e => e.{{name}}){{#if maxLengthValue}}
+            .HasMaxLength({{maxLengthValue}}){{/if}}{{#if hasDefaultValue}}
+            .HasDefaultValue({{efDefaultValue}}){{/if}};
+        {{/if}}
+        {{/if}}
+        {{/if}}
+        {{#if isUnique}}
+        builder.HasIndex(e => e.{{name}}).IsUnique();
+        {{else if isIndexed}}
+        builder.HasIndex(e => e.{{name}});
+        {{/if}}
+        {{/if}}
+        {{/each}}
+
+        {{#each relations}}
+        {{#unless isCrossModule}}
+        {{#if (eq kind "ManyToOne")}}
+        builder.HasOne(e => e.{{name}}Navigation)
+            .WithMany({{#if inverse}}e => e.{{inverse}}{{/if}})
+            .HasForeignKey(e => e.{{name}}Id)
+            .OnDelete(DeleteBehavior.{{#if onDelete}}{{onDelete}}{{else}}Restrict{{/if}});
+        builder.HasIndex(e => e.{{name}}Id);
+        {{else if (eq kind "OneToOne")}}
+        builder.HasOne(e => e.{{name}}Navigation)
+            .WithOne({{#if inverse}}e => e.{{inverse}}{{/if}})
+            .HasForeignKey<{{../entity.name}}>(e => e.{{name}}Id)
+            .OnDelete(DeleteBehavior.{{#if onDelete}}{{onDelete}}{{else}}Restrict{{/if}});
+        builder.HasIndex(e => e.{{name}}Id).IsUnique();
+        {{/if}}
+        {{/unless}}
+        {{/each}}
+
+        {{#each indexes}}
+        builder.HasIndex(e => new { {{#each columns}}e.{{this}}{{#unless @last}}, {{/unless}}{{/each}} }){{#if name}}.HasDatabaseName("{{name}}"){{/if}}{{#if unique}}.IsUnique(){{/if}}{{#if filter}}.HasFilter("{{filter}}"){{/if}};
         {{/each}}
     }
 }

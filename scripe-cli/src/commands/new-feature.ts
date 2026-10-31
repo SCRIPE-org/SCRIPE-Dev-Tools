@@ -14,10 +14,24 @@ import { generateBackendFeature } from "../generators/backend/feature-generator.
 import { generateFrontendFeature } from "../generators/frontend/feature-generator.js";
 import { parseProperties } from "../parsers/property-parser.js";
 import { log } from "../utils/logger.js";
-import { toPascalCase } from "../utils/naming.js";
+import { toPascalCase, toCamelCase } from "../utils/naming.js";
+import { runFeatureWizard } from "../prompts/feature-wizard.js";
+import { selectPrompt, textPrompt } from "../utils/prompts.js";
+import { parseStateMachine } from "../utils/state-machine.js";
+import {
+      blueprintEnablesLookupProvider,
+      rejectUnsupportedBlueprintOptions,
+      rejectLookupFieldsWithoutProvider,
+      rejectLookupProviderOnFrontendOnly,
+      rejectUnsupportedDurableIdempotency,
+      UnsupportedCapabilitySelectionError,
+} from "../utils/shared-foundations-capabilities.js";
+import type { PropertySpec, EntitySpec, BlueprintV1 } from "@scripe/codegen";
 
 interface NewFeatureOptions {
-      properties: string;
+      fromBlueprint?: string;
+      entity?: string;
+      properties?: string;
       backendOnly?: boolean;
       frontendOnly?: boolean;
       noController?: boolean;
@@ -25,20 +39,117 @@ interface NewFeatureOptions {
       noCleanerBgService?: boolean;
       noCustomFields?: boolean;
       withWebhooks?: boolean;
+      idempotent?: boolean;
+      lookupProvider?: boolean;
+      lookupDisplayField?: string;
+      lookupSearchFields?: string;
       requiresTenantContext?: boolean;
       requiresPlatformContext?: boolean;
       featureFlag?: string;
+      /** ddd (default) | standard */
+      paradigm?: string;
+      /** State-machine spec, see utils/state-machine.ts */
+      stateMachine?: string;
       dryRun?: boolean;
+      withMobile?: boolean;
+      permissionPreset?: "admin" | "tenant" | "coach" | "public";
+      noTests?: boolean;
+}
+
+function propertySpecsToDsl(properties: PropertySpec[]): string {
+  return properties.map(p => {
+    const parts = [toPascalCase(p.name), p.type];
+    if (p.required) parts.push("required");
+    if (p.type === "enum" && p.enumValues && p.enumValues.length > 0) parts.push(`enum(${p.enumValues.join("|")})`);
+    if (p.maxLength) parts.push(`max(${p.maxLength})`);
+    if (p.minLength) parts.push(`min(${p.minLength})`);
+    if (p.pattern) parts.push(`pattern(${p.pattern})`);
+    if (p.precision) parts.push(`precision(${p.precision[0]},${p.precision[1]})`);
+    if (p.autoSequencePattern) parts.push(`seq(${p.autoSequencePattern})`);
+    if (p.unique) parts.push("unique");
+    if (p.indexed) parts.push("indexed");
+    if (p.isPii) parts.push("pii");
+    if (p.ui?.pin && p.ui.pin !== "none") parts.push(`pin(${p.ui.pin})`);
+    if (p.ui?.searchable) parts.push("searchable");
+    if (p.ui?.readOnly) parts.push("readonly");
+    if (p.ui?.list === false) parts.push("hidden");
+    if (p.ui?.form === false) parts.push("noform");
+    return parts.join(":");
+  }).join(",");
 }
 
 export async function newFeatureCommand(
-      module: string,
-      entity: string,
-      options: Record<string, unknown>
+      module?: string,
+      entity?: string,
+      options: Record<string, unknown> = {}
 ): Promise<void> {
+      let opts = options as unknown as NewFeatureOptions;
+
+      rejectUnsupportedDurableIdempotency(opts.idempotent);
+      rejectLookupProviderOnFrontendOnly(opts.lookupProvider, opts.frontendOnly);
+      rejectLookupFieldsWithoutProvider(
+            opts.lookupProvider,
+            opts.lookupDisplayField,
+            opts.lookupSearchFields,
+      );
+
+      let loadedBlueprintEntity: EntitySpec | undefined;
+      let loadedBlueprint: BlueprintV1 | undefined;
+      if (opts?.fromBlueprint) {
+            try {
+                  const { readFileSync } = await import("node:fs");
+                  const { upgradeBlueprint } = await import("@scripe/codegen");
+                  const cleanBlueprintPath = opts.fromBlueprint.replace(/^["']|["']$/g, "");
+                  const content = readFileSync(cleanBlueprintPath, "utf-8").replace(/^\uFEFF/, "");
+                  const bp = upgradeBlueprint(JSON.parse(content));
+                  rejectUnsupportedBlueprintOptions(bp);
+                  loadedBlueprint = bp;
+                  const targetEntity = entity || opts.entity || bp.entities[0]?.name;
+                  const found = bp.entities.find(e => e.name.toLowerCase() === targetEntity?.toLowerCase());
+                  if (!found) {
+                        log.error(`Entity "${targetEntity}" not found in blueprint "${cleanBlueprintPath}".`);
+                        process.exit(1);
+                  }
+                  if (found.security?.idempotent === true) {
+                        throw new Error(
+                              `Blueprint entity '${found.name}' requests durable idempotency, but no module-owned receipt/fingerprint contract exists. ` +
+                              "Generation is refused until the operation, fingerprint/version, transaction/retention, replay authorization and side-effect policies are defined."
+                        );
+                  }
+                  loadedBlueprintEntity = found;
+                  entity = found.name;
+                  if (!module) module = bp.module.name;
+                  opts = {
+                        ...opts,
+                        properties: propertySpecsToDsl(found.properties),
+                        paradigm: found.paradigm === "anemic" ? "standard" : "ddd",
+                        stateMachine: found.stateMachine ? `${found.stateMachine.field}:${found.stateMachine.transitions.map(t => `${t.action}=${t.from.join("|")}~${t.to}`).join("/")}` : undefined,
+                  };
+            } catch (err) {
+                  if (err instanceof UnsupportedCapabilitySelectionError) throw err;
+                  log.error(`Failed to load blueprint: ${(err as Error).message}`);
+                  process.exit(1);
+            }
+      }
+
+      if (!opts?.properties || !module || !entity) {
+            if (process.stdout.isTTY && !process.env.CI) {
+                  const wizardResult = await runFeatureWizard(module, entity);
+                  if (!wizardResult) {
+                        return;
+                  }
+                  return newFeatureCommand(wizardResult.module, wizardResult.entity, {
+                        ...options,
+                        ...wizardResult,
+                  });
+            } else {
+                  log.error("Module, entity, and properties (-p, --properties) are required in non-interactive environments.");
+                  process.exit(1);
+            }
+      }
+
       const moduleName = toPascalCase(module);
       const entityName = toPascalCase(entity);
-      const opts = options as unknown as NewFeatureOptions;
       const config = loadConfig();
 
  log.header(`SCRIPE CLI New Feature: ${entityName} in ${moduleName}`);
@@ -68,9 +179,66 @@ export async function newFeatureCommand(
             log.blank();
       }
 
+      if (opts.paradigm !== undefined && opts.paradigm !== "ddd" && opts.paradigm !== "standard") {
+            log.error(`Unknown paradigm "${opts.paradigm}". Use ddd or standard.`);
+            process.exit(1);
+      }
+      const isDdd = opts.paradigm !== "standard";
+      let stateMachine;
+      if (opts.stateMachine) {
+            try {
+                  stateMachine = parseStateMachine(opts.stateMachine);
+            } catch (error) {
+                  log.error(`State machine: ${(error as Error).message}`);
+                  process.exit(1);
+            }
+      }
+
       const cacheable = !opts.noCache;
+
       const cleanerBgService = !opts.noCleanerBgService;
       const withCustomFields = !opts.noCustomFields;
+      const bpLookup = loadedBlueprintEntity?.enterprise?.lookupProvider;
+      const bpLookupObj = typeof bpLookup === "object" && bpLookup !== null ? bpLookup : undefined;
+      let lookupProvider = opts.lookupProvider === true || blueprintEnablesLookupProvider(bpLookup);
+      rejectLookupProviderOnFrontendOnly(lookupProvider, opts.frontendOnly);
+      let lookupDisplayField = opts.lookupDisplayField ?? bpLookupObj?.displayField;
+      let lookupSearchFields = opts.lookupSearchFields ?? bpLookupObj?.searchFields?.join(",");
+      if (opts.lookupProvider === undefined && bpLookup === undefined && process.stdout.isTTY && !process.env.CI) {
+            const choice = await selectPrompt(
+                  "Will another module need to select this entity? The generic substring picker is for small reference catalogs; larger entities need a module-owned indexed query plan. Search/display fields must be explicit and non-PII.",
+                  [{ value: "no", label: "No (recommended default)" }, { value: "yes", label: "Yes, generate scoped lookup" }],
+                  "no"
+            );
+            if (choice === undefined) return;
+            lookupProvider = choice === "yes";
+      }
+      if (lookupProvider && process.stdout.isTTY && !process.env.CI) {
+            const safeStringFields = properties.filter((p) => p.csharpType.replace(/\?$/, "") === "string" && !p.isPii && !p.isForeignKey);
+            const suggestedSearchFields = safeStringFields.filter((p) => p.isSearchable === true).map((p) => p.name).join(",");
+            if (!lookupDisplayField) {
+                  lookupDisplayField = await textPrompt("Explicit lookup display field (non-PII string property):", {
+                        placeholder: safeStringFields.map((p) => p.name).join(", "),
+                        validate: (value) => safeStringFields.some((p) => p.name.toLowerCase() === value.trim().toLowerCase())
+                              ? undefined : "Choose a declared non-PII string property.",
+                  });
+            }
+            if (!lookupSearchFields) {
+                  lookupSearchFields = await textPrompt("Explicit lookup search fields (comma-separated, non-PII strings):", {
+                        initialValue: suggestedSearchFields,
+                        placeholder: safeStringFields.map((p) => p.name).join(", "),
+                        validate: (value) => value.trim().length > 0 ? undefined : "Choose at least one searchable field.",
+                  });
+            }
+            if (!lookupDisplayField || !lookupSearchFields) {
+                  log.warn("Cancelled — lookup fields were not selected.");
+                  return;
+            }
+      }
+      if (lookupProvider && !withCustomFields) {
+            log.error("--lookup-provider requires an entity-type catalog. Remove --no-custom-fields so the target key is registered.");
+            process.exit(1);
+      }
 
       let backendCount = 0;
       let frontendCount = 0;
@@ -88,11 +256,17 @@ export async function newFeatureCommand(
                         {
                               cacheable,
                               cleanerBgService,
-                              withWebhooks: opts.withWebhooks,
-                              withCustomFields,
-                              requiresTenantContext: opts.requiresTenantContext,
+                              withWebhooks: opts.withWebhooks ?? loadedBlueprintEntity?.enterprise?.webhooks,
+                              withCustomFields: loadedBlueprintEntity?.enterprise?.customFields ?? withCustomFields,
+                              lookupProvider,
+                              lookupDisplayField,
+                              lookupSearchFields: lookupSearchFields?.split(",").map((field) => field.trim()).filter(Boolean),
+                              requiresTenantContext: opts.requiresTenantContext ?? loadedBlueprintEntity?.enterprise?.multiTenant,
                               requiresPlatformContext: opts.requiresPlatformContext,
-                              featureFlag: opts.featureFlag,
+                              featureFlag: opts.featureFlag ?? loadedBlueprint?.module.featureFlag ?? undefined,
+                              isDdd,
+                              stateMachine,
+                              blueprintEntity: loadedBlueprintEntity,
                         }
                   );
                   backendCount = result.filesCreated.length;
@@ -100,6 +274,19 @@ export async function newFeatureCommand(
             } catch (error) {
                   log.error(`Backend generation failed: ${(error as Error).message}`);
                   process.exit(1);
+            }
+      }
+
+      // ── Mobile (SCRIPE-Coach-App) ──
+      let mobileCount = 0;
+      if (opts.withMobile) {
+            try {
+                  const { newScreenCommand, newBlocCommand } = await import("./mobile.js");
+                  const blocRes = await newBlocCommand(moduleName, entityName, { dryRun: opts.dryRun });
+                  const screenRes = await newScreenCommand(moduleName, entityName, { dryRun: opts.dryRun });
+                  mobileCount = blocRes.filesCreated.length + screenRes.filesCreated.length;
+            } catch (error) {
+                  log.error(`Mobile generation failed: ${(error as Error).message}`);
             }
       }
 
@@ -112,7 +299,10 @@ export async function newFeatureCommand(
                         properties,
                         config,
                         opts.dryRun,
-                        { withCustomFields }
+                        {
+                              withCustomFields: loadedBlueprintEntity?.enterprise?.customFields ?? withCustomFields,
+                              blueprintEntity: loadedBlueprintEntity,
+                        }
                   );
                   frontendCount = result.filesCreated.length;
                   modifiedCount += result.filesModified.length;
@@ -131,12 +321,148 @@ export async function newFeatureCommand(
       if (!opts.backendOnly) {
             summaryItems.push({ label: "Frontend files created", value: frontendCount });
       }
+      if (opts.withMobile) {
+            summaryItems.push({ label: "Mobile files created", value: mobileCount });
+      }
       summaryItems.push({ label: "Existing files modified", value: modifiedCount });
       summaryItems.push({ label: "Properties parsed", value: properties.length });
 
       log.summary(`Feature "${entityName}" generated in "${moduleName}"!`, summaryItems);
 
       if (!opts.dryRun) {
+            // Persist or update .scripe/blueprints/{ModuleName}.blueprint.json
+            try {
+                  const { readFileSync, writeFileSync, existsSync, mkdirSync } = await import("node:fs");
+                  const { join } = await import("node:path");
+                  const { upgradeBlueprint, addEntity, updateEntity } = await import("@scripe/codegen");
+                  const blueprintDir = join(config.rootDir, ".scripe", "blueprints");
+                  mkdirSync(blueprintDir, { recursive: true });
+                  const bpPath = join(blueprintDir, `${moduleName}.blueprint.json`);
+                  let bp: any;
+                  if (existsSync(bpPath)) {
+                        bp = upgradeBlueprint(JSON.parse(readFileSync(bpPath, "utf-8").replace(/^\uFEFF/, "")));
+                  } else {
+                        bp = {
+                              version: 1,
+                              module: { name: moduleName, stack: "full" },
+                              entities: [],
+                        };
+                  }
+                  let newEntSpec: EntitySpec;
+                  if (loadedBlueprintEntity) {
+                        newEntSpec = {
+                              ...loadedBlueprintEntity,
+                              name: entityName,
+                              paradigm: (isDdd ? "ddd" : "anemic"),
+                              properties: loadedBlueprintEntity.properties.map(p => ({
+                                    ...p,
+                                    name: toPascalCase(p.name),
+                              })),
+                        };
+                  } else {
+                        newEntSpec = {
+                              name: entityName,
+                              paradigm: (isDdd ? "ddd" : "anemic"),
+                              properties: properties
+                                    .filter(p => !p.isForeignKey)
+                                    .map(p => {
+                                          const maxLen = p.constraints.find(c => c.type === "maxLength")?.value;
+                                          const minLen = p.constraints.find(c => c.type === "minLength")?.value;
+                                          const minVal = p.constraints.find(c => c.type === "min")?.value;
+                                          const maxVal = p.constraints.find(c => c.type === "max")?.value;
+                                          const regexPattern = p.constraints.find(c => c.type === "regex")?.pattern;
+                                          const cleanCsharp = p.csharpType.replace(/\?$/, "");
+                                          return {
+                                                name: toPascalCase(p.name),
+                                                type: (p.isEnum
+                                                      ? "enum"
+                                                      : cleanCsharp === "int"
+                                                      ? "int"
+                                                      : cleanCsharp === "decimal"
+                                                      ? "decimal"
+                                                      : cleanCsharp === "bool"
+                                                      ? "bool"
+                                                      : cleanCsharp === "DateTime"
+                                                      ? "datetime"
+                                                      : cleanCsharp === "Guid"
+                                                      ? "guid"
+                                                      : "string") as any,
+                                                required: p.isRequired,
+                                                unique: p.isUnique,
+                                                indexed: p.isIndexed,
+                                                maxLength: maxLen,
+                                                minLength: minLen,
+                                                min: minVal,
+                                                max: maxVal,
+                                                pattern: regexPattern,
+                                                precision: p.precision !== undefined ? [p.precision, p.scale ?? 2] : undefined,
+                                                scale: p.scale,
+                                                defaultValue: p.defaultValue,
+                                                isPii: p.isPii,
+                                                enumValues: p.enumValues,
+                                                autoSequencePattern: p.autoSequencePattern,
+                                                ui:
+                                                      p.pinColumn !== undefined ||
+                                                      p.isSearchable !== undefined ||
+                                                      p.isReadOnly !== undefined ||
+                                                      p.showInList !== undefined ||
+                                                      p.showInForm !== undefined
+                                                            ? {
+                                                                    pin: p.pinColumn,
+                                                                    searchable: p.isSearchable,
+                                                                    readOnly: p.isReadOnly,
+                                                                    list: p.showInList,
+                                                                    form: p.showInForm,
+                                                              }
+                                                            : undefined,
+                                          };
+                                    }),
+                              relations: properties
+                                    .filter(p => p.isForeignKey && p.fkEntity)
+                                    .map(p => ({
+                                          name: toPascalCase(p.name.replace(/Id$/i, "") || p.fkEntity!),
+                                          target: { entity: toPascalCase(p.fkEntity!) },
+                                          kind: "ManyToOne" as const,
+                                          required: p.isRequired,
+                                    })),
+                              stateMachine: stateMachine
+                                    ? {
+                                            field: stateMachine.field,
+                                            transitions: stateMachine.transitions.map(t => ({
+                                                  action: t.action,
+                                                  from: t.from,
+                                                  to: t.to,
+                                            })),
+                                      }
+                                    : undefined,
+                              enterprise: {
+                                    multiTenant: opts.requiresTenantContext ?? true,
+                                    softDelete: cleanerBgService,
+                                    auditTrail: true,
+                                    customFields: withCustomFields,
+                                    webhooks: !!opts.withWebhooks,
+                                    cache: cacheable,
+                                    lookupProvider: lookupProvider
+                                          ? {
+                                                  enabled: true,
+                                                  displayField: lookupDisplayField,
+                                                  searchFields: lookupSearchFields?.split(",").map(s => s.trim()).filter(Boolean),
+                                            }
+                                          : undefined,
+                              },
+                        };
+                  }
+                  const existingIdx = bp.entities.findIndex((e: any) => e.name.toLowerCase() === entityName.toLowerCase());
+                  if (existingIdx >= 0) {
+                        bp = updateEntity(bp, entityName, newEntSpec);
+                  } else {
+                        bp = addEntity(bp, newEntSpec);
+                  }
+                  writeFileSync(bpPath, JSON.stringify(bp, null, 2) + "\n", "utf-8");
+            } catch {
+                  // Non-critical blueprint sync failure
+            }
+
             // Warn if module has no background service
             try {
                   const { join } = await import("path");

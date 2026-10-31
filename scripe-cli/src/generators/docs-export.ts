@@ -175,9 +175,16 @@ function splitByScope(files: DocFile[]): { tech: DocFile[]; comm: DocFile[] } {
 
 // ── Logo base64 ──────────────────────────────────────────────
 function getLogoBase64(): string {
-  const logoPath = path.join(ROOT, "SCRIPE-Frontend/public/app-logo.png");
-  if (!fs.existsSync(logoPath)) return "";
-  return fs.readFileSync(logoPath).toString("base64");
+  const candidatePaths = [
+    path.join(ROOT, "SCRIPE-Frontend/public/brand/app-logo-1024.png"),
+    path.join(ROOT, "SCRIPE-Frontend/public/app-logo.png"),
+    path.join(ROOT, "SCRIPE-Dev-Tools/scripe-studio/ui/public/brand/app-logo-1024.png"),
+    path.join(ROOT, "SCRIPE-Dev-Tools/scripe-studio/ui/public/app-logo.png"),
+  ];
+  for (const p of candidatePaths) {
+    if (fs.existsSync(p)) return fs.readFileSync(p).toString("base64");
+  }
+  return "";
 }
 
 // ── Professional CSS ─────────────────────────────────────────

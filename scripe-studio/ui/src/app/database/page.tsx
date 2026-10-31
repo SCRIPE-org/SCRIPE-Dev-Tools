@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import {
   Database, Plus, RefreshCcw, Sprout, Trash2, ArrowUpCircle, WifiOff, HardDrive, RotateCcw,
-  History, Camera, GitCompare, UserX, Download, Upload, Cpu,
+  History, Camera, GitCompare, UserX, Download, Upload, Cpu, ShieldCheck, Mail,
 } from "lucide-react";
 import { engineApi, type ScripeConfig, type ModuleInfo } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
@@ -62,8 +62,24 @@ export default function DatabasePage() {
   }, []);
 
   useEffect(() => {
-    if (connected) fetchData();
-  }, [connected, fetchData]);
+    if (!connected) return;
+    let ignore = false;
+    Promise.all([engineApi.getConfig(), engineApi.getModules()])
+      .then(([cfg, mods]) => {
+        if (ignore) return;
+        setConfig(cfg);
+        setModules(mods);
+        if (mods.length > 0 && !initializedRef.current) {
+          setSelectedModule(mods[0].name);
+          initializedRef.current = true;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      ignore = true;
+    };
+  }, [connected]);
 
   const exec = async (fn: () => Promise<unknown>, name: string) => {
     if (!connected) { toast.error("Engine not connected"); return; }
@@ -420,6 +436,62 @@ export default function DatabasePage() {
               <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">Reset DB</h3>
             </div>
             <p className="text-xs text-[rgb(var(--text-muted))]">Drop + recreate</p>
+          </motion.div>
+        </div>
+      </section>
+
+      {/* ── Enterprise Invariants & Outbox Event Bus ── */}
+      <section>
+        <h2 className="text-xs font-semibold text-[rgb(var(--text-muted))] uppercase tracking-wider mb-3 flex items-center gap-2">
+          <ShieldCheck className="w-3.5 h-3.5 text-lime-400" /> Enterprise Invariants & Outbox Supervisor
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.42 }}
+            className="glass-card p-5 cursor-pointer hover:border-lime-500/30 transition-all group"
+            onClick={() => exec(() => engineApi.executeCommand("outbox", ["status"]), "Outbox Queue Audit")}>
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-lime-500 to-emerald-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <Mail className="w-4 h-4 text-black font-bold" />
+              </div>
+              <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">Outbox Status</h3>
+            </div>
+            <p className="text-xs text-[rgb(var(--text-muted))]">Audit 17 module outbox queues & schema topology</p>
+          </motion.div>
+
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.44 }}
+            className="glass-card p-5 cursor-pointer hover:border-amber-500/30 transition-all group"
+            onClick={() => exec(() => engineApi.executeCommand("outbox", ["replay", "--all"]), "Outbox Replay")}>
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <RotateCcw className="w-4 h-4 text-white" />
+              </div>
+              <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">Replay Dead-Letters</h3>
+            </div>
+            <p className="text-xs text-[rgb(var(--text-muted))]">Reset failed integration events for immediate dispatch</p>
+          </motion.div>
+
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.46 }}
+            className="glass-card p-5 cursor-pointer hover:border-cyan-500/30 transition-all group"
+            onClick={() => exec(() => engineApi.executeCommand("db", ["diff"]), "Schema Drift Audit")}>
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <GitCompare className="w-4 h-4 text-white" />
+              </div>
+              <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">Schema Drift</h3>
+            </div>
+            <p className="text-xs text-[rgb(var(--text-muted))]">Inspect EF Core model vs migration snapshot drift</p>
+          </motion.div>
+
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.48 }}
+            className="glass-card p-5 cursor-pointer hover:border-purple-500/30 transition-all group"
+            onClick={() => exec(() => engineApi.executeCommand("tenant", ["verify"]), "Tenant Boundary Audit")}>
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-purple-500 to-violet-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <ShieldCheck className="w-4 h-4 text-white" />
+              </div>
+              <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">Tenant PBAC Audit</h3>
+            </div>
+            <p className="text-xs text-[rgb(var(--text-muted))]">Verify Layer 4 multi-tenant entity query filters</p>
           </motion.div>
         </div>
       </section>

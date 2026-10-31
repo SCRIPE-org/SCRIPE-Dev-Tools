@@ -862,7 +862,7 @@ The engine uses Socket.io for real-time communication:
 
 ```typescript
 // Client connects to engine WebSocket
-const socket = io("http://localhost:4201", {
+const socket = io("http://127.0.0.1:4201", {
   auth: { token: "<session-token>" }
 });
 ```
@@ -950,11 +950,13 @@ The Studio engine implements **defense-in-depth** security:
 ### Authentication Flow
 
 ```
-1. Engine starts → generates random token → writes to .studio/token
-2. UI loads → reads token via /api/token endpoint (filesystem read)
+1. Engine starts on `127.0.0.1` → generates random token → writes to `.studio/token`
+2. UI loads → reads token via `/api/token` endpoint (filesystem read)
 3. UI caches token → attaches to all API requests as Bearer header
 4. Engine validates token on every request (middleware)
 5. Invalid token → 401 Unauthorized → UI prompts restart
+
+The CLI's optional docs-index sync reads the same local token file and sends it to the engine. `/api/health` is the only HTTP route that does not require the token. The engine binds to IPv4 loopback so other machines cannot reach it by default.
 ```
 
 ---
@@ -1009,7 +1011,7 @@ The Studio engine implements **defense-in-depth** security:
 | `SCRIPE_ROOT` | Auto-detected | Path to the SCRIPE monorepo root |
 | `STUDIO_UI_PORT` | `4200` | Next.js UI port |
 | `STUDIO_ENGINE_PORT` | `4201` | Engine API/WebSocket port |
-| `NEXT_PUBLIC_ENGINE_URL` | `http://localhost:4201` | Engine URL for UI client |
+| `NEXT_PUBLIC_ENGINE_URL` | `http://127.0.0.1:4201` | Engine URL for UI client |
 
 ---
 
@@ -1141,7 +1143,7 @@ scripe studio --dev
 **Symptom:** Dashboard shows "Engine Offline" or empty data
 
 **Fix:**
-1. Check engine is running on port 4201 (`curl http://localhost:4201/api/health`)
+1. Check engine is running on port 4201 (`curl http://127.0.0.1:4201/api/health`)
 2. Verify `NEXT_PUBLIC_ENGINE_URL` in `.env` points to correct engine port
 3. Check browser console for CORS errors
 

@@ -15,8 +15,9 @@ import { scaffoldFullCommand } from "../commands/enterprise.js";
 
 export function registerScaffoldingCommands(program: Command): void {
   program.command("new-module")
-    .description("Create a new full-stack module (backend 3-project structure + frontend module)")
+    .description("Create a new full-stack module (backend 3-project structure + frontend module). Shared capability choices: see docs/shared-foundations-generation.md (inherited hooks, opt-ins and module-owned policy).")
     .argument("<name>", "Module name in PascalCase (e.g., Products, Inventory)")
+    .option("--from-blueprint <file>", "Create the module and all its entities from a .scripe-blueprint.json file")
     .option("--backend-only", "Generate only backend module")
     .option("--frontend-only", "Generate only frontend module")
     .option("--entity <name>", "Name of the first entity (default: singularized module name)")
@@ -24,7 +25,9 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--no-cache", "Skip cache integration on queries/commands (default: cacheable)")
     .option("--no-cleaner-bg-service", "Skip soft-delete cleanup job generation")
     .option("--no-custom-fields", "Skip generating an entity-type-catalog registration for this entity")
-    .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands")
+    .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands; does not select transactional Outbox/Inbox workflow behavior (see docs/shared-foundations-generation.md)")
+    .option("--idempotent", "Require durable idempotency; currently fails closed until module receipt/fingerprint and transaction policies are defined")
+    .option("--lookup-provider", "Generate a tenant-scoped Name picker for a small reference catalog (substring search can scan authorized rows)")
     .option("--workspace-type <type>", "Workspace type: Admin | Module (default: Module)")
     .option("--context-scope <scope>", "Visibility context scope: Both | PlatformOnly | TenantOnly (default: TenantOnly)")
     .option("--feature-flag <flag>", "License gating feature flag (default: auto-generated {ModuleName}.Access)")
@@ -36,6 +39,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--dry-run", "Preview files without creating them")
     .action(async (name: string, opts: Record<string, unknown>) => {
       await newModuleCommand(name, {
+        fromBlueprint: opts.fromBlueprint as string | undefined,
         backendOnly: opts.backendOnly as boolean | undefined,
         frontendOnly: opts.frontendOnly as boolean | undefined,
         noCache: opts.cache === false,
@@ -44,6 +48,8 @@ export function registerScaffoldingCommands(program: Command): void {
         entity: opts.entity as string | undefined,
         withNoEntity: opts.withNoEntity as boolean | undefined,
         withWebhooks: opts.withWebhooks as boolean | undefined,
+        idempotent: opts.idempotent as boolean | undefined,
+        lookupProvider: opts.lookupProvider as boolean | undefined,
         workspaceType: opts.workspaceType as string | undefined,
         contextScope: opts.contextScope as string | undefined,
         featureFlag: opts.featureFlag as string | undefined,
@@ -57,31 +63,49 @@ export function registerScaffoldingCommands(program: Command): void {
     });
 
   program.command("new-feature")
-    .description("Generate full CRUD files for an entity (18 backend + 10 frontend files)")
-    .argument("<module>", "Module name (e.g., Products)")
-    .argument("<entity>", "Entity name in PascalCase (e.g., Invoice)")
-    .requiredOption("-p, --properties <props>", 'Property definitions (e.g., "Title:string:required:max(200),Amount:decimal:required")')
+    .description("Generate full CRUD files for an entity (18 backend + 10 frontend files). Shared capability choices: see docs/shared-foundations-generation.md; CRUD defaults do not imply durable idempotency or multilingual search.")
+    .argument("[module]", "Module name (e.g., Products)")
+    .argument("[entity]", "Entity name in PascalCase (e.g., Invoice)")
+    .option("--from-blueprint <file>", "Generate entity from a blueprint file")
+    .option("-p, --properties <props>", 'Property definitions (e.g., "Title:string:required:max(200),Amount:decimal:required")')
     .option("--backend-only", "Generate only backend files")
     .option("--frontend-only", "Generate only frontend files")
     .option("--no-controller", "Skip controller generation")
     .option("--no-cache", "Skip cache integration on queries/commands (default: cacheable)")
     .option("--no-cleaner-bg-service", "Skip soft-delete cleanup job check/append")
     .option("--no-custom-fields", "Skip generating an entity-type-catalog registration for this entity")
-    .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands")
+    .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands; does not select transactional Outbox/Inbox workflow behavior (see docs/shared-foundations-generation.md)")
+    .option("--idempotent", "Require durable idempotency; currently fails closed until module receipt/fingerprint and transaction policies are defined")
+    .option("--lookup-provider", "Generate a tenant-scoped IEntityLookupProvider for a small reference catalog (substring search can scan authorized rows)")
+    .option("--lookup-display-field <field>", "Explicit non-PII string lookup label (requires --lookup-provider)")
+    .option("--lookup-search-fields <fields>", "Comma-separated non-PII lookup fields (requires --lookup-provider)")
     .option("--requires-tenant-context", "Restrict menu item to tenant context")
     .option("--requires-platform-context", "Restrict menu item to platform context")
     .option("--feature-flag <flag>", "License gating feature flag for this menu item")
+    .option("--paradigm <paradigm>", "Entity paradigm: ddd | standard (default: ddd)")
+    .option("--state-machine <spec>", "Domain actions on an enum field: Field:Action=From1|From2~To/Action2=From~To")
+    .option("--with-mobile", "Also scaffold Flutter Coach App feature skeleton")
+    .option("--permission-preset <preset>", "PBAC permission preset: admin | tenant | coach | public (default: tenant)")
+    .option("--no-tests", "Skip unit test generation (default: generated)")
     .option("--dry-run", "Preview files without creating them")
-    .action(async (module: string, entity: string, opts: Record<string, unknown>) => {
+    .action(async (module?: string, entity?: string, opts: Record<string, unknown> = {}) => {
       await newFeatureCommand(module, entity, {
         ...opts,
+        fromBlueprint: opts.fromBlueprint as string | undefined,
         noCache: opts.cache === false,
         noCleanerBgService: opts.cleanerBgService === false,
         noCustomFields: opts.customFields === false,
         withWebhooks: opts.withWebhooks as boolean | undefined,
+        idempotent: opts.idempotent as boolean | undefined,
+        lookupProvider: opts.lookupProvider as boolean | undefined,
+        lookupDisplayField: opts.lookupDisplayField as string | undefined,
+        lookupSearchFields: opts.lookupSearchFields as string | undefined,
         requiresTenantContext: opts.requiresTenantContext as boolean | undefined,
         requiresPlatformContext: opts.requiresPlatformContext as boolean | undefined,
         featureFlag: opts.featureFlag as string | undefined,
+        withMobile: opts.withMobile as boolean | undefined,
+        permissionPreset: opts.permissionPreset as any,
+        noTests: opts.tests === false,
       });
     });
 
@@ -89,6 +113,10 @@ export function registerScaffoldingCommands(program: Command): void {
     .description("Generate frontend proxy code from Swagger/OpenAPI JSON")
     .argument("<url>", "Swagger JSON URL (e.g., https://localhost:5035/swagger/v1/swagger.json)")
     .requiredOption("-m, --module <module>", "Target frontend module name")
+    .option("--check", "Drift gate: write nothing, exit 1 when generated files differ from the spec (CI)")
+    .option("--tag <tags>", "Only generate clients for these OpenAPI tags (comma separated)")
+    .option("--prune", "Delete generated clients whose tag no longer exists in the spec")
+    .option("--json", "Machine-readable change report")
     .option("--dry-run", "Preview files without creating them")
     .action(async (url: string, opts: Record<string, unknown>) => {
       await syncApiCommand(url, opts);
@@ -161,11 +189,42 @@ export function registerScaffoldingCommands(program: Command): void {
     });
 
   program.command("scaffold")
-    .description("Full entity scaffold")
+    .description("Full entity scaffold; review docs/shared-foundations-generation.md for conditional capability choices")
     .command("full")
+    .description("Generate a full entity scaffold; review docs/shared-foundations-generation.md for conditional capability choices")
     .argument("<module>", "Module name")
     .argument("<entity>", "Entity name")
     .option("-p, --properties <props>", "Comma-separated Name:Type pairs")
+    .option("--idempotent", "Require durable idempotency; currently fails closed until module receipt/fingerprint and transaction policies are defined")
     .option("--dry-run", "Preview files")
     .action((mod: string, entity: string, opts: Record<string, unknown>) => scaffoldFullCommand(mod, entity, opts));
+
+  const bp = program.command("blueprint").description("Manage and validate SCRIPE blueprints; capability ownership guidance: docs/shared-foundations-generation.md");
+
+  bp.command("validate")
+    .description("Validate a blueprint file against schema and architectural rules")
+    .argument("[file]", "Path to blueprint JSON file")
+    .option("--all", "Validate all blueprints in .scripe/blueprints/")
+    .action(async (file?: string, opts: Record<string, unknown> = {}) => {
+      const { blueprintValidateCommand } = await import("../commands/blueprint-command.js");
+      await blueprintValidateCommand(file, { all: opts.all as boolean | undefined });
+    });
+
+  bp.command("init")
+    .description("Reverse-engineer an existing backend module into a .blueprint.json file")
+    .requiredOption("-m, --module <module>", "Module name (e.g. Products)")
+    .action(async (opts: Record<string, unknown>) => {
+      const { blueprintInitCommand } = await import("../commands/blueprint-command.js");
+      await blueprintInitCommand(opts.module as string);
+    });
+
+  program.command("verify-codegen")
+    .description("Three-layer verification gate for code generation and canonical blueprints")
+    .option("--quick", "Skip full compilation checks (in-memory validation & rendering only)")
+    .action(async (opts: Record<string, unknown> = {}) => {
+      const { verifyCodegenCommand } = await import("../commands/verify-codegen.js");
+      await verifyCodegenCommand({ quick: opts.quick as boolean | undefined });
+    });
 }
+
+

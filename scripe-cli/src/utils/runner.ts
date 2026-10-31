@@ -24,7 +24,7 @@ export interface RunOptions {
  */
 export function run(cmd: string, opts: RunOptions): string {
       const label = opts.label ? chalk.bold.cyan(`[${opts.label}]`) + " " : "";
-      if (opts.stdio === "inherit") {
+      if (opts.stdio === "inherit" && (process.env.SCRIPE_DEBUG === "1" || process.argv.includes("--verbose") || process.argv.includes("-v"))) {
             console.log(`${label}${chalk.dim("$")} ${chalk.white(cmd)}`);
       }
 
@@ -33,6 +33,7 @@ export function run(cmd: string, opts: RunOptions): string {
                   cwd: opts.cwd,
                   stdio: opts.stdio ?? "pipe",
                   encoding: "utf-8",
+                  maxBuffer: 64 * 1024 * 1024,
                   env: { ...cleanEnv(), ...opts.env },
             });
             return typeof result === "string" ? result.trim() : "";
@@ -131,7 +132,9 @@ export function spawnPrefixed(
       // commands here (dotnet, git, docker) are real executables, only
       // opt into `shell` for the ones that actually require it.
       const needsShell = process.platform === "win32" && WINDOWS_SHELL_COMMANDS.has(cmd);
-      const child = spawn(cmd, args, {
+      const spawnCmd = needsShell && args.length > 0 ? `${cmd} ${args.join(" ")}` : cmd;
+      const spawnArgs = needsShell && args.length > 0 ? [] : args;
+      const child = spawn(spawnCmd, spawnArgs, {
             cwd: opts.cwd,
             stdio: ["ignore", "pipe", "pipe"],
             shell: needsShell,
@@ -169,4 +172,15 @@ export async function checkPort(host: string, port: number, timeoutMs = 3000): P
             socket.on("timeout", () => { socket.destroy(); resolve(false); });
             socket.on("error", () => { socket.destroy(); resolve(false); });
       });
+}
+
+/**
+ * Validate port string as a numeric TCP port (1-65535)
+ */
+export function validatePortNumber(portStr: string, flagName = "--port"): string {
+      if (!/^\d{1,5}$/.test(portStr) || Number(portStr) < 1 || Number(portStr) > 65535) {
+            console.error(chalk.red(` Invalid ${flagName} "${portStr}": must be a valid port number (1-65535).`));
+            process.exit(1);
+      }
+      return portStr;
 }

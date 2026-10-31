@@ -1,16 +1,16 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ShieldCheck, Wand2, FileCode, Stethoscope, CheckSquare, WifiOff,
   FlaskConical, BookOpen, Braces, Trash2, GitCompare, SearchCode, BarChart3, Layers,
-  Building2, Download, FileText, ChevronDown, ChevronUp, Filter, AlertTriangle,
+  Building2, Download, FileText, ChevronDown, ChevronUp, Filter,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  engineApi, getEnginePort,
-  type ModuleInfo, type ArchCheckReport, type ArchViolation, type ArchModuleScore,
+  engineApi,
+  type ModuleInfo, type ArchCheckReport,
 } from "@/lib/engine-client";
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";
@@ -50,9 +50,6 @@ function scoreBg(score: number) {
   if (score >= 50) return "bg-amber-500";
   return "bg-red-500";
 }
-function severityColor(s: string) {
-  return s === "critical" ? "text-red-400" : s === "warning" ? "text-amber-400" : "text-blue-400";
-}
 function severityBorder(s: string) {
   return s === "critical" ? "border-l-red-500" : s === "warning" ? "border-l-amber-500" : "border-l-blue-500";
 }
@@ -65,10 +62,25 @@ function severityEmoji(s: string) {
 function ArchCheckSection({ connected }: { connected: boolean }) {
   const [report, setReport] = useState<ArchCheckReport | null>(null);
   const [loading, setLoading] = useState(false);
+  const [fixing, setFixing] = useState(false);
   const [target, setTarget] = useState<string>("all");
   const [depth, setDepth] = useState<string>("deep");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
+
+  const runAutoFix = async () => {
+    setFixing(true);
+    try {
+      toast.info("Running architecture auto-remediation (scripe arch-check --fix)...");
+      await engineApi.executeCommand("scripe", ["arch-check", "--fix", "--target", target, "--depth", depth]);
+      toast.success("Auto-remediation complete! Re-scanning...");
+      await runAudit();
+    } catch (err: any) {
+      toast.error(`Auto-fix failed: ${err.message}`);
+    } finally {
+      setFixing(false);
+    }
+  };
 
   const runAudit = async () => {
     setLoading(true);
@@ -102,7 +114,7 @@ function ArchCheckSection({ connected }: { connected: boolean }) {
   const toggleModule = (key: string) => {
     setExpandedModules(prev => {
       const next = new Set(prev);
-      next.has(key) ? next.delete(key) : next.add(key);
+      if (next.has(key)) next.delete(key); else next.add(key);
       return next;
     });
   };
@@ -138,6 +150,10 @@ function ArchCheckSection({ connected }: { connected: boolean }) {
           </select>
         </div>
         <div className="flex items-center gap-2 ml-auto">
+          <button onClick={runAutoFix} disabled={!connected || loading || fixing}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/25 transition-all disabled:opacity-40">
+            {fixing ? "Fixing..." : "⚡ Auto-Fix"}
+          </button>
           <button onClick={runAudit} disabled={!connected || loading}
             className={cn(
               "px-4 py-1.5 rounded-lg text-sm font-medium transition-all",
@@ -214,7 +230,7 @@ function ArchCheckSection({ connected }: { connected: boolean }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {report.modules.map((m, i) => {
+                    {report.modules.map((m) => {
                       const key = `${m.module}-${m.target}`;
                       const expanded = expandedModules.has(key);
                       return (
@@ -316,17 +332,23 @@ export default function QualityPage() {
   const [diagModule, setDiagModule] = useState("");
   const [diffSince, setDiffSince] = useState("7d");
 
-  const fetchModules = useCallback(async () => {
-    try {
-      const mods = await engineApi.getModules();
-      setModules(mods);
-      if (mods.length > 0 && !diagModule) setDiagModule(mods[0].name);
-    } catch {}
-  }, [diagModule]);
-
   useEffect(() => {
-    if (connected) fetchModules();
-  }, [connected, fetchModules]);
+    if (!connected) return;
+    let ignore = false;
+    engineApi
+      .getModules()
+      .then((mods) => {
+        if (ignore) return;
+        setModules(mods);
+        if (mods.length > 0) {
+          setDiagModule((prev) => prev || mods[0].name);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      ignore = true;
+    };
+  }, [connected]);
 
   return (
     <div className="page-container">
@@ -373,9 +395,9 @@ export default function QualityPage() {
           <Wand2 className="w-3.5 h-3.5" /> Lint & Format
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <QualityAction icon={Wand2} title="Lint (Auto-fix)" description="scripe lint --fix — ESLint + dotnet format" accent="bg-gradient-to-br from-amber-500 to-amber-600" delay={0.12} disabled={!connected}
+          <QualityAction icon={Wand2} title="Lint (Auto-fix)" description="scripe lint --fix — oxlint + Roslynator" accent="bg-gradient-to-br from-amber-500 to-amber-600" delay={0.12} disabled={!connected}
             onClick={() => run(() => engineApi.lint({ fix: true }), "Lint fix")} />
-          <QualityAction icon={FileCode} title="Format Code" description="scripe format — Prettier + dotnet format" accent="bg-gradient-to-br from-blue-500 to-blue-600" delay={0.15} disabled={!connected}
+          <QualityAction icon={FileCode} title="Format Code" description="scripe format — oxfmt + CSharpier" accent="bg-gradient-to-br from-blue-500 to-blue-600" delay={0.15} disabled={!connected}
             onClick={() => run(() => engineApi.format(), "Format")} />
           <QualityAction icon={FileCode} title="Format (Verify)" description="scripe format --check — verify-only for CI" accent="bg-gradient-to-br from-cyan-500 to-cyan-600" delay={0.18} disabled={!connected}
             onClick={() => run(() => engineApi.formatCheck(), "Format check")} />
@@ -436,6 +458,10 @@ export default function QualityPage() {
             onClick={() => run(() => engineApi.getDiff(diagModule, diffSince), `Diff (${diagModule})`)} />
           <QualityAction icon={Stethoscope} title="Run Doctor" description="scripe doctor — prerequisites and health check" accent="bg-gradient-to-br from-emerald-500 to-teal-600" delay={0.38} disabled={!connected}
             onClick={() => run(() => engineApi.doctor(), "Doctor")} />
+          <QualityAction icon={Stethoscope} title="Doctor + Auto-Heal" description="scripe doctor --fix — repair env, secrets & deps" accent="bg-gradient-to-br from-teal-500 to-cyan-600" delay={0.39} disabled={!connected}
+            onClick={() => run(() => engineApi.executeCommand("scripe", ["doctor", "--fix"]), "Doctor Auto-Heal")} />
+          <QualityAction icon={Wand2} title="Undo Last Scaffold" description="scripe undo --confirm — revert last transaction" accent="bg-gradient-to-br from-amber-500 to-orange-600" delay={0.395} disabled={!connected}
+            onClick={() => run(() => engineApi.executeCommand("scripe", ["undo", "--confirm"]), "Undo Last Scaffold")} />
           <QualityAction icon={ShieldCheck} title="Security Audit" description="scripe audit — pnpm audit + dotnet vulnerable" accent="bg-gradient-to-br from-red-500 to-red-600" delay={0.4} disabled={!connected}
             onClick={() => run(() => engineApi.audit(), "Security audit")} />
           <QualityAction icon={Wand2} title="Analyze Bundle" description="scripe analyze frontend — bundle size analysis" accent="bg-gradient-to-br from-pink-500 to-pink-600" delay={0.42} disabled={!connected}

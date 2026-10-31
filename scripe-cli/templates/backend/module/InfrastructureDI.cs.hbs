@@ -7,6 +7,9 @@ using Core.Infrastructure.Database;
 using Core.Infrastructure.Persistence;
 using {{module.name}}.Application;
 using {{module.name}}.Application.Abstractions;
+{{#if lookupProvider}}
+using {{module.name}}.Application.Services;
+{{/if}}
 {{#unless withNoEntity}}
 using {{module.name}}.Domain.Interfaces;
 {{/unless}}
@@ -61,6 +64,9 @@ public static class DependencyInjection
         {{#unless withNoEntity}}
         // Register repositories
         services.AddScoped<I{{entity.name}}Repository, {{entity.name}}Repository>();
+        {{#if lookupProvider}}
+        services.AddScoped<Core.Application.Abstractions.IEntityLookupProvider, {{entity.name}}EntityLookupProvider>();
+        {{/if}}
         {{/unless}}
 
         // Register soft-delete cleanup background job (IAutoRegisteredJob — auto-discovered by all providers)

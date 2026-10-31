@@ -10,6 +10,7 @@
 
 - [Installation](#installation)
 - [Configuration](#configuration)
+- [Shared Foundations generation](docs/shared-foundations-generation.md)
 - [Commands](#commands)
   - [Module & Feature Lifecycle](#module--feature-lifecycle)
   - [Granular Code Generators](#granular-code-generators)
@@ -62,6 +63,8 @@ scripe build cli       # or: cd tools/scripe-cli && npm run build
 
 ## Configuration
 
+Capability selection, fail-closed lookup scaffolding, current runtime limits and migration guidance are documented in [Shared Foundations generation](docs/shared-foundations-generation.md).
+
 The CLI discovers `scripe.config.json` by walking up from `cwd`. All paths are resolved relative to this file.
 
 ```jsonc
@@ -69,7 +72,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd`. All paths are r
 {
   "backend": {
     "root": "./SCRIPE-Backend",
-    "solutionFile": "SCRIPE-Backend.sln",
+    "solutionFile": "SCRIPE-Backend.slnx",
     "modulesDir": "src/Modules",
     "hostDir": "src/Host/API",
     "coreDir": "src/Core"
@@ -148,7 +151,7 @@ scripe new-module Products --dry-run          # Preview without creating files
 
 | File Modified | What's Added |
 |---|---|
-| `SCRIPE-Backend.sln` | 3 project references with GUIDs |
+| `SCRIPE-Backend.slnx` | 3 project references with GUIDs |
 | `API.csproj` | `<ProjectReference>` entries |
 | `Program.cs` | `using` + conditional module registration block |
 | `appsettings.json` | `Database.Modules.{Module}` connection string + `ServiceDiscovery.Services.{Module}` entry |
@@ -1938,9 +1941,11 @@ scripe db seed                                    # Production seeders
 scripe db seed --dev -m Identity                  # Dev seeders
 scripe db seed --reset                            # Truncate + re-seed
 scripe db status --all                            # Pending vs applied
-scripe db reset -m <Module> --confirm             # Drop + recreate
+scripe db reset -m <Module> --confirm             # Roll back/reapply selected module migrations, then reset seed data (development/local only)
 scripe db backup --all                            # Backup all databases
 ```
+
+`scripe db status` reports applied state only when EF Core can verify migration history. If the database is unreachable or EF cannot determine applied status, JSON reports `status: "unknown"` and `applied: null`, and the command exits nonzero.
 
 ### Build & Dev
 

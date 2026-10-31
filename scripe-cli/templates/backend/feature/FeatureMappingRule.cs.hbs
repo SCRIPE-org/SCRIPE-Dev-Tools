@@ -1,5 +1,8 @@
 using AstraFlow.Mapper;
 using {{module.name}}.Application.DTOs;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.Mapping;
 
@@ -53,7 +56,8 @@ public sealed class {{entity.name}}MappingRule : IDeclaredObjectMappingRule
                 {{#if isEnum}}entity.{{name}}.ToString(){{else}}entity.{{name}}{{/if}},
 {{/each}}
                 entity.CreatedAt,
-                entity.ModifiedAt);
+                entity.ModifiedAt{{#if optimisticConcurrency}},
+                entity.RowVersion is not null ? Convert.ToBase64String(entity.RowVersion) : null{{/if}});
         }
 
         throw new InvalidOperationException(

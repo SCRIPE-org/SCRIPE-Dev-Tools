@@ -17,7 +17,7 @@ const __dirname = path.dirname(__filename);
 // When compiled, __dirname = dist/src/commands/ 5 levels up reaches the SCRIPE root
 const CLI_ROOT = path.resolve(__dirname, '../../..');     // tools/scripe-cli/
 const SCRIPE_ROOT = path.resolve(CLI_ROOT, '../..');      // SCRIPE root
-const FRONTEND_DIR = path.resolve(SCRIPE_ROOT, 'SCRIPE-Frontend');
+const DOCS_DIR = path.resolve(SCRIPE_ROOT, 'SCRIPE-Docs-Portal');
 const SCRIPT = path.resolve(CLI_ROOT, 'src/generators/docs-sync.ts');
 
 /**
@@ -59,7 +59,7 @@ function runScript(extraArgs: string[]): Promise<number> {
 /** Watch mode: re-run script when source files change */
 function runScriptWatch(extraArgs: string[]) {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const srcDir = path.join(FRONTEND_DIR, 'src/modules/shared/docs/src/data');
+  const srcDir = path.join(DOCS_DIR, 'src/data');
 
   function run() {
     runScript(extraArgs.filter(a => a !== '--watch'));
@@ -71,7 +71,7 @@ function runScriptWatch(extraArgs: string[]) {
  timer = setTimeout(() => { console.log('\n Source changed re-syncing...\n'); run(); }, 500);
   });
 
- console.log('\n Watching for changes in src/modules/shared/docs... (Ctrl+C to stop)\n');
+ console.log('\n Watching for changes in SCRIPE-Docs-Portal/src/data... (Ctrl+C to stop)\n');
 }
 
 export function registerDocsCommands(program: Command) {

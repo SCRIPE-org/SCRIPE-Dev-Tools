@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const tacticalPitchTheme: CliTheme = {
+  id: "tactical-pitch",
+  directionNumber: 12,
+  name: "SCRIPE Tactical Pitch & Spatial Radar",
+  tagline: "Pitch-Side Spatial Tracking & Football Intelligence Coordinates",
+  philosophy:
+    "Rooted in SCRIPE Football Intelligence: stadium grass turf, boundary line chalk, coordinate crosshairs, and spatial telemetry arcs.",
+  colors: {
+    primary: (text: string) => chalk.hex("#16A34A").bold(text),
+    secondary: (text: string) => chalk.hex("#38BDF8")(text),
+    accent: (text: string) => chalk.hex("#F8FAFC").bold(text),
+    muted: (text: string) => chalk.hex("#64748B")(text),
+    success: (text: string) => chalk.hex("#22C55E").bold(text),
+    warning: (text: string) => chalk.hex("#FB923C").bold(text),
+    error: (text: string) => chalk.hex("#EF4444").bold(text),
+    border: (text: string) => chalk.hex("#15803D")(text),
+    text: (text: string) => chalk.hex("#F1F5F9")(text),
+    highlight: (text: string) => chalk.hex("#00F0FF").bold(text),
+    badge: (text: string) => chalk.bgHex("#15803D").hex("#FFFFFF").bold(` ⚽ ${text} `),
+  },
+  glyphs: {
+    bullet: "⊕",
+    bulletSub: "⌖",
+    success: "⚽ ✓",
+    warning: "▲ ⚠",
+    error: "✖ ✗",
+    info: "⨀",
+    pending: "╌",
+    progressFill: "▰",
+    progressEmpty: "╌",
+    diamond: "⌖",
+    treeBranch: "├╌",
+    treeLast: "└╌",
+    treeVertical: "┆ ",
+  },
+  box: {
+    topLeft: "◜",
+    topRight: "◝",
+    bottomLeft: "◟",
+    bottomRight: "◞",
+    horizontal: "╌",
+    vertical: "│",
+    ruleCappedLeft: "◜╌╌ [ ⌖ ",
+    ruleCappedRight: " ⌖ ] ╌╌◝",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "◜╌  S C R I P E   T A C T I C A L   P I T C H  ╌◝",
+    "Spatial Telemetry • Pitch Builder • Football Intelligence",
+  ],
+};

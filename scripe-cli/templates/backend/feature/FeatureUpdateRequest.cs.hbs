@@ -1,20 +1,67 @@
 using System.ComponentModel.DataAnnotations;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.DTOs;
 
 /// <summary>
-      /// Update {{entity.camelName}} request DTO
-      /// </summary>
+/// Update {{entity.camelName}} request DTO
+/// </summary>
 public sealed class Update{{entity.name}}Request
 {
-{{#each properties}}
-{{#if isRequired}}
-[Required]
-{{/if}}
-{{#each constraints}}{{#if (eq type "max")}}
-[MaxLength({{value}})]
-{{/if}}{{/each}}
-public {{csharpType}} {{name}} { get; set; }{{#if (eq csharpType "string")}} = null!;{{/if}}
+{{#if writeProperties}}
+{{#each writeProperties}}
+    {{#if isRequired}}
+    [Required]
+    {{/if}}
+    {{#if isEmail}}
+    [EmailAddress]
+    {{/if}}
+    {{#if hasMaxLength}}
+    [MaxLength({{maxLengthValue}})]
+    {{/if}}
+    {{#if hasMinLength}}
+    [MinLength({{minLengthValue}})]
+    {{/if}}
+    {{#if hasRange}}
+    [Range({{rangeMin}}, {{rangeMax}})]
+    {{/if}}
+    {{#if hasRegexPattern}}
+    [RegularExpression(@"{{regexPattern}}")]
+    {{/if}}
+    public {{csharpType}} {{name}} { get; set; }{{#if hasDefaultValue}} = {{csharpDefaultValue}};{{else if (eq csharpType "string")}} = null!;{{/if}}
 
 {{/each}}
+{{else}}
+{{#each properties}}
+{{#unless isComputed}}
+{{#unless formula}}
+    {{#if isRequired}}
+    [Required]
+    {{/if}}
+    {{#if isEmail}}
+    [EmailAddress]
+    {{/if}}
+    {{#if hasMaxLength}}
+    [MaxLength({{maxLengthValue}})]
+    {{/if}}
+    {{#if hasMinLength}}
+    [MinLength({{minLengthValue}})]
+    {{/if}}
+    {{#if hasRange}}
+    [Range({{rangeMin}}, {{rangeMax}})]
+    {{/if}}
+    {{#if hasRegexPattern}}
+    [RegularExpression(@"{{regexPattern}}")]
+    {{/if}}
+    public {{csharpType}} {{name}} { get; set; }{{#if hasDefaultValue}} = {{csharpDefaultValue}};{{else if (eq csharpType "string")}} = null!;{{/if}}
+
+{{/unless}}
+{{/unless}}
+{{/each}}
+{{/if}}
+{{#if optimisticConcurrency}}
+    public string? RowVersion { get; set; }
+{{/if}}
 }

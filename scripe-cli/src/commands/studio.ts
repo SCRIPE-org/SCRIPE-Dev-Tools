@@ -61,8 +61,12 @@ export function registerStudioCommand(program: any) {
       const engineDir = resolve(studioDir, "engine");
 
       // Check dependencies
-      if (!existsSync(resolve(studioDir, "node_modules"))) {
-         console.log(chalk.cyan(" Installing Studio dependencies..."));
+      if (
+        !existsSync(resolve(studioDir, "node_modules")) ||
+        !existsSync(resolve(engineDir, "node_modules")) ||
+        !existsSync(resolve(uiDir, "node_modules"))
+      ) {
+        console.log(chalk.cyan(" Installing Studio dependencies..."));
         execSync("pnpm install", { cwd: studioDir, stdio: "inherit", env: { ...cleanEnv(), CI: "true" } });
       }
 
@@ -70,12 +74,12 @@ export function registerStudioCommand(program: any) {
 
       if (options.dev) {
         // ── Dev Mode ──
- console.log(chalk.cyan.bold("\n SCRIPE Studio Dev Mode\n"));
-        console.log(chalk.dim("  Engine:  ") + chalk.cyan(`http://localhost:${options.enginePort}`));
-        console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://localhost:${options.port}`));
+        console.log(chalk.cyan.bold("\n SCRIPE Studio Dev Mode\n"));
+        console.log(chalk.dim("  Engine:  ") + chalk.cyan(`http://127.0.0.1:${options.enginePort}`));
+        console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://127.0.0.1:${options.port}`));
         console.log(chalk.dim("  Press Ctrl+C to stop\n"));
 
-        const studio = spawn("pnpm", ["run", "dev"], {
+        const studio = spawn("pnpm run dev", [], {
           cwd: studioDir,
           stdio: "inherit",
           shell: true,
@@ -95,34 +99,34 @@ export function registerStudioCommand(program: any) {
         // Auto-open browser after dev server has time to start
         if (!noBrowser) {
           setTimeout(() => {
- console.log(chalk.cyan(`\n Opening http://localhost:${options.port}...\n`));
-            openBrowser(`http://localhost:${options.port}`);
+            console.log(chalk.cyan(`\n Opening http://127.0.0.1:${options.port}...\n`));
+            openBrowser(`http://127.0.0.1:${options.port}`);
           }, 5000);
         }
       } else {
         // ── Production Mode ──
- console.log(chalk.cyan("\n Building Studio for production...\n"));
+        console.log(chalk.cyan("\n Building Studio for production...\n"));
 
         const buildEnv = { ...cleanEnv() };
 
         // Build engine
         if (!existsSync(resolve(engineDir, "dist", "server.js"))) {
           console.log(chalk.dim("  Building engine..."));
-          execSync("pnpm run build", { cwd: engineDir, stdio: "inherit", env: buildEnv });
+          execSync("pnpm run build:engine", { cwd: studioDir, stdio: "inherit", env: buildEnv });
         }
 
         // Build UI
         if (!existsSync(resolve(uiDir, ".next", "BUILD_ID"))) {
           console.log(chalk.dim("  Building UI..."));
-          execSync("pnpm run build", { cwd: uiDir, stdio: "inherit", env: buildEnv });
+          execSync("pnpm run build:ui", { cwd: studioDir, stdio: "inherit", env: buildEnv });
         }
 
- console.log(chalk.green.bold("\n SCRIPE Studio Production Mode\n"));
-        console.log(chalk.dim("  Engine:  ") + chalk.cyan(`http://localhost:${options.enginePort}`));
-        console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://localhost:${options.port}`));
+        console.log(chalk.green.bold("\n SCRIPE Studio Production Mode\n"));
+        console.log(chalk.dim("  Engine:  ") + chalk.cyan(`http://127.0.0.1:${options.enginePort}`));
+        console.log(chalk.dim("  UI:      ") + chalk.magenta(`http://127.0.0.1:${options.port}`));
         console.log(chalk.dim("  Press Ctrl+C to stop\n"));
 
-        const studio = spawn("pnpm", ["run", "start"], {
+        const studio = spawn("pnpm run start", [], {
           cwd: studioDir,
           stdio: "inherit",
           shell: true,
@@ -142,8 +146,8 @@ export function registerStudioCommand(program: any) {
         // Auto-open browser after production server has time to start
         if (!noBrowser) {
           setTimeout(() => {
- console.log(chalk.cyan(`\n Opening http://localhost:${options.port}...\n`));
-            openBrowser(`http://localhost:${options.port}`);
+            console.log(chalk.cyan(`\n Opening http://127.0.0.1:${options.port}...\n`));
+            openBrowser(`http://127.0.0.1:${options.port}`);
           }, 4000);
         }
       }
@@ -157,7 +161,7 @@ export function registerStudioCommand(program: any) {
       const { studioDir } = resolveStudioPath(process.cwd());
 
       if (!existsSync(studioDir)) {
- console.error(chalk.red(" Studio not found at:"), studioDir);
+        console.error(chalk.red(" Studio not found at:"), studioDir);
         process.exit(1);
       }
 
@@ -165,26 +169,30 @@ export function registerStudioCommand(program: any) {
       const uiDir = resolve(studioDir, "ui");
 
       // Ensure dependencies
-      if (!existsSync(resolve(studioDir, "node_modules"))) {
- console.log(chalk.cyan(" Installing Studio dependencies..."));
+      if (
+        !existsSync(resolve(studioDir, "node_modules")) ||
+        !existsSync(resolve(engineDir, "node_modules")) ||
+        !existsSync(resolve(uiDir, "node_modules"))
+      ) {
+        console.log(chalk.cyan(" Installing Studio dependencies..."));
         execSync("pnpm install", { cwd: studioDir, stdio: "inherit", env: cleanEnv() });
       }
 
- console.log(chalk.cyan.bold("\n Building SCRIPE Studio\n"));
+      console.log(chalk.cyan.bold("\n Building SCRIPE Studio\n"));
 
       const buildEnv = { ...cleanEnv() };
 
-      // ── Build engine (TypeScript  dist/) ──
+      // ── Build engine (TypeScript → dist/) ──
       console.log(chalk.dim("  [1/2] Building engine (tsc)..."));
-      execSync("pnpm run build", { cwd: engineDir, stdio: "inherit", env: buildEnv });
- console.log(chalk.green(" Engine built\n"));
+      execSync("pnpm run build:engine", { cwd: studioDir, stdio: "inherit", env: buildEnv });
+      console.log(chalk.green(" Engine built\n"));
 
-      // ── Build UI (Next.js  .next/) ──
+      // ── Build UI (Next.js → .next/) ──
       console.log(chalk.dim("  [2/2] Building UI (next build)..."));
-      execSync("pnpm run build", { cwd: uiDir, stdio: "inherit", env: buildEnv });
- console.log(chalk.green(" UI built\n"));
+      execSync("pnpm run build:ui", { cwd: studioDir, stdio: "inherit", env: buildEnv });
+      console.log(chalk.green(" UI built\n"));
 
- console.log(chalk.green.bold(" Studio build complete\n"));
+      console.log(chalk.green.bold(" Studio build complete\n"));
       console.log(chalk.dim("  Run `scripe studio` to start in production mode."));
     });
 }

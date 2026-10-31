@@ -19,6 +19,15 @@ public interface I{{entity.name}}Repository : IRepository<Entity, Guid>
             string? search = null,
             CancellationToken ct = default
             );
+{{#if lookupProvider}}
+
+      Task<(IReadOnlyList<Entity> Items, int TotalCount, bool MayHaveMoreResults)> GetLookupPagedAsync(
+            int page, int pageSize, string? search, IReadOnlyList<Guid>? tenantIds,
+            bool includePlatformRows, CancellationToken ct = default);
+
+      Task<Entity?> GetLookupByIdAsync(Guid entityId, IReadOnlyList<Guid>? tenantIds,
+            bool includePlatformRows, CancellationToken ct = default);
+{{/if}}
 
             /// <summary>
                   /// Check if a {{entity.camelName}} with the given name already exists

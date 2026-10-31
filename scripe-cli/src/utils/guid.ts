@@ -67,10 +67,10 @@ export const SLN_GUIDS = {
       csharpProject: "FAE04EC0-301F-11D3-BF4B-00C04F79EFBC",
       /** Solution folder type GUID */
       solutionFolder: "2150E333-8FDC-42A3-9474-1A3956D46DE8",
-      /** Existing "Modules" solution folder GUID from SCRIPE-Backend.sln */
+      /** Existing "Modules" solution folder GUID from SCRIPE-Backend.slnx */
       modulesSolutionFolder: "A1B2C3D4-0003-0000-0000-000000000003",
       /** Existing "src" solution folder */
       srcSolutionFolder: "A1B2C3D4-0001-0000-0000-000000000001",
-      /** Existing "tests" solution folder GUID from SCRIPE-Backend.sln */
+      /** Existing "tests" solution folder GUID from SCRIPE-Backend.slnx */
       testsSolutionFolder: "0AB3BF05-4346-4AA6-1389-037BE0695223",
 };

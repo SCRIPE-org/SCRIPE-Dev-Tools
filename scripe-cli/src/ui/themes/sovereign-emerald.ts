@@ -1,0 +1,65 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const sovereignEmeraldTheme: CliTheme = {
+  id: "sovereign-emerald",
+  directionNumber: 3,
+  name: "Sovereign Glass & Emerald",
+  tagline: "The Stripe × Supabase Industrial Infrastructure Suite",
+  philosophy:
+    "Bank-grade security, faultless stability, and calm, confident authority. Built on crisp rounded box cards, soothing emerald green highlights, and immaculate two-column tabular layout.",
+  colors: {
+    primary: (text: string) => chalk.hex("#10B981").bold(text),
+    secondary: (text: string) => chalk.hex("#059669")(text),
+    accent: (text: string) => chalk.hex("#A7F3D0").bold(text),
+    muted: (text: string) => chalk.hex("#64748B")(text),
+    success: (text: string) => chalk.hex("#34D399").bold(text),
+    warning: (text: string) => chalk.hex("#FBBF24").bold(text),
+    error: (text: string) => chalk.hex("#F87171").bold(text),
+    border: (text: string) => chalk.hex("#334155")(text),
+    text: (text: string) => chalk.hex("#F1F5F9")(text),
+    highlight: (text: string) => chalk.hex("#FFFFFF").bold(text),
+    badge: (text: string) => chalk.bgHex("#065F46").hex("#A7F3D0").bold(` ${text} `),
+  },
+  glyphs: {
+    bullet: "●",
+    bulletSub: "├─",
+    success: "[✓]",
+    warning: "[!]",
+    error: "[✗]",
+    info: "[i]",
+    pending: "[⠹]",
+    progressFill: "█",
+    progressEmpty: "░",
+    diamond: "◆",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "╭",
+    topRight: "╮",
+    bottomLeft: "╰",
+    bottomRight: "╯",
+    horizontal: "─",
+    vertical: "│",
+  },
+  asciiLogo: [
+    "  ░██████╗  ░██████╗░  ██████╗░  ██╗  ██████╗░  ███████╗",
+    "  ██╔════╝  ██╔════╝░  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ╚█████╗░  ██║░░░░░░  ██████╔╝  ██║  ██████╔╝  █████╗░░",
+    "  ░╚═══██╗  ██║░░░░░░  ██╔══██╗  ██║  ██╔═══╝░  ██╔══╝░░",
+    "  ██████╔╝  ╚██████╗░  ██║  ██║  ██║  ██║░░░░░  ███████╗",
+    "  ╚═════╝░  ░╚═════╝░  ╚═╝  ╚═╝  ╚═╝  ╚═╝░░░░░  ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "S C R I P E   S O F T W A R E   C O R P",
+    "Industrial Operating Infrastructure & Dev Engine",
+  ],
+};

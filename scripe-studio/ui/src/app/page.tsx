@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useRef, useSyncExternalStore } from "react";
 import { motion } from "framer-motion";
 import {
   Server, Globe, Activity, Database, Container, Package, Zap, Timer,
@@ -10,20 +10,24 @@ import {
   Search, Trash2, FileCode, Bug, Paintbrush,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { engineApi, getEnginePort, type ScripeConfig, type ModuleInfo, type ActivityItem, type RunningCommand, type HealthScore } from "@/lib/engine-client";
+import { engineApi, type ScripeConfig, type ModuleInfo, type ActivityItem, type RunningCommand, type HealthScore } from "@/lib/engine-client";
 import { toast } from "sonner";
 import { useEngine } from "@/hooks/use-engine";
 import { useRunCommand } from "@/hooks/use-run-command";
 import { useRouter } from "next/navigation";
 
+function subscribeClock(callback: () => void) {
+  const id = setInterval(callback, 1000);
+  return () => clearInterval(id);
+}
+
 // ─── Client-Only Clock ────────────────────────────────────────────
 function LiveClock() {
-  const [time, setTime] = useState("");
-  useEffect(() => {
-    setTime(new Date().toLocaleTimeString());
-    const id = setInterval(() => setTime(new Date().toLocaleTimeString()), 1000);
-    return () => clearInterval(id);
-  }, []);
+  const time = useSyncExternalStore(
+    subscribeClock,
+    () => new Date().toLocaleTimeString(),
+    () => ""
+  );
   if (!time) return null;
   return (
     <div className="flex items-center gap-2 text-xs text-[rgb(var(--text-muted))]">

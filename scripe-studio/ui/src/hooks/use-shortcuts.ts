@@ -45,7 +45,7 @@ export function useShortcuts(config: ShortcutConfig = {}) {
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     const target = e.target as HTMLElement;
-    const isInput = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+    const _isInput = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
     const ctrl = e.ctrlKey || e.metaKey;
 
     // ─── Navigation shortcuts (Ctrl+1-9) ────────────────────
@@ -257,7 +257,7 @@ export const SHORTCUTS = {
     { keys: "Alt+M", description: "Monitoring" },
     { keys: "Alt+S", description: "Settings" },
     { keys: "Ctrl+K", description: "Focus command palette / search" },
-    { keys: "Ctrl+\`", description: "Open Terminal" },
+    { keys: "Ctrl+`", description: "Open Terminal" },
     { keys: "Ctrl+B", description: "Toggle Sidebar" },
   ],
   actions: [

@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const velodromeAeroTheme: CliTheme = {
+  id: "velodrome-aero",
+  directionNumber: 18,
+  name: "SCRIPE Velodrome Kinetic Slipstream",
+  tagline: "Wind-Tunnel Aerodynamic Drag Reduction & Supersonic Violet",
+  philosophy:
+    "Olympic track velodromes, aerodynamic wind-tunnel slipstreams, velocity cyan and supersonic violet gradients, kinetic speed streaks, and Mach meters.",
+  colors: {
+    primary: (text: string) => chalk.hex("#00F0FF").bold(text),
+    secondary: (text: string) => chalk.hex("#A855F7")(text),
+    accent: (text: string) => chalk.hex("#F8FAFC").bold(text),
+    muted: (text: string) => chalk.hex("#64748B")(text),
+    success: (text: string) => chalk.hex("#00F0FF").bold(text),
+    warning: (text: string) => chalk.hex("#E879F9").bold(text),
+    error: (text: string) => chalk.hex("#F43F5E").bold(text),
+    border: (text: string) => chalk.hex("#7C3AED")(text),
+    text: (text: string) => chalk.hex("#F1F5F9")(text),
+    highlight: (text: string) => chalk.hex("#38BDF8").bold(text),
+    badge: (text: string) => chalk.bgHex("#581C87").hex("#00F0FF").bold(` »» ${text} »» `),
+  },
+  glyphs: {
+    bullet: "»",
+    bulletSub: ">",
+    success: "» ✓",
+    warning: "▲ ⚠",
+    error: "✖ ✗",
+    info: "›",
+    pending: "─",
+    progressFill: "━",
+    progressEmpty: "─",
+    diamond: "»",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "╱",
+    topRight: "╲",
+    bottomLeft: "╲",
+    bottomRight: "╱",
+    horizontal: "─",
+    vertical: "│",
+    ruleCappedLeft: "╱─ [ »» ",
+    ruleCappedRight: " »» ] ─╲",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "╱─  S C R I P E   V E L O D R O M E   A E R O  ─╲",
+    "Kinetic Slipstream • Supersonic Violet • Minimal Drag",
+  ],
+};

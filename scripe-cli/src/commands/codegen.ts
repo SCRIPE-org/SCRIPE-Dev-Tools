@@ -3,13 +3,13 @@
  * scripe new-event / new-spec / new-validator / new-enum / new-middleware / new-hook / new-component / new-page
  */
 
-import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
+import { emitFile } from "../utils/emit.js";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { ensureDir, parseSimpleProperties as parseProperties, parseValidationProps } from "./codegen-helpers.js";
-import { resolveFrontendModulePath } from "../utils/scanner.js";
+import { resolveFrontendSubmoduleTarget } from "../utils/scanner.js";
 
 // ── Event Generator ──
 
@@ -48,7 +48,7 @@ public class ${eventName}EventHandler : INotificationHandler<${eventName}Event>
     public Task Handle(${eventName}Event notification, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Handling ${eventName} event");
-        // TODO: Implement event handling logic
+        _logger.LogDebug("{EventName} payload: {@Notification}", nameof(${eventName}Event), notification);
         return Task.CompletedTask;
     }
 }
@@ -63,8 +63,8 @@ public class ${eventName}EventHandler : INotificationHandler<${eventName}Event>
 
       ensureDir(eventFile);
       ensureDir(handlerFile);
-      writeFileSync(eventFile, eventContent, "utf-8");
-      writeFileSync(handlerFile, handlerContent, "utf-8");
+      emitFile(eventFile, eventContent, "utf-8");
+      emitFile(handlerFile, handlerContent, "utf-8");
 
       print.done(`Created ${eventName} event + handler`);
       print.fileAction("CREATE", eventFile);
@@ -82,23 +82,41 @@ export async function newSpecCommand(
 
       const specFile = join(config.paths.backend.modulesDir, module, `${module}.Domain`, "Specifications", `${entity}SearchSpec.cs`);
 
-      const filterLogic = filters.map((f) => {
-            switch (f.trim()) {
-                  case "search": return `        if (!string.IsNullOrWhiteSpace(search))\n        {\n            Query.Where(x => x.Name.Contains(search));\n        }`;
-                  case "status": return `        // TODO: Add status filter\n        // if (status.HasValue) Query.Where(x => x.Status == status.Value);`;
-                  case "dateRange": return `        // TODO: Add date range filter\n        // if (from.HasValue) Query.Where(x => x.CreatedAt >= from.Value);`;
-                  default: return `        // TODO: Implement ${f} filter`;
+      const names = filters.map((f) => f.trim()).filter(Boolean);
+      const specParams: string[] = [];
+      const filterBlocks: string[] = [];
+      for (const f of names) {
+            switch (f) {
+                  case "search":
+                        specParams.push("string? search = null");
+                        filterBlocks.push(`        if (!string.IsNullOrWhiteSpace(search))\n        {\n            Query.Where(x => x.Name.Contains(search));\n        }`);
+                        break;
+                  case "status":
+                        specParams.push("string? status = null");
+                        filterBlocks.push(`        if (!string.IsNullOrWhiteSpace(status))\n        {\n            Query.Where(x => x.Status.ToString() == status);\n        }`);
+                        break;
+                  case "dateRange":
+                        specParams.push("DateTime? from = null", "DateTime? to = null");
+                        filterBlocks.push(`        if (from.HasValue)\n        {\n            Query.Where(x => x.CreatedAt >= from.Value);\n        }\n\n        if (to.HasValue)\n        {\n            Query.Where(x => x.CreatedAt <= to.Value);\n        }`);
+                        break;
+                  default: {
+                        const prop = f.charAt(0).toUpperCase() + f.slice(1);
+                        const arg = f.charAt(0).toLowerCase() + f.slice(1);
+                        specParams.push(`string? ${arg} = null`);
+                        filterBlocks.push(`        if (!string.IsNullOrWhiteSpace(${arg}))\n        {\n            Query.Where(x => x.${prop}.ToString() == ${arg});\n        }`);
+                  }
             }
-      }).join("\n\n");
+      }
+      const filterLogic = filterBlocks.join("\n\n");
 
-      const content = `using Ardalis.Specification;
+      const content = `using Core.Domain.Specifications;
 using ${module}.Domain.Entities;
 
 namespace ${module}.Domain.Specifications;
 
-public class ${entity}SearchSpec : Specification<${entity}>
+public class ${entity}SearchSpec : QuerySpecification<${entity}>
 {
-    public ${entity}SearchSpec(string? search = null)
+    public ${entity}SearchSpec(${specParams.join(", ")})
     {
 ${filterLogic}
 
@@ -110,7 +128,7 @@ ${filterLogic}
       if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", specFile); return; }
 
       ensureDir(specFile);
-      writeFileSync(specFile, content, "utf-8");
+      emitFile(specFile, content, "utf-8");
       print.done(`Created ${entity}SearchSpec`);
       print.fileAction("CREATE", specFile);
 }
@@ -151,7 +169,7 @@ ${rules}
       if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", validatorFile); return; }
 
       ensureDir(validatorFile);
-      writeFileSync(validatorFile, content, "utf-8");
+      emitFile(validatorFile, content, "utf-8");
       print.done(`Created ${command}CommandValidator`);
       print.fileAction("CREATE", validatorFile);
 }
@@ -173,7 +191,7 @@ export async function newEnumCommand(
       if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", enumFile); return; }
 
       ensureDir(enumFile);
-      writeFileSync(enumFile, content, "utf-8");
+      emitFile(enumFile, content, "utf-8");
       print.done(`Created ${enumName} enum with ${values.length} values`);
       print.fileAction("CREATE", enumFile);
 }
@@ -182,7 +200,7 @@ export async function newEnumCommand(
 
 export async function newMiddlewareCommand(
       name: string,
-      opts: { wire?: boolean; dryRun?: boolean }
+      opts: { wire?: boolean; stage?: string; dryRun?: boolean }
 ): Promise<void> {
       const config = loadConfig();
       const middlewareFile = join(config.paths.backend.hostDir, "Middleware", `${name}Middleware.cs`);
@@ -204,7 +222,7 @@ public class ${name}Middleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        // TODO: Implement middleware logic
+        // Pre-processing runs before the rest of the pipeline.
         _logger.LogDebug("${name}Middleware executing");
 
         await _next(context);
@@ -228,7 +246,7 @@ public static class ${name}MiddlewareExtensions
       }
 
       ensureDir(middlewareFile);
-      writeFileSync(middlewareFile, content, "utf-8");
+      emitFile(middlewareFile, content, "utf-8");
       print.done(`Created ${name}Middleware`);
       print.fileAction("CREATE", middlewareFile);
 
@@ -236,16 +254,49 @@ public static class ${name}MiddlewareExtensions
             const pipelinePath = join(config.paths.backend.hostDir, "Extensions", "MiddlewarePipeline.cs");
             if (existsSync(pipelinePath)) {
                   let pipelineContent = readFileSync(pipelinePath, "utf-8");
-                  const mapControllersLine = "        app.MapControllers();";
-                  if (pipelineContent.includes(mapControllersLine)) {
-                        pipelineContent = pipelineContent.replace(
-                              mapControllersLine,
-                              `        app.Use${name}();\r\n${mapControllersLine}`
-                        );
-                        writeFileSync(pipelinePath, pipelineContent, "utf-8");
-                        print.fileAction("MODIFY", pipelinePath, "added middleware to pipeline");
+                  if (pipelineContent.includes(`app.Use${name}()`)) {
+                        print.info(`app.Use${name}() is already registered in MiddlewarePipeline.cs`);
+                        return;
+                  }
+
+                  const stage = (opts.stage || "routing").toLowerCase();
+                  let stageRegex: RegExp;
+                  switch (stage) {
+                        case "early":
+                              stageRegex = /(\r?\n\s*app\.UseForwardedHeadersConfiguration\(\);)/;
+                              break;
+                        case "security":
+                              stageRegex = /(\r?\n\s*app\.UseSecurityConfiguration\([^)]*\);)/;
+                              break;
+                        case "tenant":
+                        case "auth":
+                              stageRegex = /(\r?\n\s*app\.UseAuthorization\(\);)/;
+                              break;
+                        case "ratelimiting":
+                        case "ratelimit":
+                              stageRegex = /(\r?\n\s*app\.UseRateLimiter\(\);|\r?\n\s*app\.UseRateLimiting\(\);)/;
+                              break;
+                        case "routing":
+                        default:
+                              stageRegex = /(\r?\n\s*app\.MapControllers\(\);)/;
+                              break;
+                  }
+
+                  const insertion = `\r\n        app.Use${name}();`;
+                  if (stageRegex.test(pipelineContent)) {
+                        pipelineContent = pipelineContent.replace(stageRegex, `${insertion}$1`);
+                        emitFile(pipelinePath, pipelineContent, "utf-8");
+                        print.fileAction("MODIFY", pipelinePath, `added middleware to pipeline (${stage} stage)`);
                   } else {
-                        print.warn("Could not find app.MapControllers() in MiddlewarePipeline.cs. Please wire manually.");
+                        // Fallback to MapControllers
+                        const fallbackRegex = /(\r?\n\s*app\.MapControllers\(\);)/;
+                        if (fallbackRegex.test(pipelineContent)) {
+                              pipelineContent = pipelineContent.replace(fallbackRegex, `${insertion}$1`);
+                              emitFile(pipelinePath, pipelineContent, "utf-8");
+                              print.fileAction("MODIFY", pipelinePath, "added middleware before MapControllers()");
+                        } else {
+                              print.warn("Could not find pipeline hook in MiddlewarePipeline.cs. Please wire manually.");
+                        }
                   }
             } else {
                   print.warn("MiddlewarePipeline.cs not found. Auto-wiring skipped.");
@@ -261,29 +312,25 @@ export async function newHookCommand(
 ): Promise<void> {
       const config = loadConfig();
 
-      // Determine if system submodule or standalone module
+      // Determine if system submodule or standalone module (sub-module isolation safe)
       const hookDir = module === "system"
             ? join(config.paths.frontend.root, "src", "core", "hooks")
-            : join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "viewmodels");
+            : join(resolveFrontendSubmoduleTarget(config.paths.frontend.modulesDir, module), "src", "presentation", "viewmodels");
 
       const hookFile = join(hookDir, `${hookName}.ts`);
 
       const content = `"use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+const QUERY_KEY = ["${hookName.replace(/^use/i, "").toLowerCase()}"];
 
-const QUERY_KEY = ["${hookName.replace("use", "").toLowerCase()}"];
-
-export function ${hookName}() {
+export function ${hookName}<T = unknown>(fetcher: () => Promise<T[]>) {
   const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: QUERY_KEY,
-    queryFn: async () => {
-      // TODO: Call repository method
-      return [];
-    },
+    queryFn: fetcher,
   });
 
   const invalidate = () => {
@@ -303,7 +350,7 @@ export function ${hookName}() {
       if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", hookFile); return; }
 
       ensureDir(hookFile);
-      writeFileSync(hookFile, content, "utf-8");
+      emitFile(hookFile, content, "utf-8");
       print.done(`Created ${hookName}`);
       print.fileAction("CREATE", hookFile);
 }
@@ -319,9 +366,10 @@ export async function newComponentCommand(
       const config = loadConfig();
       const type = opts.type ?? "ui";
 
+      const targetSubmodule = resolveFrontendSubmoduleTarget(config.paths.frontend.modulesDir, module);
       const compDir = type === "view"
-            ? join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "views")
-            : join(resolveFrontendModulePath(config.paths.frontend.modulesDir, module), "src", "presentation", "components");
+            ? join(targetSubmodule, "src", "presentation", "views")
+            : join(targetSubmodule, "src", "presentation", "components");
 
       const compFile = join(compDir, `${componentName}.tsx`);
       const content = componentTemplate(type, componentName);
@@ -329,7 +377,7 @@ export async function newComponentCommand(
       if (opts.dryRun) { print.dryRunBanner(); print.fileAction("CREATE", compFile); return; }
 
       ensureDir(compFile);
-      writeFileSync(compFile, content, "utf-8");
+      emitFile(compFile, content, "utf-8");
       print.done(`Created ${componentName} (${type})`);
       print.fileAction("CREATE", compFile);
 }
@@ -340,17 +388,26 @@ function componentTemplate(type: ComponentType, componentName: string): string {
                   return `"use client";
 
 import { useState, type FormEvent } from "react";
+import { Button } from "@core/ui/button";
+import { Input } from "@core/ui/input";
 
-interface ${componentName}Values {
-  // TODO: Define form fields
+type ${componentName}Values = Record<string, string>;
+
+interface FieldDef {
+  name: string;
+  label: string;
+  type?: "text" | "number" | "email" | "password";
+  required?: boolean;
 }
 
 interface ${componentName}Props {
+  fields: FieldDef[];
+  initialValues?: ${componentName}Values;
   onSubmit?: (values: ${componentName}Values) => void;
 }
 
-export function ${componentName}({ onSubmit }: ${componentName}Props) {
-  const [values, setValues] = useState<${componentName}Values>({});
+export function ${componentName}({ fields, initialValues = {}, onSubmit }: ${componentName}Props) {
+  const [values, setValues] = useState<${componentName}Values>(initialValues);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -358,11 +415,22 @@ export function ${componentName}({ onSubmit }: ${componentName}Props) {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-3">
-      {/* TODO: Add form fields */}
-      <button type="submit" className="px-4 py-2 rounded-lg bg-violet-500 text-white text-sm font-medium hover:bg-violet-600 transition-all">
+    <form onSubmit={handleSubmit} className="space-y-4 bg-[var(--nx-surface)] border border-nx-line p-4 rounded-lg">
+      {fields.map((field) => (
+        <label key={field.name} className="block text-xs text-[var(--nx-ink-2)]">
+          {field.label}
+          <Input
+            type={field.type ?? "text"}
+            required={field.required}
+            value={values[field.name] ?? ""}
+            onChange={(e) => setValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
+            className="mt-1 w-full"
+          />
+        </label>
+      ))}
+      <Button type="submit" variant="primary">
         Submit
-      </button>
+      </Button>
     </form>
   );
 }
@@ -370,33 +438,46 @@ export function ${componentName}({ onSubmit }: ${componentName}Props) {
             case "card":
                   return `"use client";
 
+import type { ReactNode } from "react";
+import { Card } from "@core/ui/card";
+
 interface ${componentName}Props {
-  // TODO: Define props
+  title?: string;
+  children?: ReactNode;
 }
 
-export function ${componentName}({}: ${componentName}Props) {
+export function ${componentName}({ title = "${componentName}", children }: ${componentName}Props) {
   return (
-    <div className="glass-card p-4">
-      <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))]">${componentName}</h3>
-      {/* TODO: Implement card content */}
-    </div>
+    <Card className="bg-[var(--nx-surface)] border border-nx-line hover:border-nx-line-hi p-4">
+      <h3 className="text-sm font-semibold text-[var(--nx-ink)]">{title}</h3>
+      <div className="mt-2 text-sm text-[var(--nx-ink-2)]">{children}</div>
+    </Card>
   );
 }
 `;
             case "list":
                   return `"use client";
 
-interface ${componentName}Props {
-  items: unknown[]; // TODO: type items
+import type { ReactNode } from "react";
+import { Card } from "@core/ui/card";
+
+interface ${componentName}Props<T> {
+  items: T[];
+  renderItem: (item: T, index: number) => ReactNode;
+  emptyText?: string;
 }
 
-export function ${componentName}({ items }: ${componentName}Props) {
+export function ${componentName}<T>({ items, renderItem, emptyText = "No items" }: ${componentName}Props<T>) {
+  if (items.length === 0) {
+    return <p className="text-xs text-[var(--nx-ink-3)]">{emptyText}</p>;
+  }
+
   return (
     <div className="space-y-2">
       {items.map((item, i) => (
-        <div key={i} className="glass-card p-3">
-          {/* TODO: Render item */}
-        </div>
+        <Card key={i} className="bg-[var(--nx-surface)] border border-nx-line hover:border-nx-line-hi p-3">
+          {renderItem(item, i)}
+        </Card>
       ))}
     </div>
   );
@@ -405,23 +486,32 @@ export function ${componentName}({ items }: ${componentName}Props) {
             case "dialog":
                   return `"use client";
 
+import type { ReactNode } from "react";
+import { Dialog } from "@core/ui/dialog";
+import { Button } from "@core/ui/button";
+
 interface ${componentName}Props {
   open: boolean;
   onClose: () => void;
+  title?: string;
+  children?: ReactNode;
 }
 
-export function ${componentName}({ open, onClose }: ${componentName}Props) {
+export function ${componentName}({ open, onClose, title, children }: ${componentName}Props) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="glass-card p-6 max-w-md w-full">
-        {/* TODO: Implement dialog content */}
-        <button onClick={onClose} className="mt-4 px-4 py-2 rounded-lg bg-[rgb(var(--surface-hover))] text-sm">
-          Close
-        </button>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <div className="bg-[var(--nx-surface)] border border-nx-line p-6 max-w-md w-full rounded-lg">
+        {title && <h3 className="text-sm font-semibold text-[var(--nx-ink)] mb-2">{title}</h3>}
+        <div className="text-sm text-[var(--nx-ink-2)]">{children}</div>
+        <div className="mt-4 flex justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
 `;
@@ -430,16 +520,20 @@ export function ${componentName}({ open, onClose }: ${componentName}Props) {
             default:
                   return `"use client";
 
+import type { ReactNode } from "react";
+import { Card } from "@core/ui/card";
+
 interface ${componentName}Props {
-  // TODO: Define props
+  className?: string;
+  children?: ReactNode;
 }
 
-export function ${componentName}({}: ${componentName}Props) {
+export function ${componentName}({ className, children }: ${componentName}Props) {
   return (
-    <div>
-      <h2>${componentName}</h2>
-      {/* TODO: Implement component */}
-    </div>
+    <Card className={className ?? "bg-[var(--nx-surface)] border border-nx-line p-6"}>
+      <h2 className="text-base font-semibold text-[var(--nx-ink)]">${componentName}</h2>
+      <div className="mt-3 text-sm text-[var(--nx-ink-2)]">{children}</div>
+    </Card>
   );
 }
 `;
@@ -466,7 +560,7 @@ export async function newPageCommand(
   return (
     <div>
       <h1>${componentName}</h1>
-      {/* TODO: Import and render the view component */}
+      <p>Route <code>/${route}</code> is ready — render your view component here.</p>
     </div>
   );
 }
@@ -482,7 +576,7 @@ export async function newPageCommand(
       }
 
       ensureDir(pageFile);
-      writeFileSync(pageFile, content, "utf-8");
+      emitFile(pageFile, content, "utf-8");
       print.done(`Created page: /${route}`);
       print.fileAction("CREATE", pageFile);
 
@@ -490,5 +584,3 @@ export async function newPageCommand(
             print.warn(`Remember to add "${opts.permission}" to permissions.ts and PAGE_PERMISSIONS`);
       }
 }
-
-// ── Helpers ──

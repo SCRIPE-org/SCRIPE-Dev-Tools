@@ -4,12 +4,14 @@
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync, copyFileSync, readdirSync } from "fs";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { getVersion, commandExists, checkPort } from "../utils/runner.js";
+import { renderScorecard } from "../ui/engine/scorecard.js";
 
-export async function doctorCommand(opts: { full?: boolean; json?: boolean }): Promise<void> {
+export async function doctorCommand(opts: { full?: boolean; json?: boolean; fix?: boolean }): Promise<void> {
+      const startTime = Date.now();
       const config = loadConfig();
       const results: { category: string; label: string; ok: boolean | "warn"; value?: string; detail?: string }[] = [];
 
@@ -45,11 +47,77 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean }): P
             detail: !efVer ? "install: dotnet tool install -g dotnet-ef" : undefined,
       });
 
-      // ── Configuration ──
-      const configFile = join(config.rootDir, "scripe.config.json");
+      // ── Configuration & Auto-Healing (--fix) ──
+      const fixesApplied: string[] = [];
+      const envExample = join(config.paths.frontend.root, ".env.example");
+      const envFile = join(config.paths.frontend.root, ".env");
+      const feTsconfigPath = join(config.paths.frontend.root, "tsconfig.json");
+      const appSettingsPathForFix = join(config.paths.backend.hostDir, "appsettings.json");
+
+      if (opts.fix) {
+            if (!existsSync(envExample)) {
+                  try {
+                        writeFileSync(envExample, "NEXT_PUBLIC_API_URL=https://localhost:5001\n", "utf-8");
+                        fixesApplied.push("Created default .env.example");
+                  } catch { }
+            }
+            if (!existsSync(envFile)) {
+                  try {
+                        if (existsSync(envExample)) {
+                              copyFileSync(envExample, envFile);
+                              fixesApplied.push("Auto-created .env from .env.example");
+                        } else {
+                              writeFileSync(envFile, "NEXT_PUBLIC_API_URL=https://localhost:5001\n", "utf-8");
+                              fixesApplied.push("Generated default .env file");
+                        }
+                  } catch { }
+            }
+            // Auto-heal missing @modules/* alias in frontend tsconfig.json
+            if (existsSync(feTsconfigPath)) {
+                  try {
+                        const rawTs = readFileSync(feTsconfigPath, "utf-8").replace(/^\uFEFF/, "");
+                        if (!rawTs.includes('"@modules/*"')) {
+                              const parsed = JSON.parse(rawTs);
+                              parsed.compilerOptions = parsed.compilerOptions ?? {};
+                              parsed.compilerOptions.paths = parsed.compilerOptions.paths ?? {};
+                              parsed.compilerOptions.paths["@modules/*"] = ["./src/modules/*"];
+                              writeFileSync(feTsconfigPath, JSON.stringify(parsed, null, 2) + "\n", "utf-8");
+                              fixesApplied.push("Added missing @modules/* alias in frontend tsconfig.json");
+                        }
+                  } catch { }
+            }
+            // Auto-heal missing ServiceDiscovery:Services routes for discovered backend modules
+            if (existsSync(appSettingsPathForFix) && existsSync(config.paths.backend.modulesDir)) {
+                  try {
+                        const rawApp = readFileSync(appSettingsPathForFix, "utf-8")
+                              .replace(/^\uFEFF/, "")
+                              .replace(/^\s*\/\/.*$/gm, "");
+                        const parsedApp = JSON.parse(rawApp);
+                        parsedApp.ServiceDiscovery = parsedApp.ServiceDiscovery ?? {};
+                        parsedApp.ServiceDiscovery.Services = parsedApp.ServiceDiscovery.Services ?? {};
+                        const modDirs = readdirSync(config.paths.backend.modulesDir, { withFileTypes: true })
+                              .filter((d) => d.isDirectory())
+                              .map((d) => d.name);
+                        let addedSvc = 0;
+                        let portOffset = 5001;
+                        for (const modName of modDirs) {
+                              if (!parsedApp.ServiceDiscovery.Services[modName]) {
+                                    parsedApp.ServiceDiscovery.Services[modName] = `https://localhost:${portOffset}`;
+                                    addedSvc++;
+                              }
+                              portOffset++;
+                        }
+                        if (addedSvc > 0) {
+                              writeFileSync(appSettingsPathForFix, JSON.stringify(parsedApp, null, 2) + "\n", "utf-8");
+                              fixesApplied.push(`Registered ${addedSvc} missing module route(s) in ServiceDiscovery:Services`);
+                        }
+                  } catch { }
+            }
+      }
+
+const configFile = join(config.rootDir, "scripe.config.json");
       results.push({ category: "Configuration", label: "scripe.config.json", ok: existsSync(configFile), value: existsSync(configFile) ? "found" : "missing" });
 
-      const envFile = join(config.paths.frontend.root, ".env");
       const envExists = existsSync(envFile);
       let envVarCount = 0;
       if (envExists) {
@@ -58,7 +126,6 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean }): P
       }
       results.push({ category: "Configuration", label: ".env", ok: envExists, value: envExists ? `found (${envVarCount} vars)` : "missing" });
 
-      const envExample = join(config.paths.frontend.root, ".env.example");
       results.push({ category: "Configuration", label: ".env.example", ok: existsSync(envExample), value: existsSync(envExample) ? "found" : "missing" });
 
       const appSettingsPath = join(config.paths.backend.hostDir, "appsettings.json");
@@ -73,7 +140,9 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean }): P
       results.push({ category: "Configuration", label: "appsettings.json", ok: appSettingsOk, value: appSettingsOk ? "valid JSON" : "invalid" });
 
       const slnPath = config.paths.backend.solutionFile;
-      results.push({ category: "Configuration", label: "Backend .sln", ok: existsSync(slnPath), value: existsSync(slnPath) ? "found" : "missing" });
+      const isSlnx = slnPath.endsWith(".slnx");
+      const slnLabel = isSlnx ? "Backend .slnx" : "Backend .sln";
+      results.push({ category: "Configuration", label: slnLabel, ok: existsSync(slnPath), value: existsSync(slnPath) ? "found" : "missing" });
 
       // ── Locale Integrity ──
       const registryPath = join(config.paths.frontend.root, "src", "core", "locales", "module-registry.ts");
@@ -134,6 +203,29 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean }): P
       }
 
       console.log();
+      const errorsCount = results.filter((r) => r.ok === false).length;
+      const warningsCount = results.filter((r) => r.ok === "warn").length;
+
+      if (fixesApplied.length > 0) {
+            print.section("Auto-Healing Remediations Applied");
+            for (const f of fixesApplied) console.log(chalk.green(`  ✔ ${f}`));
+            console.log();
+      }
+
+      renderScorecard({
+            command: `scripe doctor${opts.full ? " --full" : ""}`,
+            durationMs: Date.now() - startTime,
+            status: errorsCount > 0 ? "error" : warningsCount > 0 ? "warn" : "success",
+            errorsCount,
+            warningsCount,
+            notes: [
+                  `Prerequisites checked: ${results.filter((r) => r.category === "Prerequisites").length}`,
+                  `Configuration checks: ${results.filter((r) => r.category === "Configuration").length}`,
+                  `Connectivity probes: ${results.filter((r) => r.category === "Connectivity").length}`,
+                  ...(fixesApplied.map((f) => "Auto-Healed: " + f)),
+            ],
+      });
+
       if (hasFailures) {
             print.error("Some checks failed. Fix the issues above and re-run.");
             process.exit(1);

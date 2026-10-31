@@ -9,6 +9,7 @@ import { join } from "path";
 import { run, tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
 import { assertSafePackageSpec, assertSafeName } from "../utils/naming.js";
+import { executeWithTelemetry } from "../ui/index.js";
 
 export async function addPackageCommand(
       target: "frontend" | "backend" | "cli",
@@ -41,28 +42,40 @@ export async function addPackageCommand(
 
       switch (target) {
             case "frontend": {
-                  const devFlag = opts?.dev ? " -D" : "";
-                  run(`pnpm add${devFlag} ${packages.join(" ")}`, {
+                  const devArgs = opts?.dev ? ["-D"] : [];
+                  const res = await executeWithTelemetry({
+                        title: `Installing Frontend Packages: ${packages.join(", ")}`,
+                        command: "pnpm",
+                        args: ["add", ...devArgs, ...packages],
+                        mode: "package-manager",
                         cwd: config.paths.frontend.root,
-                        stdio: "inherit",
-                        label: "Frontend",
                   });
+                  if (!res.ok) process.exit(res.exitCode || 1);
                   break;
             }
             case "backend": {
                   const csproj = resolveCsproj(config, opts?.module, opts?.layer);
                   for (const pkg of packages) {
-                        console.log(`  Adding ${chalk.bold(pkg)} to ${chalk.dim(csproj)}`);
-                        run(`dotnet add "${csproj}" package ${pkg}`, { cwd: config.paths.backend.root, stdio: "inherit" });
+                        const res = await executeWithTelemetry({
+                              title: `Adding NuGet Package [${pkg}] to ${opts?.module || "Backend"}`,
+                              command: "dotnet",
+                              args: ["add", csproj, "package", pkg],
+                              mode: "package-manager",
+                              cwd: config.paths.backend.root,
+                        });
+                        if (!res.ok) process.exit(res.exitCode || 1);
                   }
                   break;
             }
             case "cli": {
-                  run(`npm install ${packages.join(" ")}`, {
+                  const res = await executeWithTelemetry({
+                        title: `Installing CLI Packages: ${packages.join(", ")}`,
+                        command: "npm",
+                        args: ["install", ...packages],
+                        mode: "package-manager",
                         cwd: join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli"),
-                        stdio: "inherit",
-                        label: "CLI",
                   });
+                  if (!res.ok) process.exit(res.exitCode || 1);
                   break;
             }
       }
@@ -93,30 +106,41 @@ export async function removePackageCommand(
             return;
       }
 
-      print.header("Removing Packages", "");
-
       switch (target) {
             case "frontend": {
-                  run(`pnpm remove ${packages.join(" ")}`, {
+                  const res = await executeWithTelemetry({
+                        title: `Removing Frontend Packages: ${packages.join(", ")}`,
+                        command: "pnpm",
+                        args: ["remove", ...packages],
+                        mode: "package-manager",
                         cwd: config.paths.frontend.root,
-                        stdio: "inherit",
-                        label: "Frontend",
                   });
+                  if (!res.ok) process.exit(res.exitCode || 1);
                   break;
             }
             case "backend": {
                   const csproj = resolveCsproj(config, opts?.module, opts?.layer);
                   for (const pkg of packages) {
-                        console.log(`  Removing ${chalk.bold(pkg)} from ${chalk.dim(csproj)}`);
-                        run(`dotnet remove "${csproj}" package ${pkg}`, { cwd: config.paths.backend.root, stdio: "inherit" });
+                        const res = await executeWithTelemetry({
+                              title: `Removing NuGet Package [${pkg}] from ${opts?.module || "Backend"}`,
+                              command: "dotnet",
+                              args: ["remove", csproj, "package", pkg],
+                              mode: "package-manager",
+                              cwd: config.paths.backend.root,
+                        });
+                        if (!res.ok) process.exit(res.exitCode || 1);
                   }
                   break;
             }
             case "cli": {
-                  run(`npm uninstall ${packages.join(" ")}`, {
+                  const res = await executeWithTelemetry({
+                        title: `Removing CLI Packages: ${packages.join(", ")}`,
+                        command: "npm",
+                        args: ["uninstall", ...packages],
+                        mode: "package-manager",
                         cwd: join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli"),
-                        stdio: "inherit",
                   });
+                  if (!res.ok) process.exit(res.exitCode || 1);
                   break;
             }
       }

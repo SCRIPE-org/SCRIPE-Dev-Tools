@@ -1,12 +1,16 @@
 using Core.Application.Abstractions;
 using Core.Application.Common;
 using Core.Application.Localization;
-using FluentAssertions;
+using Core.Domain.Abstractions;
+using AwesomeAssertions;
 using NSubstitute;
 using {{module.name}}.Application.Commands;
 using {{module.name}}.Domain.Entities;
 using {{module.name}}.Domain.Interfaces;
 using {{module.name}}.Application.Abstractions;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.Tests.Commands;
 
@@ -18,11 +22,25 @@ public sealed class Create{{entity.name}}CommandHandlerTests
     private readonly IIdEncryptionService _idEncryption = Substitute.For<IIdEncryptionService>();
     private readonly I{{module.name}}UnitOfWork _unitOfWork = Substitute.For<I{{module.name}}UnitOfWork>();
     private readonly ILocalizer _l = Substitute.For<ILocalizer>();
+    {{#if distributedLock}}
+    private readonly IDistributedLock _lockProvider = Substitute.For<IDistributedLock>();
+    {{/if}}
+    {{#if hasAutoSequence}}
+    private readonly ISequenceGenerator _sequenceGenerator = Substitute.For<ISequenceGenerator>();
+    {{/if}}
     private readonly Create{{entity.name}}CommandHandler _handler;
 
     public Create{{entity.name}}CommandHandlerTests()
     {
-        _handler = new Create{{entity.name}}CommandHandler(_repository, _idEncryption, _unitOfWork, _l);
+        {{#if distributedLock}}
+        _lockProvider.TryAcquireAsync(Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(Substitute.For<IAsyncDisposable>());
+        {{/if}}
+        {{#if hasAutoSequence}}
+        _sequenceGenerator.NextAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns("SEQ-0001");
+        {{/if}}
+        _handler = new Create{{entity.name}}CommandHandler(_repository, _idEncryption, _unitOfWork, _l{{#if distributedLock}}, _lockProvider{{/if}}{{#if hasAutoSequence}}, _sequenceGenerator{{/if}});
     }
 
     [Fact]
@@ -30,9 +48,15 @@ public sealed class Create{{entity.name}}CommandHandlerTests
     {
         // Arrange
         var command = new Create{{entity.name}}Command(
+            {{#if writeProperties}}
+            {{#each writeProperties}}
+            default!{{#unless @last}},{{/unless}}
+            {{/each}}
+            {{else}}
             {{#each properties}}
             default!{{#unless @last}},{{/unless}}
             {{/each}}
+            {{/if}}
         );
         _idEncryption.Encrypt(Arg.Any<Guid>()).Returns("encrypted-id");
 

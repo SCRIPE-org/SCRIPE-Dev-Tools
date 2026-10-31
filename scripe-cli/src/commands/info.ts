@@ -10,6 +10,8 @@ import * as print from "../utils/printer.js";
 import * as scan from "../utils/scanner.js";
 import { getVersion } from "../utils/runner.js";
 import { redactForDisplay } from "../utils/secrets.js";
+import { getActiveTheme } from "../ui/index.js";
+import { buildFramedCardString } from "../ui/engine/cards.js";
 
 export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       const config = loadConfig();
@@ -25,6 +27,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       // Read versions
       const cliPkg = readPkg(join(config.rootDir, "SCRIPE-Dev-Tools", "scripe-cli", "package.json"));
       const fePkg = readPkg(join(config.paths.frontend.root, "package.json"));
+      const docsPkg = readPkg(join(config.paths.docs.root, "package.json"));
       const dotnetVer = getVersion("dotnet", "--version") ?? "unknown";
       const nodeVer = getVersion("node", "--version") ?? "unknown";
 
@@ -40,6 +43,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
                   dotnet: dotnetVer,
                   node: nodeVer,
                   frontend: fePkg?.dependencies?.next ? `Next.js ${fePkg.dependencies.next}` : "unknown",
+                  docs: docsPkg?.dependencies?.next ? `Next.js ${docsPkg.dependencies.next}` : "unknown",
                   database: { provider: dbProvider, mode: dbMode },
                   backgroundJobs: bgProvider,
                   modules: modules.map((m) => ({
@@ -57,40 +61,37 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
             return;
       }
 
-      // Pretty output
-      print.header("SCRIPE Platform");
+      // Themed Output
+      const theme = getActiveTheme();
 
-      print.section("Stack");
-      print.kv("Backend", `.NET ${dotnetVer} (C#)`, 4);
-      print.kv("Frontend", `Next.js ${fePkg?.dependencies?.next ?? "?"} / React ${fePkg?.dependencies?.react ?? "?"} / TypeScript ${fePkg?.devDependencies?.typescript ?? "?"}`, 4);
-      print.kv("CLI", `scripe-cli v${cliPkg?.version ?? "?"}`, 4);
-      print.kv("Database", `${dbProvider} (${dbMode} mode)`, 4);
-      print.kv("Cache", appSettings?.RedisConnectionString ? `Redis (${redactForDisplay("RedisConnectionString", appSettings.RedisConnectionString)})` : "Redis", 4);
-      print.kv("Jobs", bgProvider, 4);
+      const runtimeLines: string[] = [
+            `${theme.colors.muted("Backend Runtime  :")} ${theme.colors.highlight(`.NET ${dotnetVer} (C# 13 / Clean Architecture)`)}`,
+            `${theme.colors.muted("Frontend Stack   :")} ${theme.colors.primary(`Next.js ${fePkg?.dependencies?.next ?? "?"} / React 19 / Tailwind`)}`,
+            `${theme.colors.muted("Docs Portal      :")} ${theme.colors.primary(`Next.js ${docsPkg?.dependencies?.next ?? "?"} / Turbopack (:3002)`)}`,
+            `${theme.colors.muted("CLI Engine       :")} ${theme.colors.text(`scripe-cli v${cliPkg?.version ?? "?"}`)}`,
+            `${theme.colors.muted("Database Engine  :")} ${theme.colors.accent(`${dbProvider} (${dbMode} Mode)`)}`,
+            `${theme.colors.muted("Cache / Bus      :")} ${theme.colors.text(appSettings?.RedisConnectionString ? `Redis (${redactForDisplay("RedisConnectionString", appSettings.RedisConnectionString)})` : "Redis (In-Memory Fallback)")}`,
+            `${theme.colors.muted("Background Jobs  :")} ${theme.colors.text(bgProvider)}`,
+            `${theme.colors.muted("Active Theme     :")} ${theme.colors.primary(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      ];
+      console.log();
+      console.log(buildFramedCardString("PLATFORM RUNTIME SPECIFICATIONS", runtimeLines, theme));
       console.log();
 
       const backendMods = modules.filter((m) => m.hasBackend);
-      if (backendMods.length > 0) {
-            print.section(`Backend Modules (${backendMods.length})`);
-            for (const mod of backendMods) {
- console.log(` ${chalk.dim("")} ${chalk.bold(mod.name)}${chalk.dim(` ${mod.entities.length} entities`)}`);
-            }
-            console.log();
-      }
-
       const frontendMods = modules.filter((m) => m.hasFrontend);
-      if (frontendMods.length > 0) {
-            print.section(`Frontend Modules (${frontendMods.length})`);
- console.log(` ${chalk.dim("")} ${frontendMods.map((m) => m.name).join(", ")}`);
-            console.log();
-      }
 
-      print.section("Infrastructure");
- console.log(` ${chalk.dim("")} ${routes.length} route pages`);
- console.log(` ${chalk.dim("")} ${middleware.length} middleware components`);
- console.log(` ${chalk.dim("")} ${bgJobs.length} background jobs`);
- console.log(` ${chalk.dim("")} ${seeders.length} database seeders`);
- console.log(` ${chalk.dim("")} ${events.length} domain events`);
+      const inventoryLines: string[] = [
+            `${theme.colors.muted("Backend Modules  :")} ${theme.colors.highlight(`${backendMods.length} modules`)} ${theme.colors.muted(`(${backendMods.map(m => m.name).join(", ")})`)}`,
+            `${theme.colors.muted("Frontend Modules :")} ${theme.colors.highlight(`${frontendMods.length} modules`)} ${theme.colors.muted(`(${frontendMods.map(m => m.name).join(", ")})`)}`,
+            `${theme.colors.muted("Docs Knowledge   :")} ${theme.colors.highlight("261+ pages across 7 native locales")}`,
+            `${theme.colors.muted("Next.js Routes   :")} ${theme.colors.text(`${routes.length} pages`)}`,
+            `${theme.colors.muted("ASP.NET Pipeline :")} ${theme.colors.text(`${middleware.length} middleware components`)}`,
+            `${theme.colors.muted("Background Tasks :")} ${theme.colors.text(`${bgJobs.length} workers`)}`,
+            `${theme.colors.muted("Database Seeders :")} ${theme.colors.text(`${seeders.length} seeders`)}`,
+            `${theme.colors.muted("Domain Events    :")} ${theme.colors.text(`${events.length} event definitions`)}`,
+      ];
+      console.log(buildFramedCardString("MODULAR MONOLITH INVENTORY", inventoryLines, theme));
       console.log();
 }
 

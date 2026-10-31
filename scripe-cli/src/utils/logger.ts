@@ -1,81 +1,153 @@
 /**
- * Logger
+ * SCRIPE CLI — World-Class Logger Utility
  *
- * Styled terminal output using Chalk + Ora.
- * Provides consistent formatting for all CLI commands.
+ * Styled terminal output powered by the SCRIPE UI Theme Engine.
+ * Dynamically adapts to the active design direction (Apollo Gold, Titanium, etc.)
  */
 
 import chalk from "chalk";
-import ora, { type Ora } from "ora";
+import { createSpinner, type CliSpinner } from "./prompts.js";
+import {
+  getActiveTheme,
+  renderHeroBanner,
+  createStepTree,
+  renderProgressBar,
+  renderDiagnosticBox,
+  renderWarningBox,
+  renderVulnerabilityBox,
+  renderScorecard,
+  buildFramedCardString,
+  getTerminalWidth,
+  cappedRule,
+  type BannerOptions,
+  type DiagnosticOptions,
+  type WarningOptions,
+  type VulnerabilityOptions,
+  type ExecutionScorecardOptions,
+  type StepTree,
+} from "../ui/index.js";
 
 export const log = {
-      /** Section header */
-      header(text: string): void {
-            console.log();
-            console.log(chalk.bold.cyan(`━━━ ${text} ━━━`));
-            console.log();
-      },
+  /** Print centered SCRIPE hero branding banner */
+  banner(options?: BannerOptions): void {
+    renderHeroBanner(options);
+  },
 
-      /** Success message with green checkmark */
-      success(text: string): void {
-            console.log(chalk.green("  ✓ ") + text);
-      },
+  /** Section header with active theme decoration */
+  header(text: string): void {
+    const theme = getActiveTheme();
+    const termWidth = Math.min(getTerminalWidth(80, 60, 92), 92);
+    const rule = theme.colors.border(
+      cappedRule(
+        theme.box.ruleCappedLeft || "◈ ",
+        theme.box.horizontal,
+        theme.box.ruleCappedRight || " ◈",
+        termWidth
+      )
+    );
+    console.log();
+    console.log(`  ${rule}`);
+    console.log(`  ${theme.colors.primary(theme.glyphs.diamond)} ${theme.colors.highlight(text)}`);
+    console.log(`  ${rule}`);
+    console.log();
+  },
 
-      /** Created file */
-      created(filePath: string): void {
-            console.log(chalk.green("  + ") + chalk.dim(filePath));
-      },
+  /** Success message with theme glyph */
+  success(text: string): void {
+    const theme = getActiveTheme();
+    console.log(`  ${theme.colors.success(theme.glyphs.success)} ${theme.colors.text(text)}`);
+  },
 
-      /** Modified existing file */
-      modified(filePath: string): void {
-            console.log(chalk.yellow("  ↻ ") + chalk.dim(filePath));
-      },
+  /** Created file */
+  created(filePath: string): void {
+    const theme = getActiveTheme();
+    console.log(`  ${theme.colors.success("+")} ${chalk.dim(filePath)}`);
+  },
 
-      /** Skipped (already exists) */
-      skipped(filePath: string): void {
-            console.log(chalk.gray("  ○ ") + chalk.dim(`${filePath} (already exists)`));
-      },
+  /** Modified existing file */
+  modified(filePath: string): void {
+    const theme = getActiveTheme();
+    console.log(`  ${theme.colors.warning("↻")} ${chalk.dim(filePath)}`);
+  },
 
-      /** Warning */
-      warn(text: string): void {
-            console.log(chalk.yellow("  ⚠ ") + text);
-      },
+  /** Skipped (already exists) */
+  skipped(filePath: string): void {
+    console.log(`  ${chalk.gray("○")} ${chalk.dim(`${filePath} (already exists)`)}`);
+  },
 
-      /** Error */
-      error(text: string): void {
-            console.log(chalk.red("  ✗ ") + text);
-      },
+  /** Warning */
+  warn(text: string): void {
+    const theme = getActiveTheme();
+    console.log(`  ${theme.colors.warning(theme.glyphs.warning)} ${theme.colors.warning(text)}`);
+  },
 
-      /** Info */
-      info(text: string): void {
-            console.log(chalk.blue("  ℹ ") + text);
-      },
+  /** Error */
+  error(text: string): void {
+    const theme = getActiveTheme();
+    console.log(`  ${theme.colors.error(theme.glyphs.error)} ${theme.colors.error(text)}`);
+  },
 
-      /** Dry run indicator */
-      dryRun(text: string): void {
-            console.log(chalk.magenta("  ◇ ") + chalk.dim(text));
-      },
+  /** Info */
+  info(text: string): void {
+    const theme = getActiveTheme();
+    console.log(`  ${theme.colors.primary(theme.glyphs.info)} ${theme.colors.text(text)}`);
+  },
 
-      /** Start a spinner */
-      spinner(text: string): Ora {
-            return ora({ text, color: "cyan" }).start();
-      },
+  /** Dry run indicator */
+  dryRun(text: string): void {
+    const theme = getActiveTheme();
+    console.log(`  ${theme.colors.muted(theme.glyphs.bulletSub)} ${chalk.dim(text)}`);
+  },
 
-      /** Final summary */
-      summary(title: string, items: { label: string; value: string | number }[]): void {
-            console.log();
-            console.log(chalk.bold.green(`🎉 ${title}`));
-            console.log();
-            for (const item of items) {
-                  console.log(
-                        chalk.dim("   ") + chalk.white(item.label + ": ") + chalk.bold.cyan(String(item.value))
-                  );
-            }
-            console.log();
-      },
+  /** Start a spinner (clack-backed; plain-text fallback when not a TTY) */
+  spinner(text: string): CliSpinner {
+    return createSpinner(text);
+  },
 
-      /** Blank line */
-      blank(): void {
-            console.log();
-      },
+  /** Render a progress bar meter */
+  progress(percent: number, label?: string): void {
+    console.log(`  ${renderProgressBar(percent, { label })}`);
+  },
+
+  /** Create and return a hierarchical step tree */
+  stepTree(title: string): StepTree {
+    return createStepTree(title);
+  },
+
+  /** Render a Rust/Vite-grade diagnostic error card */
+  diagnostic(options: DiagnosticOptions): void {
+    renderDiagnosticBox(options);
+  },
+
+  /** Render a warning diagnostic callout box */
+  warningBox(options: WarningOptions): void {
+    renderWarningBox(options);
+  },
+
+  /** Render a security vulnerability shield callout box */
+  vulnerabilityBox(options: VulnerabilityOptions): void {
+    renderVulnerabilityBox(options);
+  },
+
+  /** Render an executive post-execution audit scorecard */
+  scorecard(options: ExecutionScorecardOptions): void {
+    renderScorecard(options);
+  },
+
+  /** Final framed summary */
+  summary(title: string, items: { label: string; value: string | number }[]): void {
+    const theme = getActiveTheme();
+    console.log();
+    const rows = items.map(
+      (item) =>
+        `${theme.colors.muted(item.label + ":")} ${theme.colors.highlight(String(item.value))}`
+    );
+    console.log(buildFramedCardString(title, rows, theme));
+    console.log();
+  },
+
+  /** Blank line */
+  blank(): void {
+    console.log();
+  },
 };

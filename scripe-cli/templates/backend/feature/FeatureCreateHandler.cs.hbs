@@ -6,6 +6,9 @@ using Core.Domain.Abstractions;
 using {{module.name}}.Application.Abstractions;
 using {{module.name}}.Domain.Entities;
 using {{module.name}}.Domain.Interfaces;
+{{#if hasEnums}}
+using {{module.name}}.Domain.Enums;
+{{/if}}
 
 namespace {{module.name}}.Application.Commands;
 
@@ -18,27 +21,91 @@ public sealed class Create{{entity.name}}CommandHandler : IRequestHandler<Create
     private readonly IIdEncryptionService _idEncryption;
     private readonly I{{module.name}}UnitOfWork _unitOfWork;
     private readonly ILocalizer _l;
+    {{#if distributedLock}}
+    private readonly IDistributedLock _distributedLock;
+    {{/if}}
+    {{#if hasAutoSequence}}
+    private readonly ISequenceGenerator _sequenceGenerator;
+    {{/if}}
 
     public Create{{entity.name}}CommandHandler(
         I{{entity.name}}Repository repository,
         IIdEncryptionService idEncryption,
         I{{module.name}}UnitOfWork unitOfWork,
-        ILocalizer localizer)
+        ILocalizer localizer{{#if distributedLock}},
+        IDistributedLock distributedLock{{/if}}{{#if hasAutoSequence}},
+        ISequenceGenerator sequenceGenerator{{/if}})
     {
         _repository = repository;
         _idEncryption = idEncryption;
         _unitOfWork = unitOfWork;
         _l = localizer;
+        {{#if distributedLock}}
+        _distributedLock = distributedLock;
+        {{/if}}
+        {{#if hasAutoSequence}}
+        _sequenceGenerator = sequenceGenerator;
+        {{/if}}
     }
 
     public async Task<Result<string>> Handle(Create{{entity.name}}Command request, CancellationToken ct)
     {
+        {{#if distributedLock}}
+        await using var lockHandle = await _distributedLock.TryAcquireAsync("{{module.kebabName}}:{{entity.kebabName}}:create", TimeSpan.FromSeconds(10), ct);
+        if (lockHandle is null)
+        {
+            return Error.Conflict("LockFailed", "Resource is currently locked by another operation.");
+        }
+        {{/if}}
+        {{#if writeProperties}}
+        {{#each writeProperties}}
+        {{#if autoSequencePattern}}
+        var seq{{name}} = string.IsNullOrWhiteSpace(request.{{name}})
+            ? await _sequenceGenerator.NextAsync("{{../module.name}}.{{../entity.name}}.{{name}}", "{{autoSequencePattern}}", ct)
+            : request.{{name}};
+        {{/if}}
+        {{/each}}
+
+        {{#if isDdd}}
+        var entity = {{entity.name}}.Create(
+            {{#each writeProperties}}
+            {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}}{{#unless @last}},{{/unless}}
+            {{/each}}
+        );
+        {{else}}
         var entity = new {{entity.name}}
         {
-            {{#each properties}}
-            {{name}} = request.{{name}},
+            Id = Guid.NewGuid(),
+            {{#each writeProperties}}
+            {{name}} = {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}},
             {{/each}}
         };
+        {{/if}}
+        {{else}}
+        {{#each properties}}
+        {{#if autoSequencePattern}}
+        var seq{{name}} = string.IsNullOrWhiteSpace(request.{{name}})
+            ? await _sequenceGenerator.NextAsync("{{../module.name}}.{{../entity.name}}.{{name}}", "{{autoSequencePattern}}", ct)
+            : request.{{name}};
+        {{/if}}
+        {{/each}}
+
+        {{#if isDdd}}
+        var entity = {{entity.name}}.Create(
+            {{#each properties}}
+            {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}}{{#unless @last}},{{/unless}}
+            {{/each}}
+        );
+        {{else}}
+        var entity = new {{entity.name}}
+        {
+            Id = Guid.NewGuid(),
+            {{#each properties}}
+            {{name}} = {{#if autoSequencePattern}}seq{{name}}{{else}}request.{{name}}{{/if}},
+            {{/each}}
+        };
+        {{/if}}
+        {{/if}}
 
         await _repository.AddAsync(entity, ct);
         await _unitOfWork.SaveChangesAsync(ct);

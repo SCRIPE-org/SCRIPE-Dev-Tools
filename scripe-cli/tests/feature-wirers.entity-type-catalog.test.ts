@@ -301,6 +301,16 @@ describe("wireEntityExistenceCheckerEntry — appending to an existing checker",
     );
   });
 
+  it("adds the new key to the current Core batch existence switch", () => {
+    wireEntityExistenceCheckerEntry(checkerPath, workOrder, note);
+    const content = read(checkerPath);
+
+    expect(content).toContain(
+      '"workorder.work-order-note" => (await workOrderNotes.FindAsync(e => entityIds.Contains(e.Id), ct))'
+    );
+    expect(content).toContain(".Select(e => e.Id).ToList(),");
+  });
+
   it("keeps constructor parameters, HandledKeys and switch arms in lockstep", () => {
     wireEntityExistenceCheckerEntry(checkerPath, workOrder, note);
     wireEntityExistenceCheckerEntry(checkerPath, workOrder, attachment);
@@ -367,6 +377,17 @@ describe("wireEntityExistenceCheckerEntry — appending to an existing checker",
           "            _ => false,",
           "        };",
           "    }",
+          "",
+          "    public async Task<IReadOnlySet<Guid>> ExistsBatchAsync(string entityTypeKey, IReadOnlyCollection<Guid> entityIds, Guid? tenantId, CancellationToken ct)",
+          "    {",
+          "        IReadOnlyList<Guid> found = entityTypeKey switch",
+          "        {",
+          '            "resourceschedulingbooking.schedulable-resource" => (await schedulableResources.FindAsync(e => entityIds.Contains(e.Id), ct)).Select(e => e.Id).ToList(),',
+          '            "resourceschedulingbooking.reservation" => (await reservations.FindAsync(e => entityIds.Contains(e.Id), ct)).Select(e => e.Id).ToList(),',
+          "            _ => [],",
+          "        };",
+          "        return found.ToHashSet();",
+          "    }",
           "}",
           "",
         ].join("\n"),
@@ -427,6 +448,16 @@ describe("wireEntityExistenceCheckerEntry — appending to an existing checker",
           "            _ => false,",
           "        };",
           "    }",
+          "",
+          "    public async Task<IReadOnlySet<Guid>> ExistsBatchAsync(string entityTypeKey, IReadOnlyCollection<Guid> entityIds, Guid? tenantId, CancellationToken ct)",
+          "    {",
+          "        IReadOnlyList<Guid> found = entityTypeKey switch",
+          "        {",
+          '            "edge.alpha" => (await alphas.FindAsync(e => entityIds.Contains(e.Id), ct)).Select(e => e.Id).ToList(),',
+          "            _ => [],",
+          "        };",
+          "        return found.ToHashSet();",
+          "    }",
           "}",
           "",
         ].join("\n"),
@@ -454,6 +485,41 @@ describe("wireEntityExistenceCheckerEntry — appending to an existing checker",
     ).toThrow(/primary-constructor parameter list/);
     // A half-spliced checker would not compile: nothing is written at all.
     expect(readFileSync(path, "utf-8")).toBe(junk);
+  });
+
+  it("fails closed without writing when an existing checker lacks current Core batch support", () => {
+    const dir = newAppDir();
+    mkdirSync(join(dir, "Services"), { recursive: true });
+    const path = join(dir, "Services", "LegacyEntityExistenceChecker.cs");
+    const legacy = normalizeEndings(
+      [
+        "using Core.Application.Abstractions;",
+        "using Legacy.Domain.Interfaces;",
+        "",
+        "namespace Legacy.Application.Services;",
+        "",
+        "public sealed class LegacyEntityExistenceChecker(IAlphaRepository alphas) : IEntityExistenceChecker",
+        "{",
+        '    public IReadOnlyList<string> HandledKeys { get; } = ["legacy.alpha"];',
+        "    public async Task<bool> ExistsAsync(string entityTypeKey, Guid entityId, Guid? tenantId, CancellationToken ct)",
+        "    {",
+        "        return entityTypeKey switch",
+        "        {",
+        '            "legacy.alpha" => await alphas.GetByIdAsync(entityId, ct) is not null,',
+        "            _ => false,",
+        "        };",
+        "    }",
+        "}",
+        "",
+      ].join("\n"),
+      true
+    );
+    writeFileSync(path, legacy, "utf-8");
+
+    expect(() =>
+      wireEntityExistenceCheckerEntry(path, createNamingContext("Legacy"), createNamingContext("Gamma"))
+    ).toThrow(/current Core requires ExistsBatchAsync/);
+    expect(readFileSync(path, "utf-8")).toBe(legacy);
   });
 });
 

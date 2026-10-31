@@ -1,4 +1,27 @@
 import { Metadata } from "next";
+{{#if withNoEntity}}
+import { Card, CardHeader, CardTitle, CardDescription } from "@core/ui/card";
+
+export const metadata: Metadata = {
+  title: "{{module.name}} | SCRIPE",
+  description: "Manage {{module.name}}",
+};
+
+export default function {{module.name}}Page() {
+  return (
+    <main className="p-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>{{module.name}}</CardTitle>
+          <CardDescription>
+            Bare skeleton module. Add a feature using <code>scripe new-feature {{module.name}} &lt;Entity&gt;</code>.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    </main>
+  );
+}
+{{else}}
 import dynamic from "next/dynamic";
 import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
 
@@ -23,3 +46,4 @@ export default function {{module.name}}Page() {
     </main>
   );
 }
+{{/if}}

@@ -11,6 +11,8 @@ import { join } from "path";
 import readline from "readline";
 import { tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
+import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
+import { buildFramedCardString } from "../ui/engine/cards.js";
 
 // ── Secret Registry Definition ──
 
@@ -609,52 +611,51 @@ export async function auditCommand(
       opts?: { json?: boolean; fix?: boolean; dryRun?: boolean }
 ): Promise<void> {
       const config = loadConfig();
+      const theme = getActiveTheme();
 
       if (opts?.dryRun) {
-            print.dryRunBanner();
-            if (!target || target === "frontend") console.log(`  Would run: pnpm audit${opts.fix ? " --fix" : ""}`);
-            if (!target || target === "backend") console.log(`  Would run: dotnet list package --vulnerable`);
+            const dryRunLines: string[] = [
+                  `${theme.colors.muted("Target Scope :")} ${theme.colors.highlight((target || "all").toUpperCase())}`,
+                  `${theme.colors.muted("Frontend     :")} ${theme.colors.text("pnpm audit" + (opts?.fix ? " --fix" : ""))}`,
+                  `${theme.colors.muted("Backend      :")} ${theme.colors.text("dotnet list package --vulnerable")}`,
+                  "",
+                  `${theme.colors.accent(theme.glyphs.diamond)} ${theme.colors.muted("Dry-run preview mode. Zero dependency scans executed.")}`,
+            ];
+            console.log();
+            console.log(buildFramedCardString("SECURITY VULNERABILITY AUDIT DRY-RUN PREVIEW", dryRunLines, theme));
+            console.log();
             return;
       }
 
-      print.header("Security Audit", "");
-      let hasVulns = false;
-
       // Frontend
       if (!target || target === "frontend") {
-            console.log(chalk.blue("  [Frontend] ") + chalk.dim("pnpm audit"));
-            const fix = opts?.fix ? " --fix" : "";
-            const result = tryRun(`pnpm audit${fix}`, { cwd: config.paths.frontend.root });
-            if (result.output.includes("found 0") || result.output.includes("No known vulnerabilities found")) {
-                  print.statusLine(true, "Frontend", "no vulnerabilities");
-            } else {
-                  hasVulns = true;
-                  console.log(result.output);
+            const fix = opts?.fix ? ["--fix"] : [];
+            const res = await executeWithTelemetry({
+                  title: "Frontend Dependencies Security Vulnerability Audit (pnpm)",
+                  command: "pnpm",
+                  args: ["audit", ...fix],
+                  mode: "generic",
+                  cwd: config.paths.frontend.root,
+                  totalEstimatedSteps: 12,
+            });
+            if (!res.ok && !opts?.fix) {
+                  // exit on non-zero unless fixing
+                  process.exit(res.exitCode || 1);
             }
-            console.log();
       }
 
       // Backend
       if (!target || target === "backend") {
-            console.log(chalk.green("  [Backend] ") + chalk.dim("dotnet list package --vulnerable"));
-            const result = tryRun(
-                  `dotnet list "${config.paths.backend.solutionFile}" package --vulnerable`,
-                  { cwd: config.paths.backend.root }
-            );
-            if (result.output.includes("no vulnerable packages")) {
-                  print.statusLine(true, "Backend", "no vulnerabilities");
-            } else if (result.output.includes("has the following vulnerable")) {
-                  hasVulns = true;
-                  console.log(result.output);
-            } else {
-                  print.statusLine(true, "Backend", "clean");
+            const res = await executeWithTelemetry({
+                  title: "Backend NuGet Package Security Vulnerability Audit (dotnet)",
+                  command: "dotnet",
+                  args: ["list", config.paths.backend.solutionFile, "package", "--vulnerable"],
+                  mode: "dotnet-build",
+                  cwd: config.paths.backend.root,
+                  totalEstimatedSteps: 24,
+            });
+            if (!res.ok) {
+                  process.exit(res.exitCode || 1);
             }
-      }
-
-      if (hasVulns) {
-            print.warn("Vulnerabilities found! Review and update affected packages.");
-            process.exit(1);
-      } else {
-            print.done("No vulnerabilities found");
       }
 }

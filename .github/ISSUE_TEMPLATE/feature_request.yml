@@ -1,0 +1,12 @@
+name: "💡 Dev Tools Generator / Command Proposal"
+description: Propose a new CLI generator command or Studio capability.
+title: "[CLI Feat]: "
+labels: ["cli", "devtools", "enhancement"]
+body:
+  - type: textarea
+    id: command_proposal
+    attributes:
+      label: Proposed Command / Capability
+      placeholder: scripe new-job <Module> <JobName> ...
+    validations:
+      required: true

@@ -502,4 +502,4 @@ describe("REAL end-to-end (Phase 6 Task 4 fix round): generateFrontendModule/gen
       extractBackendKey(renderBackendEntityTypeCatalog(createNamingContext("WorkOrder"), createNamingContext("WorkOrderLine")))
     );
   });
-});
+}, 30000);

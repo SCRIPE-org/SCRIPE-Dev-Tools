@@ -12,22 +12,33 @@ import { existsSync, readdirSync, readFileSync } from "fs";
 import { join, resolve } from "path";
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { spawnPrefixed, cleanEnv } from "../utils/runner.js";
+import { spawnPrefixed, cleanEnv, validatePortNumber } from "../utils/runner.js";
 import { openBrowser } from "../utils/open-browser.js";
 import * as print from "../utils/printer.js";
 import { spawn } from "child_process";
 import { resolveEnvironment, ensureRestore } from "../utils/resolve-environment.js";
+import { getActiveTheme } from "../ui/index.js";
+import { buildFramedCardString } from "../ui/engine/cards.js";
 
 interface StartOptions {
   browser?: boolean;
   published?: boolean;
   port?: string;
+  backendPort?: string;
   env?: string;
 }
 
 /**
  * Resolve frontend port: CLI flag config scanning env fallback 3000
  */
+
+function resolveBackendPort(overridePort?: string): string | undefined {
+  if (overridePort) {
+    return validatePortNumber(overridePort, "--port / --backend-port");
+  }
+  return undefined;
+}
+
 function resolveFrontendPort(overridePort?: string): string {
   if (overridePort) {
     // `port` is later passed to `pnpm` (a Windows .cmd shim spawned through a
@@ -71,13 +82,27 @@ export async function startCommand(
   const envFlag = opts.env || "production";
   const resolved = resolveEnvironment(envFlag);
 
-  if (!["frontend", "backend", "all"].includes(target)) {
-    console.error(chalk.red(` Unknown target "${target}". Use: frontend | backend | all`));
+  if (!["frontend", "backend", "docs", "all"].includes(target)) {
+    console.error(chalk.red(` Unknown target "${target}". Use: frontend | backend | docs | all`));
     process.exit(1);
   }
 
   if (target === "all") {
-    print.header("Starting Production Servers", `[${resolved.label}]`);
+    const theme = getActiveTheme();
+    const dashboardLines: string[] = [
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION TRIPLE-STACK SERVER (ALL)")}`,
+      `${theme.colors.muted("Backend    :")} ${theme.colors.success(`Kestrel (.NET 10) [${resolved.label}]`)}`,
+      `${theme.colors.muted("Frontend   :")} ${theme.colors.primary(`Next.js (Port ${port})`)}`,
+      `${theme.colors.muted("Docs       :")} ${theme.colors.secondary(`Next.js (Port 3002)`)}`,
+      `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
+      `${theme.colors.muted("Docs URL   :")} ${theme.colors.secondary(`http://localhost:3002`)}`,
+      `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • LISTENING FOR TRAFFIC")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop all servers")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString(`PRODUCTION SERVER MONITOR • ${resolved.label.toUpperCase()}`, dashboardLines, theme));
+    console.log();
 
     const children: ReturnType<typeof spawnPrefixed>[] = [];
 
@@ -122,7 +147,22 @@ export async function startCommand(
       env: resolved.envVars,
     }));
 
-    console.log(chalk.dim(`\n  Press Ctrl+C to stop both servers\n`));
+    // Docs Portal
+    console.log(chalk.cyan(`  [DOCS] `) + chalk.dim(`next start -p 3002`));
+
+    if (!existsSync(join(config.paths.docs.root, ".next", "BUILD_ID"))) {
+      console.error(chalk.red(" Docs portal not built. Run `scripe build docs` first."));
+      process.exit(1);
+    }
+
+    children.push(spawnPrefixed("pnpm", ["start", "-p", "3002"], {
+      cwd: config.paths.docs.root,
+      prefix: "DOCS",
+      color: chalk.cyan,
+      env: resolved.envVars,
+    }));
+
+    console.log(chalk.dim(`\n  Press Ctrl+C to stop all servers\n`));
 
     // Auto-open browser
     if (!noBrowser) {
@@ -159,9 +199,18 @@ export async function startCommand(
       process.exit(1);
     }
 
-    print.header("Starting Frontend (Production)", "");
-    console.log(chalk.dim(`  Port: ${port}`));
-    console.log(chalk.dim(`  Dir:  ${config.paths.frontend.root}\n`));
+    const theme = getActiveTheme();
+    const feDashboardLines: string[] = [
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION NEXT.JS SERVER")}`,
+      `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
+      `${theme.colors.muted("Directory  :")} ${theme.colors.muted(config.paths.frontend.root)}`,
+      `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • SERVING TURBOPACK BUNDLES")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop server")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString(`FRONTEND PRODUCTION SERVER • PORT ${port}`, feDashboardLines, theme));
+    console.log();
 
     if (!noBrowser) {
       setTimeout(() => {
@@ -173,7 +222,7 @@ export async function startCommand(
     // pnpm resolves to a .cmd/.ps1 shim on Windows and needs a shell to launch;
     // `port` is validated as numeric in resolveFrontendPort() above, so it
     // can't carry shell metacharacters through this shell:true invocation.
-    const fe = spawn("pnpm", ["start", "-p", port], {
+    const fe = spawn(`pnpm start -p ${port}`, [], {
       cwd: config.paths.frontend.root,
       stdio: "inherit",
       shell: true,
@@ -189,8 +238,70 @@ export async function startCommand(
     return;
   }
 
+  if (target === "docs") {
+    if (!existsSync(join(config.paths.docs.root, ".next", "BUILD_ID"))) {
+      console.error(chalk.red(" Docs portal not built. Run `scripe build docs` first."));
+      process.exit(1);
+    }
+
+    const docsPort = opts.port || "3002";
+    const theme = getActiveTheme();
+    const docsDashboardLines: string[] = [
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION DOCS PORTAL SERVER")}`,
+      `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${docsPort}`)}`,
+      `${theme.colors.muted("Directory  :")} ${theme.colors.muted(config.paths.docs.root)}`,
+      `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • SERVING DOCS PORTAL")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop server")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString(`DOCS PRODUCTION SERVER • PORT ${docsPort}`, docsDashboardLines, theme));
+    console.log();
+
+    if (!noBrowser) {
+      setTimeout(() => {
+        console.log(chalk.cyan(` Opening http://localhost:${docsPort}...\n`));
+        openBrowser(`http://localhost:${docsPort}`);
+      }, 3000);
+    }
+
+    const docs = spawn(`pnpm start -p ${docsPort}`, [], {
+      cwd: config.paths.docs.root,
+      stdio: "inherit",
+      shell: true,
+      env: { ...cleanEnv(), ...resolved.envVars },
+    });
+
+    docs.on("error", (err) => {
+      console.error(chalk.red("Failed to start docs portal:"), err.message);
+      process.exit(1);
+    });
+
+    await new Promise<void>((resolve) => docs.on("close", resolve));
+    return;
+  }
+
   if (target === "backend") {
-    print.header("Starting Backend (Production)", `[${resolved.label}]`);
+    const backendPort = resolveBackendPort(opts.port || opts.backendPort);
+    const theme = getActiveTheme();
+    const beDashboardLines: string[] = [
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight(`PRODUCTION BACKEND SERVER (.NET 10) [${resolved.label}]`)}`,
+      `${theme.colors.muted("Execution  :")} ${theme.colors.primary(opts.published ? "Published DLL Binary" : "dotnet run --configuration Release")}`,
+      `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(backendPort ? `http://localhost:${backendPort}` : "http://localhost:5000")}`,
+      `${theme.colors.muted("Host Dir   :")} ${theme.colors.muted(config.paths.backend.hostDir)}`,
+      `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • KESTREL SERVER RUNNING")}`,
+      `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop server")}`,
+    ];
+    console.log();
+    console.log(buildFramedCardString(`BACKEND PRODUCTION SERVER • ${resolved.label.toUpperCase()}${backendPort ? ` • PORT ${backendPort}` : ""}`, beDashboardLines, theme));
+    console.log();
+
+    const beEnv: NodeJS.ProcessEnv = {
+      ...cleanEnv(),
+      ...resolved.envVars,
+      ...(backendPort ? { ASPNETCORE_URLS: `http://localhost:${backendPort}`, ASPNETCORE_HTTP_PORTS: backendPort } : {}),
+    };
 
     if (opts.published) {
       const publishDir = join(config.paths.backend.hostDir, "bin", "Release");
@@ -202,13 +313,17 @@ export async function startCommand(
       }
 
       console.log(chalk.dim(`  Mode: Published DLL (${dllName})`));
-      console.log(chalk.dim(`  Dir:  ${publishDir}\n`));
+      console.log(chalk.dim(`  Dir:  ${publishDir}`));
+      if (backendPort) console.log(chalk.dim(`  Port: ${backendPort} (http://localhost:${backendPort})\n`));
+      else console.log();
 
-      // dotnet is a real executable and runs fine without a shell.
-      const be = spawn("dotnet", [dllName], {
+      const beArgs = [dllName];
+      if (backendPort) beArgs.push("--urls", `http://localhost:${backendPort}`);
+
+      const be = spawn("dotnet", beArgs, {
         cwd: publishDir,
         stdio: "inherit",
-        env: { ...cleanEnv(), ...resolved.envVars },
+        env: beEnv,
       });
 
       be.on("error", (err) => {
@@ -219,12 +334,17 @@ export async function startCommand(
       await new Promise<void>((resolve) => be.on("close", resolve));
     } else {
       console.log(chalk.dim(`  Mode: dotnet run --configuration Release --no-launch-profile`));
-      console.log(chalk.dim(`  Dir:  ${config.paths.backend.hostDir}\n`));
+      console.log(chalk.dim(`  Dir:  ${config.paths.backend.hostDir}`));
+      if (backendPort) console.log(chalk.dim(`  Port: ${backendPort} (http://localhost:${backendPort})\n`));
+      else console.log();
 
-      const be = spawn("dotnet", ["run", "--configuration", "Release", "--no-launch-profile"], {
+      const beArgs = ["run", "--configuration", "Release", "--no-launch-profile"];
+      if (backendPort) beArgs.push("--urls", `http://localhost:${backendPort}`);
+
+      const be = spawn("dotnet", beArgs, {
         cwd: config.paths.backend.hostDir,
         stdio: "inherit",
-        env: { ...cleanEnv(), ...resolved.envVars },
+        env: beEnv,
       });
 
       be.on("error", (err) => {

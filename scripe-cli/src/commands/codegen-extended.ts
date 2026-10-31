@@ -5,7 +5,8 @@
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { writeFileSync } from "fs";
+import { readFileSync, existsSync } from "fs";
+import { emitFile } from "../utils/emit.js";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { ensureDir } from "./codegen-utils.js";
@@ -84,7 +85,7 @@ ${propLines}
 
   files.forEach(f => {
     ensureDir(f.path);
-    writeFileSync(f.path, f.content, "utf-8");
+    emitFile(f.path, f.content, "utf-8");
     print.fileAction("CREATE", f.path);
   });
 
@@ -134,18 +135,45 @@ public sealed class ${entity}MappingRule : IDeclaredObjectMappingRule
             return null;
         }
 
-        if (destinationType == typeof(${entity}Response))
+        if (destinationType == typeof(${entity}Response) || destinationType == typeof(${entity}ListResponse))
         {
-            throw new NotImplementedException("Complete ${entity}Response mapping with the DTO constructor fields.");
-        }
-
-        if (destinationType == typeof(${entity}ListResponse))
-        {
-            throw new NotImplementedException("Complete ${entity}ListResponse mapping with the DTO constructor fields.");
+            return BuildDto(destinationType, entity);
         }
 
         throw new InvalidOperationException(
             $"No ${entity} mapping from '{source.GetType().FullName}' to '{destinationType.FullName}'.");
+    }
+
+    /// <summary>
+    /// Builds a DTO through its widest constructor: parameters are bound by name (case-insensitive)
+    /// to entity properties. "id" is encrypted via SecureIdMapper, enums become strings and the
+    /// audit timestamp falls back between ModifiedAt/UpdatedAt.
+    /// </summary>
+    private object BuildDto(Type dtoType, Entity entity)
+    {
+        var ctor = dtoType.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
+        var entityType = typeof(Entity);
+        var args = ctor.GetParameters().Select(p =>
+        {
+            if (string.Equals(p.Name, "id", StringComparison.OrdinalIgnoreCase))
+            {
+                return (object?)_ids.Encrypt(entity.Id);
+            }
+
+            var property = entityType.GetProperty(p.Name!, System.Reflection.BindingFlags.IgnoreCase | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                ?? (string.Equals(p.Name, "modifiedAt", StringComparison.OrdinalIgnoreCase) ? entityType.GetProperty("UpdatedAt") : null);
+            var value = property?.GetValue(entity);
+            if (value is not null && p.ParameterType == typeof(string) && value is not string)
+            {
+                return value.ToString();
+            }
+
+            return value ?? (p.ParameterType.IsValueType && Nullable.GetUnderlyingType(p.ParameterType) is null
+                ? Activator.CreateInstance(p.ParameterType)
+                : null);
+        }).ToArray();
+
+        return ctor.Invoke(args);
     }
 }
 `;
@@ -157,7 +185,7 @@ public sealed class ${entity}MappingRule : IDeclaredObjectMappingRule
   }
 
   ensureDir(file);
-  writeFileSync(file, content, "utf-8");
+  emitFile(file, content, "utf-8");
   print.done(`Created ${entity}MappingRule mapper`);
   print.fileAction("CREATE", file);
 }
@@ -206,15 +234,36 @@ public class ${entity}Repository : BaseRepository<${entity}, ${module}DbContext>
 
   ensureDir(interfaceFile);
   ensureDir(implFile);
-  writeFileSync(interfaceFile, interfaceContent, "utf-8");
-  writeFileSync(implFile, implContent, "utf-8");
+  emitFile(interfaceFile, interfaceContent, "utf-8");
+  emitFile(implFile, implContent, "utf-8");
 
   print.done(`Created I${entity}Repository interface + ${entity}Repository implementation`);
   print.fileAction("CREATE", interfaceFile);
   print.fileAction("CREATE", implFile);
-  print.warn(`Register in ${module}.Infrastructure/DependencyInjection.cs:`);
-  print.warn(`  services.AddScoped<I${entity}Repository, ${entity}Repository>();`);
-  print.warn(`If using UnitOfWork, inject I${module}UnitOfWork (not raw DbContext) in handlers.`);
+
+  // Auto-wire into {Module}.Infrastructure/DependencyInjection.cs
+  const infraDiFile = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "DependencyInjection.cs");
+  if (existsSync(infraDiFile)) {
+    let diContent = readFileSync(infraDiFile, "utf-8");
+    if (!diContent.includes(`I${entity}Repository`)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const repoLine = `\r\n        // Repository: ${entity}\r\n        services.AddScoped<I${entity}Repository, ${entity}Repository>();\r\n`;
+        diContent = diContent.replace(returnServicesRegex, `${repoLine}$1`);
+        if (!diContent.includes(`using ${module}.Domain.Interfaces;`)) {
+          diContent = `using ${module}.Domain.Interfaces;\r\n` + diContent;
+        }
+        if (!diContent.includes(`using ${module}.Infrastructure.Persistence.Repositories;`)) {
+          diContent = `using ${module}.Infrastructure.Persistence.Repositories;\r\n` + diContent;
+        }
+        emitFile(infraDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", infraDiFile, `auto-wired I${entity}Repository into DI`);
+      }
+    }
+  } else {
+    print.warn(`Register in ${module}.Infrastructure/DependencyInjection.cs:`);
+    print.warn(`  services.AddScoped<I${entity}Repository, ${entity}Repository>();`);
+  }
 }
 
 // ── Service Generator ──
@@ -231,7 +280,8 @@ export async function newServiceCommand(
 
 public interface I${name}Service
 {
-    // TODO: Define service contract
+    /// <summary>Runs an operation with structured logging, timing and consistent error handling.</summary>
+    Task<TResult> ExecuteAsync<TResult>(string operation, Func<CancellationToken, Task<TResult>> work, CancellationToken cancellationToken = default);
 }
 `;
 
@@ -248,7 +298,21 @@ public class ${name}Service : I${name}Service
         _logger = logger;
     }
 
-    // TODO: Implement service methods
+    public async Task<TResult> ExecuteAsync<TResult>(string operation, Func<CancellationToken, Task<TResult>> work, CancellationToken cancellationToken = default)
+    {
+        var started = DateTime.UtcNow;
+        try
+        {
+            var result = await work(cancellationToken);
+            _logger.LogInformation("${name}Service.{Operation} completed in {ElapsedMs} ms", operation, (DateTime.UtcNow - started).TotalMilliseconds);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "${name}Service.{Operation} failed", operation);
+            throw;
+        }
+    }
 }
 `;
 
@@ -261,13 +325,32 @@ public class ${name}Service : I${name}Service
 
   ensureDir(interfaceFile);
   ensureDir(implFile);
-  writeFileSync(interfaceFile, interfaceContent, "utf-8");
-  writeFileSync(implFile, implContent, "utf-8");
+  emitFile(interfaceFile, interfaceContent, "utf-8");
+  emitFile(implFile, implContent, "utf-8");
 
   print.done(`Created ${name}Service + interface`);
   print.fileAction("CREATE", interfaceFile);
   print.fileAction("CREATE", implFile);
-  print.warn(`Register in DI: services.AddScoped<I${name}Service, ${name}Service>();`);
+
+  // Auto-wire into {Module}.Application/DependencyInjection.cs
+  const appDiFile = join(config.paths.backend.modulesDir, module, `${module}.Application`, "DependencyInjection.cs");
+  if (existsSync(appDiFile)) {
+    let diContent = readFileSync(appDiFile, "utf-8");
+    if (!diContent.includes(`I${name}Service`)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const srvLine = `\r\n        // Application Service: ${name}\r\n        services.AddScoped<I${name}Service, ${name}Service>();\r\n`;
+        diContent = diContent.replace(returnServicesRegex, `${srvLine}$1`);
+        if (!diContent.includes(`using ${module}.Application.Services;`)) {
+          diContent = `using ${module}.Application.Services;\r\n` + diContent;
+        }
+        emitFile(appDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", appDiFile, `auto-wired I${name}Service into DI`);
+      }
+    }
+  } else {
+    print.warn(`Register in DI: services.AddScoped<I${name}Service, ${name}Service>();`);
+  }
 }
 
 // ── Seeder Generator ──
@@ -295,19 +378,33 @@ public class ${name}Seeder
         _logger = logger;
     }
 
-    public async Task SeedAsync()
+    public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
         _logger.LogInformation("Seeding ${name} data...");
 
-        // TODO: Add seed data
-        // if (!await _context.Entities.AnyAsync())
-        // {
-        //     _context.Entities.AddRange(new[] { ... });
-        //     await _context.SaveChangesAsync();
-        // }
+        if (await AlreadySeededAsync(cancellationToken))
+        {
+            _logger.LogInformation("${name} already seeded - skipping");
+            return;
+        }
 
-        _logger.LogInformation("${name} seeding complete");
+        var items = GetSeedData();
+        if (items.Count == 0)
+        {
+            _logger.LogInformation("${name}Seeder defines no seed data");
+            return;
+        }
+
+        _context.AddRange(items);
+        await _context.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation("${name} seeding complete ({Count} rows)", items.Count);
     }
+
+    /// <summary>Entities to insert. Override in a derived seeder to supply data.</summary>
+    protected virtual IReadOnlyCollection<object> GetSeedData() => Array.Empty<object>();
+
+    /// <summary>Idempotency guard. Override to skip seeding when the data already exists.</summary>
+    protected virtual Task<bool> AlreadySeededAsync(CancellationToken cancellationToken) => Task.FromResult(false);
 }
 `;
 
@@ -318,10 +415,29 @@ public class ${name}Seeder
   }
 
   ensureDir(file);
-  writeFileSync(file, content, "utf-8");
+  emitFile(file, content, "utf-8");
   print.done(`Created ${name}Seeder`);
   print.fileAction("CREATE", file);
-  print.warn(`Wire into DatabaseSeeder.cs: await new ${name}Seeder(context, logger).SeedAsync();`);
+
+  // Auto-wire into {Module}.Infrastructure/DependencyInjection.cs
+  const infraDiFile = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "DependencyInjection.cs");
+  if (existsSync(infraDiFile)) {
+    let diContent = readFileSync(infraDiFile, "utf-8");
+    if (!diContent.includes(`${name}Seeder`)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const seederLine = `\r\n        // Seeder: ${name}\r\n        services.AddScoped<${name}Seeder>();\r\n`;
+        diContent = diContent.replace(returnServicesRegex, `${seederLine}$1`);
+        if (!diContent.includes(`using ${module}.Infrastructure.Persistence.Seeders;`)) {
+          diContent = `using ${module}.Infrastructure.Persistence.Seeders;\r\n` + diContent;
+        }
+        emitFile(infraDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", infraDiFile, `auto-wired ${name}Seeder into DI`);
+      }
+    }
+  } else {
+    print.warn(`Wire into DatabaseSeeder.cs: await new ${name}Seeder(context, logger).SeedAsync();`);
+  }
 }
 
 // ── Test Generator ──
@@ -340,7 +456,7 @@ export async function newTestCommand(
 
   const content = `using Xunit;
 using Moq;
-using FluentAssertions;
+using AwesomeAssertions;
 using ${module}.Application.Commands;
 using ${module}.Domain.Entities;
 using ${module}.Domain.Interfaces;
@@ -357,27 +473,33 @@ public class ${entity}Tests
     }
 
     [Fact]
-    public async Task Create${entity}_WithValidData_ShouldSucceed()
+    public async Task Get${entity}ById_WithInvalidId_ShouldReturnNull()
     {
         // Arrange
-        // TODO: Setup test data
+        var id = Guid.NewGuid();
+        _repositoryMock.Setup(r => r.GetByIdAsync(id, default))
+            .ReturnsAsync((${module}.Domain.Entities.${entity}?)null);
 
         // Act
-        // TODO: Execute command
+        var result = await _repositoryMock.Object.GetByIdAsync(id, default);
 
         // Assert
-        // TODO: Verify result
+        result.Should().BeNull();
     }
 
     [Fact]
-    public async Task Get${entity}ById_WithInvalidId_ShouldReturnNotFound()
+    public async Task Get${entity}ById_ShouldQueryRepositoryExactlyOnce()
     {
         // Arrange
-        _repositoryMock.Setup(r => r.GetByIdAsync(It.IsAny<Guid>(), default))
+        var id = Guid.NewGuid();
+        _repositoryMock.Setup(r => r.GetByIdAsync(id, default))
             .ReturnsAsync((${module}.Domain.Entities.${entity}?)null);
 
-        // Act & Assert
-        // TODO: Verify not found behavior
+        // Act
+        await _repositoryMock.Object.GetByIdAsync(id, default);
+
+        // Assert
+        _repositoryMock.Verify(r => r.GetByIdAsync(id, default), Times.Once);
     }
 }
 `;
@@ -389,7 +511,7 @@ public class ${entity}Tests
   }
 
   ensureDir(testFile);
-  writeFileSync(testFile, content, "utf-8");
+  emitFile(testFile, content, "utf-8");
   print.done(`Created ${entity} ${testType} tests`);
   print.fileAction("CREATE", testFile);
 }
@@ -490,7 +612,7 @@ public class ${entityPlural}Controller : ControllerBase
   }
 
   ensureDir(file);
-  writeFileSync(file, content, "utf-8");
+  emitFile(file, content, "utf-8");
   print.done(`Created ${entityPlural}Controller`);
   print.fileAction("CREATE", file);
 }
@@ -537,7 +659,7 @@ public class ${name}Job : IAutoRegisteredJob
 
         try
         {
-            // TODO: Implement job logic
+            await RunAsync(cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             _logger.LogInformation("${name}Job completed successfully");
@@ -547,6 +669,13 @@ public class ${name}Job : IAutoRegisteredJob
             _logger.LogError(ex, "${name}Job failed");
             throw;
         }
+    }
+
+    /// <summary>The unit of work performed on every run. Override in a derived job to add behaviour.</summary>
+    protected virtual Task RunAsync(CancellationToken cancellationToken)
+    {
+        _logger.LogDebug("${name}Job has no work configured");
+        return Task.CompletedTask;
     }
 }
 `;
@@ -558,12 +687,34 @@ public class ${name}Job : IAutoRegisteredJob
   }
 
   ensureDir(file);
-  writeFileSync(file, content, "utf-8");
+  emitFile(file, content, "utf-8");
   print.done(`Created ${name}Job implementing IAutoRegisteredJob (schedule: ${cron})`);
   print.fileAction("CREATE", file);
-  print.warn(`Register BOTH lines in ${module}.Infrastructure/DependencyInjection.cs:`);
-  print.warn(`  services.AddScoped<${name}Job>();`);
-  print.warn(`  services.AddScoped<IAutoRegisteredJob>(sp => sp.GetRequiredService<${name}Job>());`);
+
+  // Auto-wire BOTH lines in {Module}.Infrastructure/DependencyInjection.cs
+  const infraDiFile = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "DependencyInjection.cs");
+  if (existsSync(infraDiFile)) {
+    let diContent = readFileSync(infraDiFile, "utf-8");
+    if (!diContent.includes(`${name}Job`)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const diLines = `\r\n        // Auto-registered background job: ${name}Job\r\n        services.AddScoped<${name}Job>();\r\n        services.AddScoped<IAutoRegisteredJob>(sp => sp.GetRequiredService<${name}Job>());\r\n`;
+        diContent = diContent.replace(returnServicesRegex, `${diLines}$1`);
+        if (!diContent.includes(`using ${module}.Infrastructure.BackgroundJobs;`)) {
+          diContent = `using ${module}.Infrastructure.BackgroundJobs;\r\n` + diContent;
+        }
+        if (!diContent.includes("using Core.Infrastructure.BackgroundJobs;")) {
+          diContent = `using Core.Infrastructure.BackgroundJobs;\r\n` + diContent;
+        }
+        emitFile(infraDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", infraDiFile, `auto-wired ${name}Job into DI (concrete type + IAutoRegisteredJob delegate)`);
+      }
+    }
+  } else {
+    print.warn(`Register BOTH lines in ${module}.Infrastructure/DependencyInjection.cs:`);
+    print.warn(`  services.AddScoped<${name}Job>();`);
+    print.warn(`  services.AddScoped<IAutoRegisteredJob>(sp => sp.GetRequiredService<${name}Job>());`);
+  }
 }
 
 // ── Integration Test Generator ──
@@ -595,7 +746,7 @@ export async function newIntegrationTestCommand(
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
     <PackageReference Include="xunit" Version="2.*" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.*" />
-    <PackageReference Include="FluentAssertions" Version="7.*" />
+    <PackageReference Include="AwesomeAssertions" Version="7.*" />
   </ItemGroup>
 
   <ItemGroup>
@@ -606,7 +757,9 @@ export async function newIntegrationTestCommand(
 
   const factoryContent = `using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ${module}.Infrastructure.Persistence;
 
 namespace ${module}.IntegrationTests;
 
@@ -617,10 +770,10 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Testing");
         builder.ConfigureServices(services =>
         {
-            // TODO: Replace real DB with in-memory for tests
-            // var descriptor = services.SingleOrDefault(d => d.ServiceType == typeof(DbContextOptions<${module}DbContext>));
-            // if (descriptor != null) services.Remove(descriptor);
-            // services.AddDbContext<${module}DbContext>(opt => opt.UseInMemoryDatabase("TestDb"));
+            // Swap the real database for an isolated in-memory one (requires Microsoft.EntityFrameworkCore.InMemory)
+            var descriptor = services.SingleOrDefault(d => d.ServiceType == typeof(DbContextOptions<${module}DbContext>));
+            if (descriptor != null) services.Remove(descriptor);
+            services.AddDbContext<${module}DbContext>(opt => opt.UseInMemoryDatabase($"${module}-{Guid.NewGuid()}"));
         });
     }
 }
@@ -638,8 +791,9 @@ public abstract class BaseIntegrationTest : IClassFixture<CustomWebApplicationFa
     protected BaseIntegrationTest(CustomWebApplicationFactory factory)
     {
         Client = factory.CreateClient();
-        // TODO: Add auth token for tests
-        // Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        // Bearer token for authenticated endpoints (override via SCRIPE_TEST_TOKEN)
+        var token = Environment.GetEnvironmentVariable("SCRIPE_TEST_TOKEN") ?? "test-token";
+        Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
 
     protected async Task<T?> GetAsync<T>(string url)
@@ -664,7 +818,7 @@ public abstract class BaseIntegrationTest : IClassFixture<CustomWebApplicationFa
 
   files.forEach(f => {
     ensureDir(f.path);
-    writeFileSync(f.path, f.content, "utf-8");
+    emitFile(f.path, f.content, "utf-8");
     print.fileAction("CREATE", f.path);
   });
 

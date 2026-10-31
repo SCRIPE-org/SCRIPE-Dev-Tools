@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync, renameSync } from "fs";
 import { join, relative, basename, dirname } from "path";
 import chalk from "chalk";
-import ora from "ora";
+import { createSpinner, confirmPrompt } from "../utils/prompts.js";
 import { collectFiles, collectFilesForRename, collectDirsForRename, SKIP_DIRS, REPLACEABLE_EXTENSIONS, MAX_FILE_SIZE } from "./rebrand-helpers.js";
 
 interface RebrandOptions {
@@ -119,24 +119,17 @@ export async function rebrandCommand(options: RebrandOptions): Promise<void> {
  console.log(chalk.gray("".repeat(55)));
 
       if (!options.confirm && !options.dryRun) {
-            const inquirer = await import("inquirer");
-            const { proceed } = await inquirer.default.prompt([
-                  {
-                        type: "confirm",
-                        name: "proceed",
-                        message: chalk.yellow(
- " This will modify ALL files and rename directories. This is irreversible. Continue?"
-                        ),
-                        default: false,
-                  },
-            ]);
+            const proceed = await confirmPrompt(
+                  chalk.yellow(" This will modify ALL files and rename directories. This is irreversible. Continue?"),
+                  false
+            );
             if (!proceed) {
                   console.log(chalk.gray("Aborted."));
                   return;
             }
       }
 
-      const spinner = ora("Scanning files...").start();
+      const spinner = createSpinner("Scanning files...");
 
       // ── Phase 1: Collect all files ──────────────────────────────────
       const files: string[] = [];
@@ -187,7 +180,7 @@ export async function rebrandCommand(options: RebrandOptions): Promise<void> {
       const renamedItems: [string, string][] = [];
 
       if (!options.skipRename && newNameLower !== "scripe") {
-            const renameSpinner = ora("Scanning for files/directories to rename...").start();
+            const renameSpinner = createSpinner("Scanning for files/directories to rename...");
 
             // 3a. Rename files with "scripe" in their name (deepest first)
             const filesToRename = collectFilesForRename(rootDir);

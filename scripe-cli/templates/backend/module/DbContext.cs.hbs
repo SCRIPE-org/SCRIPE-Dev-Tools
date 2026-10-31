@@ -22,11 +22,21 @@ ICurrentUser? currentUser = null)
 {
 }
 
-/// <summary>
-    /// Override schema - null means use provider default (dbo for SQL Server).
-    /// Set to a specific value if this module uses a custom schema.
+    /// <summary>
+    /// The logical module name used for schema and connection resolution.
     /// </summary>
-protected override string? Schema => null;
+    protected override string? ModuleName => "{{module.name}}";
+
+    /// <summary>
+    /// Dedicated schema for the {{module.name}} module (default: "{{lower module.name}}").
+    /// </summary>
+    protected override string? Schema => base.Schema ?? "{{lower module.name}}";
+
+    /// <summary>
+    /// ADR-011 assigns module provider migrations ownership of the shared Outbox/Inbox entities
+    /// mapped by BaseDbContext. Keep this enabled for every generated module context.
+    /// </summary>
+    protected override bool IncludeOutboxInMigrations => true;
 
 {{#unless withNoEntity}}
 // ── DbSets ──────────────────────────────────────────────
@@ -41,5 +51,6 @@ public DbSet<{{entity.name}}> {{entity.namePlural}} => Set<{{entity.name}}>();
                 base.OnModelCreating(modelBuilder);
                 modelBuilder.ApplyConfigurationsFromAssembly(typeof({{module.name}}DbContext).Assembly);
                 ApplyTenantFilters(modelBuilder);
+                ApplyRowSecurityFilters(modelBuilder);
                 }
                 }

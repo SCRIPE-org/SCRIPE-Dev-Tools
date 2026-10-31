@@ -1,0 +1,65 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const hyperNeonTheme: CliTheme = {
+  id: "hyper-neon",
+  directionNumber: 2,
+  name: "Hyper-Monolith Neon Synth",
+  tagline: "The Turborepo × Cyberpunk High-Octane Speed Engine",
+  philosophy:
+    "High-energy, visceral, and unapologetically powerful. Electric magenta, hyper violet, and laser cyan with multi-lane concurrency telemetry.",
+  colors: {
+    primary: (text: string) => chalk.hex("#EC4899").bold(text),
+    secondary: (text: string) => chalk.hex("#8B5CF6").bold(text),
+    accent: (text: string) => chalk.hex("#00F0FF").bold(text),
+    muted: (text: string) => chalk.hex("#6B7280")(text),
+    success: (text: string) => chalk.hex("#10B981").bold(text),
+    warning: (text: string) => chalk.hex("#FACC15").bold(text),
+    error: (text: string) => chalk.hex("#F43F5E").bold(text),
+    border: (text: string) => chalk.hex("#A855F7")(text),
+    text: (text: string) => chalk.hex("#F3E8FF")(text),
+    highlight: (text: string) => chalk.hex("#00F0FF").bold(text),
+    badge: (text: string) => chalk.bgHex("#9333EA").hex("#FFFFFF").bold(` ${text} `),
+  },
+  glyphs: {
+    bullet: "⚡",
+    bulletSub: "├─",
+    success: "⚡ OK",
+    warning: "⚡ WARN",
+    error: "⚡ ERR",
+    info: "⚡",
+    pending: "»",
+    progressFill: "▓",
+    progressEmpty: "░",
+    diamond: "❖",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "▄",
+    topRight: "▄",
+    bottomLeft: "▀",
+    bottomRight: "▀",
+    horizontal: "▄",
+    vertical: "█",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    ">>> SCRIPE HYPER-SPEED CLOUD ARCHITECTURE ENGINE <<<",
+    "[ TURBO MODE ACTIVE • 8 WORKERS READY ]",
+  ],
+};

@@ -1,0 +1,89 @@
+using Core.Application.Abstractions;
+using Core.Infrastructure.Database;
+using {{module.name}}.Domain.Entities;
+using {{module.name}}.Infrastructure.Persistence;
+using {{module.name}}.Infrastructure.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
+using NSubstitute;
+
+namespace {{module.name}}.Application.Tests.Persistence;
+
+/// <summary>
+/// Exercises the repository's lookup-only filter bypass and exact tenant/platform scope predicates.
+/// Keep these tests when changing the module's query-filter or tenant hierarchy policy.
+/// </summary>
+public sealed class {{entity.name}}LookupRepositoryScopeTests
+{
+    [Fact]
+    public async Task Lookup_page_and_resolution_include_only_non_deleted_rows_in_exact_scope()
+    {
+        var homeTenant = Guid.NewGuid();
+        var childTenant = Guid.NewGuid();
+        var siblingTenant = Guid.NewGuid();
+        var currentUser = Substitute.For<ICurrentUser>();
+        currentUser.TenantId.Returns(homeTenant);
+        var options = new DbContextOptionsBuilder<SqlServer{{module.name}}DbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+        await using var context = new SqlServer{{module.name}}DbContext(options, new DatabaseOptions(), currentUser);
+
+        var home = Create(homeTenant, "Needle home");
+        var child = Create(childTenant, "Needle child");
+        var sibling = Create(siblingTenant, "Needle sibling");
+        var platform = Create(null, "Needle platform");
+        var deleted = Create(childTenant, "Needle deleted", isDeleted: true);
+        context.Set<{{entity.name}}>().AddRange(home, child, sibling, platform, deleted);
+        await context.SaveChangesAsync();
+
+        var repository = new {{lookupRepositoryClass}}(context);
+        Guid[] authorizedTenants = [homeTenant, childTenant];
+        var (items, count, mayHaveMore) = await repository.GetLookupPagedAsync(
+            1, 100, "Needle", authorizedTenants, includePlatformRows: false);
+
+        Assert.Equal(2, count);
+        Assert.False(mayHaveMore);
+        Assert.Equal(new[] { home.Id, child.Id }.OrderBy(id => id), items.Select(item => item.Id).OrderBy(id => id));
+        Assert.NotNull(await repository.GetLookupByIdAsync(child.Id, authorizedTenants, includePlatformRows: false));
+        Assert.Null(await repository.GetLookupByIdAsync(sibling.Id, authorizedTenants, includePlatformRows: false));
+        Assert.Null(await repository.GetLookupByIdAsync(platform.Id, authorizedTenants, includePlatformRows: false));
+        Assert.Null(await repository.GetLookupByIdAsync(deleted.Id, authorizedTenants, includePlatformRows: false));
+        var (emptyScopeItems, emptyScopeCount, _) = await repository.GetLookupPagedAsync(
+            1, 100, "Needle", Array.Empty<Guid>(), includePlatformRows: false);
+        Assert.Empty(emptyScopeItems);
+        Assert.Equal(0, emptyScopeCount);
+        Assert.Null(await repository.GetLookupByIdAsync(child.Id, Array.Empty<Guid>(), includePlatformRows: false));
+    }
+
+    [Fact]
+    public async Task Platform_scope_returns_only_non_deleted_platform_rows()
+    {
+        var options = new DbContextOptionsBuilder<SqlServer{{module.name}}DbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+        await using var context = new SqlServer{{module.name}}DbContext(options, new DatabaseOptions());
+        var tenantRow = Create(Guid.NewGuid(), "Needle tenant");
+        var platformRow = Create(null, "Needle platform");
+        context.Set<{{entity.name}}>().AddRange(tenantRow, platformRow);
+        await context.SaveChangesAsync();
+
+        var repository = new {{lookupRepositoryClass}}(context);
+        var (items, count, _) = await repository.GetLookupPagedAsync(
+            1, 100, "Needle", tenantIds: null, includePlatformRows: true);
+
+        Assert.Equal(1, count);
+        Assert.Equal(platformRow.Id, Assert.Single(items).Id);
+    }
+
+    private static {{entity.name}} Create(Guid? tenantId, string label, bool isDeleted = false)
+    {
+        var entity = ({{entity.name}})Activator.CreateInstance(typeof({{entity.name}}), nonPublic: true)!;
+        Set(entity, nameof({{entity.name}}.Id), Guid.NewGuid());
+        Set(entity, nameof({{entity.name}}.TenantId), tenantId);
+        Set(entity, nameof({{entity.name}}.{{lookupDisplayField}}), label);
+        Set(entity, "IsDeleted", isDeleted);
+        return entity;
+    }
+
+    private static void Set(object target, string property, object? value) =>
+        target.GetType().GetProperty(property)!.SetValue(target, value);
+}

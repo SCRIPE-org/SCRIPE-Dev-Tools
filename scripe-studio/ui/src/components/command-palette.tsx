@@ -11,41 +11,115 @@ import { toast } from "sonner";
 import {
   Search, LayoutDashboard, Blocks, FolderTree, Play, Wand2, Terminal,
   Database, Container, KeyRound, Package, ShieldCheck, FlaskConical,
-  Languages, Activity, Settings, ArrowRight, Zap, Command,
+  Languages, Activity, Settings, ArrowRight, Zap, Undo2,
+  Sparkles, BookOpen, Palette, Layers,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { engineApi } from "@/lib/engine-client";
+import { engineApi, type ModuleInfo } from "@/lib/engine-client";
 
 interface PaletteItem {
   id: string;
   label: string;
   description?: string;
   icon: React.ElementType;
-  category: "navigation" | "action" | "build" | "database" | "quality";
+  category: "navigation" | "modules" | "blueprints" | "generators" | "action" | "build" | "database" | "quality";
   action: () => void;
   keywords?: string[];
 }
 
-function usePaletteItems(): PaletteItem[] {
+const GENERATOR_SHORTCUTS = [
+  { id: "new-feature", label: "Generator: Full-Stack Feature", desc: "Scaffold Entity + CQRS + Controller + MVVM + Zod + Zustand", keywords: ["feature", "crud", "scaffold"] },
+  { id: "full-scaffold", label: "Generator: Full Stack (All + Seeder + Tests)", desc: "Complete feature with seeder & unit/integration tests", keywords: ["full", "scaffold"] },
+  { id: "evolve-entity", label: "Generator: Evolve Existing Entity", desc: "Add fields across Entity, DTOs, Commands, EF, Zod & Migration", keywords: ["evolve", "add field", "alter"] },
+  { id: "new-event", label: "Generator: Domain Event", desc: "AstraFlow INotification + Outbox EventHandler", keywords: ["event", "domain"] },
+  { id: "new-spec", label: "Generator: Ardalis Specification", desc: "Search/filter specification class", keywords: ["spec", "specification", "filter"] },
+  { id: "new-validator", label: "Generator: FluentValidation Validator", desc: "Command/Query validator rules", keywords: ["validator", "fluentvalidation"] },
+  { id: "new-enum", label: "Generator: Domain Enum", desc: "Backed integer enum with JSON string serialization", keywords: ["enum", "status"] },
+  { id: "new-middleware", label: "Generator: ASP.NET Middleware", desc: "Pipeline middleware + optional MiddlewarePipeline.cs wiring", keywords: ["middleware", "http"] },
+  { id: "dto", label: "Generator: CRUD DTOs", desc: "Response, ListResponse, CreateRequest, UpdateRequest", keywords: ["dto", "request", "response"] },
+  { id: "mapper", label: "Generator: AstraFlow Mapper Profile", desc: "Entity to DTO mapper profile", keywords: ["mapper", "astraflow"] },
+  { id: "repository", label: "Generator: Repository + Interface", desc: "IRepository<T> interface & EF Core implementation", keywords: ["repository", "ef"] },
+  { id: "service", label: "Generator: Application Service", desc: "Application orchestrator service + interface", keywords: ["service", "application"] },
+  { id: "controller", label: "Generator: REST API Controller", desc: "PBAC-secured controller with Result<T> & rate limiting", keywords: ["controller", "api", "endpoint"] },
+  { id: "seeder", label: "Generator: Data Seeder", desc: "Domain-aware idempotent data seeder", keywords: ["seed", "seeder"] },
+  { id: "add-bg-service", label: "Generator: Background Job (IAutoRegisteredJob)", desc: "Recurring worker + dual DI factory registration", keywords: ["job", "cron", "background", "worker"] },
+  { id: "contract", label: "Generator: Cross-Module Contract", desc: "Synchronous cross-module Contracts interface + adapter", keywords: ["contract", "cross-module"] },
+  { id: "state-machine", label: "Generator: Domain State Machine", desc: "Guard transitions, domain events & CQRS transition commands", keywords: ["state", "workflow", "transition"] },
+  { id: "new-hook", label: "Generator: TanStack Query Hook", desc: "MVVM ViewModel query/mutation hook via DI", keywords: ["hook", "tanstack", "query"] },
+  { id: "new-component", label: "Generator: UI Component (@core/ui)", desc: "Shared design-system view or component", keywords: ["component", "view", "ui"] },
+  { id: "new-page", label: "Generator: Next.js PBAC Route Page", desc: "App Router page with PermissionGate", keywords: ["page", "route", "nextjs"] },
+  { id: "zod-schema", label: "Generator: Zod v4 Validation Schema", desc: "Create/Update/Filter Zod schemas with inferred types", keywords: ["zod", "schema", "validation"] },
+  { id: "zustand-store", label: "Generator: Zustand v5 UI Store", desc: "Typed selection, filter, viewMode & drawer store", keywords: ["zustand", "store", "state"] },
+  { id: "storybook", label: "Generator: Storybook 10 CSF3 Story", desc: "Component stories with play() & a11y checks", keywords: ["storybook", "story", "csf3"] },
+  { id: "test", label: "Generator: xUnit Handler Unit Tests", desc: "Happy-path, validation, not-found & concurrency tests", keywords: ["test", "xunit", "unit"] },
+  { id: "integration-test", label: "Generator: WebApplicationFactory Integration Tests", desc: "Full HTTP pipeline integration tests", keywords: ["integration", "test", "api"] },
+  { id: "e2e-spec", label: "Generator: Playwright E2E + RTL + Axe Suite", desc: "Page Object Model + CRUD + Arabic RTL + axe-core a11y", keywords: ["e2e", "playwright", "axe"] },
+];
+
+const BLUEPRINT_SHORTCUTS = [
+  { id: "ecommerce", label: "Blueprint Preset: E-Commerce Catalog", desc: "Product, Category, InventoryItem multi-entity DDD blueprint" },
+  { id: "billing", label: "Blueprint Preset: Billing & Invoicing", desc: "Invoice, Subscription, PaymentTransaction with state machine" },
+  { id: "workflow", label: "Blueprint Preset: Workflow & Approvals", desc: "ApprovalRequest, ApprovalStep with state transitions" },
+  { id: "analytics", label: "Blueprint Preset: Audit & Analytics", desc: "MetricSnapshot, AuditTrail high-throughput blueprint" },
+];
+
+function usePaletteItems(dynamicModules: ModuleInfo[]): PaletteItem[] {
   const router = useRouter();
 
   return useMemo(() => [
     // ─── Navigation ────────────────────────────────────────
     { id: "nav-dashboard", label: "Dashboard", description: "Overview & health score", icon: LayoutDashboard, category: "navigation" as const, action: () => router.push("/"), keywords: ["home", "overview"] },
-    { id: "nav-modules", label: "Modules", description: "Backend & frontend modules", icon: Blocks, category: "navigation" as const, action: () => router.push("/modules"), keywords: ["module", "create"] },
-    { id: "nav-explorer", label: "Explorer", description: "Browse modules, permissions, endpoints", icon: FolderTree, category: "navigation" as const, action: () => router.push("/explorer"), keywords: ["browse", "search"] },
+    { id: "nav-modules", label: "Modules", description: "Backend & frontend modules studio", icon: Blocks, category: "navigation" as const, action: () => router.push("/modules"), keywords: ["module", "create"] },
+    { id: "nav-architecture", label: "Architecture", description: "Dependency graph, Clean Architecture rules & auto-fix", icon: Layers, category: "navigation" as const, action: () => router.push("/architecture"), keywords: ["arch", "graph", "clean", "violations"] },
+    { id: "nav-explorer", label: "Explorer", description: "API playground, PBAC matrix, crypto & jobs inspector", icon: FolderTree, category: "navigation" as const, action: () => router.push("/explorer"), keywords: ["browse", "search", "playground", "pbac"] },
     { id: "nav-devserver", label: "Dev Server", description: "Start/stop development servers", icon: Play, category: "navigation" as const, action: () => router.push("/devserver"), keywords: ["dev", "start", "server"] },
-    { id: "nav-generators", label: "Generators", description: "Code generators for events, specs, etc.", icon: Wand2, category: "navigation" as const, action: () => router.push("/generators"), keywords: ["generate", "scaffold", "create"] },
+    { id: "nav-generators", label: "Generators (26 Tools)", description: "Split-screen live IDE code generators", icon: Wand2, category: "navigation" as const, action: () => router.push("/generators"), keywords: ["generate", "scaffold", "create"] },
     { id: "nav-terminal", label: "Terminal", description: "Embedded terminal", icon: Terminal, category: "navigation" as const, action: () => router.push("/terminal"), keywords: ["console", "shell", "cmd"] },
     { id: "nav-database", label: "Database", description: "Migrations, seeding, backups", icon: Database, category: "navigation" as const, action: () => router.push("/database"), keywords: ["migration", "seed", "backup"] },
     { id: "nav-docker", label: "Docker", description: "Container management", icon: Container, category: "navigation" as const, action: () => router.push("/docker"), keywords: ["container", "compose"] },
     { id: "nav-environment", label: "Environment", description: "Config & environment variables", icon: KeyRound, category: "navigation" as const, action: () => router.push("/environment"), keywords: ["env", "config", "settings"] },
+    { id: "nav-crypto", label: "Cryptography", description: "Keyring, envelope encryption & rewrap", icon: ShieldCheck, category: "navigation" as const, action: () => router.push("/crypto"), keywords: ["crypto", "key", "encryption", "rewrap"] },
     { id: "nav-packages", label: "Packages", description: "npm & NuGet package management", icon: Package, category: "navigation" as const, action: () => router.push("/packages"), keywords: ["npm", "nuget", "dependency"] },
-    { id: "nav-quality", label: "Quality", description: "Lint, format, build checks", icon: ShieldCheck, category: "navigation" as const, action: () => router.push("/quality"), keywords: ["lint", "format", "build"] },
-    { id: "nav-testing", label: "Testing", description: "Unit, integration, E2E tests", icon: FlaskConical, category: "navigation" as const, action: () => router.push("/testing"), keywords: ["test", "e2e", "playwright"] },
-    { id: "nav-localization", label: "Localization", description: "i18n key validation & sync", icon: Languages, category: "navigation" as const, action: () => router.push("/localization"), keywords: ["locale", "translate", "i18n"] },
-    { id: "nav-monitoring", label: "Monitoring", description: "Health, logs, observability", icon: Activity, category: "navigation" as const, action: () => router.push("/monitoring"), keywords: ["health", "logs", "observe"] },
+    { id: "nav-quality", label: "Quality", description: "oxlint, oxfmt, Roslynator, CSharpier & auto-fix", icon: ShieldCheck, category: "navigation" as const, action: () => router.push("/quality"), keywords: ["lint", "format", "build", "oxc"] },
+    { id: "nav-testing", label: "Testing & Coverage", description: "Dynamic module coverage & 1-click test generator", icon: FlaskConical, category: "navigation" as const, action: () => router.push("/testing"), keywords: ["test", "e2e", "playwright", "coverage"] },
+    { id: "nav-localization", label: "Localization", description: "i18n EN/AR key validation & sync", icon: Languages, category: "navigation" as const, action: () => router.push("/localization"), keywords: ["locale", "translate", "i18n"] },
+    { id: "nav-documentation", label: "Documentation", description: "Browse, validate, sync & export platform docs", icon: BookOpen, category: "navigation" as const, action: () => router.push("/documentation"), keywords: ["docs", "markdown", "handbook"] },
+    { id: "nav-monitoring", label: "Monitoring", description: "Health, logs, cache & observability", icon: Activity, category: "navigation" as const, action: () => router.push("/monitoring"), keywords: ["health", "logs", "observe"] },
+    { id: "nav-themes", label: "Themes", description: "Customize Studio visual themes", icon: Palette, category: "navigation" as const, action: () => router.push("/themes"), keywords: ["theme", "dark", "light", "color"] },
     { id: "nav-settings", label: "Settings", description: "Shortcuts, diagnostics, utilities", icon: Settings, category: "navigation" as const, action: () => router.push("/settings"), keywords: ["shortcut", "utility", "diagnose"] },
+
+    // ─── Dynamic Workspace Modules ─────────────────────────
+    ...dynamicModules.map((mod) => ({
+      id: `mod-${mod.name}`,
+      label: `Module: ${mod.name}`,
+      description: `${mod.entityCount} entities · ${mod.migrationCount} migrations (${mod.entities.slice(0, 4).join(", ") || "no entities"})`,
+      icon: Blocks,
+      category: "modules" as const,
+      action: () => router.push(`/modules/${encodeURIComponent(mod.name)}`),
+      keywords: ["module", mod.name.toLowerCase(), ...mod.entities.map((e) => e.toLowerCase())],
+    })),
+
+    // ─── Domain Blueprint Presets ──────────────────────────
+    ...BLUEPRINT_SHORTCUTS.map((bp) => ({
+      id: `bp-${bp.id}`,
+      label: bp.label,
+      description: bp.desc,
+      icon: Sparkles,
+      category: "blueprints" as const,
+      action: () => router.push(`/modules?preset=${encodeURIComponent(bp.id)}`),
+      keywords: ["blueprint", "preset", "template", bp.id],
+    })),
+
+    // ─── 26 Full-Option Generators ─────────────────────────
+    ...GENERATOR_SHORTCUTS.map((gen) => ({
+      id: `gen-${gen.id}`,
+      label: gen.label,
+      description: gen.desc,
+      icon: Wand2,
+      category: "generators" as const,
+      action: () => router.push(`/generators?id=${encodeURIComponent(gen.id)}`),
+      keywords: ["generator", "codegen", gen.id, ...gen.keywords],
+    })),
 
     // ─── Build Actions ────────────────────────────────────
     { id: "act-build-all", label: "Build All", description: "Build backend + frontend", icon: Zap, category: "build" as const, action: () => { engineApi.buildAll().catch(() => {}); toast.success("Build All started"); router.push("/terminal"); }, keywords: ["compile"] },
@@ -65,11 +139,14 @@ function usePaletteItems(): PaletteItem[] {
     { id: "act-start-backend-published", label: "Start Backend (Published)", description: "From pre-built DLL", icon: Play, category: "action" as const, action: () => { engineApi.startBackend({ published: true }).catch(() => {}); toast.success("Backend starting from DLL"); router.push("/terminal"); }, keywords: ["production", "published"] },
 
     // ─── Quality Actions ──────────────────────────────────
-    { id: "act-lint", label: "Lint", description: "ESLint + dotnet format", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.lint({}).catch(() => {}); toast.success("Lint started"); router.push("/terminal"); }, keywords: ["eslint"] },
-    { id: "act-lint-fix", label: "Lint + Fix", description: "Auto-fix lint issues", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.lint({ fix: true }).catch(() => {}); toast.success("Lint + Fix started"); router.push("/terminal"); } },
-    { id: "act-format", label: "Format", description: "Prettier + dotnet format", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.format().catch(() => {}); toast.success("Format started"); router.push("/terminal"); } },
-    { id: "act-check", label: "Full Check", description: "lint + format + build + test", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.check().catch(() => {}); toast.success("Full check started"); router.push("/terminal"); }, keywords: ["verify", "validate"] },
-    { id: "act-doctor", label: "Doctor", description: "Prerequisite check", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.doctor().catch(() => {}); toast.success("Doctor started"); router.push("/terminal"); } },
+    { id: "act-lint", label: "Lint", description: "oxlint + Roslynator", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.lint({}).catch(() => {}); toast.success("Lint started"); router.push("/terminal"); }, keywords: ["oxlint", "lint"] },
+    { id: "act-lint-fix", label: "Lint + Fix", description: "Auto-fix with oxlint + Roslynator", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.lint({ fix: true }).catch(() => {}); toast.success("Lint + Fix started"); router.push("/terminal"); }, keywords: ["oxlint", "fix"] },
+    { id: "act-format", label: "Format", description: "oxfmt + CSharpier", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.format().catch(() => {}); toast.success("Format started"); router.push("/terminal"); }, keywords: ["format", "csharpier"] },
+    { id: "act-check", label: "Full Check", description: "oxlint + oxfmt + Roslynator + build + test", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.check().catch(() => {}); toast.success("Full check started"); router.push("/terminal"); }, keywords: ["verify", "validate", "oxc"] },
+    { id: "act-doctor", label: "Doctor", description: "Prerequisite check", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.doctor().catch(() => {}); toast.success("Doctor started"); router.push("/terminal"); }, keywords: ["doctor", "health"] },
+    { id: "act-doctor-fix", label: "Doctor + Auto-Heal", description: "Prerequisite check & auto-heal missing config", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.executeCommand("scripe", ["doctor", "--fix"]).catch(() => {}); toast.success("Doctor auto-heal started"); router.push("/terminal"); }, keywords: ["doctor", "heal", "fix", "env"] },
+    { id: "act-arch-check-fix", label: "Architecture Check + Fix", description: "Architecture rules check with auto-remediation", icon: ShieldCheck, category: "quality" as const, action: () => { engineApi.executeCommand("scripe", ["arch-check", "--fix"]).catch(() => {}); toast.success("Architecture check + fix started"); router.push("/terminal"); }, keywords: ["architecture", "clean", "fix"] },
+    { id: "act-undo", label: "Undo Last Scaffold", description: "Rollback last scripe operation from journal", icon: Undo2, category: "action" as const, action: () => { engineApi.executeCommand("scripe", ["undo", "--confirm"]).catch(() => {}); toast.success("Rolling back last scaffold"); router.push("/terminal"); }, keywords: ["undo", "rollback", "revert"] },
 
     // ─── Database Actions ─────────────────────────────────
     { id: "act-seed", label: "Seed Database", description: "Run production seeders", icon: Database, category: "database" as const, action: () => { engineApi.seed().catch(() => {}); toast.success("Seeding started"); router.push("/terminal"); }, keywords: ["data"] },
@@ -133,16 +210,23 @@ function usePaletteItems(): PaletteItem[] {
     { id: "act-init-contributor", label: "Init Contributor", description: "Setup project for new developer", icon: Settings, category: "action" as const, action: () => { engineApi.initContributor().catch(() => {}); toast.success("Initializing contributor env"); router.push("/terminal"); }, keywords: ["onboard", "setup", "contributor"] },
     { id: "act-benchmark", label: "Run Benchmark", description: "HTTP load testing with latency stats", icon: Activity, category: "quality" as const, action: () => { engineApi.benchmark().catch(() => {}); toast.success("Running benchmark"); router.push("/terminal"); }, keywords: ["benchmark", "load", "performance", "latency"] },
     { id: "act-trace", label: "OpenTelemetry Trace", description: "View real-time distributed traces", icon: Activity, category: "quality" as const, action: () => { engineApi.trace().catch(() => {}); toast.success("Starting trace viewer"); router.push("/terminal"); }, keywords: ["trace", "otel", "telemetry", "observability"] },
-  ], [router]);
+    { id: "act-docs-sync", label: "Docs Sync", description: "Auto-generate Markdown & Mermaid documentation handbooks", icon: BookOpen, category: "action" as const, action: () => { engineApi.docsSync({}).catch(() => {}); toast.success("Docs sync started"); router.push("/terminal"); }, keywords: ["docs", "sync", "markdown", "mermaid"] },
+  ], [router, dynamicModules]);
 }
 
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [dynamicModules, setDynamicModules] = useState<ModuleInfo[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const items = usePaletteItems();
+  const items = usePaletteItems(dynamicModules);
+
+  useEffect(() => {
+    if (!open) return;
+    engineApi.getModules().then(setDynamicModules).catch(() => {});
+  }, [open]);
 
   // Filter items by query
   const filtered = useMemo(() => {
@@ -167,6 +251,9 @@ export function CommandPalette() {
 
   const categoryLabels: Record<string, string> = {
     navigation: "Navigation",
+    modules: "Workspace Modules",
+    blueprints: "Domain Blueprint Presets",
+    generators: "26 Full-Option Generators",
     action: "Actions",
     build: "Build",
     database: "Database",

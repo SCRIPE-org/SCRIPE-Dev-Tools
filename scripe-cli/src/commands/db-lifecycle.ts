@@ -11,6 +11,11 @@ import { run, tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
 import { resolveEnvironment, readMergedConfig, ensureRestore, detectDatabaseProviderForEnv } from "../utils/resolve-environment.js";
 
+import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
+import { resolveDiagnosticFlags } from "../config/scripe-config.js";
+import { StepTree } from "../ui/engine/step-manager.js";
+import { renderScorecard } from "../ui/engine/scorecard.js";
+
 // ── DB Seed ──
 
 export async function dbSeedCommand(opts: {
@@ -19,6 +24,10 @@ export async function dbSeedCommand(opts: {
       reset?: boolean;
       dryRun?: boolean;
       env?: string;
+      showErrors?: boolean;
+      showWarnings?: boolean;
+      showSummary?: boolean;
+      verbose?: boolean;
 }): Promise<void> {
       const config = loadConfig();
       ensureRestore();
@@ -33,22 +42,30 @@ export async function dbSeedCommand(opts: {
             return;
       }
 
-      print.header("Database Seeding", `[${resolved.label}]`);
-
       const seedFlags: string[] = ["--seed"];
       if (opts.module) seedFlags.push(`--seed-module=${opts.module}`);
       if (opts.dev) seedFlags.push("--seed-dev");
       if (opts.reset) seedFlags.push("--seed-reset");
 
-      console.log(chalk.dim(`  Running: dotnet run --no-launch-profile ${seedFlags.join(" ")}`));
-      run(`dotnet run --no-launch-profile -- ${seedFlags.join(" ")}`, {
+      const diagFlags = resolveDiagnosticFlags(opts);
+
+      const res = await executeWithTelemetry({
+            title: `SCRIPE Database Seeding — [${resolved.label.toUpperCase()}]`,
+            command: "dotnet",
+            args: ["run", "--no-launch-profile", "--", ...seedFlags],
+            mode: "dotnet-run",
             cwd: config.paths.backend.hostDir,
-            stdio: "inherit",
-            label: "Seeder",
             env: resolved.envVars,
+            totalEstimatedSteps: opts.module ? 4 : 20,
+            showErrors: diagFlags.showErrors,
+            showWarnings: diagFlags.showWarnings,
+            showSummary: diagFlags.showSummary,
+            verbose: opts.verbose,
       });
 
-      print.done("Database seeded successfully");
+      if (!res.ok) {
+            process.exit(res.exitCode || 1);
+      }
 }
 
 // ── DB Reset ──
@@ -59,74 +76,120 @@ export async function dbResetCommand(opts: {
       confirm?: boolean;
       dryRun?: boolean;
       env?: string;
+      showErrors?: boolean;
+      showWarnings?: boolean;
+      showSummary?: boolean;
+      verbose?: boolean;
 }): Promise<void> {
       const config = loadConfig();
-      ensureRestore();
       const resolved = resolveEnvironment(opts.env);
-      const apiProjectDir = config.paths.backend.hostDir;
-      const provider = detectDatabaseProviderForEnv(apiProjectDir, opts.env);
 
       if (!opts.module && !opts.all) {
             print.error("Specify -m <module> or --all");
+            process.exitCode = 1;
             process.exit(1);
+            return;
+      }
+
+      const targetEnv = (opts.env || resolved.aspnetEnv || "").toLowerCase();
+      if (targetEnv === "production" || targetEnv === "prod") {
+            print.error("Database reset is permanently disabled for production environments.");
+            process.exitCode = 1;
+            return;
       }
 
       const modules = getTargetModules(config, opts.module, opts.all);
 
       if (opts.dryRun) {
             print.dryRunBanner();
-            console.log(`  Would reset database for: ${modules.join(", ")} (${resolved.label})`);
+            console.log(`  Would reset module-owned schemas for: ${modules.join(", ")} (${resolved.label})`);
             console.log(`  Steps:`);
-            console.log(`    1. Drop database`);
-            console.log(`    2. Apply all migrations`);
+            console.log(`    1. Roll back each selected module to migration 0`);
+            console.log(`    2. Reapply that module's migrations`);
             console.log(`    3. Run seeders`);
             return;
       }
 
       if (!opts.confirm) {
-            print.warn("This will DROP and RECREATE the database! Use --confirm to proceed.");
+            print.warn("This will rebuild all migration-owned data for the selected module(s)! Use --confirm to proceed.");
+            process.exitCode = 1;
             process.exit(1);
+            return;
       }
 
-      print.header("Database Reset", `[${resolved.label}]`);
+      ensureRestore();
+      const apiProjectDir = config.paths.backend.hostDir;
+      const provider = detectDatabaseProviderForEnv(apiProjectDir, opts.env);
+
+      const diagFlags = resolveDiagnosticFlags(opts);
 
       for (const mod of modules) {
             const infraDir = getInfraDir(config, mod);
             if (!infraDir) { print.warn(`Module ${mod} not found, skipping`); continue; }
 
-            console.log(chalk.bold(`\n  Resetting ${mod}...`));
-
             const contextName = `${provider}${mod}DbContext`;
 
-            // 1. Drop
-            console.log(chalk.dim("    1. Dropping database..."));
-            tryRun(`dotnet ef database drop --force --project "${infraDir}" --startup-project "${config.paths.backend.hostDir}" --context ${contextName}`, {
+            // Roll back only this module's migration history. A physical database may contain
+            // multiple module schemas, so `dotnet ef database drop` here would erase unrelated
+            // modules whenever SCRIPE runs in single-database mode.
+            const rollbackResult = await executeWithTelemetry({
+                  title: `Reset [Roll Back Module Migrations]: ${mod} (${provider})`,
+                  command: "dotnet",
+                  args: [
+                        "ef", "database", "update", "0",
+                        "--project", infraDir,
+                        "--startup-project", config.paths.backend.hostDir,
+                        "--context", contextName
+                  ],
+                  mode: "dotnet-ef",
                   cwd: config.paths.backend.root,
                   env: resolved.envVars,
+                  totalEstimatedSteps: 3,
+                  showErrors: diagFlags.showErrors,
+                  showWarnings: diagFlags.showWarnings,
+                  showSummary: false,
+                  verbose: opts.verbose,
             });
+            if (!rollbackResult.ok) {
+                  process.exitCode = rollbackResult.exitCode || 1;
+                  return;
+            }
 
-            // 2. Update (apply all migrations)
-            console.log(chalk.dim("    2. Applying migrations..."));
-            const migrateResult = tryRun(`dotnet ef database update --project "${infraDir}" --startup-project "${config.paths.backend.hostDir}" --context ${contextName}`, {
+            // Reapply the selected module's migrations after its own Down operations complete.
+            const migrationResult = await executeWithTelemetry({
+                  title: `Reset [Migrate Schema]: ${mod} (${provider})`,
+                  command: "dotnet",
+                  args: [
+                        "ef", "database", "update",
+                        "--project", infraDir,
+                        "--startup-project", config.paths.backend.hostDir,
+                        "--context", contextName
+                  ],
+                  mode: "dotnet-ef",
                   cwd: config.paths.backend.root,
                   env: resolved.envVars,
+                  totalEstimatedSteps: 4,
+                  showErrors: diagFlags.showErrors,
+                  showWarnings: diagFlags.showWarnings,
+                  showSummary: false,
+                  verbose: opts.verbose,
             });
-
-            if (migrateResult.ok) {
-                  print.statusLine(true, `${mod}`, "reset complete");
-            } else {
-                  print.statusLine(false, `${mod}`, "migration failed");
+            if (!migrationResult.ok) {
+                  process.exitCode = migrationResult.exitCode || 1;
+                  return;
             }
       }
 
-      console.log(chalk.bold("\n  3. Running seeders..."));
+      // 3. Run seeders
       await dbSeedCommand({
             module: opts.module,
             reset: true,
             env: opts.env,
+            showErrors: diagFlags.showErrors,
+            showWarnings: diagFlags.showWarnings,
+            showSummary: diagFlags.showSummary,
+            verbose: opts.verbose,
       });
-
-      print.done("Database reset complete");
 }
 
 // ── DB Status ──
@@ -144,7 +207,13 @@ export async function dbStatusCommand(opts: {
       const apiProjectDir = config.paths.backend.hostDir;
       const provider = detectDatabaseProviderForEnv(apiProjectDir, opts.env);
 
-      const results: { module: string; migrations: { name: string; applied: boolean }[] }[] = [];
+      const results: {
+            module: string;
+            status: "verified" | "unknown";
+            error?: string;
+            migrations: { name: string; applied: boolean | null }[];
+      }[] = [];
+      let hasUnknownStatus = false;
 
       print.header("Migration Status", `[${resolved.label}]`);
 
@@ -163,109 +232,121 @@ export async function dbStatusCommand(opts: {
 
             if (!result.ok) {
                   console.log(chalk.red(`  ${mod}: Failed to list migrations`));
+                  results.push({
+                        module: mod,
+                        status: "unknown",
+                        error: "EF Core could not list migration status for this module.",
+                        migrations: [],
+                  });
+                  hasUnknownStatus = true;
                   continue;
             }
 
-            const lines = result.output.split("\n").filter((l) => l.trim());
-            const migrations = lines
-                  .filter((l) => !l.startsWith("Build") && !l.startsWith("Using") && !l.startsWith("Done"))
-                  .map((l) => {
-                        const pending = l.includes("(Pending)");
-                        const name = l.replace("(Pending)", "").trim();
-                        return { name, applied: !pending };
-                  });
-
-            results.push({ module: mod, migrations });
+            const parsed = parseMigrationStatusOutput(result.output);
+            const migrations = parsed.migrations;
+            results.push({
+                  module: mod,
+                  status: parsed.status,
+                  ...(parsed.error ? { error: parsed.error } : {}),
+                  migrations,
+            });
+            hasUnknownStatus ||= parsed.status === "unknown";
 
             if (!opts.json) {
-                  console.log(`\n  ${chalk.bold(mod)}`);
+                  const theme = getActiveTheme();
+                  const appliedCount = migrations.filter((m) => m.applied).length;
+                  const title = `${chalk.bold(mod)} (${provider}) • ${parsed.status === "unknown" ? "status unavailable" : `${appliedCount}/${migrations.length} Applied`}`;
+                  const tree = new StepTree(title, theme);
                   for (const m of migrations) {
-                        const icon = m.applied ? chalk.green("✔") : chalk.yellow("⚠");
-                        console.log(`    ${icon} ${m.name}`);
+                        const status = m.applied === null ? "warn" : m.applied ? "success" : "pending";
+                        const label = m.applied === null
+                              ? `${m.name} [STATUS UNAVAILABLE]`
+                              : m.applied ? m.name : `${m.name} [PENDING APPLICATION]`;
+                        tree.addStep(label, status);
                   }
-                  const applied = migrations.filter((m) => m.applied).length;
-                  const pending = migrations.filter((m) => !m.applied).length;
-                  console.log(chalk.dim(`    Total: ${migrations.length} (${applied} applied, ${pending} pending)`));
+                  console.log(tree.render());
             }
       }
 
       if (opts.json) {
             console.log(JSON.stringify(results, null, 2));
-      }
-}
-
-// ── DB Backup ──
-
-export async function dbBackupCommand(opts: {
-      module?: string;
-      all?: boolean;
-      output?: string;
-      dryRun?: boolean;
-      env?: string;
-}): Promise<void> {
-      const config = loadConfig();
-      const resolved = resolveEnvironment(opts.env);
-
-      let appSettings: any;
-      try {
-            appSettings = readMergedConfig(config.paths.backend.hostDir, opts.env);
-      } catch (err) {
-            print.error(`Cannot read configuration: ${(err as Error).message}`);
-            process.exit(1);
-      }
-
-      const provider = appSettings?.Database?.Provider ?? "SqlServer";
-      const connString = appSettings?.Database?.ConnectionString ?? "";
-      const outputDir = opts.output ?? join(config.rootDir, "backups");
-      const timestamp = new Date().toISOString().replace(/[:.]/g, "-").substring(0, 19);
-      const modules = getTargetModules(config, opts.module, opts.all);
-
-      if (opts.dryRun) {
-            print.dryRunBanner();
-            for (const mod of modules) {
-                  const backupFile = join(outputDir, `${mod}_${timestamp}.bak`);
-                  print.fileAction("CREATE", backupFile, `${provider} backup (${resolved.label})`);
-            }
+            if (hasUnknownStatus) process.exitCode = 1;
             return;
       }
 
-      print.header("Database Backup", `[${resolved.label}]`);
+      // Render Final Themed Audit Scorecard
+      const theme = getActiveTheme();
+      const allMigrations = results.flatMap((r) => r.migrations);
+      const totalPending = allMigrations.filter((m) => m.applied === false).length;
+      const totalApplied = allMigrations.filter((m) => m.applied).length;
+      const totalUnknown = allMigrations.filter((m) => m.applied === null).length;
 
-      if (!existsSync(outputDir)) {
-            mkdirSync(outputDir, { recursive: true });
-      }
-
-      for (const mod of modules) {
-            const backupFile = join(outputDir, `${mod}_${timestamp}.bak`);
-            console.log(` Backing up ${chalk.bold(mod)} ${chalk.dim(backupFile)}`);
-
-            switch (provider.toLowerCase()) {
-                  case "sqlserver": {
-                        const dbName = extractDbName(connString, "sqlserver");
-                        if (dbName) {
-                              const result = tryRun(
-                                    `sqlcmd -S localhost -Q "BACKUP DATABASE [${dbName}] TO DISK='${backupFile}'"`,
-                                    { cwd: config.rootDir }
-                              );
-                              print.statusLine(result.ok, mod, result.ok ? "backed up" : "failed");
-                        } else {
-                              print.statusLine(false, mod, "cannot extract database name from connection string");
-                        }
-                        break;
-                  }
-                  case "postgresql": {
-                        const dbName = extractDbName(connString, "postgresql");
-                        const result = tryRun(`pg_dump ${dbName} > "${backupFile}"`, { cwd: config.rootDir });
-                        print.statusLine(result.ok, mod, result.ok ? "backed up" : "failed");
-                        break;
-                  }
-                  default:
-                        print.warn(`Backup not supported for provider: ${provider}`);
-            }
-      }
-
-      print.done("Backup complete");
+      renderScorecard(
+            {
+                  command: `scripe db status ${opts.module || "--all"}`,
+                  durationMs: 0,
+                  status: hasUnknownStatus ? "error" : totalPending > 0 ? "warn" : "success",
+                  errorsCount: hasUnknownStatus ? Math.max(totalUnknown, results.filter((r) => r.status === "unknown" && r.migrations.length === 0).length) : 0,
+                  warningsCount: totalPending,
+                  env: resolved.label,
+                  provider,
+                  notes: [
+                        `Analyzed Modules: ${results.length} persistence schemas`,
+                        `Migration Status: ${totalApplied} Applied • ${totalPending} Pending • ${totalUnknown} Unknown`,
+                        ...(hasUnknownStatus
+                              ? ["Action Required: EF Core could not verify migration history for one or more modules; do not treat this status as a pass."]
+                              : totalPending > 0
+                              ? ["Action Required: Run `scripe db update` to apply pending schema migrations"]
+                              : ["100% Schema Parity: All database schemas are fully up to date"]),
+                  ],
+            },
+            theme
+      );
 }
+
+/**
+ * Parse only EF Core migration identifiers. EF can exit successfully while emitting a warning
+ * that applied/pending status could not be determined; such output must never be counted as a
+ * migration or reported as a verified schema pass.
+ */
+export function parseMigrationStatusOutput(output: string): {
+      status: "verified" | "unknown";
+      error?: string;
+      migrations: { name: string; applied: boolean | null }[];
+} {
+      const statusUnavailable = /pending status not shown|unable to determine which migrations have been applied|error occurred while accessing the database|error occurred using the connection to database/i.test(output);
+      const migrations = output
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .flatMap((line) => {
+                  const match = line.match(/^(\d{14}_[A-Za-z0-9_]+)(?:\s+\(Pending\))?$/i);
+                  if (!match) return [];
+                  const pending = /\(Pending\)$/i.test(line);
+                  return [{ name: match[1], applied: statusUnavailable ? null : !pending }];
+            });
+
+      if (statusUnavailable) {
+            return {
+                  status: "unknown",
+                  error: "EF Core could not determine which migrations are applied.",
+                  migrations,
+            };
+      }
+
+      if (migrations.length === 0) {
+            return {
+                  status: "unknown",
+                  error: "EF Core returned no recognizable migration identifiers.",
+                  migrations,
+            };
+      }
+
+      return { status: "verified", migrations };
+}
+
+// ── DB Backup (delegated) ──
+
+export { dbBackupCommand } from "./db-backup-restore.js";
 
 // ── Helpers ──
 

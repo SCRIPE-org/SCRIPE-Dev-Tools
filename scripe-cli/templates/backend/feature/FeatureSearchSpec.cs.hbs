@@ -5,15 +5,19 @@ using {{module.name}}.Domain.Entities;
 namespace {{module.name}}.Domain.Specifications;
 
 /// <summary>
-      /// Search specification for {{entity.name}} entities.
-      /// Filters by {{firstSearchableProperty}} (case-insensitive contains).
-      /// </summary>
+/// Search specification for {{entity.name}} entities.
+/// {{#if searchProperties.length}}Filters only the explicitly selected non-PII fields (case-insensitive contains).{{else}}No safe non-PII search fields are declared; a non-empty search matches no rows.{{/if}}
+/// </summary>
 public sealed class {{entity.name}}SearchSpec : Specification<{{entity.name}}>
-      {
-      private readonly string _search;
+{
+    private readonly string _search;
 
-      public {{entity.name}}SearchSpec(string search) => _search = search.ToLowerInvariant();
+    public {{entity.name}}SearchSpec(string search) => _search = search.ToLowerInvariant();
 
-      public override Expression<Func<{{entity.name}}, bool>> ToExpression() =>
-            e => e.{{firstSearchableProperty}}.ToLower().Contains(_search);
-            }
+    public override Expression<Func<{{entity.name}}, bool>> ToExpression() =>
+{{#if searchProperties.length}}
+        e => {{#each searchProperties}}e.{{name}}.ToLower().Contains(_search){{#unless @last}} || {{/unless}}{{/each}};
+{{else}}
+        e => false;
+{{/if}}
+}

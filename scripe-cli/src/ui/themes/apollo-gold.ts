@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const apolloGoldTheme: CliTheme = {
+  id: "apollo-gold",
+  directionNumber: 5,
+  name: "Apollo Obsidian & Molten Gold",
+  tagline: "The Apple Pro × Taste Divine Sovereign Studio",
+  philosophy:
+    "The pinnacle of bespoke, ultra-luxury developer tool design. Starlight obsidian punctuated by glowing ember gold, warm bronze mist, and celestial diamond glyphs.",
+  colors: {
+    primary: (text: string) => chalk.hex("#F59E0B").bold(text),
+    secondary: (text: string) => chalk.hex("#D97706")(text),
+    accent: (text: string) => chalk.hex("#FEF3C7").bold(text),
+    muted: (text: string) => chalk.hex("#92400E")(text),
+    success: (text: string) => chalk.hex("#10B981").bold(text),
+    warning: (text: string) => chalk.hex("#FBBF24").bold(text),
+    error: (text: string) => chalk.hex("#F87171").bold(text),
+    border: (text: string) => chalk.hex("#B45309")(text),
+    text: (text: string) => chalk.hex("#FEF3C7")(text),
+    highlight: (text: string) => chalk.hex("#FFFFFF").bold(text),
+    badge: (text: string) => chalk.bgHex("#78350F").hex("#FEF3C7").bold(` ${text} `),
+  },
+  glyphs: {
+    bullet: "◈",
+    bulletSub: "◇",
+    success: "◈ ✓",
+    warning: "◈ ⚠",
+    error: "◈ ✗",
+    info: "◈",
+    pending: "◇",
+    progressFill: "◆",
+    progressEmpty: "◇",
+    diamond: "◈",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "◈",
+    topRight: "◈",
+    bottomLeft: "◈",
+    bottomRight: "◈",
+    horizontal: "━",
+    vertical: "│",
+    ruleCappedLeft: "◈ ",
+    ruleCappedRight: " ◈",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "◈  S C R I P E   G L O B A L   S O F T W A R E  ◈",
+    "Enterprise Architecture • Autonomous Dev Engine",
+  ],
+};

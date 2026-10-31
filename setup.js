@@ -56,6 +56,14 @@ function setup() {
   const cliDir = path.join(TOOLS_DIR, cliFolderName);
   log(`\n📁 Found CLI directory: ${cliFolderName}`, colors.green);
 
+  const codegenDir = path.join(TOOLS_DIR, 'scripe-codegen');
+  if (fs.existsSync(codegenDir)) {
+    log('\n📦 Installing @scripe/codegen dependencies...', colors.cyan);
+    runCommand('npm install', codegenDir);
+    log('\n🔨 Building @scripe/codegen...', colors.cyan);
+    runCommand('npm run build', codegenDir);
+  }
+
   log('\n📦 Installing dependencies...', colors.cyan);
   runCommand('npm install', cliDir);
 

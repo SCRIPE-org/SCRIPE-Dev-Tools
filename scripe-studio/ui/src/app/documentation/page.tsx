@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import {
-  BookOpen, RefreshCw, FileText, Globe, Heart,
+  BookOpen, RefreshCw, Globe, Heart,
   FolderTree, BarChart3, Languages, CheckCircle2, XCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
-import { LangSelect, TreeView, HealthBadge } from "./components";
+import { LangSelect, TreeView } from "./components";
 import { OverviewTab } from "./overview-tab";
 import { HealthTab } from "./health-tab";
 
@@ -67,7 +67,31 @@ export default function DocumentationPage() {
     } catch { /* engine not ready */ }
   }, [connected, selectedLang, scope]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    if (!connected) return;
+    let ignore = false;
+    const lang = selectedLang === "all" ? undefined : selectedLang;
+    Promise.all([
+      engineApi.getDocsStats({ lang, scope }),
+      engineApi.getDocsHealth({ lang, scope }),
+      engineApi.getDocsLanguages(),
+      engineApi.getDocsTree(lang),
+      engineApi.getDocsStale({ lang }),
+    ])
+      .then(([s, h, l, t, st]) => {
+        if (ignore) return;
+        setStats(s);
+        setHealth(h);
+        setLangs(l);
+        setTree(t);
+        setStale(st);
+      })
+      .catch(() => {});
+
+    return () => {
+      ignore = true;
+    };
+  }, [connected, selectedLang, scope]);
 
   // ── Search ──────────────────────────────────────────────────
   const handleSearch = async (query: string) => {

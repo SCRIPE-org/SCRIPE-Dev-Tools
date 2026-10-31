@@ -1,10 +1,10 @@
 export const ar = {
   {{entity.camelName}}: {
-    title: "{{entity.namePlural}}",
-    description: "إدارة {{entity.namePlural}}",
-    addNew: "إضافة {{entity.name}}",
-    editTitle: "تعديل {{entity.name}}",
-    deleteTitle: "حذف {{entity.name}}",
+    title: "{{#if entityLocales.ar.plural}}{{entityLocales.ar.plural}}{{else}}{{entity.namePlural}}{{/if}}",
+    description: "إدارة {{#if entityLocales.ar.plural}}{{entityLocales.ar.plural}}{{else}}{{entity.namePlural}}{{/if}}",
+    addNew: "إضافة {{#if entityLocales.ar.singular}}{{entityLocales.ar.singular}}{{else}}{{entity.name}}{{/if}}",
+    editTitle: "تعديل {{#if entityLocales.ar.singular}}{{entityLocales.ar.singular}}{{else}}{{entity.name}}{{/if}}",
+    deleteTitle: "حذف {{#if entityLocales.ar.singular}}{{entityLocales.ar.singular}}{{else}}{{entity.name}}{{/if}}",
     deleteConfirm: "هل أنت متأكد من حذف هذا العنصر؟",
     noItems: "لا توجد عناصر",
     searchPlaceholder: "بحث...",

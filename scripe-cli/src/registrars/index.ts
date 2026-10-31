@@ -10,10 +10,12 @@ import { registerBuildDevCommands } from "./build-dev.js";
 import { registerQualityCommands } from "./quality.js";
 import { registerInfraCommands } from "./infrastructure.js";
 import { registerEnterpriseCommands } from "./enterprise.js";
+import { registerCryptoCommands } from "./crypto.js";
+import { registerMobileCommands } from "./mobile.js";
 
 /**
  * Registers all CLI commands onto the given Commander program.
- * 7 domain registrars × SRP = each file owns one concern.
+ * 8 domain registrars × SRP = each file owns one concern.
  */
 export function registerAllCommands(program: Command): void {
   registerScaffoldingCommands(program);   // new-module, new-feature, remove-*, rebrand
@@ -23,4 +25,6 @@ export function registerAllCommands(program: Command): void {
   registerQualityCommands(program);       // test, lint, format, check, packages, e2e
   registerInfraCommands(program);         // docker, release, health, monitoring, arch
   registerEnterpriseCommands(program);    // locale, env, secrets, tenants, cache, security
+  registerCryptoCommands(program);        // crypto status, rotate, rewrap, verify, revoke, all
+  registerMobileCommands(program);        // mobile check, new-bloc, new-screen
 }

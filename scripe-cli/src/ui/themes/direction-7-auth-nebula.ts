@@ -1,0 +1,67 @@
+import chalk from "chalk";
+import type { CliTheme } from "../types.js";
+
+export const authNebulaTheme: CliTheme = {
+  id: "auth-nebula",
+  directionNumber: 7,
+  name: "Auth Nebula & Celestial Vault",
+  tagline: "Cryptographic Security, PBAC Permissions & Deep Space Starlight",
+  philosophy:
+    "Deep space obsidian enveloped in celestial iris mist, starlight diamond anchors, and cryptographic cipher dithering. Auth-Suite Iris, Signal Lime, and Mineral Silver.",
+  colors: {
+    primary: (text: string) => chalk.hex("#8B5CF6").bold(text),
+    secondary: (text: string) => chalk.hex("#C6FF00")(text),
+    accent: (text: string) => chalk.hex("#D7D8D6").bold(text),
+    muted: (text: string) => chalk.hex("#7C3AED")(text),
+    success: (text: string) => chalk.hex("#C6FF00").bold(text),
+    warning: (text: string) => chalk.hex("#F59E0B").bold(text),
+    error: (text: string) => chalk.hex("#FF6B6B").bold(text),
+    border: (text: string) => chalk.hex("#6D28D9")(text),
+    text: (text: string) => chalk.hex("#EDE9FE")(text),
+    highlight: (text: string) => chalk.hex("#FFFFFF").bold(text),
+    badge: (text: string) => chalk.bgHex("#5B21B6").hex("#C6FF00").bold(` ${text} `),
+  },
+  glyphs: {
+    bullet: "✦",
+    bulletSub: "✧",
+    success: "✦ ✓",
+    warning: "✦ ⚠",
+    error: "✦ ✗",
+    info: "✧",
+    pending: "✧",
+    progressFill: "█",
+    progressEmpty: "░",
+    diamond: "✦",
+    treeBranch: "├─",
+    treeLast: "└─",
+    treeVertical: "│ ",
+  },
+  box: {
+    topLeft: "✦",
+    topRight: "✦",
+    bottomLeft: "✧",
+    bottomRight: "✧",
+    horizontal: "─",
+    vertical: "│",
+    ruleCappedLeft: "✦ ",
+    ruleCappedRight: " ✦",
+  },
+  asciiLogo: [
+    "  ███████╗  ██████╗  ██████╗   ██╗  ██████╗   ███████╗",
+    "  ██╔════╝ ██╔════╝  ██╔══██╗  ██║  ██╔══██╗  ██╔════╝",
+    "  ███████╗ ██║       ██████╔╝  ██║  ██████╔╝  █████╗  ",
+    "  ╚════██║ ██║       ██╔══██╗  ██║  ██╔═══╝   ██╔══╝  ",
+    "  ███████║ ╚██████╗  ██║  ██║  ██║  ██║       ███████╗",
+    "  ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═╝  ╚═╝       ╚══════╝",
+  ],
+  compactLogo: [
+    "   ___  ___ ___  ___ ___ ___ ",
+    "  / __|/ __| _ \\_ _| _ \\ __|",
+    "  \\__ \\ (__|   /| ||  _/ _|  ",
+    "  |___/\\___|_|_\\___|_| |___| ",
+  ],
+  subtitles: [
+    "✦  S C R I P E   A U T H   N E B U L A   V A U L T  ✦",
+    "Cryptographic PBAC Engine • Zero-Knowledge Isolation • Layer 5 Shield",
+  ],
+};

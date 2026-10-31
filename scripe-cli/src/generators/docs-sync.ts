@@ -6,30 +6,31 @@ import {
   renderSection, scoreHealth, writeIfChanged,
   countWords, scanMdFiles, generateCategoryReadme, generateRootReadme,
 } from './docs-sync-helpers.js';
+import { readStudioEngineToken } from './docs-sync-studio-client.js';
 
 // ESM __dirname polyfill (tsx also provides this natively)
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// ── Import frontend source (paths relative to tools/scripe-cli/src/generators/) ──
-import { allDocsEn } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/locales/docs-registry/en';
-import { allDocsAr } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/locales/docs-registry/ar';
-import { allDocsFr } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/locales/docs-registry/fr';
-import { allDocsRu } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/locales/docs-registry/ru';
-import { allDocsZh } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/locales/docs-registry/zh';
-import { allDocsEs } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/locales/docs-registry/es';
-import { allDocsDe } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/locales/docs-registry/de';
-import '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/data/content/registry';
-import { DocsRepository } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/data/repositories/DocsRepository';
-import { navigationData } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/data/navigation';
+// ── Import docs portal source (paths relative to tools/scripe-cli/src/generators/) ──
+import { allDocsEn } from '../../../../SCRIPE-Docs-Portal/src/locales/docs-registry/en';
+import { allDocsAr } from '../../../../SCRIPE-Docs-Portal/src/locales/docs-registry/ar';
+import { allDocsFr } from '../../../../SCRIPE-Docs-Portal/src/locales/docs-registry/fr';
+import { allDocsRu } from '../../../../SCRIPE-Docs-Portal/src/locales/docs-registry/ru';
+import { allDocsZh } from '../../../../SCRIPE-Docs-Portal/src/locales/docs-registry/zh';
+import { allDocsEs } from '../../../../SCRIPE-Docs-Portal/src/locales/docs-registry/es';
+import { allDocsDe } from '../../../../SCRIPE-Docs-Portal/src/locales/docs-registry/de';
+import '../../../../SCRIPE-Docs-Portal/src/data/content/registry';
+import { DocsRepository } from '../../../../SCRIPE-Docs-Portal/src/data/repositories/DocsRepository';
+import { navigationData } from '../../../../SCRIPE-Docs-Portal/src/data/navigation';
 import type {
   DocSection, HeadingSection, ParagraphSection, CodeSection,
   TabsSection, FlowchartSection, ApiTableSection, InfoSection,
   StepGuideSection, TableSection, ListSection, ImageSection,
   ComparisonSection, FeatureGridSection, FlowNode, FlowConnection,
-} from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/domain/entities/DocSection';
-import type { DocPageData } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/domain/entities/DocPage';
-import type { DocNavItem, DocCategoryData } from '../../../../SCRIPE-Frontend/src/modules/shared/docs/src/domain/entities/DocCategory';
+} from '../../../../SCRIPE-Docs-Portal/src/domain/entities/DocSection';
+import type { DocPageData } from '../../../../SCRIPE-Docs-Portal/src/domain/entities/DocPage';
+import type { DocNavItem, DocCategoryData } from '../../../../SCRIPE-Docs-Portal/src/domain/entities/DocCategory';
 
 // ── Parse CLI args ──
 const args = process.argv.slice(2);
@@ -236,10 +237,23 @@ async function main() {
     });
     await Promise.allSettled(LANGS.map(lang => {
       const body = JSON.stringify({ pages, lang });
-      return fetch('http://localhost:4201/api/docs/ingest', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+      const scripeRoot = process.env.SCRIPE_ROOT
+        ? path.resolve(process.env.SCRIPE_ROOT)
+        : path.resolve(__dirname, '../../../..');
+      const token = readStudioEngineToken(scripeRoot);
+      const portText = process.env.STUDIO_ENGINE_PORT ?? '4201';
+      if (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) return;
+      const studioEngineUrl = `http://127.0.0.1:${portText}`;
+      return fetch(`${studioEngineUrl}/api/docs/ingest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body,
         signal: AbortSignal.timeout(5000),
-      }).then(() => {
+      }).then(response => {
+        if (!response.ok) return;
         if (!OPT_QUIET && !OPT_JSON) console.log(`  Ingested ${pages.length} pages -> Studio (${lang})`);
       }).catch(() => {});
     }));

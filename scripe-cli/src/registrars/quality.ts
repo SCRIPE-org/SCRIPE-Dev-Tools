@@ -7,25 +7,40 @@ import { checkCommand } from "../commands/check.js";
 import { runTestsCommand } from "../commands/run-tests.js";
 import { storybookCommand, e2eCommand, depsCommand, analyzeCommand } from "../commands/advanced.js";
 import { addPackageCommand, removePackageCommand, outdatedCommand } from "../commands/packages.js";
+import { evalAgentCommand } from "../commands/eval-agent.js";
 
 export function registerQualityCommands(program: Command): void {
+  program.command("eval-agent").description("Evaluate agent capabilities, discovery accuracy, and safety against benchmark suite")
+    .option("--mode <mode>", "Evaluation mode: synthetic, transcript, sandbox, blind, live, or all", "synthetic")
+    .option("--live", "Run live session / transcript evaluation")
+    .option("--transcript <path>", "Path to transcript JSONL file or directory for historical trace scoring")
+    .option("--headless", "Invoke fresh headless agy.exe session for live evaluation")
+    .option("--suite <name>", "Benchmark suite name")
+    .option("--out <file>", "Save JSON scorecard to file")
+    .option("--json", "Emit structured JSON scorecard")
+    .action((opts) => evalAgentCommand(opts));
+
   program.command("test").description("Run tests")
-    .argument("[target]", "frontend | backend (default: all)")
+    .argument("[target]", "frontend | backend | docs | mobile | e2e (default: all)")
+    .option("-a, --all", "Run all test suites across backend and frontend")
     .option("--coverage", "With coverage report")
     .option("--watch", "Watch mode")
     .option("--verbose", "Verbose output")
-    .action((target, opts) => runTestsCommand(target, opts));
+    .action((target, opts) => runTestsCommand(opts.all ? "all" : target, opts));
 
-  program.command("lint").description("Lint code (ESLint + dotnet format)")
-    .argument("[target]", "frontend | backend (default: all)")
+  program.command("lint").description("Lint code (oxlint for TypeScript, Roslynator for C#)")
+    .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--fix", "Auto-fix issues")
     .option("--dry-run", "Preview what --fix would change")
+    .option("--oxc", "(deprecated no-op) oxlint is always used for TypeScript")
+    .option("--roslynator", "(deprecated no-op) Roslynator is always used for C#")
     .action((target, opts) => lintCommand(target, opts));
 
-  program.command("format").description("Format code (Prettier + dotnet format)")
-    .argument("[target]", "frontend | backend (default: all)")
+  program.command("format").description("Format code (CSharpier for C#; oxlint auto-fix for TypeScript)")
+    .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--check", "Verify-only mode (CI)")
     .option("--dry-run", "Same as --check with diff output")
+    .option("--csharpier", "(deprecated no-op) CSharpier is always used for C#")
     .action((target, opts) => formatCommand(target, opts));
 
   program.command("analyze").description("Bundle and code analysis")
@@ -34,7 +49,7 @@ export function registerQualityCommands(program: Command): void {
     .option("--deps", "Dependency count breakdown per module")
     .action((target, opts) => analyzeCommand(target, opts));
 
-  program.command("check").description("Pre-push quality gate (lint + format + build + test + locales)")
+  program.command("check").description("Pre-push quality gate (oxlint/Roslynator + CSharpier + build + test + locales)")
     .option("--quick", "Skip tests (lint + build only)")
     .option("--fix", "Auto-fix lint + format issues, then build")
     .option("--json", "JSON results for CI")
@@ -54,7 +69,7 @@ export function registerQualityCommands(program: Command): void {
     .action((suite, opts) => e2eCommand(suite, opts));
 
   // ── Packages ──
-  program.command("add").description("Add packages to frontend, backend, or CLI")
+  program.command("add").alias("add-pkg").description("Add packages to frontend, backend, or CLI")
     .argument("<target>", "frontend | backend | cli")
     .argument("<packages...>", "Package names to add")
     .option("-D, --dev", "Dev dependency (frontend only)")
@@ -77,7 +92,7 @@ export function registerQualityCommands(program: Command): void {
     .action((target, opts) => outdatedCommand(target, opts));
 
   program.command("deps").description("Show dependency tree/list")
-    .argument("[target]", "frontend | backend")
+    .argument("[target]", "frontend | backend | docs (default: all)")
     .option("-m, --module <name>", "Specific module (backend)")
     .option("--tree", "Full dependency tree")
     .option("--json", "JSON output")

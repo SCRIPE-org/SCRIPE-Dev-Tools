@@ -4,7 +4,7 @@
  * Parses the SCRIPE property definition syntax into structured data
  * that can be used by both backend and frontend generators.
  *
- * Syntax: "Name:type:constraint1:constraint2, ..."
+ * Syntax: "Name:type:constraint1:constraint2, ..." (comma-separated or space-separated)
  *
  * Examples:
  *   Title:string:required:max(200)
@@ -17,7 +17,7 @@
 
 import {
       splitPropertyParts, parseForeignKey, parseEnum,
-      parseConstraints, extractDefault, applyZodConstraints,
+      parseConstraints, extractDefault, applyZodConstraints, parseExtendedModifiers,
 } from './property-parser-helpers.js';
 
 export interface ParsedProperty {
@@ -49,6 +49,36 @@ export interface ParsedProperty {
       defaultValue?: string;
       /** Form input type hint */
       formInputType: string;
+
+      // ── PropertyBuilder 2.0 field options (all optional; undefined = generator default) ──
+      isUnique?: boolean;
+      isIndexed?: boolean;
+      precision?: number;
+      scale?: number;
+      /** PII: excluded from list DTO/columns, flagged in entity docs */
+      isPii?: boolean;
+      isSearchable?: boolean;
+      isFilterable?: boolean;
+      isSortable?: boolean;
+      format?: string;
+      uiWidget?: string;
+      showInList?: boolean;
+      showInForm?: boolean;
+      showInDetail?: boolean;
+      isReadOnly?: boolean;
+      /** Optional generated sequence policy supplied by blueprint/property modifiers. */
+      autoSequencePattern?: string;
+      formula?: string;
+      isComputed?: boolean;
+      isFlags?: boolean;
+      pattern?: string;
+      minLength?: number;
+      maxLength?: number;
+      minValue?: number;
+      maxValue?: number;
+      /** Legacy frontend pin alias accepted while CLI and codegen schemas converge. */
+      pinColumn?: "left" | "right" | "none";
+      relationshipType?: "intra-module-fk" | "cross-module-guid" | "one-to-many-collection";
 }
 
 export interface PropertyConstraint {
@@ -132,9 +162,11 @@ const TYPE_MAP: Record<string, TypeMapping> = {
 
 /**
  * Parse a full properties string into structured property definitions.
+ * Supports both comma-separated and space-separated property definitions at top-level depth.
  *
  * @param input - The properties string, e.g.,
  *   "Title:string:required:max(200), Amount:decimal:required:min(0)"
+ *   or "Title:string:required:max(200) Amount:decimal:required:min(0)"
  */
 export function parseProperties(input: string): ParsedProperty[] {
       const cleaned = input
@@ -144,11 +176,35 @@ export function parseProperties(input: string): ParsedProperty[] {
 
       if (!cleaned) return [];
 
-      return cleaned
-            .split(",")
-            .map((p) => p.trim())
-            .filter(Boolean)
-            .map(parseOneProperty);
+      const tokens: string[] = [];
+      let current = "";
+      let depth = 0;
+      for (let i = 0; i < cleaned.length; i++) {
+            const ch = cleaned[i];
+            if (ch === "(") {
+                  depth++;
+                  current += ch;
+            } else if (ch === ")") {
+                  depth = Math.max(0, depth - 1);
+                  current += ch;
+            } else if (ch === "," && depth === 0) {
+                  if (current.trim()) tokens.push(current.trim());
+                  current = "";
+            } else if (
+                  ch === " " &&
+                  depth === 0 &&
+                  current.trim().includes(":") &&
+                  /^[A-Za-z_]\w*:/.test(cleaned.slice(i + 1).trimStart())
+            ) {
+                  if (current.trim()) tokens.push(current.trim());
+                  current = "";
+            } else {
+                  current += ch;
+            }
+      }
+      if (current.trim()) tokens.push(current.trim());
+
+      return tokens.map(parseOneProperty);
 }
 
 /**
@@ -169,9 +225,10 @@ function parseOneProperty(definition: string): ParsedProperty {
       const rawType = parts[1];
       const modifiers = parts.slice(2);
 
-      // Detect nullable (trailing ?)
-      const isNullable = rawType.endsWith("?");
-      const baseType = isNullable ? rawType.slice(0, -1) : rawType;
+      // Detect nullable (trailing ? or explicit :optional / :nullable modifier)
+      const hasExplicitOptional = modifiers.some((m) => m.toLowerCase() === "optional" || m.toLowerCase() === "nullable");
+      const isNullable = rawType.endsWith("?") || hasExplicitOptional;
+      const baseType = rawType.endsWith("?") ? rawType.slice(0, -1) : rawType;
 
       // Detect array (trailing [])
       const isArray = baseType.endsWith("[]");
@@ -198,7 +255,10 @@ function parseOneProperty(definition: string): ParsedProperty {
             );
       }
 
+      const extended = parseExtendedModifiers(modifiers);
       const constraints = parseConstraints(modifiers);
+      if (extended.format === "email" && !constraints.some((c) => c.type === "email")) constraints.push({ type: "email" });
+      if (extended.format === "url" && !constraints.some((c) => c.type === "url")) constraints.push({ type: "url" });
       const isRequired = modifiers.some((m) => m.toLowerCase() === "required");
       const defaultValue = extractDefault(modifiers);
 
@@ -222,6 +282,12 @@ function parseOneProperty(definition: string): ParsedProperty {
       // Add Zod constraints
       zodType = applyZodConstraints(zodType, constraints, typeLower);
 
+      const minLengthConstraint = constraints.find((c) => c.type === "minLength" || (typeLower === "string" && c.type === "min"));
+      const maxLengthConstraint = constraints.find((c) => c.type === "maxLength" || (typeLower === "string" && c.type === "max"));
+      const minConstraint = constraints.find((c) => c.type === "min");
+      const maxConstraint = constraints.find((c) => c.type === "max");
+      const regexConstraint = constraints.find((c) => c.type === "regex");
+
       return {
             name,
             csharpType,
@@ -235,6 +301,12 @@ function parseOneProperty(definition: string): ParsedProperty {
             constraints,
             defaultValue,
             formInputType: isArray ? "tags" : mapping.formInputType,
+            minLength: minLengthConstraint?.value,
+            maxLength: maxLengthConstraint?.value,
+            minValue: typeLower !== "string" ? minConstraint?.value : undefined,
+            maxValue: typeLower !== "string" ? maxConstraint?.value : undefined,
+            pattern: regexConstraint?.pattern,
+            ...extended,
       };
 }
 
