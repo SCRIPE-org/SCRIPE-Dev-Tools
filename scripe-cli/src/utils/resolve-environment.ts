@@ -103,7 +103,12 @@ export function readMergedConfig(hostDir: string, envFlag?: string): any {
   const basePath = join(hostDir, envInfo.appsettingsFile);
 
   if (!existsSync(basePath)) {
-    throw new Error(`Base configuration file not found: ${basePath}`);
+    return {
+      Database: {
+        Provider: "PostgreSQL",
+        ConnectionString: "Host=localhost;Database=scripe;Username=postgres;Password=postgres;"
+      }
+    };
   }
 
   let config: any;

@@ -13,6 +13,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import { findProjectRoot } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
@@ -242,7 +243,7 @@ export const SCRIPE_RULES_CATALOG: RuleEntry[] = [
     id: "cli-tools",
     name: "CLI Tools & Safety Reference",
     scope: "Universal",
-    description: "167-command reference, safety tiers, and property DSL syntax.",
+    description: "176-command reference, safety tiers, and property DSL syntax.",
     trigger: "always_on",
     path: ".agents/rules/cli-tools.md",
   },
@@ -728,16 +729,35 @@ const INTENT_BOOST_RULES: IntentBoostRule[] = [
 let cachedManifestCommands: any[] | null = null;
 function loadManifestCommands(): any[] {
   if (cachedManifestCommands) return cachedManifestCommands;
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates: string[] = [
+    path.resolve(currentDir, "../docs/scripe_cli_manifest.json"),
+    path.resolve(currentDir, "../../docs/scripe_cli_manifest.json"),
+    path.resolve(process.cwd(), "docs/scripe_cli_manifest.json"),
+    path.resolve(process.cwd(), "SCRIPE-Dev-Tools/scripe-cli/docs/scripe_cli_manifest.json"),
+  ];
   try {
     const { rootDir } = findProjectRoot();
-    const manifestPath = path.resolve(rootDir, "SCRIPE-Dev-Tools/scripe-cli/docs/scripe_cli_manifest.json");
-    if (fs.existsSync(manifestPath)) {
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
-      cachedManifestCommands = manifest.commands || [];
-      return cachedManifestCommands!;
-    }
+    candidates.unshift(
+      path.resolve(rootDir, "SCRIPE-Dev-Tools/scripe-cli/docs/scripe_cli_manifest.json"),
+      path.resolve(rootDir, ".agents/skills/scripe-scaffolding/references/scripe_cli_manifest.json")
+    );
   } catch {
-    // Graceful fallback
+    // Graceful fallback to candidate list
+  }
+
+  for (const c of candidates) {
+    if (fs.existsSync(c)) {
+      try {
+        const manifest = JSON.parse(fs.readFileSync(c, "utf-8"));
+        if (manifest.commands && manifest.commands.length > 0) {
+          cachedManifestCommands = manifest.commands;
+          return cachedManifestCommands!;
+        }
+      } catch {
+        // continue
+      }
+    }
   }
   return [];
 }

@@ -53,6 +53,11 @@ export async function removeFeatureCommand(
       options: RemoveFeatureOptions
 ): Promise<void> {
       const module = createNamingContext(toPascalCase(moduleName));
+      if (entityName && isProtectedEntity(module.name, toPascalCase(entityName))) {
+            log.error(`Refusing to remove protected core entity "${toPascalCase(entityName)}" from module "${module.name}". Core platform infrastructure cannot be deleted.`);
+            process.exitCode = 1;
+            return;
+      }
       const config = loadConfig();
 
       const doBackend = !options.frontendOnly;

@@ -1,0 +1,48 @@
+{
+      "branding": {
+            "name": "SCRIPE",
+            "nameUpper": "SCRIPE",
+            "nameLower": "scripe",
+            "namePascal": "Scripe",
+            "prefix": "scr",
+            "domain": "scripe.org",
+            "cliCommand": "scripe"
+      },
+      "backend": {
+            "root": "./SCRIPE-Backend",
+            "solutionFile": "SCRIPE-Backend.slnx",
+            "modulesDir": "src/Modules",
+            "hostDir": "src/Host/API",
+            "coreDir": "src/Core"
+      },
+      "frontend": {
+            "root": "./SCRIPE-Frontend",
+            "modulesDir": "src/modules",
+            "appDir": "src/app",
+            "coreDir": "src/core",
+            "localesDir": "src/core/locales"
+      },
+      "docs": {
+            "root": "./SCRIPE-Docs-Portal",
+            "contentDir": "src/data/content",
+            "localesDir": "src/locales"
+      },
+      "defaults": {
+            "targetFramework": "net10.0",
+            "languages": [
+                  "en",
+                  "ar"
+            ]
+      },
+      "theme": "tri-material",
+      "ui": {
+            "theme": "tri-material"
+      },
+      "diagnostics": {
+            "showErrors": true,
+            "showWarnings": true,
+            "showInfo": true,
+            "showVulnerabilities": true,
+            "showSummary": true
+      }
+}

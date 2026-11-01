@@ -13,7 +13,6 @@
     "export:manifest": "tsx scripts/export-manifest.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "postinstall": "npm run build",
     "lint": "oxlint"
   },
   "dependencies": {

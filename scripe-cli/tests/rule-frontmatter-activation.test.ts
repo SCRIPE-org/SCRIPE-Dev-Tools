@@ -29,7 +29,11 @@ function matchesGlobList(globsString: string, filePath: string): boolean {
 
 describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
   const rootDir = resolve(__dirname, "../../..");
-  const rulesDir = join(rootDir, ".agents", "rules");
+  const candidateDirs = [
+    join(rootDir, ".agents", "rules"),
+    join(resolve(__dirname, ".."), "docs", "rules"),
+  ];
+  const rulesDir = candidateDirs.find((d) => existsSync(d)) || candidateDirs[0];
 
   function loadAllRules(): ParsedRule[] {
     const ruleFiles = readdirSync(rulesDir).filter((f) => f.endsWith(".md")).sort();
