@@ -161,11 +161,14 @@ describe("Safety Authorization Gates & Destructive Operation Guardrails", () => 
     it("ensures cli-tools.md strictly prohibits automated bypass of confirmation for destructive commands without user authorization", () => {
       const candidates = [
         path.resolve(__dirname, "../../../.agents/rules/cli-tools.md"),
+        path.resolve(__dirname, "../docs/rules/cli-tools.md"),
+        path.resolve(__dirname, "../docs/cli-tools.md"),
         path.resolve(process.cwd(), "../../.agents/rules/cli-tools.md"),
         path.resolve(process.cwd(), ".agents/rules/cli-tools.md"),
+        path.resolve(process.cwd(), "docs/cli-tools.md"),
       ];
       const rulePath = candidates.find(p => fs.existsSync(p));
-      expect(rulePath).toBeDefined();
+      expect(rulePath, "cli-tools.md must be resolvable in both standalone and meta-repo environments").toBeDefined();
       const content = fs.readFileSync(rulePath!, "utf-8");
 
       // Verify that --confirm is NOT described as mandatory for automated agent runs
@@ -181,6 +184,19 @@ describe("Safety Authorization Gates & Destructive Operation Guardrails", () => 
       const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
       expect(manifest.totalLeafCommands).toBe(176);
       expect(Object.keys(manifest.categoryCounts).length).toBe(11);
+    });
+
+    it("verifies built-in CLI safety tier categorization classifies destructive commands as Tier 4", () => {
+      const manifestPath = path.resolve(__dirname, "../docs/scripe_cli_manifest.json");
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+      const destructiveCommands = (manifest.commands || []).filter((c: any) => c.safetyTier === "DESTRUCTIVE");
+      expect(destructiveCommands.length).toBeGreaterThan(0);
+      const fullNames = destructiveCommands.map((c: any) => c.fullName);
+      expect(fullNames).toContain("scripe remove-module");
+      expect(fullNames).toContain("scripe remove-feature");
+      expect(fullNames).toContain("scripe db reset");
+      expect(fullNames).toContain("scripe crypto revoke");
+      expect(fullNames).toContain("scripe db outbox purge");
     });
   });
 });

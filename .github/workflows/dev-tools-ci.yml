@@ -36,7 +36,10 @@ jobs:
           cache-dependency-path: "scripe-cli/pnpm-lock.yaml"
 
       - name: Install CLI Dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Shared Codegen
+        run: pnpm --dir ../scripe-codegen run build
 
       - name: Compile CLI (TypeScript)
         run: pnpm run build
@@ -66,7 +69,10 @@ jobs:
           cache-dependency-path: "scripe-studio/pnpm-lock.yaml"
 
       - name: Install Studio Dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Shared Codegen
+        run: pnpm --filter @scripe/codegen build
 
       - name: Compile Studio Engine & UI
         run: pnpm run build
