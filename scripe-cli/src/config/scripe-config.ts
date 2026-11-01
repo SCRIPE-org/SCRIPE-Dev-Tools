@@ -6,7 +6,8 @@
  */
 
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "fs";
-import { resolve, join } from "path";
+import { resolve, join, dirname, basename } from "path";
+import { fileURLToPath } from "url";
 
 export interface DiagnosticsConfig {
       showErrors?: boolean;
@@ -131,6 +132,24 @@ export function findProjectRoot(): { rootDir: string; configName: string } {
                   // skip unreadable dirs
             }
             dir = resolve(dir, "..");
+      }
+
+      // Standalone / portable fallback resolution (e.g. in CI or standalone Dev-Tools)
+      const currentDir = dirname(fileURLToPath(import.meta.url));
+      const fallbackCandidates = [
+            process.env.SCRIPE_CONFIG_PATH,
+            resolve(currentDir, "../../../scripe.config.json"),
+            resolve(currentDir, "../../scripe.config.json"),
+            resolve(currentDir, "../scripe.config.json"),
+            resolve(currentDir, "../docs/scripe.config.json"),
+            resolve(currentDir, "../../docs/scripe.config.json"),
+            resolve(process.cwd(), "docs/scripe.config.json"),
+      ].filter(Boolean) as string[];
+
+      for (const candidate of fallbackCandidates) {
+            if (existsSync(candidate)) {
+                  return { rootDir: dirname(candidate), configName: basename(candidate) };
+            }
       }
 
       throw new Error(

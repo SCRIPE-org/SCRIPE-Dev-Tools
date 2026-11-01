@@ -3,7 +3,7 @@
 /**
  * SCRIPE CLI v5.0 — Enterprise Platform Management
  *
- * 123 commands across 14 categories.
+ * 176 commands across 11 categories.
  * Architecture: Each category has its own registrar in src/registrars/.
  *
  * Categories:
@@ -14,6 +14,9 @@
  */
 
 import { Command } from "commander";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import fs from "node:fs";
 import chalk from "chalk";
 import { registerAllCommands } from "../src/registrars/index.js";
 import { registerDocsCommands } from "../src/commands/docs-sync.js";
@@ -33,13 +36,36 @@ import {
   buildExecutionCardString,
 } from "../src/ui/index.js";
 
+function getManifestCommandCount(): number {
+  try {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const manifestCandidates = [
+      path.resolve(currentDir, "../docs/scripe_cli_manifest.json"),
+      path.resolve(currentDir, "../../docs/scripe_cli_manifest.json"),
+    ];
+    for (const cand of manifestCandidates) {
+      if (fs.existsSync(cand)) {
+        const data = JSON.parse(fs.readFileSync(cand, "utf-8"));
+        if (typeof data.totalLeafCommands === "number") {
+          return data.totalLeafCommands;
+        }
+      }
+    }
+  } catch {
+    // fallback to verified count
+  }
+  return 176;
+}
+
+const totalCommands = getManifestCommandCount();
+
 const program = new Command();
 
 program
   .name("scripe")
   .description(
     chalk.bold("🚀 SCRIPE CLI v5.0") +
-    " — Enterprise platform management (123 commands)"
+    ` — Enterprise platform management (${totalCommands} commands)`
   )
   .version("5.0.0")
   .option("--show-errors", "Display detailed diagnostic boxes and exception traces on failure")
@@ -165,7 +191,7 @@ if (process.argv.slice(2).length === 0) {
     `  ${theme.colors.primary(theme.glyphs.diamond)} ${theme.colors.highlight("SCRIPE GLOBAL PLATFORM TOOLCHAIN")} ${theme.colors.muted("•")} ${theme.colors.accent(`Active Theme: ${theme.name}`)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/10]`)}`
   );
   console.log(
-    `  ${theme.colors.muted("Run")} ${theme.colors.primary("scripe --help")} ${theme.colors.muted("to explore all 123 commands, or")} ${theme.colors.accent("scripe theme")} ${theme.colors.muted("to switch visual directions.")}\n`
+    `  ${theme.colors.muted("Run")} ${theme.colors.primary("scripe --help")} ${theme.colors.muted(`to explore all ${totalCommands} commands, or`)} ${theme.colors.accent("scripe theme")} ${theme.colors.muted("to switch visual directions.")}\n`
   );
   program.outputHelp();
   process.exit(0);

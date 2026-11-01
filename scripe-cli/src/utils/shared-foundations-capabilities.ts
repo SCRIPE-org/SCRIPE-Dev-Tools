@@ -1,5 +1,5 @@
 /** Stable, fail-closed diagnostics for capabilities that require an owning-module contract. */
-import { validateBlueprint as validateCodegenBlueprint, type BlueprintV1 } from "@scripe/codegen";
+import { validateBlueprint as validateCodegenBlueprint, type BlueprintV1, type Diagnostic } from "@scripe/codegen";
 
 export const DURABLE_IDEMPOTENCY_NOT_GENERATED =
   "Durable idempotency was requested, but this CLI does not generate a module-owned receipt/fingerprint implementation. " +
@@ -15,10 +15,10 @@ export class UnsupportedCapabilitySelectionError extends Error {
 
 /** Refuse canonical blueprint options that the active code generator cannot honor. */
 export function rejectUnsupportedBlueprintOptions(blueprint: BlueprintV1): void {
-  const errors = validateCodegenBlueprint(blueprint).filter((diagnostic) => diagnostic.severity === "error");
+  const errors = validateCodegenBlueprint(blueprint).filter((diagnostic: Diagnostic) => diagnostic.severity === "error");
   if (errors.length === 0) return;
 
-  const details = errors.map((diagnostic) => {
+  const details = errors.map((diagnostic: Diagnostic) => {
     const path = diagnostic.path ? ` (${diagnostic.path})` : "";
     return `${diagnostic.message}${path}`;
   });

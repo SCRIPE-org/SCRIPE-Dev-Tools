@@ -42,6 +42,14 @@ describe("SCRIPE CLI Manifest & Commander Registry Parity", () => {
   });
 
   it("verifies .agents skill reference manifest is in 100% parity with root CLI manifest", () => {
+    if (!existsSync(agentSkillManifestPath)) {
+      expect(existsSync(manifestPath), "docs/scripe_cli_manifest.json must exist in standalone Dev-Tools").toBe(true);
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
+      expect(manifest.totalLeafCommands).toBe(176);
+      expect(manifest.commands.length).toBe(176);
+      return;
+    }
+
     expect(
       existsSync(agentSkillManifestPath),
       ".agents/skills/scripe-scaffolding/references/scripe_cli_manifest.json must exist"

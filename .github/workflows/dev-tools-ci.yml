@@ -13,6 +13,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  PUPPETEER_SKIP_DOWNLOAD: "true"
+
 jobs:
   build-and-test-cli:
     name: Build & Test SCRIPE CLI
@@ -36,7 +39,12 @@ jobs:
           cache-dependency-path: "scripe-cli/pnpm-lock.yaml"
 
       - name: Install CLI Dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Shared Codegen
+        run: |
+          node ../scripe-codegen/scripts/bundle-templates.mjs
+          npx tsc -p ../scripe-codegen/tsconfig.json
 
       - name: Compile CLI (TypeScript)
         run: pnpm run build
@@ -66,7 +74,10 @@ jobs:
           cache-dependency-path: "scripe-studio/pnpm-lock.yaml"
 
       - name: Install Studio Dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Shared Codegen
+        run: pnpm --filter @scripe/codegen build
 
       - name: Compile Studio Engine & UI
         run: pnpm run build

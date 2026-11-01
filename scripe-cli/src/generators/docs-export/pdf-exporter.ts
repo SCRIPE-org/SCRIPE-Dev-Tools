@@ -102,7 +102,8 @@ export async function exportPDF(files: DocFile[], cfg: ExportConfig): Promise<vo
   if (cfg.book) {
     const html = buildFullHTML(files, cfg);
     try {
-      const puppeteer = await import("puppeteer");
+      // @ts-ignore - optional dynamic import
+      const puppeteer: any = await import("puppeteer");
       const browser = await puppeteer.launch({
         headless: true,
         args: ["--no-sandbox"],
@@ -140,7 +141,8 @@ export async function exportPDF(files: DocFile[], cfg: ExportConfig): Promise<vo
 
   // Individual PDFs
   try {
-    const puppeteer = await import("puppeteer");
+    // @ts-ignore - optional dynamic import
+      const puppeteer: any = await import("puppeteer");
     const browser = await puppeteer.launch({
       headless: true,
       args: ["--no-sandbox"],
