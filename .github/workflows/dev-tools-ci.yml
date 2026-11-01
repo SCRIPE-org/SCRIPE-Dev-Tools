@@ -39,7 +39,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Shared Codegen
-        run: pnpm --dir ../scripe-codegen run build
+        run: |
+          node ../scripe-codegen/scripts/bundle-templates.mjs
+          npx tsc -p ../scripe-codegen/tsconfig.json
 
       - name: Compile CLI (TypeScript)
         run: pnpm run build
