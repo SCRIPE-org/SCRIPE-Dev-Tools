@@ -13,6 +13,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  PUPPETEER_SKIP_DOWNLOAD: "true"
+
 jobs:
   build-and-test-cli:
     name: Build & Test SCRIPE CLI

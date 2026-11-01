@@ -734,7 +734,8 @@ async function exportPDF(files: DocFile[]) {
   if (BOOK) {
     const html = buildFullHTML(files);
     try {
-      const puppeteer = await import("puppeteer");
+      // @ts-ignore - optional dynamic import
+      const puppeteer: any = await import("puppeteer");
       const chromePath = findChromePath();
       const browser = await puppeteer.launch({
         headless: true,
@@ -766,7 +767,8 @@ async function exportPDF(files: DocFile[]) {
 
   // Individual PDFs (flat or grouped)
   try {
-    const puppeteer = await import("puppeteer");
+    // @ts-ignore - optional dynamic import
+      const puppeteer: any = await import("puppeteer");
     const chromePath = findChromePath();
     const browser = await puppeteer.launch({
       headless: true,
