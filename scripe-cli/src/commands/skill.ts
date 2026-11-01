@@ -242,7 +242,7 @@ export const SCRIPE_RULES_CATALOG: RuleEntry[] = [
     id: "cli-tools",
     name: "CLI Tools & Safety Reference",
     scope: "Universal",
-    description: "167-command reference, safety tiers, and property DSL syntax.",
+    description: "176-command reference, safety tiers, and property DSL syntax.",
     trigger: "always_on",
     path: ".agents/rules/cli-tools.md",
   },
