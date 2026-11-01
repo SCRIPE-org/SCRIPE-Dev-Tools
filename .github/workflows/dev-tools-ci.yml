@@ -17,6 +17,37 @@ env:
   PUPPETEER_SKIP_DOWNLOAD: "true"
 
 jobs:
+  test-codegen:
+    name: Test @scripe/codegen Engine
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripe-codegen
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+
+      - name: Setup Node.js 22 with Cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Codegen Dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Bundle Handlebars Templates
+        run: node scripts/bundle-templates.mjs
+
+      - name: Compile Codegen (TypeScript)
+        run: pnpm run build
+
+      - name: Run Codegen Golden & Validation Tests
+        run: pnpm test
+
   build-and-test-cli:
     name: Build & Test SCRIPE CLI
     runs-on: ubuntu-latest
@@ -49,7 +80,7 @@ jobs:
       - name: Compile CLI (TypeScript)
         run: pnpm run build
 
-      - name: Run CLI Tests
+      - name: Run CLI Tests (176 Commands & Safety Invariants)
         run: pnpm test
 
   build-studio:
@@ -79,5 +110,5 @@ jobs:
       - name: Build Shared Codegen
         run: pnpm --filter @scripe/codegen build
 
-      - name: Compile Studio Engine & UI
+      - name: Compile Studio Engine & Next.js 16 UI
         run: pnpm run build

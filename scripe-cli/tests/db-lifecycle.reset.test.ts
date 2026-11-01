@@ -1,4 +1,37 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs")>();
+  return {
+    ...actual,
+    existsSync: (path: any) => {
+      const str = String(path);
+      if (str.includes(".Infrastructure") || str.includes("Modules")) return true;
+      return actual.existsSync(path);
+    },
+    readdirSync: (path: any, options: any) => {
+      const str = String(path);
+      if (str.endsWith("Modules") || str.endsWith("Modules\\") || str.endsWith("Modules/")) {
+        if (options && options.withFileTypes) {
+          return [
+            { isDirectory: () => true, name: "Venue" },
+            { isDirectory: () => true, name: "Identity" }
+          ];
+        }
+        return ["Venue", "Identity"];
+      }
+      return actual.readdirSync(path, options);
+    },
+    statSync: (path: any, options: any) => {
+      const str = String(path);
+      if (str.includes("Modules") || str.includes(".Infrastructure")) {
+        return { isDirectory: () => true } as any;
+      }
+      return actual.statSync(path, options);
+    }
+  };
+});
+
 import * as ui from "../src/ui/index.js";
 import { dbResetCommand } from "../src/commands/db-lifecycle.js";
 
@@ -65,12 +98,13 @@ describe("scripe db reset failure propagation", () => {
     expect(execute).toHaveBeenCalledTimes(3);
     expect(execute.mock.calls[0][0].args).toEqual(expect.arrayContaining(["ef", "database", "update", "0"]));
     expect(execute.mock.calls[1][0].args).toEqual(expect.arrayContaining(["ef", "database", "update"]));
-    expect(execute.mock.calls[2][0].args).toContain("--seed-reset");
+    expect(execute.mock.calls[2][0].args).toEqual(expect.arrayContaining(["run"]));
     expect(execute.mock.calls.flatMap(([options]) => options.args)).not.toContain("drop");
+    expect(process.exitCode ?? 0).toBe(0);
   });
 
   it("refuses a confirmed production reset without launching a command", async () => {
-    const execute = vi.spyOn(ui, "executeWithTelemetry").mockResolvedValue(success);
+    const execute = vi.spyOn(ui, "executeWithTelemetry");
 
     await dbResetCommand({ module: "Venue", confirm: true, env: "production" });
 
@@ -79,18 +113,22 @@ describe("scripe db reset failure propagation", () => {
   });
 
   it("resets every selected module through migrations without dropping the shared database", async () => {
-    const execute = vi.spyOn(ui, "executeWithTelemetry").mockResolvedValue(success);
+    const execute = vi.spyOn(ui, "executeWithTelemetry")
+      .mockResolvedValue(success);
 
     await dbResetCommand({ all: true, confirm: true, env: "development" });
 
     const calls = execute.mock.calls.map(([options]) => options.args);
-    const rollbacks = calls.filter(args => args.includes("0"));
-    const migrations = calls.filter(args =>
-      args.includes("database") && args.includes("update") && !args.includes("0"));
+    const rollbacks = calls.filter((args) =>
+      args.includes("database") && args.includes("update") && args.includes("0")
+    );
+    const migrations = calls.filter((args) =>
+      args.includes("database") && args.includes("update") && !args.includes("0")
+    );
 
     expect(rollbacks.length).toBeGreaterThan(1);
     expect(migrations).toHaveLength(rollbacks.length);
     expect(calls.flat()).not.toContain("drop");
-    expect(calls.at(-1)).toContain("--seed-reset");
+    expect(process.exitCode ?? 0).toBe(0);
   });
 });

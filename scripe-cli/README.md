@@ -1,8 +1,8 @@
 # 🚀 SCRIPE CLI
 
-> **v3.5.0** — Production-grade code generation, architecture intelligence, database lifecycle management, enterprise tooling, and security compliance for the SCRIPE modular monolith platform.
+> **v6.0.0** — Production-grade code generation, architecture intelligence, database lifecycle management, enterprise tooling, and security compliance for the SCRIPE modular monolith platform.
 
-**110+ commands** across 14 categories. Scaffolds full-stack modules and CRUD features across a **.NET backend** and **Next.js frontend**, with automatic wiring into solutions, configs, docker-compose, permissions, DI containers, and environment files.
+**176 commands** across 15 operational domains. Powered by @scripe/codegen. Scaffolds full-stack modules and CRUD features across a **.NET backend** and **Next.js frontend**, with automatic wiring into solutions, configs, docker-compose, permissions, DI containers, and environment files.
 
 ---
 
@@ -41,10 +41,10 @@
 **Prerequisites:** Node.js ≥ 20.0.0
 
 ```bash
-cd tools/scripe-cli
-npm install
-npm run build
-npm link          # Makes 'scripe' available globally
+cd scripe-cli
+pnpm install
+pnpm run build
+pnpm link --global          # Makes 'scripe' available globally
 ```
 
 After linking, run `scripe --help` from anywhere inside the SCRIPE project.

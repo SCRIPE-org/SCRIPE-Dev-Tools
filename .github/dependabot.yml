@@ -7,6 +7,22 @@ updates:
       day: "monday"
     commit-message:
       prefix: "chore(deps-cli)"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "cli"
+
+  - package-ecosystem: "npm"
+    directory: "/scripe-codegen"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore(deps-codegen)"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "codegen"
 
   - package-ecosystem: "npm"
     directory: "/scripe-studio"
@@ -15,6 +31,34 @@ updates:
       day: "monday"
     commit-message:
       prefix: "chore(deps-studio)"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "studio"
+
+  - package-ecosystem: "npm"
+    directory: "/scripe-studio/engine"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore(deps-studio-engine)"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "studio-engine"
+
+  - package-ecosystem: "npm"
+    directory: "/scripe-studio/ui"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore(deps-studio-ui)"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "studio-ui"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -23,3 +67,7 @@ updates:
       day: "monday"
     commit-message:
       prefix: "chore(ci)"
+    open-pull-requests-limit: 5
+    labels:
+      - "ci"
+      - "dependencies"

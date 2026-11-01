@@ -1,0 +1,38 @@
+name: Security & Audit
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '0 6 * * 1' # Run weekly on Monday at 06:00 UTC
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  audit-dependencies:
+    name: Audit Node Dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Audit CLI Dependencies
+        working-directory: scripe-cli
+        run: pnpm audit --audit-level=high || true
+
+      - name: Audit Studio Dependencies
+        working-directory: scripe-studio
+        run: pnpm audit --audit-level=high || true

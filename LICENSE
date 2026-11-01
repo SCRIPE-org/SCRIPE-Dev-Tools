@@ -1,0 +1,125 @@
+SCRIPE — Proprietary Software License Agreement
+Copyright (c) 2025-2026 Seif Moustafa. All Rights Reserved.
+
+================================================================================
+
+IMPORTANT: READ THIS LICENSE AGREEMENT CAREFULLY BEFORE USING THIS SOFTWARE.
+
+By accessing, downloading, installing, or using the SCRIPE developer tools
+and platform ("Software"), you agree to be bound by the terms of this License
+Agreement ("Agreement"). If you do not agree to these terms, do not use the Software.
+
+================================================================================
+
+1. GRANT OF LICENSE
+
+   Subject to the terms of this Agreement and payment of applicable license fees,
+   the Licensor grants you a limited, non-exclusive, non-transferable,
+   non-sublicensable, revocable license to:
+
+   a) Install and use the Software for your internal business operations.
+   b) Deploy the Software on servers you own or control.
+   c) Create derivative configurations (themes, modules) for your own use only.
+
+2. RESTRICTIONS
+
+   You may NOT:
+
+   a) Copy, modify, merge, or create derivative works of the Software's source
+      code, except as expressly permitted in Section 1.
+   b) Distribute, sublicense, lease, rent, sell, or otherwise transfer the
+      Software or any rights therein to any third party.
+   c) Reverse engineer, decompile, disassemble, or attempt to derive the source
+      code of the Software, except to the extent permitted by applicable law.
+   d) Remove, alter, or obscure any proprietary notices, labels, or marks on
+      the Software.
+   e) Use the Software to build a competing product or service.
+   f) Share, publish, or make the Software available on any public repository,
+      file-sharing service, or distribution platform.
+   g) Use the Software in any manner that violates applicable laws or regulations.
+
+3. OWNERSHIP
+
+   The Software, including all copies, modifications, and derivative works, is
+   the exclusive property of Seif Moustafa ("Licensor"). This Agreement does not
+   convey any ownership rights. All rights not expressly granted herein are
+   reserved by the Licensor.
+
+4. INTELLECTUAL PROPERTY
+
+   The Software, its architecture, source code, documentation, design, logos,
+   trade names, and all related intellectual property are and shall remain the
+   sole and exclusive property of the Licensor. No title or intellectual property
+   rights are transferred to you.
+
+5. CONFIDENTIALITY
+
+   The Software contains proprietary and confidential information. You agree to:
+
+   a) Maintain the confidentiality of the Software and its source code.
+   b) Not disclose any part of the Software to unauthorized parties.
+   c) Take reasonable precautions to prevent unauthorized access to the Software.
+
+6. SUPPORT AND UPDATES
+
+   a) The Licensor may, at its sole discretion, provide updates, patches, or
+      new versions of the Software.
+   b) Support terms, if any, are defined in a separate Support Agreement.
+   c) The Licensor is under no obligation to provide support, maintenance,
+      updates, or enhancements unless separately agreed upon.
+
+7. WARRANTY DISCLAIMER
+
+   THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. THE LICENSOR
+   DOES NOT WARRANT THAT THE SOFTWARE WILL BE ERROR-FREE, UNINTERRUPTED, OR
+   FREE OF HARMFUL COMPONENTS.
+
+8. LIMITATION OF LIABILITY
+
+   IN NO EVENT SHALL THE LICENSOR BE LIABLE FOR ANY INDIRECT, INCIDENTAL,
+   SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, INCLUDING BUT NOT LIMITED TO
+   LOSS OF PROFITS, DATA, BUSINESS OPPORTUNITIES, OR GOODWILL, ARISING OUT OF
+   OR IN CONNECTION WITH THIS AGREEMENT OR THE USE OF THE SOFTWARE, EVEN IF
+   ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+   THE LICENSOR'S TOTAL AGGREGATE LIABILITY SHALL NOT EXCEED THE AMOUNT PAID
+   BY YOU FOR THE SOFTWARE LICENSE IN THE TWELVE (12) MONTHS PRECEDING THE
+   CLAIM.
+
+9. TERMINATION
+
+   a) This Agreement is effective until terminated.
+   b) The Licensor may terminate this Agreement immediately if you breach any
+      term of this Agreement.
+   c) Upon termination, you must immediately cease all use of the Software and
+      destroy all copies in your possession or control.
+   d) Sections 2, 3, 4, 5, 7, 8, and 10 shall survive termination.
+
+10. GENERAL PROVISIONS
+
+    a) ENTIRE AGREEMENT: This Agreement constitutes the entire agreement between
+       the parties regarding the Software and supersedes all prior agreements.
+    b) SEVERABILITY: If any provision of this Agreement is found unenforceable,
+       the remaining provisions shall continue in full force and effect.
+    c) GOVERNING LAW: This Agreement shall be governed by and construed in
+       accordance with applicable laws, without regard to conflict of law
+       principles.
+    d) AMENDMENTS: This Agreement may only be amended by a written instrument
+       signed by both parties.
+    e) ASSIGNMENT: You may not assign or transfer this Agreement without the
+       prior written consent of the Licensor.
+
+================================================================================
+
+CONTACT
+
+For licensing inquiries, permissions, or questions:
+  Email: seif.moustafa516@gmail.com
+  GitHub: https://github.com/SCRIPE-org/SCRIPE-Dev-Tools
+
+================================================================================
+
+© 2025-2026 Seif Moustafa. All rights reserved.
+SCRIPE is a trademark of Seif Moustafa.

@@ -1,8 +1,8 @@
 ﻿# 🎨 SCRIPE Studio
 
-> **v3.5.0** — Enterprise Visual Developer Dashboard for the SCRIPE Platform
+> **v6.0.0** — Enterprise Visual Developer Dashboard for the SCRIPE Platform
 
-The command center for your entire SCRIPE ecosystem. Manage modules, run 110+ CLI commands, monitor builds, control dev/production servers, manage databases, and enforce security — all from a real-time, premium UI.
+The command center for your entire SCRIPE ecosystem. Manage modules, execute 176 CLI commands, monitor builds, inspect 22 visual routes, monitor builds, control dev/production servers, manage databases, and enforce security — all from a real-time, premium UI.
 
 ---
 

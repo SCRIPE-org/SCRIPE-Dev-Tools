@@ -1,12 +1,39 @@
-name: "💡 Dev Tools Generator / Command Proposal"
-description: Propose a new CLI generator command or Studio capability.
-title: "[CLI Feat]: "
-labels: ["cli", "devtools", "enhancement"]
+name: "💡 Dev Tools Feature / Generator Proposal"
+description: Propose a new CLI command, codegen template, or Studio dashboard capability.
+title: "[Feat]: "
+labels: ["enhancement", "devtools"]
 body:
-  - type: textarea
-    id: command_proposal
+  - type: dropdown
+    id: component
     attributes:
-      label: Proposed Command / Capability
-      placeholder: scripe new-job <Module> <JobName> ...
+      label: Target Component
+      options:
+        - scripe-cli (New Command or Workflow)
+        - "@scripe/codegen (New Tactical Template or DSL Feature)"
+        - scripe-studio (New Dashboard Route or Visual Tool)"
+        - "Agentic Skills & Capability Discovery"
     validations:
       required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What operational bottleneck, repetitive task, or architectural requirement does this address?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution & Syntax
+      description: Provide example CLI syntax, options, or UI layout.
+      placeholder: "scripe new-projection Venue CourtAvailability --from BookingCreated"
+    validations:
+      required: true
+
+  - type: textarea
+    id: architectural_impact
+    attributes:
+      label: Architectural Compliance
+      description: How does this proposal align with SCRIPE invariants (3-project backend, Result<T>, @core/ui/*)?
