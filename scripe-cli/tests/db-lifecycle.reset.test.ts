@@ -1,4 +1,39 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs")>();
+  return {
+    ...actual,
+    existsSync: (path: any) => {
+      const str = String(path);
+      if (str.includes(".Infrastructure") || str.includes("Modules") || str.includes("project.assets.json")) {
+        return true;
+      }
+      return actual.existsSync(path);
+    },
+    readdirSync: (path: any, options: any) => {
+      const str = String(path);
+      if (str.endsWith("Modules") || str.endsWith("Modules\\") || str.endsWith("Modules/")) {
+        if (options && options.withFileTypes) {
+          return [
+            { isDirectory: () => true, name: "Venue" },
+            { isDirectory: () => true, name: "Identity" }
+          ];
+        }
+        return ["Venue", "Identity"];
+      }
+      return actual.readdirSync(path, options);
+    },
+    statSync: (path: any, options: any) => {
+      const str = String(path);
+      if (str.includes("Modules") || str.includes(".Infrastructure")) {
+        return { isDirectory: () => true } as any;
+      }
+      return actual.statSync(path, options);
+    }
+  };
+});
+
 import * as ui from "../src/ui/index.js";
 import { dbResetCommand } from "../src/commands/db-lifecycle.js";
 
