@@ -19,6 +19,6 @@
     "build:codegen": "pnpm --filter @scripe/codegen build"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^10.0.6"
   }
 }
