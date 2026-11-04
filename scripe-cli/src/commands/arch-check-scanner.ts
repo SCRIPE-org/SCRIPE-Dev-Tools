@@ -52,7 +52,7 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "BE-034", "MO-001", "MO-002", "MO-005"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "BE-034", "BE-035", "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
@@ -884,13 +884,19 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const backendRoot = resolve(modulesDir, "..", "..");
   const entityNames = discoverAllEntityNames(backendRoot);
   const entityOwnership = discoverAllEntityOwnership(backendRoot);
-  let controllersDir = "";
-  for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
-    const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", moduleName);
-    if (existsSync(p1)) { controllersDir = p1; break; }
-    const p2 = join(backendRoot, "src", hostCandidate, "Controllers", moduleName);
-    if (existsSync(p2)) { controllersDir = p2; break; }
+  const controllerFolderNames = moduleName === "Identity"
+    ? [moduleName, "Auth", "Tenancy"]
+    : [moduleName];
+  const controllerDirs: string[] = [];
+  for (const folderName of controllerFolderNames) {
+    for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
+      const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", folderName);
+      if (existsSync(p1)) { controllerDirs.push(p1); break; }
+      const p2 = join(backendRoot, "src", hostCandidate, "Controllers", folderName);
+      if (existsSync(p2)) { controllerDirs.push(p2); break; }
+    }
   }
+  const controllersDir = controllerDirs[0] || "";
 
   if (!existsSync(domain))         violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Domain Project", message: `Missing ${moduleName}.Domain project`, fix: "Create Domain project with Entities/, Enums/, Events/, Interfaces/" });
   if (!existsSync(application))    violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Application Project", message: `Missing ${moduleName}.Application project`, fix: "Create Application project with Commands/, Queries/, DTOs/" });
@@ -1626,32 +1632,86 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     }
   }
 
-  // ── BE-027: Controller Pagination Guard ──
-  if (controllersDir && existsSync(controllersDir)) {
-    for (const file of findFiles(controllersDir, ".cs")) {
-      const content = readFileSync(file, "utf-8");
-      const lines = content.split(/\r?\n/);
-      let hasPageSizeParam = false;
-      lines.forEach(line => {
-        if (/\bint\s+pageSize\b/.test(line)) {
-          hasPageSizeParam = true;
+  // ── BE-027: Controller Pagination Guard & BE-035: Unified Idempotency / Thin Controller ──
+  const allControllerFiles = controllerDirs.flatMap(dir => existsSync(dir) ? findFiles(dir, ".cs") : []);
+  for (const file of allControllerFiles) {
+    const content = readFileSync(file, "utf-8");
+    const lines = content.split(/\r?\n/);
+
+    lines.forEach((line, idx) => {
+      if (/\bint\s+pageSize\b/.test(line)) {
+        // Scan forward until the next [Http...] attribute or end of file to verify this specific action guards pageSize
+        let actionSlice = "";
+        for (let j = idx; j < lines.length; j++) {
+          if (j > idx && /^\s*\[\s*Http(?:Get|Post|Put|Delete|Patch)\b/.test(lines[j])) {
+            break;
+          }
+          actionSlice += lines[j] + "\n";
         }
-      });
-      if (hasPageSizeParam) {
-        const hasGuard = /Math\.Min\(\s*pageSize\s*,\s*\d+\s*\)/.test(content) || /pageSize\s*>\s*\d+/.test(content);
+        const hasGuard =
+          /Math\.(?:Min|Clamp)\(\s*pageSize\b/.test(actionSlice) ||
+          /\bpageSize\s*>\s*\d+/.test(actionSlice);
         if (!hasGuard) {
           violations.push({
             id: vid(),
             severity: "warning",
             module: moduleName,
             rule: "BE-027: Controller Pagination Guard",
-            message: `Controller ${basename(file)} accepts pageSize but lacks a maximum bounding guard`,
+            message: `Controller ${basename(file)} (line ${idx + 1}) accepts pageSize but lacks a maximum bounding guard in that action`,
             file,
+            line: idx + 1,
             fix: "Add page size protection guard in controller action: pageSize = Math.Min(pageSize, 100);"
           });
         }
       }
-    }
+    });
+
+    // ── BE-035: Unified Idempotency Transport & Thin Controller Boundary (ADR-039) ──
+    lines.forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+      if (/Request\.Headers\[\s*["'](?:X-)?Idempotency-Key["']\s*\]/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Unified Idempotency Transport",
+          message: `Controller ${basename(file)} manually extracts Idempotency-Key from Request.Headers instead of using this.GetIdempotencyKey(...)`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "this.GetIdempotencyKey(request.IdempotencyKey, out var idempotencyError)",
+          fix: "Use ErrorResultExtensions.GetIdempotencyKey / GetIdempotencyKeyOrEmpty to support both Idempotency-Key and X-Idempotency-Key with format validation"
+        });
+      }
+      if (/\[\s*IdempotentEndpoint\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Unified Idempotency Transport",
+          message: `Controller ${basename(file)} uses retired [IdempotentEndpoint] attribute`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "Handler-level transactional idempotency with this.GetIdempotencyKey(...)",
+          fix: "Remove [IdempotentEndpoint] and enforce idempotency through the command handler and module idempotency store"
+        });
+      }
+      if (/\[\s*FromServices\s*\]\s*(?:global::)?(?:[\w.]+\.)?I\w*(?:Repository|UnitOfWork)\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-007: Controller Injection",
+          message: `Controller ${basename(file)} directly injects a Repository or UnitOfWork via [FromServices] (violates ADR-039 Thin Controller Standard)`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          fix: "Move persistence logic into an Application Command/Query handler and dispatch via ISender"
+        });
+      }
+    });
   }
 
   // ── BE-028: Exception Throwing in Handlers ──
@@ -1849,7 +1909,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   // BE-007: Controller dispatches only via ISender
 
-  if (controllersDir && existsSync(controllersDir)) {
+  if (allControllerFiles.length > 0) {
     const businessLogicPatterns = [
       /(?:_context|_dbContext|_repository|\.Set<\w+>\(\))\s*\.\s*(?:Where|Select|Any|First|Single)\s*\(/,
       /\.SaveChangesAsync/,
@@ -1858,7 +1918,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       /\.DeleteAsync\s*\(/,
       /\.RemoveRange\s*\(/
     ];
-    for (const file of findFiles(controllersDir, ".cs")) {
+    for (const file of allControllerFiles) {
       const content = readFileSync(file, "utf-8");
       if (content.includes("CQRS-EXCEPTION") || content.includes("ARCH-EXCEPTION")) continue;
 
@@ -1866,7 +1926,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       const unauthorizedInjections = [
         { pattern: /\breadonly\s+\w*DbContext\b/, name: "DbContext" },
         { pattern: /\breadonly\s+I\w*Repository\b/, name: "Repository" },
-        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|FileService\b)\w*Service\b/, name: "Service" }
+        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, name: "Service" }
       ];
       for (const injection of unauthorizedInjections) {
         if (injection.pattern.test(content)) {
