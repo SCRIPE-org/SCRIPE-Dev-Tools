@@ -9,10 +9,10 @@ import {
 } from "../src/commands/codegen-advanced.js";
 
 describe("generator catalog", () => {
-  it("lists 26 uniquely-identified generators with required fields declared", () => {
-    expect(GENERATOR_CATALOG).toHaveLength(26);
-    expect(new Set(GENERATOR_CATALOG.map((g) => g.id)).size).toBe(26);
-    for (const id of ["zod-schema", "zustand-store", "contract", "state-machine", "storybook", "e2e-spec", "evolve-entity"]) {
+  it("lists 27 uniquely-identified generators with required fields declared", () => {
+    expect(GENERATOR_CATALOG).toHaveLength(27);
+    expect(new Set(GENERATOR_CATALOG.map((g) => g.id)).size).toBe(27);
+    for (const id of ["zod-schema", "zustand-store", "contract", "state-machine", "storybook", "e2e-spec", "evolve-entity", "cqrs"]) {
       expect(GENERATOR_CATALOG.some((g) => g.id === id)).toBe(true);
     }
     for (const g of GENERATOR_CATALOG) {

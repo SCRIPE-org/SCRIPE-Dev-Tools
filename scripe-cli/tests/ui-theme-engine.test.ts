@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   listThemes,
   getTheme,
@@ -386,6 +389,24 @@ describe("SCRIPE UI Theme Engine", () => {
   });
 
   describe("Theme Persistence & Switching", () => {
+    let originalCwd: string;
+    let fixtureRoot: string;
+
+    beforeEach(() => {
+      originalCwd = process.cwd();
+      fixtureRoot = mkdtempSync(join(tmpdir(), "scripe-theme-persistence-"));
+      writeFileSync(
+        join(fixtureRoot, "scripe.config.json"),
+        JSON.stringify({ ui: { theme: "tri-material" } }, null, 2),
+      );
+      process.chdir(fixtureRoot);
+    });
+
+    afterEach(() => {
+      process.chdir(originalCwd);
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    });
+
     it("switches runtime theme and updates getActiveTheme()", () => {
       const { theme } = setActiveTheme(1);
       expect(theme.id).toBe("titanium-cyber");
@@ -402,6 +423,24 @@ describe("SCRIPE UI Theme Engine", () => {
   });
 
   describe("Theme Commands CLI Handlers", () => {
+    let originalCwd: string;
+    let fixtureRoot: string;
+
+    beforeEach(() => {
+      originalCwd = process.cwd();
+      fixtureRoot = mkdtempSync(join(tmpdir(), "scripe-theme-cmds-"));
+      writeFileSync(
+        join(fixtureRoot, "scripe.config.json"),
+        JSON.stringify({ ui: { theme: "tri-material" } }, null, 2),
+      );
+      process.chdir(fixtureRoot);
+    });
+
+    afterEach(() => {
+      process.chdir(originalCwd);
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    });
+
     it("themeListCommand outputs valid JSON when --json is provided", () => {
       const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
       themeListCommand({ json: true });

@@ -89,7 +89,7 @@ const TOGGLES: { key: keyof EnterpriseToggles; label: string; hint: string; capa
   { key: "auditTrail", label: "Full Audit Trail", hint: "CreatedBy/At, UpdatedBy/At, DeletedBy/At", capabilityId: "enterprise.auditTrail" },
   { key: "optimisticConcurrency", label: "RowVersion Concurrency", hint: "byte[] RowVersion -> 409 Conflict guard", capabilityId: "enterprise.optimisticConcurrency" },
   { key: "distributedLock", label: "Distributed Lock", hint: "IDistributedLockProvider critical section", capabilityId: "concurrency.distributedLock" },
-  { key: "idempotencyKey", label: "Idempotency Key", hint: "X-Idempotency-Key deduplication on POST", capabilityId: "concurrency.idempotentCommand" },
+  { key: "idempotencyKey", label: "Idempotency Key", hint: "Idempotency-Key header deduplication on mutating commands", capabilityId: "concurrency.idempotentCommand" },
 ];
 
 const ROLES = ["SuperAdmin", "TenantAdmin", "Manager", "Operator", "Viewer"] as const;

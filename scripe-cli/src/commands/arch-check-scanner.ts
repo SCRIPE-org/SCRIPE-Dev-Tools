@@ -1680,8 +1680,22 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
           file,
           line: idx + 1,
           actual: trimmed,
-          expected: "this.GetIdempotencyKey(request.IdempotencyKey, out var idempotencyError)",
+          expected: "this.GetIdempotencyKey(out var idempotencyKey) or ErrorResultExtensions.GetIdempotencyKey(this)",
           fix: "Use ErrorResultExtensions.GetIdempotencyKey / GetIdempotencyKeyOrEmpty to support both Idempotency-Key and X-Idempotency-Key with format validation"
+        });
+      }
+      if (/\brequest\.IdempotencyKey\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Request DTO IdempotencyKey Prohibited",
+          message: `Controller ${basename(file)} (line ${idx + 1}) accesses request.IdempotencyKey. Idempotency keys must be transported solely via HTTP header, never in the request body.`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "Header-only transport via this.GetIdempotencyKey() or ambient IdempotencyContext",
+          fix: "Remove IdempotencyKey from request body DTO and read from HTTP header"
         });
       }
       if (/\[\s*IdempotentEndpoint\b/.test(trimmed)) {
@@ -1811,6 +1825,93 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
             line: idx + 1,
             actual: trimmed,
             fix: "Implement IInvalidatesCache to specify cache prefixes to invalidate when data is mutated"
+          });
+        }
+      });
+    }
+  }
+
+  // ── BE-035: In-Module Command Idempotency Policy ──
+  const idempotencyCommandsDir = join(application, "Commands");
+  if (idempotencyCommandsDir && existsSync(idempotencyCommandsDir)) {
+    for (const file of findFiles(idempotencyCommandsDir, ".cs")) {
+      if (file.includes("Handler") || file.includes("Validator") || file.includes("Dto") || file.endsWith(".g.cs")) continue;
+      const content = readFileSync(file, "utf-8");
+      const commandMatch = content.match(/\bpublic\s+(?:sealed\s+)?(?:record|class)\s+(\w+)[^:]*:\s*[^{;]*\bICommand\b/);
+      if (commandMatch) {
+        const commandName = commandMatch[1];
+
+        const implementsIdempotent = /\bIIdempotentCommand\b/.test(content);
+        const naturalMatch = content.match(/\[\s*NaturallyIdempotent\s*\(\s*(".*?")\s*\)\s*\]/s);
+        const exemptMatch = content.match(/\[\s*IdempotencyExempt\s*\(\s*(".*?")\s*\)\s*\]/s);
+
+        if (!implementsIdempotent && !naturalMatch && !exemptMatch) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-035: Command Idempotency Policy",
+            message: `Mutating command '${commandName}' in ${basename(file)} lacks an explicit idempotency policy (must implement IIdempotentCommand, [NaturallyIdempotent], or [IdempotencyExempt])`,
+            file,
+            fix: "Implement IIdempotentCommand, or annotate with [NaturallyIdempotent(\"...\")] or [IdempotencyExempt(\"...\")] with non-empty justification"
+          });
+        } else if (naturalMatch || exemptMatch) {
+          const rawReason = (naturalMatch ? naturalMatch[1] : exemptMatch![1]).slice(1, -1).trim();
+          const boilerplate = /^(TODO|TBD|boilerplate|reason|none|n\/a|fixme)$/i;
+          if (!rawReason || rawReason.length < 10 || boilerplate.test(rawReason) || rawReason.toLowerCase().includes("todo") || rawReason.toLowerCase().includes("boilerplate")) {
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-035: Command Idempotency Policy",
+              message: `Command '${commandName}' in ${basename(file)} has boilerplate or insufficient idempotency justification: "${rawReason}"`,
+              file,
+              fix: "Provide a concrete architectural justification (at least 10 characters) explaining why this command is naturally idempotent or exempt"
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // ── BE-035: Request DTO IdempotencyKey Prohibited ──
+  if (application && existsSync(application)) {
+    for (const file of findFiles(application, ".cs")) {
+      if (file.includes("Migrations") || file.includes("obj") || file.includes("bin") || file.endsWith(".g.cs")) continue;
+      if (file.includes("Response") && !file.includes("Request")) continue;
+      const isDtoOrRequest = file.includes("DTO") || file.includes("Dto") || file.includes("Request") ||
+        /[\\/](?:DTOs|Dtos|Requests)[\\/]/.test(file);
+      if (!isDtoOrRequest) continue;
+
+      const content = readFileSync(file, "utf-8");
+      if (/\bICommand\b/.test(content)) continue;
+
+      let inResponse = false;
+      const lines = content.split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+        if (/\b(?:record|class)\s+\w*Response\b/.test(trimmed)) {
+          inResponse = true;
+        } else if (/\b(?:record|class)\s+\w*(?:Request|Dto|Command)\b/.test(trimmed)) {
+          inResponse = false;
+        }
+        if (inResponse) {
+          if (trimmed.includes(");") || trimmed.endsWith("}")) inResponse = false;
+          return;
+        }
+        if (/\bIdempotencyKey\b/.test(trimmed)) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-035: Request DTO IdempotencyKey Prohibited",
+            message: `Request DTO '${basename(file)}' (line ${idx + 1}) declares IdempotencyKey. Idempotency keys must be transported solely via HTTP header, never in the request body.`,
+            file,
+            line: idx + 1,
+            actual: trimmed,
+            expected: "Header-only transport via Idempotency-Key / X-Idempotency-Key",
+            fix: "Remove IdempotencyKey from request DTO and retrieve it via ambient IdempotencyContext in command pipeline"
           });
         }
       });
