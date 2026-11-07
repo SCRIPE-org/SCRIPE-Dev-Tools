@@ -1,4 +1,51 @@
 import { describe, it, expect, vi } from "vitest";
+
+const testModules = [
+  "Analytics", "CatalogPricing", "Communication", "Compliance",
+  "CRM", "CustomFields", "Entitlements", "Finance",
+  "Hrms", "Identity", "Integrations", "Marketplace",
+  "Media", "OrganizationCore", "PartyKernel", "Plugins",
+  "Venue", "WorkManagement"
+];
+
+vi.mock("fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs")>();
+  return {
+    ...actual,
+    existsSync: (path: any) => {
+      const str = String(path);
+      if (str.includes("Modules") || str.includes(".Infrastructure") || str.includes(".Domain") || str.includes("Entities")) {
+        return true;
+      }
+      return actual.existsSync(path);
+    },
+    readdirSync: (path: any, options: any) => {
+      const str = String(path);
+      if (str.endsWith("Modules") || str.endsWith("Modules\\") || str.endsWith("Modules/")) {
+        return testModules;
+      }
+      if (str.includes("Entities")) {
+        return ["SampleEntity.cs"];
+      }
+      return actual.readdirSync(path, options);
+    },
+    statSync: (path: any, options: any) => {
+      const str = String(path);
+      if (str.includes("Modules") || str.includes(".Infrastructure") || str.includes(".Domain")) {
+        return { isDirectory: () => true } as any;
+      }
+      return actual.statSync(path, options);
+    },
+    readFileSync: (path: any, options: any) => {
+      const str = String(path);
+      if (str.endsWith(".cs")) {
+        return "public class SampleEntity : AuditableEntity { public Guid TenantId { get; set; } }";
+      }
+      return actual.readFileSync(path, options);
+    }
+  };
+});
+
 import { outboxStatusCommand, outboxReplayCommand, outboxPurgeCommand } from "../src/commands/outbox.js";
 import { tenantVerifyCommand } from "../src/commands/enterprise.js";
 import { dbDiffCommand } from "../src/commands/db.js";
