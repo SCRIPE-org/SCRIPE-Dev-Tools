@@ -61,12 +61,6 @@ export async function generateBackendModule(
       // a single check here closes traversal/absolute-path injection for all of them.
       assertSafeName(moduleName, "module name");
       if (moduleOptions.entityName) assertSafeName(moduleOptions.entityName, "entity name");
-      if (moduleOptions.blueprint?.entities.some((entity) => entity.security?.idempotent === true)) {
-            throw new Error(
-                  "Blueprint requests durable idempotency, but the CLI has no module-owned receipt/fingerprint contract. " +
-                  "Define operation identity, fingerprint/version, receipt transaction/retention, replay authorization and side-effect policy before generation."
-            );
-      }
       const naming = createNamingContext(moduleName);
       const moduleDir = join(config.paths.backend.modulesDir, naming.name);
       const templatesDir = config.paths.cli.templatesDir;
@@ -76,6 +70,13 @@ export async function generateBackendModule(
       const withWebhooks = moduleOptions.withWebhooks === true; // default false
       const lookupProvider = moduleOptions.lookupProvider === true;
       const withCustomFields = moduleOptions.withCustomFields !== false; // default true
+
+      if (moduleOptions.blueprint?.entities?.some((e) => e.security?.idempotent === true)) {
+            throw new Error(
+                  "Blueprint requests durable idempotency, but the CLI has no module-owned receipt/fingerprint contract. " +
+                  "Define operation identity, fingerprint/version, receipt transaction/retention, replay authorization and side-effect policy before generation."
+            );
+      }
 
       // Resolve entity naming:
       // 1. Explicit --entity flag wins

@@ -58,6 +58,9 @@ public static class DependencyInjection
         // Register {{module.name}} context in the outbox processing registry
         services.AddOutboxProcessing<{{module.name}}DbContext>();
 
+        // Register {{module.name}} context for durable idempotency receipt management
+        services.AddModuleReceiptContext<{{module.name}}DbContext>("{{module.name}}");
+
         // Register UnitOfWork for {{module.name}} context
         services.AddScoped<I{{module.name}}UnitOfWork, {{module.name}}UnitOfWork>();
 

@@ -1,5 +1,6 @@
 using AstraFlow.Mediator;
 using Core.Application.Abstractions;
+using Core.Application.Idempotency;
 {{#if cacheable}}
 using Core.Application.Caching;
 {{/if}}
@@ -14,9 +15,11 @@ namespace {{module.name}}.Application.Commands;
 /// </summary>
 public sealed record Create{{entity.name}}Command(
 string Name,
-string? Description
-) : ICommand<string>, IRequireFeature{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+string? Description,
+string? IdempotencyKey = null
+) : ICommand<string>, IRequireFeature, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
 {
+    public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);
     public string RequiredFeatureName => "{{module.name}}.Enabled";
     {{#if cacheable}}
     public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
@@ -33,9 +36,12 @@ public sealed record Update{{entity.name}}Command(
 string Id,
 string Name,
 string? Description,
-bool IsActive
-) : ICommand, IRequireFeature{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+bool IsActive,
+string? RowVersion = null,
+string? IdempotencyKey = null
+) : ICommand, IRequireFeature, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
 {
+    public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);
     public string RequiredFeatureName => "{{module.name}}.Enabled";
     {{#if cacheable}}
     public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
@@ -48,8 +54,12 @@ bool IsActive
 /// <summary>
 /// Delete a {{entity.camelName}} (soft delete)
 /// </summary>
-public sealed record Delete{{entity.name}}Command(string Id) : ICommand, IRequireFeature{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+public sealed record Delete{{entity.name}}Command(
+    string Id,
+    string? IdempotencyKey = null
+) : ICommand, IRequireFeature, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
 {
+    public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);
     public string RequiredFeatureName => "{{module.name}}.Enabled";
     {{#if cacheable}}
     public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];

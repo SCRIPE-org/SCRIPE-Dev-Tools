@@ -376,6 +376,81 @@ function resolveEntityConfigurationFile(infraDir: string, module: string, entity
       return join(infraDir, `${module}.Infrastructure`, "Persistence", "Configurations", `${entity}Configuration.cs`);
 }
 
+export function evolveUpdateCommandSource(
+      source: string,
+      entity: string,
+      properties: ParsedProperty[]
+): { content: string; added: string[] } {
+      const regex = new RegExp(`(public\\s+(?:sealed\\s+)?record\\s+Update${entity}Command\\s*\\()([\\s\\S]*?)(\\)\\s*:\\s*[^{;]*)({[\\s\\S]*?}|;)`, "m");
+      const match = source.match(regex);
+      if (!match) return { content: source, added: [] };
+
+      const [fullMatch, prefix, paramsSection, inheritanceSection, bodySection] = match;
+      const existingParams = new Set(
+            [...paramsSection.matchAll(/([\w<>?,\[\]]+)\s+(\w+)(?:\s*=\s*[^,)]+)?/g)].map((m) => m[2])
+      );
+
+      const fresh = properties.filter((p) => !existingParams.has(p.name));
+      if (fresh.length === 0) return { content: source, added: [] };
+
+      const lines = paramsSection.split(",").map((p) => p.trim()).filter(Boolean);
+      const coreParams: string[] = [];
+      let rowVersionParam: string | null = null;
+      let idempotencyKeyParam: string | null = null;
+
+      for (const line of lines) {
+            if (/\b(?:RowVersion|ExpectedRowVersion)\b/.test(line)) {
+                  rowVersionParam = line;
+            } else if (/\bIdempotencyKey\b/.test(line)) {
+                  idempotencyKeyParam = line;
+            } else {
+                  coreParams.push(line);
+            }
+      }
+
+      if (!rowVersionParam) {
+            rowVersionParam = "string? RowVersion = null";
+      }
+      if (!idempotencyKeyParam) {
+            idempotencyKeyParam = "string? IdempotencyKey = null";
+      }
+
+      const newParams = fresh.map((p) => {
+            const type = p.isEnum ? `${entity}${p.name}` : p.csharpType;
+            return `${type} ${p.name}`;
+      });
+
+      const updatedParams = [...coreParams, ...newParams, rowVersionParam, idempotencyKeyParam].join(",\n    ");
+
+      let updatedInheritance = inheritanceSection;
+      if (!updatedInheritance.includes("IIdempotentCommand")) {
+            updatedInheritance = updatedInheritance.trimEnd() + ", IIdempotentCommand";
+      }
+
+      let updatedBody = bodySection;
+      if (updatedBody === ";") {
+            updatedBody = `\n{\n    public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);\n}\n`;
+      } else if (!updatedBody.includes("IdempotencyContext.ResolveAmbientKey")) {
+            const braceIdx = updatedBody.indexOf("{");
+            if (braceIdx >= 0) {
+                  updatedBody = updatedBody.slice(0, braceIdx + 1) +
+                        `\n    public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);` +
+                        updatedBody.slice(braceIdx + 1);
+            }
+      }
+
+      let updatedSource = source.replace(
+            fullMatch,
+            `${prefix}\n    ${updatedParams}\n) : ${updatedInheritance.replace(/^\)\s*:\s*/, "")}${updatedBody}`
+      );
+
+      if (!updatedSource.includes("Core.Application.Idempotency")) {
+            updatedSource = `using Core.Application.Idempotency;\n${updatedSource}`;
+      }
+
+      return { content: updatedSource, added: fresh.map((p) => p.name) };
+}
+
 export async function evolveEntityCommand(module: string, entity: string, opts: Common & { properties?: string }): Promise<void> {
       const config = loadConfig();
       const e = toPascalCase(entity);
@@ -384,18 +459,35 @@ export async function evolveEntityCommand(module: string, entity: string, opts: 
       const entityFile = join(infra, `${module}.Domain`, "Entities", `${e}.cs`);
       const configFile = resolveEntityConfigurationFile(infra, module, e);
       for (const f of [entityFile, configFile]) if (!existsSync(f)) throw new Error(`Not found: ${f}`);
-      const result = evolveEntitySource(readFileSync(entityFile, "utf-8"), readFileSync(configFile, "utf-8"), e, parseProperties(opts.properties));
+      const parsedProps = parseProperties(opts.properties);
+      const result = evolveEntitySource(readFileSync(entityFile, "utf-8"), readFileSync(configFile, "utf-8"), e, parsedProps);
       if (result.added.length === 0) { print.warn("All properties already exist - nothing to evolve"); return; }
+
+      const commandsFile1 = join(infra, `${module}.Application`, "Commands", `${e}Commands.cs`);
+      const commandsFile2 = join(infra, `${module}.Application`, "Commands", `Update${e}Command.cs`);
+      const commandFile = existsSync(commandsFile1) ? commandsFile1 : existsSync(commandsFile2) ? commandsFile2 : undefined;
+      let cmdResult: { content: string; added: string[] } | undefined;
+      if (commandFile) {
+            cmdResult = evolveUpdateCommandSource(readFileSync(commandFile, "utf-8"), e, parsedProps);
+      }
+
       if (opts.dryRun) {
             print.dryRunBanner();
             print.fileAction("MODIFY", entityFile, `+ ${result.added.join(", ")}`);
             print.fileAction("MODIFY", configFile);
+            if (commandFile && cmdResult && cmdResult.added.length > 0) {
+                  print.fileAction("MODIFY", commandFile, `+ ${cmdResult.added.join(", ")} (IIdempotentCommand + RowVersion preserved)`);
+            }
             return;
       }
       emitFile(entityFile, result.entity, "utf-8");
       emitFile(configFile, result.config, "utf-8");
       print.fileAction("MODIFY", entityFile, `+ ${result.added.join(", ")}`);
       print.fileAction("MODIFY", configFile);
+      if (commandFile && cmdResult && cmdResult.added.length > 0) {
+            emitFile(commandFile, cmdResult.content, "utf-8");
+            print.fileAction("MODIFY", commandFile, `+ ${cmdResult.added.join(", ")} (IIdempotentCommand + RowVersion preserved)`);
+      }
       print.done(`Evolved ${e}`);
       print.warn(`Next: scripe db add-migration Add${result.added.join("And")} -m ${module} && scripe db update -m ${module}`);
 }
@@ -421,7 +513,8 @@ const props = (required = false): CatalogField => ({ name: "properties", label: 
 
 export const GENERATOR_CATALOG: CatalogEntry[] = [
       { id: "module", command: "new-module", title: "Module", description: "Full-stack module skeleton (3 backend projects + frontend module); review conditional capabilities in docs/shared-foundations-generation.md", group: "Scaffold", fields: [{ name: "name", label: "Module name", kind: "identifier", required: true, placeholder: "Billing" }], preview: "dry-run" },
-      { id: "feature", command: "new-feature", title: "Feature (CRUD)", description: "Entity with 18 backend + 10 frontend files; CRUD defaults do not imply idempotency or multilingual search", group: "Scaffold", fields: [mod, ent, props(true)], preview: "dry-run" },
+      { id: "feature", command: "new-feature", title: "Feature (CRUD)", description: "Entity with 18 backend + 10 frontend files; generates IIdempotentCommand with ambient key resolution and RowVersion across Create, Update, and Delete commands", group: "Scaffold", fields: [mod, ent, props(true)], preview: "dry-run" },
+      { id: "cqrs", command: "new-cqrs", title: "CQRS Operation", description: "AstraFlow command/query + handler pair returning Result<T> with in-module idempotency policy", group: "Backend", fields: [mod, { name: "name", label: "Operation", kind: "identifier", required: true, placeholder: "ApproveBooking" }, props()], preview: "files" },
       { id: "event", command: "new-event", title: "Domain Event Contract", description: "Event record + logging handler only; Producer transaction and consequential consumer Inbox dedup are module-owned; see docs/shared-foundations-generation.md", group: "Backend", fields: [mod, { name: "name", label: "Event", kind: "identifier", required: true, placeholder: "InvoicePaid" }, props()], preview: "files" },
       { id: "spec", command: "new-spec", title: "Specification", description: "Basic Ardalis filters/projections; no derived multilingual/fuzzy index; see docs/shared-foundations-generation.md", group: "Backend", fields: [mod, ent, { name: "filter", label: "Filters", kind: "text", placeholder: "search,status,dateRange" }, { name: "asNoTracking", label: "AsNoTracking (Read-Only)", kind: "boolean" }, { name: "splitQuery", label: "AsSplitQuery", kind: "boolean" }], preview: "files" },
       { id: "validator", command: "new-validator", title: "Validator", description: "FluentValidation validator with property & async DB rules", group: "Backend", fields: [mod, { name: "command", label: "Command", kind: "identifier", required: true, placeholder: "CreateInvoice" }, props(), { name: "asyncUniqueCheck", label: "Async DB Uniqueness Check", kind: "boolean" }], preview: "files" },
@@ -457,6 +550,22 @@ export async function runGenerator(id: string, a: Record<string, string | boolea
       const normalizedArgs = { ...a };
       if (id === "contract" && normalizedArgs.name) {
             normalizedArgs.name = normalizeContractBaseName(String(normalizedArgs.name));
+      }
+      if (id === "cqrs") {
+            const { newCqrsCommand } = await import("./codegen-cqrs.js");
+            await newCqrsCommand(String(a.module ?? ""), String(a.name ?? ""), {
+                  type: (a.type as any) ?? "command",
+                  properties: a.properties ? String(a.properties) : undefined,
+                  returns: a.returns ? String(a.returns) : undefined,
+                  feature: a.feature ? String(a.feature) : undefined,
+                  rowVersion: Boolean(a.rowVersion),
+                  cacheInvalidate: Boolean(a.cacheInvalidate),
+                  idempotent: Boolean(a.idempotent),
+                  naturallyIdempotent: a.naturallyIdempotent ? String(a.naturallyIdempotent) : undefined,
+                  exempt: a.exempt ? String(a.exempt) : undefined,
+                  dryRun,
+            });
+            return;
       }
       if (id === "evolve-entity") {
             try {

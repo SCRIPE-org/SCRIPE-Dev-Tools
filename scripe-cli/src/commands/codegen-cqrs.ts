@@ -17,6 +17,9 @@ export interface NewCqrsOptions {
   feature?: string;           // Optional feature sub-folder under Commands/Queries
   rowVersion?: boolean;       // Include byte[] RowVersion (auto-enabled for Update*/Delete* commands)
   cacheInvalidate?: boolean;  // Implement IInvalidatesCache (auto-enabled for Create*/Update*/Delete* commands)
+  idempotent?: boolean;       // Implement IIdempotentCommand with ambient key resolution
+  naturallyIdempotent?: string; // Reason argument for [NaturallyIdempotent("reason")]
+  exempt?: string;            // Reason argument for [IdempotencyExempt("reason")]
   dryRun?: boolean;
   configOverride?: ResolvedConfig;
 }
@@ -54,7 +57,23 @@ export async function newCqrsCommand(
     props.push({ name: "RowVersion", type: "byte[]", required: true });
   }
 
-  const paramList = props.map((p) => `${p.type} ${p.name}`).join(", ");
+  // Idempotency Policy classification
+  const isExempt = opts.exempt !== undefined;
+  const isNatural = opts.naturallyIdempotent !== undefined;
+  const isIdempotent = !isQuery && !isExempt && !isNatural;
+
+  if (isIdempotent && !props.some((p) => p.name.toLowerCase() === "idempotencykey")) {
+    props.push({ name: "IdempotencyKey", type: "string?", required: false });
+  }
+
+  const paramList = props
+    .map((p) => {
+      if (p.name === "IdempotencyKey") return "string? IdempotencyKey = null";
+      if (p.name === "RowVersion" && p.type === "byte[]") return "byte[] RowVersion";
+      if (p.type.endsWith("?")) return `${p.type} ${p.name} = null`;
+      return `${p.type} ${p.name}`;
+    })
+    .join(", ");
 
   // Return type calculation
   let returnType = opts.returns?.trim();
@@ -96,24 +115,52 @@ namespace ${ns};
 public sealed record ${cleanName}(${paramList}) : IQuery<Result<${returnType}>>;
 `;
   } else {
+    let attribute = "";
+    if (opts.exempt !== undefined) {
+      const reason = (opts.exempt || "").trim();
+      if (reason.length < 10) {
+        throw new Error("A concrete architectural justification reason (at least 10 characters) is required for --exempt.");
+      }
+      attribute = `[IdempotencyExempt("${reason}")]\n`;
+    } else if (opts.naturallyIdempotent !== undefined) {
+      const reason = (opts.naturallyIdempotent || "").trim();
+      if (reason.length < 10) {
+        throw new Error("A concrete architectural justification reason (at least 10 characters) is required for --naturally-idempotent.");
+      }
+      attribute = `[NaturallyIdempotent("${reason}")]\n`;
+    }
+
     const baseInterface = isVoidResult ? "ICommand" : `ICommand<${returnType}>`;
-    const interfaces = needsCacheInvalidation ? `${baseInterface}, IInvalidatesCache` : baseInterface;
-    const recordBody = needsCacheInvalidation
-      ? `\n{\n    /// <summary>\n    /// Cache key prefixes invalidated when <see cref="${cleanName}"/> succeeds.\n    /// </summary>\n    public string[] CachePrefixesToInvalidate => ["${module.toLowerCase()}:"];\n}\n`
+    let interfaces = baseInterface;
+    if (needsCacheInvalidation) interfaces += ", IInvalidatesCache";
+    if (isIdempotent) interfaces += ", IIdempotentCommand";
+
+    const bodyMembers: string[] = [];
+    if (isIdempotent) {
+      bodyMembers.push("    public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);");
+    }
+    if (needsCacheInvalidation) {
+      bodyMembers.push(`    /// <summary>\n    /// Cache key prefixes invalidated when <see cref="${cleanName}"/> succeeds.\n    /// </summary>\n    public string[] CachePrefixesToInvalidate => ["${module.toLowerCase()}:"];`);
+    }
+
+    const recordBody = bodyMembers.length > 0
+      ? `\n{\n${bodyMembers.join("\n\n")}\n}\n`
       : ";\n";
 
+    const cacheUsing = needsCacheInvalidation ? "\nusing Core.Application.Caching;" : "";
     requestContent = `using System;
 using System.Collections.Generic;
 using AstraFlow.Mediator;
 using Core.Application.Abstractions;
 using Core.Application.Common;
+using Core.Application.Idempotency;${cacheUsing}
 
 namespace ${ns};
 
 /// <summary>
 /// ${cleanName} command.
 /// </summary>
-public sealed record ${cleanName}(${paramList}) : ${interfaces}${recordBody}`;
+${attribute}public sealed record ${cleanName}(${paramList}) : ${interfaces}${recordBody}`;
   }
 
   // 2. Handler Implementation
@@ -162,12 +209,20 @@ public sealed class ${cleanName}Handler : IRequestHandler<${cleanName}, ${handle
   // 3. Validator Implementation (for Commands)
   let validatorContent = "";
   if (validatorFile) {
-    const rules = props
-      .filter((p) => !p.type.endsWith("?"))
-      .map((p) => `        RuleFor(x => x.${p.name})\n            .NotEmpty().WithMessage("${p.name} is required.");`)
-      .join("\n\n");
+    const propertyRules = props
+      .filter((p) => !p.type.endsWith("?") && p.name !== "IdempotencyKey")
+      .map((p) => `        RuleFor(x => x.${p.name})\n            .NotEmpty().WithMessage("${p.name} is required.");`);
+
+    if (isIdempotent) {
+      propertyRules.push(
+        `        When(x => !string.IsNullOrEmpty(x.IdempotencyKey), () =>\n        {\n            RuleFor(x => x.IdempotencyKey)\n                .MaximumLength(IdempotencyConstants.MaxKeyLength);\n        });`
+      );
+    }
+
+    const rules = propertyRules.join("\n\n");
 
     validatorContent = `using System;
+using Core.Application.Idempotency;
 using FluentValidation;
 
 namespace ${ns};
@@ -227,4 +282,3 @@ ${rules || "        // Add validation rules here"}
     validatorContent: validatorContent || undefined,
   };
 }
-

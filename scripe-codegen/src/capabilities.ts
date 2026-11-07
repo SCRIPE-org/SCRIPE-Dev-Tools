@@ -193,10 +193,10 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     id: "concurrency.idempotentCommand",
     name: "Idempotent Commands",
     category: "concurrency",
-    supported: false,
-    status: "unsupported",
-    evidence: "Core.Infrastructure/Security/IdempotentEndpointAttribute.cs is cache-backed and has no durable module receipt/fingerprint contract.",
-    description: "Blueprint selection is refused until operation identity, canonical fingerprint/version, receipt transaction/retention and replay policy are module-owned."
+    supported: true,
+    status: "supported",
+    evidence: "Core.Application/Idempotency/IIdempotentCommand.cs and Core.Infrastructure/Database/ModuleReceiptContextExtensions.cs (services.AddModuleReceiptContext<TContext>(moduleName))",
+    description: "Emits IIdempotentCommand with ambient key resolution, RowVersion concurrency tokens, and durable receipt context registration."
   },
   "security.rowFilter.tenantOnly": {
     id: "security.rowFilter.tenantOnly",
