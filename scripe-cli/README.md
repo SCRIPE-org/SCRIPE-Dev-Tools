@@ -93,7 +93,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd`. All paths are r
 
 | Key | Purpose |
 |---|---|
-| `backend.solutionFile` | `.sln` file to wire new projects into |
+| `backend.solutionFile` | `.slnx` file to wire new projects into |
 | `backend.hostDir` | API host directory (`Program.cs`, `API.csproj`, `appsettings.json`) |
 | `frontend.appDir` | Next.js `src/app` for route page generation |
 | `frontend.localesDir` | Locale directory (currently unused, reserved for future i18n wiring) |

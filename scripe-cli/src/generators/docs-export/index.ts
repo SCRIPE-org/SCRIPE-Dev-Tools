@@ -53,8 +53,9 @@ async function main() {
       console.log("⚠️  Docs root directory not found.");
       process.exit(3);
     }
+    const SUPPORTED_LANGUAGES = new Set(['en', 'ar', 'de', 'es', 'fr', 'ru', 'zh']);
     const langs = fs.readdirSync(cfg.docsRoot, { withFileTypes: true })
-      .filter(d => d.isDirectory())
+      .filter(d => d.isDirectory() && SUPPORTED_LANGUAGES.has(d.name))
       .map(d => d.name);
     
     let anyFound = false;

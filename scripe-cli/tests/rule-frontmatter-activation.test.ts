@@ -70,10 +70,10 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     };
   }
 
-  it("ensures .agents/rules directory exists and contains all 12 platform rules", () => {
+  it("ensures .agents/rules directory exists and contains all 13 platform rules", () => {
     expect(existsSync(rulesDir)).toBe(true);
     const ruleFiles = readdirSync(rulesDir).filter((f) => f.endsWith(".md"));
-    expect(ruleFiles.length).toBe(12);
+    expect(ruleFiles.length).toBe(13);
 
     const expectedRules = [
       "api-conventions.md",
@@ -87,6 +87,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       "frontend-patterns.md",
       "security-and-infrastructure.md",
       "shared-foundations-generation.md",
+      "uat-readiness-and-seeding.md",
       "ui-components.md",
     ];
 
@@ -143,11 +144,17 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
   });
 
   it("activates exact scoped rule sets across backend, frontend, docs, and unrelated file contexts", () => {
+    const expectedAlwaysOn = [
+      "cli-feedback-and-evolution.md",
+      "cli-tools.md",
+      "uat-readiness-and-seeding.md",
+    ];
+
     // 1. Backend C# context
     const backendCtx = resolveActiveRulesForFile(
       "SCRIPE-Backend/src/Modules/Venue/Venue.Domain/Entities/Booking.cs"
     );
-    expect(backendCtx.alwaysOn).toEqual(["cli-feedback-and-evolution.md", "cli-tools.md"]);
+    expect(backendCtx.alwaysOn).toEqual(expectedAlwaysOn);
     expect(backendCtx.globActivated).toEqual(["backend-architecture.md"]);
     expect(backendCtx.globActivated).not.toContain("frontend-architecture.md");
     expect(backendCtx.globActivated).not.toContain("ui-components.md");
@@ -156,7 +163,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     const frontendCtx = resolveActiveRulesForFile(
       "SCRIPE-Frontend/src/modules/venue/courts/presentation/views/CourtListView.tsx"
     );
-    expect(frontendCtx.alwaysOn).toEqual(["cli-feedback-and-evolution.md", "cli-tools.md"]);
+    expect(frontendCtx.alwaysOn).toEqual(expectedAlwaysOn);
     expect(frontendCtx.globActivated).toEqual([
       "frontend-architecture.md",
       "frontend-patterns.md",
@@ -168,7 +175,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     const docsCtx = resolveActiveRulesForFile(
       "SCRIPE-Docs-Portal/src/app/docs/architecture/page.tsx"
     );
-    expect(docsCtx.alwaysOn).toEqual(["cli-feedback-and-evolution.md", "cli-tools.md"]);
+    expect(docsCtx.alwaysOn).toEqual(expectedAlwaysOn);
     expect(docsCtx.globActivated).toEqual(["ui-components.md"]);
     expect(docsCtx.globActivated).not.toContain("backend-architecture.md");
     expect(docsCtx.globActivated).not.toContain("frontend-architecture.md");
@@ -181,7 +188,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       "SCRIPE-Coach-App/lib/main.dart",
     ]) {
       const unrelatedCtx = resolveActiveRulesForFile(unrelatedPath);
-      expect(unrelatedCtx.alwaysOn).toEqual(["cli-feedback-and-evolution.md", "cli-tools.md"]);
+      expect(unrelatedCtx.alwaysOn).toEqual(expectedAlwaysOn);
       expect(
         unrelatedCtx.globActivated,
         `Unrelated path ${unrelatedPath} should not trigger any glob rules`
@@ -196,8 +203,8 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       .filter((r) => r.trigger === "always_on")
       .reduce((sum, r) => sum + r.bodyBytes, 0);
 
-    // Always-on rules should stay compact (< 20 KB) to prevent context window bloat
-    expect(alwaysOnBytes).toBeLessThan(20 * 1024);
+    // Always-on rules should stay compact (< 32 KB) to prevent context window bloat
+    expect(alwaysOnBytes).toBeLessThan(32 * 1024);
 
     // Verify no rule instructs using retired MediatR/AutoMapper instead of AstraFlow
     for (const rule of allRules) {

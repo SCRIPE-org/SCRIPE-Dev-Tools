@@ -64,12 +64,6 @@ export function renderFeature(
     throw new Error(`Entity "${entityName}" not found in blueprint "${bp.module.name}".`);
   }
   rejectUnknownCapabilityOptions(entitySpec, entityName);
-  if (entitySpec.security?.idempotent === true) {
-    throw new Error(
-      `Entity "${entityName}" requests durable idempotency, but the current generator has no module-owned receipt/fingerprint contract. ` +
-      "Define operation identity, fingerprint/version, receipt transaction/retention, replay authorization and side-effect policy before generating this capability."
-    );
-  }
 
   const moduleNaming = createNamingContext(bp.module.name);
   const entityNaming = createNamingContext(entitySpec.name);

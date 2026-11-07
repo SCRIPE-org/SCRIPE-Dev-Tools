@@ -52,7 +52,7 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "BE-034", "MO-001", "MO-002", "MO-005"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "BE-034", "BE-035", "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
@@ -884,13 +884,19 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const backendRoot = resolve(modulesDir, "..", "..");
   const entityNames = discoverAllEntityNames(backendRoot);
   const entityOwnership = discoverAllEntityOwnership(backendRoot);
-  let controllersDir = "";
-  for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
-    const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", moduleName);
-    if (existsSync(p1)) { controllersDir = p1; break; }
-    const p2 = join(backendRoot, "src", hostCandidate, "Controllers", moduleName);
-    if (existsSync(p2)) { controllersDir = p2; break; }
+  const controllerFolderNames = moduleName === "Identity"
+    ? [moduleName, "Auth", "Tenancy"]
+    : [moduleName];
+  const controllerDirs: string[] = [];
+  for (const folderName of controllerFolderNames) {
+    for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
+      const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", folderName);
+      if (existsSync(p1)) { controllerDirs.push(p1); break; }
+      const p2 = join(backendRoot, "src", hostCandidate, "Controllers", folderName);
+      if (existsSync(p2)) { controllerDirs.push(p2); break; }
+    }
   }
+  const controllersDir = controllerDirs[0] || "";
 
   if (!existsSync(domain))         violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Domain Project", message: `Missing ${moduleName}.Domain project`, fix: "Create Domain project with Entities/, Enums/, Events/, Interfaces/" });
   if (!existsSync(application))    violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Application Project", message: `Missing ${moduleName}.Application project`, fix: "Create Application project with Commands/, Queries/, DTOs/" });
@@ -1626,32 +1632,100 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     }
   }
 
-  // ── BE-027: Controller Pagination Guard ──
-  if (controllersDir && existsSync(controllersDir)) {
-    for (const file of findFiles(controllersDir, ".cs")) {
-      const content = readFileSync(file, "utf-8");
-      const lines = content.split(/\r?\n/);
-      let hasPageSizeParam = false;
-      lines.forEach(line => {
-        if (/\bint\s+pageSize\b/.test(line)) {
-          hasPageSizeParam = true;
+  // ── BE-027: Controller Pagination Guard & BE-035: Unified Idempotency / Thin Controller ──
+  const allControllerFiles = controllerDirs.flatMap(dir => existsSync(dir) ? findFiles(dir, ".cs") : []);
+  for (const file of allControllerFiles) {
+    const content = readFileSync(file, "utf-8");
+    const lines = content.split(/\r?\n/);
+
+    lines.forEach((line, idx) => {
+      if (/\bint\s+pageSize\b/.test(line)) {
+        // Scan forward until the next [Http...] attribute or end of file to verify this specific action guards pageSize
+        let actionSlice = "";
+        for (let j = idx; j < lines.length; j++) {
+          if (j > idx && /^\s*\[\s*Http(?:Get|Post|Put|Delete|Patch)\b/.test(lines[j])) {
+            break;
+          }
+          actionSlice += lines[j] + "\n";
         }
-      });
-      if (hasPageSizeParam) {
-        const hasGuard = /Math\.Min\(\s*pageSize\s*,\s*\d+\s*\)/.test(content) || /pageSize\s*>\s*\d+/.test(content);
+        const hasGuard =
+          /Math\.(?:Min|Clamp)\(\s*pageSize\b/.test(actionSlice) ||
+          /\bpageSize\s*>\s*\d+/.test(actionSlice);
         if (!hasGuard) {
           violations.push({
             id: vid(),
             severity: "warning",
             module: moduleName,
             rule: "BE-027: Controller Pagination Guard",
-            message: `Controller ${basename(file)} accepts pageSize but lacks a maximum bounding guard`,
+            message: `Controller ${basename(file)} (line ${idx + 1}) accepts pageSize but lacks a maximum bounding guard in that action`,
             file,
+            line: idx + 1,
             fix: "Add page size protection guard in controller action: pageSize = Math.Min(pageSize, 100);"
           });
         }
       }
-    }
+    });
+
+    // ── BE-035: Unified Idempotency Transport & Thin Controller Boundary (ADR-039) ──
+    lines.forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+      if (/Request\.Headers\[\s*["'](?:X-)?Idempotency-Key["']\s*\]/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Unified Idempotency Transport",
+          message: `Controller ${basename(file)} manually extracts Idempotency-Key from Request.Headers instead of using this.GetIdempotencyKey(...)`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "this.GetIdempotencyKey(out var idempotencyKey) or ErrorResultExtensions.GetIdempotencyKey(this)",
+          fix: "Use ErrorResultExtensions.GetIdempotencyKey / GetIdempotencyKeyOrEmpty to support both Idempotency-Key and X-Idempotency-Key with format validation"
+        });
+      }
+      if (/\brequest\.IdempotencyKey\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Request DTO IdempotencyKey Prohibited",
+          message: `Controller ${basename(file)} (line ${idx + 1}) accesses request.IdempotencyKey. Idempotency keys must be transported solely via HTTP header, never in the request body.`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "Header-only transport via this.GetIdempotencyKey() or ambient IdempotencyContext",
+          fix: "Remove IdempotencyKey from request body DTO and read from HTTP header"
+        });
+      }
+      if (/\[\s*IdempotentEndpoint\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Unified Idempotency Transport",
+          message: `Controller ${basename(file)} uses retired [IdempotentEndpoint] attribute`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "Handler-level transactional idempotency with this.GetIdempotencyKey(...)",
+          fix: "Remove [IdempotentEndpoint] and enforce idempotency through the command handler and module idempotency store"
+        });
+      }
+      if (/\[\s*FromServices\s*\]\s*(?:global::)?(?:[\w.]+\.)?I\w*(?:Repository|UnitOfWork)\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-007: Controller Injection",
+          message: `Controller ${basename(file)} directly injects a Repository or UnitOfWork via [FromServices] (violates ADR-039 Thin Controller Standard)`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          fix: "Move persistence logic into an Application Command/Query handler and dispatch via ISender"
+        });
+      }
+    });
   }
 
   // ── BE-028: Exception Throwing in Handlers ──
@@ -1757,6 +1831,93 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     }
   }
 
+  // ── BE-035: In-Module Command Idempotency Policy ──
+  const idempotencyCommandsDir = join(application, "Commands");
+  if (idempotencyCommandsDir && existsSync(idempotencyCommandsDir)) {
+    for (const file of findFiles(idempotencyCommandsDir, ".cs")) {
+      if (file.includes("Handler") || file.includes("Validator") || file.includes("Dto") || file.endsWith(".g.cs")) continue;
+      const content = readFileSync(file, "utf-8");
+      const commandMatch = content.match(/\bpublic\s+(?:sealed\s+)?(?:record|class)\s+(\w+)[^:]*:\s*[^{;]*\bICommand\b/);
+      if (commandMatch) {
+        const commandName = commandMatch[1];
+
+        const implementsIdempotent = /\bIIdempotentCommand\b/.test(content);
+        const naturalMatch = content.match(/\[\s*NaturallyIdempotent\s*\(\s*(".*?")\s*\)\s*\]/s);
+        const exemptMatch = content.match(/\[\s*IdempotencyExempt\s*\(\s*(".*?")\s*\)\s*\]/s);
+
+        if (!implementsIdempotent && !naturalMatch && !exemptMatch) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-035: Command Idempotency Policy",
+            message: `Mutating command '${commandName}' in ${basename(file)} lacks an explicit idempotency policy (must implement IIdempotentCommand, [NaturallyIdempotent], or [IdempotencyExempt])`,
+            file,
+            fix: "Implement IIdempotentCommand, or annotate with [NaturallyIdempotent(\"...\")] or [IdempotencyExempt(\"...\")] with non-empty justification"
+          });
+        } else if (naturalMatch || exemptMatch) {
+          const rawReason = (naturalMatch ? naturalMatch[1] : exemptMatch![1]).slice(1, -1).trim();
+          const boilerplate = /^(TODO|TBD|boilerplate|reason|none|n\/a|fixme)$/i;
+          if (!rawReason || rawReason.length < 10 || boilerplate.test(rawReason) || rawReason.toLowerCase().includes("todo") || rawReason.toLowerCase().includes("boilerplate")) {
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-035: Command Idempotency Policy",
+              message: `Command '${commandName}' in ${basename(file)} has boilerplate or insufficient idempotency justification: "${rawReason}"`,
+              file,
+              fix: "Provide a concrete architectural justification (at least 10 characters) explaining why this command is naturally idempotent or exempt"
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // ── BE-035: Request DTO IdempotencyKey Prohibited ──
+  if (application && existsSync(application)) {
+    for (const file of findFiles(application, ".cs")) {
+      if (file.includes("Migrations") || file.includes("obj") || file.includes("bin") || file.endsWith(".g.cs")) continue;
+      if (file.includes("Response") && !file.includes("Request")) continue;
+      const isDtoOrRequest = file.includes("DTO") || file.includes("Dto") || file.includes("Request") ||
+        /[\\/](?:DTOs|Dtos|Requests)[\\/]/.test(file);
+      if (!isDtoOrRequest) continue;
+
+      const content = readFileSync(file, "utf-8");
+      if (/\bICommand\b/.test(content)) continue;
+
+      let inResponse = false;
+      const lines = content.split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+        if (/\b(?:record|class)\s+\w*Response\b/.test(trimmed)) {
+          inResponse = true;
+        } else if (/\b(?:record|class)\s+\w*(?:Request|Dto|Command)\b/.test(trimmed)) {
+          inResponse = false;
+        }
+        if (inResponse) {
+          if (trimmed.includes(");") || trimmed.endsWith("}")) inResponse = false;
+          return;
+        }
+        if (/\bIdempotencyKey\b/.test(trimmed)) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-035: Request DTO IdempotencyKey Prohibited",
+            message: `Request DTO '${basename(file)}' (line ${idx + 1}) declares IdempotencyKey. Idempotency keys must be transported solely via HTTP header, never in the request body.`,
+            file,
+            line: idx + 1,
+            actual: trimmed,
+            expected: "Header-only transport via Idempotency-Key / X-Idempotency-Key",
+            fix: "Remove IdempotencyKey from request DTO and retrieve it via ambient IdempotencyContext in command pipeline"
+          });
+        }
+      });
+    }
+  }
+
   // ── BE-032: Public Member XML Documentation ──
   for (const file of csFiles) {
     if (file.includes("Migrations") || file.includes("obj") || file.includes("bin") || file.endsWith(".g.cs")) continue;
@@ -1849,7 +2010,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   // BE-007: Controller dispatches only via ISender
 
-  if (controllersDir && existsSync(controllersDir)) {
+  if (allControllerFiles.length > 0) {
     const businessLogicPatterns = [
       /(?:_context|_dbContext|_repository|\.Set<\w+>\(\))\s*\.\s*(?:Where|Select|Any|First|Single)\s*\(/,
       /\.SaveChangesAsync/,
@@ -1858,7 +2019,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       /\.DeleteAsync\s*\(/,
       /\.RemoveRange\s*\(/
     ];
-    for (const file of findFiles(controllersDir, ".cs")) {
+    for (const file of allControllerFiles) {
       const content = readFileSync(file, "utf-8");
       if (content.includes("CQRS-EXCEPTION") || content.includes("ARCH-EXCEPTION")) continue;
 
@@ -1866,7 +2027,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       const unauthorizedInjections = [
         { pattern: /\breadonly\s+\w*DbContext\b/, name: "DbContext" },
         { pattern: /\breadonly\s+I\w*Repository\b/, name: "Repository" },
-        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|FileService\b)\w*Service\b/, name: "Service" }
+        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, name: "Service" }
       ];
       for (const injection of unauthorizedInjections) {
         if (injection.pattern.test(content)) {
