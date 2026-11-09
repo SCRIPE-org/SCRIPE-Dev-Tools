@@ -25,6 +25,10 @@ export type {
 } from "./engine/types";
 
 export { getEnginePort } from "./engine/http";
+export type {
+  AstraFlowStatus, AstraFlowCommandSpec, AstraFlowRunRequest, AstraFlowPreview,
+  AstraFlowDoctorCheck, AstraFlowBaseline,
+} from "./engine/astraflow-client";
 
 import { configClient } from "./engine/config-client";
 import { commandsClient } from "./engine/commands-client";
@@ -35,6 +39,7 @@ import { generatorsClient } from "./engine/generators-client";
 import { diagnosticsClient } from "./engine/diagnostics-client";
 import { enterpriseClient } from "./engine/enterprise-client";
 import { docsClient } from "./engine/docs-client";
+import { astraflowClient } from "./engine/astraflow-client";
 
 /**
  * Unified engine API — composed from 9 domain-specific clients.
@@ -50,4 +55,5 @@ export const engineApi = {
   ...diagnosticsClient,
   ...enterpriseClient,
   ...docsClient,
+  ...astraflowClient,
 };

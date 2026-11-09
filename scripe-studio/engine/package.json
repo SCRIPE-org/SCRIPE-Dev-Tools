@@ -1,13 +1,13 @@
 {
   "name": "@scripe/studio-engine",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "private": true,
   "description": "SCRIPE Studio Engine — CLI executor, WebSocket server, process manager",
   "type": "module",
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "tsc",
-    "test": "npm run build && node --test dist/security.test.js",
+    "test": "npm run build && node --test dist/security.test.js dist/astraflow.controller.test.js",
     "start": "node dist/server.js"
   },
   "dependencies": {

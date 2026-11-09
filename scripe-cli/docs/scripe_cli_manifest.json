@@ -1,18 +1,18 @@
 {
   "version": "5.1.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-11-09T10:10:59.093Z",
-  "totalNamespaces": 105,
-  "totalLeafCommands": 176,
+  "generatedAt": "2026-11-09T14:01:51.739Z",
+  "totalNamespaces": 106,
+  "totalLeafCommands": 193,
   "tierCounts": {
-    "READ_ONLY": 104,
+    "READ_ONLY": 114,
     "GENERATIVE_MUTATING": 34,
-    "OPERATIONAL_MUTATING": 30,
+    "OPERATIONAL_MUTATING": 37,
     "DESTRUCTIVE": 8
   },
   "statusCounts": {
     "REGISTERED": 71,
-    "TESTED": 32,
+    "TESTED": 49,
     "VERIFIED": 22,
     "DOCUMENTED": 47,
     "KNOWN_STUB": 2,
@@ -22,9 +22,9 @@
     "Diagnostics & Introspection": 49,
     "Code Generation": 29,
     "Quality & Verification": 8,
+    "Infrastructure & Operations": 29,
     "Enterprise & Environment": 16,
     "Build & Dev": 14,
-    "Infrastructure & Operations": 12,
     "Cryptographic Lifecycle": 6,
     "Database": 21,
     "Documentation": 13,
@@ -256,6 +256,668 @@
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Quality & Verification"
+    },
+    {
+      "id": "scripe_astraflow_baseline",
+      "name": "baseline",
+      "fullName": "scripe astraflow baseline",
+      "namespace": "astraflow",
+      "description": "Save a JSON report as a named baseline (.scripe/astraflow/baselines)",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "description": "Baseline name (default: baseline)",
+          "required": false,
+          "variadic": false
+        },
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_baselines",
+      "name": "baselines",
+      "fullName": "scripe astraflow baselines",
+      "namespace": "astraflow",
+      "description": "List saved baselines",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_compare",
+      "name": "compare",
+      "fullName": "scripe astraflow compare",
+      "namespace": "astraflow",
+      "description": "Report now and diff against a saved baseline",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "description": "Baseline name (default: baseline)",
+          "required": false,
+          "variadic": false
+        },
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | text (default: summary)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--fail-on-change",
+          "long": "--fail-on-change",
+          "description": "Exit 1 when anything was added or removed (CI gate)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_diff",
+      "name": "diff",
+      "fullName": "scripe astraflow diff",
+      "namespace": "astraflow",
+      "description": "Diff two AstraFlow JSON reports",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "before",
+          "description": "Earlier report (json)",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "after",
+          "description": "Later report (json)",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_doctor",
+      "name": "doctor",
+      "fullName": "scripe astraflow doctor",
+      "namespace": "astraflow",
+      "description": "Check the CLI, package family lockstep, central package management and generator isolation",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_export",
+      "name": "export",
+      "fullName": "scripe astraflow export",
+      "namespace": "astraflow",
+      "description": "Write every report format, both graph formats, scan and validate to a folder",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "--out <dir>",
+          "long": "--out",
+          "description": "Output folder (default: reports/astraflow/<timestamp>)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_graph",
+      "name": "graph",
+      "fullName": "scripe astraflow graph",
+      "namespace": "astraflow",
+      "description": "Export the handler/mapping graph",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "--format <fmt>",
+          "long": "--format",
+          "description": "mermaid | dot",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--direction <dir>",
+          "long": "--direction",
+          "description": "TB | LR",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--cluster",
+          "long": "--cluster",
+          "description": "Cluster nodes by module",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_inspect",
+      "name": "inspect",
+      "fullName": "scripe astraflow inspect",
+      "namespace": "astraflow",
+      "description": "Inspect handlers, notifications, mappings or projections",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "target",
+          "description": "handlers|notifications|mappings|projections and/or a path (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "--detail",
+          "long": "--detail",
+          "description": "Include detailed rows",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | sarif | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_install",
+      "name": "install",
+      "fullName": "scripe astraflow install",
+      "namespace": "astraflow",
+      "description": "Install AstraFlow.Cli (version pinned in Directory.Packages.props by default)",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--tool-version <v>",
+          "long": "--tool-version",
+          "description": "Install a specific version instead of the pinned one",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_report",
+      "name": "report",
+      "fullName": "scripe astraflow report",
+      "namespace": "astraflow",
+      "description": "Generate a full AstraFlow report",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | sarif | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_run",
+      "name": "run",
+      "fullName": "scripe astraflow run",
+      "namespace": "astraflow",
+      "description": "Run any raw AstraFlow CLI command: scripe astraflow run -- <args>",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "args",
+          "description": "Raw arguments forwarded to astraflow",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_scan",
+      "name": "scan",
+      "fullName": "scripe astraflow scan",
+      "namespace": "astraflow",
+      "description": "Scan for MediatR / AutoMapper usage that can migrate to AstraFlow",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_status",
+      "name": "status",
+      "fullName": "scripe astraflow status",
+      "namespace": "astraflow",
+      "description": "Show installed vs pinned AstraFlow CLI version",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_uninstall",
+      "name": "uninstall",
+      "fullName": "scripe astraflow uninstall",
+      "namespace": "astraflow",
+      "description": "Uninstall AstraFlow.Cli",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_update",
+      "name": "update",
+      "fullName": "scripe astraflow update",
+      "namespace": "astraflow",
+      "description": "Update AstraFlow.Cli to the pinned (or given) version",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--tool-version <v>",
+          "long": "--tool-version",
+          "description": "Target version",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_validate",
+      "name": "validate",
+      "fullName": "scripe astraflow validate",
+      "namespace": "astraflow",
+      "description": "Validate AstraFlow registrations and mapping plans",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | sarif | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_versions",
+      "name": "versions",
+      "fullName": "scripe astraflow versions",
+      "namespace": "astraflow",
+      "description": "List the pinned AstraFlow package family versions",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
     },
     {
       "id": "scripe_audit",

@@ -26,6 +26,7 @@ import {
   Building2,
   BookOpen,
   Palette,
+  Workflow,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -65,6 +66,7 @@ const navGroups: NavGroup[] = [
       { href: "/environment", label: "Environment", icon: KeyRound },
       { href: "/crypto", label: "Cryptography", icon: ShieldCheck },
       { href: "/packages", label: "Packages", icon: Package },
+      { href: "/astraflow", label: "AstraFlow", icon: Workflow },
     ],
   },
   {

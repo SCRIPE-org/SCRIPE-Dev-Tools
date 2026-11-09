@@ -125,6 +125,12 @@ function determineSafetyTier(fullName: string, name: string): CommandEntry["safe
     "scripe crypto rotate",
     "scripe crypto rewrap",
     "scripe studio",
+    "scripe astraflow install",
+    "scripe astraflow update",
+    "scripe astraflow uninstall",
+    "scripe astraflow baseline",
+    "scripe astraflow export",
+    "scripe astraflow run",
   ];
   if (operationalCommands.some(cmd => fullName.startsWith(cmd))) {
     return "OPERATIONAL_MUTATING";
@@ -219,6 +225,7 @@ function determineStatus(fullName: string): { status: ImplementationStatus; limi
     "scripe audit",
     "scripe validate-locales",
     "scripe dev",
+    "scripe astraflow",
   ];
   if (testedPrefixes.some(p => fullName.startsWith(p))) {
     return { status: "TESTED" };
@@ -266,6 +273,9 @@ function determineRegistrar(fullName: string): string {
   }
   if (fullName.startsWith("scripe check") || fullName.startsWith("scripe arch-check") || fullName.startsWith("scripe test") || fullName.startsWith("scripe lint") || fullName.startsWith("scripe format") || fullName.startsWith("scripe e2e") || fullName.startsWith("scripe storybook") || fullName.startsWith("scripe analyze")) {
     return "Quality & Verification";
+  }
+  if (fullName.startsWith("scripe astraflow")) {
+    return "Infrastructure & Operations";
   }
   if (fullName.startsWith("scripe docker") || fullName.startsWith("scripe release") || fullName.startsWith("scripe health") || fullName.startsWith("scripe logs") || fullName.startsWith("scripe config")) {
     return "Infrastructure & Operations";
