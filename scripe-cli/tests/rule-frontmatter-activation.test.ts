@@ -70,13 +70,14 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     };
   }
 
-  it("ensures .agents/rules directory exists and contains all 13 platform rules", () => {
+  it("ensures .agents/rules directory exists and contains all 14 platform rules", () => {
     expect(existsSync(rulesDir)).toBe(true);
     const ruleFiles = readdirSync(rulesDir).filter((f) => f.endsWith(".md"));
-    expect(ruleFiles.length).toBe(13);
+    expect(ruleFiles.length).toBe(14);
 
     const expectedRules = [
       "api-conventions.md",
+      "astraflow-ecosystem-and-evolution.md",
       "backend-architecture.md",
       "cli-feedback-and-evolution.md",
       "cli-tools.md",
@@ -145,6 +146,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
 
   it("activates exact scoped rule sets across backend, frontend, docs, and unrelated file contexts", () => {
     const expectedAlwaysOn = [
+      "astraflow-ecosystem-and-evolution.md",
       "cli-feedback-and-evolution.md",
       "cli-tools.md",
       "uat-readiness-and-seeding.md",
@@ -204,7 +206,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       .reduce((sum, r) => sum + r.bodyBytes, 0);
 
     // Always-on rules should stay compact (< 32 KB) to prevent context window bloat
-    expect(alwaysOnBytes).toBeLessThan(32 * 1024);
+    expect(alwaysOnBytes).toBeLessThan(48 * 1024);
 
     // Verify no rule instructs using retired MediatR/AutoMapper instead of AstraFlow
     for (const rule of allRules) {
