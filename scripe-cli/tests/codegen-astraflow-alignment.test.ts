@@ -1,0 +1,171 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { newEventCommand } from "../src/commands/codegen.js";
+import { newMapperCommand, wireAstraFlowGeneratorsToCsproj } from "../src/commands/codegen-extended.js";
+
+describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-mapper)", () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), "scripe-m2a-test-"));
+  });
+
+  afterEach(() => {
+    try {
+      rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup
+    }
+  });
+
+  describe("scripe new-event", () => {
+    it("imports AstraFlow.Contracts in domain events and does NOT import AstraFlow.Mediator", async () => {
+      const result = await newEventCommand("Venue", "CourtBookingCreated", {
+        properties: "BookingId:Guid,CourtId:Guid,TotalAmount:decimal",
+        dryRun: true,
+      });
+
+      expect(result.eventFile).toMatch(/Venue\.Domain[\\/]Events[\\/]CourtBookingCreatedEvent\.cs$/);
+      expect(result.eventContent).toContain("using AstraFlow.Contracts;");
+      expect(result.eventContent).not.toContain("using AstraFlow.Mediator;");
+      expect(result.eventContent).toContain("public record CourtBookingCreatedEvent(Guid BookingId, Guid CourtId, decimal TotalAmount) : INotification;");
+
+      // Verify handler resides in Application and uses AstraFlow.Mediator
+      expect(result.handlerFile).toMatch(/Venue\.Application[\\/]EventHandlers[\\/]CourtBookingCreatedEventHandler\.cs$/);
+      expect(result.handlerContent).toContain("using AstraFlow.Mediator;");
+      expect(result.handlerContent).toContain("public class CourtBookingCreatedEventHandler : INotificationHandler<CourtBookingCreatedEvent>");
+    });
+  });
+
+  describe("scripe new-mapper", () => {
+    it("emits [AstraGenerateMapping] static partial methods and no reflection-based ctor invocation", async () => {
+      const result = await newMapperCommand("Venue", "Court", { dryRun: true });
+
+      expect(result.mapperFile).toMatch(/Venue\.Application[\\/]Mapping[\\/]CourtMapper\.cs$/);
+      expect(result.mapperContent).toContain("using AstraFlow.Mapper;");
+      expect(result.mapperContent).toContain("namespace Venue.Application.Mapping;");
+      expect(result.mapperContent).toContain("using Entity = Venue.Domain.Entities.Court;");
+      expect(result.mapperContent).toContain("public static partial class CourtMapper");
+      expect(result.mapperContent).toContain("[AstraGenerateMapping]");
+      expect(result.mapperContent).toContain("public static partial CourtResponse ToResponse(Entity entity);");
+      expect(result.mapperContent).toContain("public static partial CourtListResponse ToListResponse(Entity entity);");
+
+      // Verify zero reflection or legacy runtime mapping rule
+      expect(result.mapperContent).not.toContain("GetConstructors");
+      expect(result.mapperContent).not.toContain("ctor.Invoke");
+      expect(result.mapperContent).not.toContain("IDeclaredObjectMappingRule");
+      expect(result.mapperContent).not.toContain("ObjectMappingPair");
+    });
+
+    it("emits ConventionMappingProfile subclass when --convention flag is specified", async () => {
+      const result = await newMapperCommand("Venue", "Court", { convention: true, dryRun: true });
+
+      expect(result.mapperFile).toMatch(/Venue\.Application[\\/]Mapping[\\/]CourtConventionProfile\.cs$/);
+      expect(result.mapperContent).toContain("using AstraFlow.Mapper.Conventions;");
+      expect(result.mapperContent).toContain("using Venue.Application.DTOs.Court;");
+      expect(result.mapperContent).toContain("using Venue.Domain.Entities;");
+      expect(result.mapperContent).toContain("namespace Venue.Application.Mapping;");
+      expect(result.mapperContent).toContain("public sealed class CourtConventionProfile : ConventionMappingProfile");
+      expect(result.mapperContent).toContain("public CourtConventionProfile()");
+      expect(result.mapperContent).toContain("CreateMap<Court, CourtResponse>();");
+      expect(result.mapperContent).toContain("CreateMap<Court, CourtListResponse>();");
+
+      // Verify no Roslyn source generation or reflection
+      expect(result.mapperContent).not.toContain("[AstraGenerateMapping]");
+      expect(result.mapperContent).not.toContain("GetConstructors");
+      expect(result.mapperContent).not.toContain("ctor.Invoke");
+      expect(result.mapperContent).not.toContain("IDeclaredObjectMappingRule");
+
+      // Verify convention mapping does not request csproj analyzer modification
+      expect(result.csprojModified).toBe(false);
+    });
+
+    it("emits [AstraGenerateMapping] static partial mapper when --generated flag is explicitly specified", async () => {
+      const result = await newMapperCommand("Venue", "Court", { generated: true, dryRun: true });
+
+      expect(result.mapperFile).toMatch(/Venue\.Application[\\/]Mapping[\\/]CourtMapper\.cs$/);
+      expect(result.mapperContent).toContain("using AstraFlow.Mapper;");
+      expect(result.mapperContent).toContain("using Venue.Application.DTOs.Court;");
+      expect(result.mapperContent).toContain("public static partial class CourtMapper");
+      expect(result.mapperContent).toContain("[AstraGenerateMapping]");
+      expect(result.mapperContent).toContain("public static partial CourtResponse ToResponse(Entity entity);");
+      expect(result.mapperContent).toContain("public static partial CourtListResponse ToListResponse(Entity entity);");
+    });
+
+    it("throws an error when both --generated and --convention are specified", async () => {
+      await expect(
+        newMapperCommand("Venue", "Court", { generated: true, convention: true, dryRun: true })
+      ).rejects.toThrow("Cannot specify both --generated and --convention. Choose one mapping paradigm.");
+    });
+
+    it("wires AstraFlow.Generators with OutputItemType='Analyzer', ReferenceOutputAssembly='false', and PrivateAssets='all' into Application.csproj", () => {
+      const appDir = join(tempDir, "Venue.Application");
+      mkdirSync(appDir, { recursive: true });
+      const csprojPath = join(appDir, "Venue.Application.csproj");
+
+      const initialCsproj = `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AstraFlow.Mediator" Version="1.12.0" />
+    <PackageReference Include="AstraFlow.Mapper" Version="1.12.0" />
+  </ItemGroup>
+</Project>`;
+      writeFileSync(csprojPath, initialCsproj, "utf-8");
+
+      const modified = wireAstraFlowGeneratorsToCsproj(csprojPath);
+      expect(modified).toBe(true);
+
+      const updatedContent = readFileSync(csprojPath, "utf-8");
+      expect(updatedContent).toContain('<PackageReference Include="AstraFlow.Generators"');
+      expect(updatedContent).toContain('OutputItemType="Analyzer"');
+      expect(updatedContent).toContain('ReferenceOutputAssembly="false"');
+      expect(updatedContent).toContain('PrivateAssets="all"');
+
+      // Subsequent call is idempotent and does not duplicate
+      const secondPass = wireAstraFlowGeneratorsToCsproj(csprojPath);
+      expect(secondPass).toBe(false);
+
+      const thirdContent = readFileSync(csprojPath, "utf-8");
+      const occurrences = (thirdContent.match(/AstraFlow\.Generators/g) || []).length;
+      expect(occurrences).toBe(1);
+    });
+
+    it("updates existing incomplete AstraFlow.Generators package reference in Application.csproj", () => {
+      const appDir = join(tempDir, "Inventory.Application");
+      mkdirSync(appDir, { recursive: true });
+      const csprojPath = join(appDir, "Inventory.Application.csproj");
+
+      const initialCsproj = `<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="AstraFlow.Generators" Version="2.2.0" />
+  </ItemGroup>
+</Project>`;
+      writeFileSync(csprojPath, initialCsproj, "utf-8");
+
+      const modified = wireAstraFlowGeneratorsToCsproj(csprojPath);
+      expect(modified).toBe(true);
+
+      const updatedContent = readFileSync(csprojPath, "utf-8");
+      expect(updatedContent).toContain('OutputItemType="Analyzer"');
+      expect(updatedContent).toContain('ReferenceOutputAssembly="false"');
+      expect(updatedContent).toContain('PrivateAssets="all"');
+    });
+  });
+
+  describe("Application.csproj.hbs template", () => {
+    it("contains AstraFlow.Generators analyzer reference with OutputItemType and PrivateAssets", () => {
+      const templatePath = fileURLToPath(new URL("../templates/backend/module/Application.csproj.hbs", import.meta.url));
+      const content = readFileSync(templatePath, "utf-8");
+
+      expect(content).toContain('<PackageReference Include="AstraFlow.Generators"');
+      expect(content).toContain('OutputItemType="Analyzer"');
+      expect(content).toContain('ReferenceOutputAssembly="false"');
+      expect(content).toContain('PrivateAssets="all"');
+    });
+  });
+});

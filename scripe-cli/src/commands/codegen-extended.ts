@@ -5,7 +5,7 @@
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { readFileSync, existsSync } from "fs";
+import { readFileSync, writeFileSync, existsSync } from "fs";
 import { emitFile } from "../utils/emit.js";
 import { join } from "path";
 import * as print from "../utils/printer.js";
@@ -94,100 +94,143 @@ ${propLines}
 
 // ── Mapper Generator ──
 
+export interface MapperGenerationResult {
+  mapperFile: string;
+  mapperContent: string;
+  appCsprojPath: string;
+  csprojModified: boolean;
+}
+
+export function wireAstraFlowGeneratorsToCsproj(csprojPath: string): boolean {
+  if (!existsSync(csprojPath)) return false;
+  let content = readFileSync(csprojPath, "utf-8");
+  const packageRef = '    <PackageReference Include="AstraFlow.Generators" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />';
+
+  if (content.includes("AstraFlow.Generators")) {
+    if (
+      content.includes('OutputItemType="Analyzer"') &&
+      content.includes('ReferenceOutputAssembly="false"') &&
+      content.includes('PrivateAssets="all"')
+    ) {
+      return false;
+    }
+    content = content.replace(
+      /<PackageReference\s+Include="AstraFlow\.Generators"[\s\S]*?(?:\/>|<\/PackageReference>)/g,
+      packageRef.trim()
+    );
+    writeFileSync(csprojPath, content, "utf-8");
+    return true;
+  }
+
+  const lastItemGroupIdx = content.lastIndexOf("</ItemGroup>");
+  const nl = content.includes("\r\n") ? "\r\n" : "\n";
+  if (lastItemGroupIdx !== -1) {
+    content = content.slice(0, lastItemGroupIdx) + packageRef + nl + "  " + content.slice(lastItemGroupIdx);
+  } else {
+    const closingProjectIdx = content.lastIndexOf("</Project>");
+    if (closingProjectIdx !== -1) {
+      content = content.slice(0, closingProjectIdx) + `  <ItemGroup>${nl}${packageRef}${nl}  </ItemGroup>${nl}` + content.slice(closingProjectIdx);
+    } else {
+      content += `${nl}<ItemGroup>${nl}${packageRef}${nl}</ItemGroup>${nl}`;
+    }
+  }
+
+  writeFileSync(csprojPath, content, "utf-8");
+  return true;
+}
+
+export interface NewMapperOptions {
+  dryRun?: boolean;
+  generated?: boolean;
+  convention?: boolean;
+}
+
 export async function newMapperCommand(
   module: string, entity: string,
-  opts: { dryRun?: boolean }
-): Promise<void> {
-  const config = loadConfig();
-  const file = join(config.paths.backend.modulesDir, module, `${module}.Application`, "Mapping", `${entity}MappingRule.cs`);
+  opts: NewMapperOptions = {}
+): Promise<MapperGenerationResult> {
+  if (opts.generated && opts.convention) {
+    throw new Error("Cannot specify both --generated and --convention. Choose one mapping paradigm.");
+  }
 
-  const content = `using AstraFlow.Mapper;
+  const isConvention = Boolean(opts.convention);
+  const config = loadConfig();
+  const fileName = isConvention ? `${entity}ConventionProfile.cs` : `${entity}Mapper.cs`;
+  const mapperFile = join(config.paths.backend.modulesDir, module, `${module}.Application`, "Mapping", fileName);
+  const appCsprojPath = join(config.paths.backend.modulesDir, module, `${module}.Application`, `${module}.Application.csproj`);
+
+  let mapperContent: string;
+  if (isConvention) {
+    mapperContent = `using AstraFlow.Mapper.Conventions;
+using ${module}.Application.DTOs.${entity};
+using ${module}.Domain.Entities;
+
+namespace ${module}.Application.Mapping;
+
+public sealed class ${entity}ConventionProfile : ConventionMappingProfile
+{
+    public ${entity}ConventionProfile()
+    {
+        CreateMap<${entity}, ${entity}Response>();
+        CreateMap<${entity}, ${entity}ListResponse>();
+    }
+}
+`;
+  } else {
+    mapperContent = `using AstraFlow.Mapper;
 using ${module}.Application.DTOs.${entity};
 
 namespace ${module}.Application.Mapping;
 
 using Entity = ${module}.Domain.Entities.${entity};
 
-public sealed class ${entity}MappingRule : IDeclaredObjectMappingRule
+public static partial class ${entity}Mapper
 {
-    private static readonly ObjectMappingPair[] MappingPairs =
-    [
-        ObjectMappingPair.Create<Entity, ${entity}Response>(),
-        ObjectMappingPair.Create<Entity, ${entity}ListResponse>()
-    ];
+    [AstraGenerateMapping]
+    public static partial ${entity}Response ToResponse(Entity entity);
 
-    private readonly SecureIdMapper _ids;
-
-    public ${entity}MappingRule(SecureIdMapper ids)
-    {
-        _ids = ids;
-    }
-
-    public IReadOnlyCollection<ObjectMappingPair> DeclaredMappings => MappingPairs;
-
-    public bool CanMap(Type sourceType, Type destinationType) =>
-        MappingPairs.Any(pair => pair.SourceType == sourceType && pair.DestinationType == destinationType);
-
-    public object? Map(object? source, Type destinationType, IMapper mapper)
-    {
-        if (source is not Entity entity)
-        {
-            return null;
-        }
-
-        if (destinationType == typeof(${entity}Response) || destinationType == typeof(${entity}ListResponse))
-        {
-            return BuildDto(destinationType, entity);
-        }
-
-        throw new InvalidOperationException(
-            $"No ${entity} mapping from '{source.GetType().FullName}' to '{destinationType.FullName}'.");
-    }
-
-    /// <summary>
-    /// Builds a DTO through its widest constructor: parameters are bound by name (case-insensitive)
-    /// to entity properties. "id" is encrypted via SecureIdMapper, enums become strings and the
-    /// audit timestamp falls back between ModifiedAt/UpdatedAt.
-    /// </summary>
-    private object BuildDto(Type dtoType, Entity entity)
-    {
-        var ctor = dtoType.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
-        var entityType = typeof(Entity);
-        var args = ctor.GetParameters().Select(p =>
-        {
-            if (string.Equals(p.Name, "id", StringComparison.OrdinalIgnoreCase))
-            {
-                return (object?)_ids.Encrypt(entity.Id);
-            }
-
-            var property = entityType.GetProperty(p.Name!, System.Reflection.BindingFlags.IgnoreCase | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
-                ?? (string.Equals(p.Name, "modifiedAt", StringComparison.OrdinalIgnoreCase) ? entityType.GetProperty("UpdatedAt") : null);
-            var value = property?.GetValue(entity);
-            if (value is not null && p.ParameterType == typeof(string) && value is not string)
-            {
-                return value.ToString();
-            }
-
-            return value ?? (p.ParameterType.IsValueType && Nullable.GetUnderlyingType(p.ParameterType) is null
-                ? Activator.CreateInstance(p.ParameterType)
-                : null);
-        }).ToArray();
-
-        return ctor.Invoke(args);
-    }
+    [AstraGenerateMapping]
+    public static partial ${entity}ListResponse ToListResponse(Entity entity);
 }
 `;
+  }
+
+  let csprojNeedsUpdate = false;
+  if (!isConvention && existsSync(appCsprojPath)) {
+    const currentCsproj = readFileSync(appCsprojPath, "utf-8");
+    csprojNeedsUpdate = !currentCsproj.includes("AstraFlow.Generators") ||
+      !currentCsproj.includes('OutputItemType="Analyzer"') ||
+      !currentCsproj.includes('ReferenceOutputAssembly="false"') ||
+      !currentCsproj.includes('PrivateAssets="all"');
+  }
 
   if (opts.dryRun) {
     print.dryRunBanner();
-    print.fileAction("CREATE", file);
-    return;
+    print.fileAction("CREATE", mapperFile);
+    if (!isConvention && existsSync(appCsprojPath) && csprojNeedsUpdate) {
+      print.fileAction("MODIFY", appCsprojPath);
+    }
+    return { mapperFile, mapperContent, appCsprojPath, csprojModified: csprojNeedsUpdate };
   }
 
-  ensureDir(file);
-  emitFile(file, content, "utf-8");
-  print.done(`Created ${entity}MappingRule mapper`);
-  print.fileAction("CREATE", file);
+  ensureDir(mapperFile);
+  emitFile(mapperFile, mapperContent, "utf-8");
+  if (isConvention) {
+    print.done(`Created ${entity}ConventionProfile convention mapping profile`);
+  } else {
+    print.done(`Created ${entity}Mapper source-generated mapper`);
+  }
+  print.fileAction("CREATE", mapperFile);
+
+  let csprojModified = false;
+  if (!isConvention && existsSync(appCsprojPath)) {
+    csprojModified = wireAstraFlowGeneratorsToCsproj(appCsprojPath);
+    if (csprojModified) {
+      print.fileAction("MODIFY", appCsprojPath);
+    }
+  }
+
+  return { mapperFile, mapperContent, appCsprojPath, csprojModified };
 }
 
 // ── Repository Generator ──

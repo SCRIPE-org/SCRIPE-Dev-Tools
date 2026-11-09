@@ -31,7 +31,7 @@ export function registerCodegenCommands(program: Command): void {
     .argument("<module>", "Module name").argument("<event>", "Event name (e.g., UserCreated)")
     .option("-p, --properties <props>", 'Properties (e.g., "UserId:Guid,Email:string")')
     .option("--dry-run", "Preview files")
-    .action((m, e, o) => newEventCommand(m, e, o));
+    .action(async (m, e, o) => { await newEventCommand(m, e, o); });
 
   program.command("new-spec").description("Generate a basic Ardalis Specification. This does not imply a multilingual/fuzzy index or lookup security policy; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")
@@ -81,10 +81,12 @@ export function registerCodegenCommands(program: Command): void {
     .option("--dry-run", "Preview files")
     .action((m, e, o) => newDtoCommand(m, e, o));
 
-  program.command("new-mapper").description("Generate explicit mapper rule for an entity")
+  program.command("new-mapper").description("Generate mapping strategy for an entity (Roslyn [AstraGenerateMapping] or ConventionMappingProfile)")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")
+    .option("--generated", "Generate compile-time static partial mapper with [AstraGenerateMapping] (default)")
+    .option("--convention", "Generate AstraFlow ConventionMappingProfile subclass")
     .option("--dry-run", "Preview files")
-    .action((m, e, o) => newMapperCommand(m, e, o));
+    .action(async (m, e, o) => { await newMapperCommand(m, e, o); });
 
   program.command("new-repository").description("Generate repository interface + implementation. Tenant scope, searchable-field FLS and bounded lookup policy stay with the module; see docs/shared-foundations-generation.md.")
     .argument("<module>", "Module name").argument("<entity>", "Entity name")

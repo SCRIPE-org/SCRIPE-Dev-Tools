@@ -287,7 +287,7 @@ function determineRegistrar(fullName: string): string {
 
 export function generateManifest(): ManifestOutput {
   const program = new Command();
-  program.name("scripe").version("5.0.0");
+  program.name("scripe").version("5.1.0");
 
   registerDocsCommands(program);
   registerStudioCommand(program);
@@ -418,7 +418,7 @@ export function generateManifest(): ManifestOutput {
   }
 
   return {
-    version: "5.0.0",
+    version: "5.1.0",
     schemaVersion: "6.0.0",
     generatedAt: new Date().toISOString(),
     totalNamespaces: topLevelNamespaces.size,

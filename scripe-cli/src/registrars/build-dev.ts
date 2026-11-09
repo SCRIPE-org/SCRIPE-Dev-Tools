@@ -11,6 +11,7 @@ import { validatePortNumber } from "../utils/runner.js";
 import chalk from "chalk";
 
 import { loadConfig } from "../config/scripe-config.js";
+import { buildBackendCommand, buildBackendWithRetry } from "../commands/build.js";
 
 export function registerBuildDevCommands(program: Command): void {
   // ── Build ──
@@ -19,23 +20,7 @@ export function registerBuildDevCommands(program: Command): void {
     .option("--release", "Build in Release configuration")
     .option("--no-restore", "Skip implicit restore")
     .action(async (opts: Record<string, unknown>) => {
-      const { ensureRestore } = await import("../utils/resolve-environment.js");
-      const { executeWithTelemetry } = await import("../ui/index.js");
-      ensureRestore();
-      const backendConfig = loadConfig().paths.backend;
-      const args = ["build", backendConfig.solutionFile, "--nologo"];
-      if (opts.release) args.push("-c", "Release");
-      if (opts.restore === false) args.push("--no-restore");
-
-      const res = await executeWithTelemetry({
-        title: "SCRIPE Backend Solution Compilation",
-        command: "dotnet",
-        args,
-        mode: "dotnet-build",
-        cwd: backendConfig.root,
-        totalEstimatedSteps: 24,
-      });
-      if (!res.ok) process.exit(res.exitCode);
+      await buildBackendCommand(opts);
     });
 
   build.command("frontend").description("Next.js production build")
@@ -84,22 +69,10 @@ export function registerBuildDevCommands(program: Command): void {
   build.command("all").description("Build backend, frontend, and docs with unified telemetry")
     .option("--release", "Build backend in Release configuration")
     .action(async (opts: Record<string, unknown>) => {
-      const { ensureRestore } = await import("../utils/resolve-environment.js");
-      const { executeWithTelemetry } = await import("../ui/index.js");
-      ensureRestore();
-      const backendConfig = loadConfig().paths.backend;
-      const beArgs = ["build", backendConfig.solutionFile, "--nologo"];
-      if (opts.release) beArgs.push("-c", "Release");
-
-      const beRes = await executeWithTelemetry({
-        title: "SCRIPE Backend Solution Compilation",
-        command: "dotnet",
-        args: beArgs,
-        mode: "dotnet-build",
-        cwd: backendConfig.root,
-        totalEstimatedSteps: 24,
-      });
+      const beRes = await buildBackendWithRetry({ release: opts.release as boolean });
       if (!beRes.ok) process.exit(beRes.exitCode);
+
+      const { executeWithTelemetry } = await import("../ui/index.js");
 
       const feRes = await executeWithTelemetry({
         title: "SCRIPE Frontend Production Build (Turbopack)",

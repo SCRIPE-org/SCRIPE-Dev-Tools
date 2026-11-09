@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * SCRIPE CLI v5.0 — Enterprise Platform Management
+ * SCRIPE CLI v5.1 — Enterprise Platform Management
  *
  * 176 commands across 11 categories.
  * Architecture: Each category has its own registrar in src/registrars/.
@@ -64,10 +64,10 @@ const program = new Command();
 program
   .name("scripe")
   .description(
-    chalk.bold("🚀 SCRIPE CLI v5.0") +
+    chalk.bold("🚀 SCRIPE CLI v5.1") +
     ` — Enterprise platform management (${totalCommands} commands)`
   )
-  .version("5.0.0")
+  .version("5.1.0")
   .option("--show-errors", "Display detailed diagnostic boxes and exception traces on failure")
   .option("--no-warnings", "Suppress warning diagnostic callout boxes")
   .option("--no-errors", "Suppress error diagnostic callout boxes")

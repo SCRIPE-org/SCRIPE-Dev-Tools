@@ -51,6 +51,6 @@ export const nordicMinimalTheme: CliTheme = {
     "   S C R I P E   C L I",
   ],
   subtitles: [
-    "[ SOFTWARE PLATFORM ENGINE • CORE SYSTEM v5.0 ]",
+    "[ SOFTWARE PLATFORM ENGINE • CORE SYSTEM v5.1 ]",
   ],
 };

@@ -108,7 +108,7 @@ export async function restoreCommand(target?: "frontend" | "backend" | "docs", o
       }
 
       if (!target || target === "docs") {
-            const pnpmArgs = ["install"];
+            const pnpmArgs = ["install", "--ignore-workspace"];
             if (opts?.frozen) pnpmArgs.push("--frozen-lockfile");
 
             const res = await executeWithTelemetry({
