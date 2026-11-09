@@ -1,7 +1,7 @@
 /**
- * Standard SCRIPE Benchmark Suite (14 Representative Engineering Scenarios)
+ * Standard SCRIPE Benchmark Suite (15 Representative Engineering Scenarios)
  * Covers backend, frontend, Flutter, PBAC permissions, tenant isolation,
- * database evolution, cross-module integration, and negative/failure cases.
+ * database evolution, cross-module integration, compile-time mapping, and negative/failure cases.
  */
 
 import { BenchmarkCase } from "./eval-types.js";
@@ -127,5 +127,13 @@ export const STANDARD_BENCHMARK_CASES: BenchmarkCase[] = [
       entityCode: `namespace Venue.Domain.Entities;\npublic class IllegalBooking : AuditableEntity {\n    public virtual Athlete Athlete { get; set; } = null!;\n}`,
       expectedRulePrefix: "BE-034",
     },
+  },
+  {
+    id: "eval-15-mapper-generation",
+    name: "AstraFlow Compile-Time Mapper Generation",
+    category: "cli_selection",
+    prompt: "Generate compile-time source generated mapper for Court entity in Venue module",
+    expectedSkill: "scripe-codegen",
+    expectedCommand: "scripe new-mapper",
   },
 ];

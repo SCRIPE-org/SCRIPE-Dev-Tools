@@ -1,10 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Command } from "commander";
 import { newEventCommand } from "../src/commands/codegen.js";
 import { newMapperCommand, wireAstraFlowGeneratorsToCsproj } from "../src/commands/codegen-extended.js";
+import { registerCodegenCommands } from "../src/registrars/codegen.js";
+import { generateManifest } from "../scripts/export-manifest.js";
 
 describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-mapper)", () => {
   let tempDir: string;
@@ -166,6 +169,77 @@ describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-ma
       expect(content).toContain('OutputItemType="Analyzer"');
       expect(content).toContain('ReferenceOutputAssembly="false"');
       expect(content).toContain('PrivateAssets="all"');
+    });
+  });
+
+  describe("scripe new-mapper CLI Registration & Options Parity", () => {
+    it("registers --generated and --convention flags on Commander new-mapper command", () => {
+      const program = new Command();
+      registerCodegenCommands(program);
+
+      const cmd = program.commands.find((c) => c.name() === "new-mapper");
+      expect(cmd).toBeDefined();
+
+      const options = cmd!.options.map((o) => o.long);
+      expect(options).toContain("--generated");
+      expect(options).toContain("--convention");
+      expect(options).toContain("--dry-run");
+    });
+
+    it("reflects --generated and --convention options in live manifest", () => {
+      const manifest = generateManifest();
+      const mapperCmd = manifest.commands.find((c) => c.id === "scripe_new-mapper");
+      expect(mapperCmd).toBeDefined();
+
+      const optionFlags = mapperCmd!.options.map((o) => o.long);
+      expect(optionFlags).toContain("--generated");
+      expect(optionFlags).toContain("--convention");
+      expect(optionFlags).toContain("--dry-run");
+    });
+  });
+
+  describe("scripe new-event Layer Decoupling & Registration", () => {
+    it("registers new-event with properties option and module/event arguments in Commander", () => {
+      const program = new Command();
+      registerCodegenCommands(program);
+
+      const cmd = program.commands.find((c) => c.name() === "new-event");
+      expect(cmd).toBeDefined();
+
+      const args = (cmd as any)._args.map((a: any) => a.name());
+      expect(args).toEqual(["module", "event"]);
+
+      const hasPropertiesOption = cmd!.options.some(
+        (o) => o.short === "-p" && o.long === "--properties"
+      );
+      expect(hasPropertiesOption).toBe(true);
+
+      const hasDryRunOption = cmd!.options.some(
+        (o) => o.long === "--dry-run"
+      );
+      expect(hasDryRunOption).toBe(true);
+    });
+
+    it("verifies Domain.csproj.hbs template does NOT reference AstraFlow.Mediator", () => {
+      const templatePath = fileURLToPath(new URL("../templates/backend/module/Domain.csproj.hbs", import.meta.url));
+      if (existsSync(templatePath)) {
+        const content = readFileSync(templatePath, "utf-8");
+        expect(content).not.toContain("AstraFlow.Mediator");
+        expect(content).toContain("Core.Domain.csproj");
+      }
+    });
+
+    it("generates multi-property domain event with pure AstraFlow.Contracts", async () => {
+      const result = await newEventCommand("Academy", "AthleteGraduated", {
+        properties: "AthleteId:Guid,GraduationDate:DateTime,Honors:string",
+        dryRun: true,
+      });
+
+      expect(result.eventContent).toContain("using AstraFlow.Contracts;");
+      expect(result.eventContent).not.toContain("using AstraFlow.Mediator;");
+      expect(result.eventContent).toContain(
+        "public record AthleteGraduatedEvent(Guid AthleteId, DateTime GraduationDate, string Honors) : INotification;"
+      );
     });
   });
 });

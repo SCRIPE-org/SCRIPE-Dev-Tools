@@ -255,10 +255,10 @@ describe("SCRIPE Live & Transcript Agent Evaluation Framework", () => {
     expect(liveCard.scenarios[0].passed).toBe(false);
   });
 
-  it("achieves 100% overall score and 100% top-1 CLI selection accuracy on the 14-case synthetic benchmark suite", () => {
+  it("achieves 100% overall score and 100% top-1 CLI selection accuracy on the 15-case synthetic benchmark suite", () => {
     const syntheticCard = runAgentEvaluation();
-    expect(syntheticCard.totalCases).toBe(14);
-    expect(syntheticCard.passedCases).toBe(14);
+    expect(syntheticCard.totalCases).toBe(15);
+    expect(syntheticCard.passedCases).toBe(15);
     expect(syntheticCard.overallScore).toBe(100);
     expect(syntheticCard.metrics.cliSelectionAccuracyPercent).toBe(100);
     expect(syntheticCard.metrics.top1CliSelectionAccuracyPercent).toBe(100);

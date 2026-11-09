@@ -1,7 +1,7 @@
 {
   "version": "5.1.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-10-31T00:31:52.462Z",
+  "generatedAt": "2026-11-09T10:10:59.093Z",
   "totalNamespaces": 105,
   "totalLeafCommands": 176,
   "tierCounts": {
@@ -4016,7 +4016,7 @@
         {
           "flags": "--mode <mode>",
           "long": "--mode",
-          "description": "Evaluation mode: synthetic, transcript, live, or all",
+          "description": "Evaluation mode: synthetic, transcript, sandbox, blind, live, or all",
           "required": true,
           "optional": false,
           "bool": false,
@@ -4106,6 +4106,14 @@
           "required": true,
           "optional": false,
           "bool": false
+        },
+        {
+          "flags": "--migrate",
+          "long": "--migrate",
+          "description": "Prepare migration command hint after evolving entity",
+          "required": false,
+          "optional": false,
+          "bool": true
         },
         {
           "flags": "--dry-run",
@@ -4845,14 +4853,14 @@
       "arguments": [
         {
           "name": "feature",
-          "description": "Target feature domain",
+          "description": "Target feature domain (or BLoC name if single argument)",
           "required": true,
           "variadic": false
         },
         {
           "name": "blocName",
-          "description": "Name of the BLoC",
-          "required": true,
+          "description": "Name of the BLoC (inferred from <feature> if omitted)",
+          "required": false,
           "variadic": false
         }
       ],
@@ -4932,12 +4940,21 @@
         },
         {
           "name": "name",
-          "description": "Contract name (e.g., Customer)",
+          "description": "Contract name (e.g., Customer or ICustomerContract)",
           "required": true,
           "variadic": false
         }
       ],
       "options": [
+        {
+          "flags": "-p, --properties <props>",
+          "short": "-p",
+          "long": "--properties",
+          "description": "Optional summary record properties",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
         {
           "flags": "--dry-run",
           "long": "--dry-run",
@@ -5062,6 +5079,30 @@
           "required": false,
           "optional": false,
           "bool": true
+        },
+        {
+          "flags": "--idempotent",
+          "long": "--idempotent",
+          "description": "Implement IIdempotentCommand with ambient key resolution",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--naturally-idempotent <reason>",
+          "long": "--naturally-idempotent",
+          "description": "Annotate command with [NaturallyIdempotent(reason)]",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--exempt <reason>",
+          "long": "--exempt",
+          "description": "Annotate command with [IdempotencyExempt(reason)]",
+          "required": true,
+          "optional": false,
+          "bool": false
         },
         {
           "flags": "--dry-run",
@@ -5583,7 +5624,7 @@
       "id": "scripe_new-mapper",
       "name": "new-mapper",
       "fullName": "scripe new-mapper",
-      "description": "Generate explicit mapper rule for an entity",
+      "description": "Generate mapping strategy for an entity (Roslyn [AstraGenerateMapping] or ConventionMappingProfile)",
       "aliases": [],
       "arguments": [
         {
@@ -5600,6 +5641,22 @@
         }
       ],
       "options": [
+        {
+          "flags": "--generated",
+          "long": "--generated",
+          "description": "Generate compile-time static partial mapper with [AstraGenerateMapping] (default)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--convention",
+          "long": "--convention",
+          "description": "Generate AstraFlow ConventionMappingProfile subclass",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
         {
           "flags": "--dry-run",
           "long": "--dry-run",
@@ -5926,18 +5983,34 @@
       "arguments": [
         {
           "name": "feature",
-          "description": "Target feature domain (e.g., Tactical, Trials, Attendance)",
+          "description": "Target feature domain (e.g., Tactical, Trials, Attendance) or screen name",
           "required": true,
           "variadic": false
         },
         {
           "name": "screenName",
-          "description": "Name of the screen (e.g., PitchEditor, SessionDetail)",
-          "required": true,
+          "description": "Name of the screen (e.g., PitchEditor, SessionDetail; inferred if omitted)",
+          "required": false,
           "variadic": false
         }
       ],
       "options": [
+        {
+          "flags": "--with-bloc",
+          "long": "--with-bloc",
+          "description": "Also generate a companion BLoC triad for this screen",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--with-repository",
+          "long": "--with-repository",
+          "description": "Also generate a companion repository for this screen",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
         {
           "flags": "--dry-run",
           "long": "--dry-run",
