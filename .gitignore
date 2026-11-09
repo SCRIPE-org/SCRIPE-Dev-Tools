@@ -14,6 +14,7 @@ out/
 *.tsbuildinfo
 **/*.tsbuildinfo
 .turbo/
+scripe-codegen/src/templates/generated-templates.ts
 
 # Database & Local Runtime Data
 *.db
