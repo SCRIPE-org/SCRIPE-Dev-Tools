@@ -552,3 +552,252 @@ export function extractPipelineFlow(source: string, report?: AfReport | null): C
   return { inbound, behaviors, core, events, projections };
 }
 
+// ─── Relationship-Aware Architecture Graph Generator ────────────────────────────────
+
+export interface ArchitectureChain {
+  id: string;
+  module: string;
+  feature: string;
+  request: {
+    name: string;
+    kind: "command" | "query";
+  };
+  handler: {
+    name: string;
+    line?: string;
+    file?: string;
+    rawType?: string;
+    signature?: string;
+  };
+  response: {
+    name: string;
+  };
+  event?: {
+    name: string;
+  };
+}
+
+export interface ArchitectureFlowData {
+  modules: string[];
+  chains: ArchitectureChain[];
+  totalHandlers: number;
+  totalEvents: number;
+  totalMappings: number;
+}
+
+/**
+ * Derives the feature/domain topic from a handler class name.
+ * e.g. "ConfirmReservationCommandHandler" -> "Reservation"
+ * e.g. "CreateAvailabilityExceptionCommandHandler" -> "Availability"
+ * e.g. "GetCourtByIdQueryHandler" -> "Court"
+ */
+export function deriveFeature(className: string): string {
+  const clean = className.replace(/CommandHandler$|QueryHandler$|EventHandler$|Handler$/, "");
+  // Common entity keywords in SCRIPE
+  const entities = [
+    "Reservation", "Availability", "Facility", "Court", "Resource", "Booking", "Blackout", "Maintenance", "Hold",
+    "User", "Account", "Auth", "Role", "Permission", "Tenant", "Signup", "Token",
+    "Pipeline", "Lead", "Opportunity", "Deal", "Contact", "Stage",
+    "Invoice", "Billing", "Subscription", "Payment", "Commission",
+    "Task", "Project", "Board", "Milestone",
+    "Employee", "Shift", "Leave", "Department",
+    "Regulation", "Consent", "Audit",
+    "Plugin", "Integration", "Catalog", "Pricing",
+  ];
+
+  for (const ent of entities) {
+    if (clean.includes(ent)) return ent;
+  }
+
+  // Fallback to camelCase root
+  const match = /^[A-Z][a-z]+/.exec(clean);
+  return match ? match[0] : "General";
+}
+
+/**
+ * Parses raw graph output and report to construct full relational CQRS execution chains:
+ * Request (Command/Query) ──► Handler ──► Response DTO
+ */
+export function extractArchitectureFlow(source: string, report?: AfReport | null): ArchitectureFlowData {
+  const chains: ArchitectureChain[] = [];
+  const moduleSet = new Set<string>();
+  let totalHandlers = 0;
+  let totalEvents = 0;
+  let totalMappings = 0;
+
+  if (report && Array.isArray(report.sections)) {
+    for (const section of report.sections) {
+      const secName = section.name.toLowerCase();
+      if (secName.includes("handler")) totalHandlers += section.items.length;
+      if (secName.includes("notification")) totalEvents += section.items.length;
+      if (secName.includes("mapping")) totalMappings += section.items.length;
+
+      if (secName.includes("handler")) {
+        for (const item of section.items) {
+          const mod = moduleOf(item.source);
+          moduleSet.add(mod);
+          const matchFile = /^(.*)\.cs(?::(\d+))?/.exec(item.id);
+          const rawName = matchFile ? matchFile[1].split(/[\/\\]/).pop() ?? item.id : item.id;
+          const line = matchFile ? matchFile[2] : undefined;
+
+          // Parse generics from detail: e.g. ": IRequestHandler<ConfirmReservationCommand, Result<ConfirmReservationResult>>"
+          const cleanDetail = decodeAstraFlowString(item.detail ?? "");
+          const genericMatch = /IRequestHandler<([^,>]+),\s*(?:Result(?:<([^>]+)>)?|([^>]+))>/i.exec(cleanDetail);
+
+          const reqName = genericMatch ? genericMatch[1].trim() : rawName.replace(/Handler$/, "");
+          const isQuery = /Query/i.test(reqName);
+          const resName = genericMatch ? (genericMatch[2] || genericMatch[3] || "Result").trim() : (isQuery ? "Response" : "Result");
+          const feat = deriveFeature(rawName);
+
+          chains.push({
+            id: item.id,
+            module: mod,
+            feature: feat,
+            request: {
+              name: reqName,
+              kind: isQuery ? "query" : "command",
+            },
+            handler: {
+              name: rawName,
+              line,
+              file: item.source,
+              rawType: item.type,
+              signature: item.detail ?? undefined,
+            },
+            response: {
+              name: resName,
+            },
+          });
+        }
+      }
+    }
+  } else {
+    // Parse from Mermaid graph source
+    for (const line of source.split(/\r?\n/)) {
+      const m = /^\s*(?:cluster_)?(\w+)\s*-->\s*(\w+)\[(.*)\]/.exec(line);
+      if (m) {
+        const sec = m[1].toLowerCase();
+        const rawNodeId = m[2];
+        const rawType = m[3];
+        const matchFile = /^(.*)_cs_(\d+)_(.+)$/.exec(rawNodeId);
+        const name = matchFile ? matchFile[1] : rawNodeId;
+        const lineNum = matchFile ? matchFile[2] : undefined;
+
+        let mod = "Other";
+        for (const k of ["Identity", "CRM", "Venue", "Finance", "WorkManagement", "Hrms", "Compliance", "Plugins", "Core"]) {
+          if (rawNodeId.toLowerCase().includes(k.toLowerCase())) {
+            mod = k;
+            break;
+          }
+        }
+        moduleSet.add(mod);
+
+        if (sec.includes("handler")) {
+          totalHandlers += 1;
+          const isQuery = /query/i.test(name);
+          const reqName = name.replace(/Handler$/, "");
+          const feat = deriveFeature(name);
+
+          chains.push({
+            id: rawNodeId,
+            module: mod,
+            feature: feat,
+            request: {
+              name: reqName,
+              kind: isQuery ? "query" : "command",
+            },
+            handler: {
+              name,
+              line: lineNum,
+              rawType,
+            },
+            response: {
+              name: isQuery ? `${reqName.replace(/Query$/, "")}Response` : "Result",
+            },
+          });
+        } else if (sec.includes("notification")) {
+          totalEvents += 1;
+        } else if (sec.includes("mapping")) {
+          totalMappings += 1;
+        }
+      }
+    }
+  }
+
+  return {
+    modules: Array.from(moduleSet).sort(),
+    chains,
+    totalHandlers,
+    totalEvents,
+    totalMappings,
+  };
+}
+
+/**
+ * Generates a clean 2D Bento-style Mermaid diagram where each feature is clustered
+ * and commands flow directly to their handlers and response DTOs:
+ * Request ──► Handler ──► Response DTO
+ * 
+ * Completely eliminates the 100,000-pixel single horizontal line!
+ */
+export function generateSmartMermaidGraph(
+  source: string,
+  report?: AfReport | null,
+  targetModule?: string,
+  maxChains = 35
+): { text: string; shown: number; hidden: number } {
+  const flow = extractArchitectureFlow(source, report);
+  let chains = flow.chains;
+
+  if (targetModule && targetModule !== "all" && targetModule !== "SCRIPE-Backend") {
+    const modClean = targetModule.replace(/.*[\/\\]Modules[\/\\]([^/\\]+).*/, "$1");
+    chains = chains.filter((c) => c.module.toLowerCase() === modClean.toLowerCase());
+  }
+
+  const shown = Math.min(chains.length, maxChains);
+  const hidden = Math.max(0, chains.length - maxChains);
+  const selectedChains = chains.slice(0, maxChains);
+
+  // Group selected chains by Module -> Feature
+  const hierarchy: Record<string, Record<string, ArchitectureChain[]>> = {};
+  for (const c of selectedChains) {
+    if (!hierarchy[c.module]) hierarchy[c.module] = {};
+    if (!hierarchy[c.module][c.feature]) hierarchy[c.module][c.feature] = [];
+    hierarchy[c.module][c.feature].push(c);
+  }
+
+  const lines: string[] = ["flowchart TB"];
+
+  let nodeIndex = 0;
+  for (const [mod, features] of Object.entries(hierarchy)) {
+    lines.push(`  subgraph cluster_${mod}["🏢 ${mod} Module"]`);
+    lines.push("    direction TB");
+
+    for (const [feat, featChains] of Object.entries(features)) {
+      lines.push(`    subgraph cluster_${mod}_${feat}["📦 ${feat} Operations"]`);
+      lines.push("      direction LR");
+
+      for (const chain of featChains) {
+        nodeIndex++;
+        const reqId = `req_${nodeIndex}`;
+        const hId = `h_${nodeIndex}`;
+        const resId = `res_${nodeIndex}`;
+
+        const reqPrefix = chain.request.kind === "command" ? "⚡ CMD" : "🔍 QRY";
+        lines.push(`      ${reqId}["${reqPrefix}: ${chain.request.name}"] --> ${hId}["⚙️ ${chain.handler.name}"] --> ${resId}["📄 ${chain.response.name}"]`);
+      }
+
+      lines.push("    end");
+    }
+
+    lines.push("  end");
+  }
+
+  if (selectedChains.length === 0) {
+    lines.push("  empty[\"No architectural chains match the active filter\"]");
+  }
+
+  return { text: lines.join("\n"), shown, hidden };
+}
+
+

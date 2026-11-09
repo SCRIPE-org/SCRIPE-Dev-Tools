@@ -1,7 +1,7 @@
 // Run with: npx tsx --test src/components/astraflow/af-types.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractPipelineFlow, filterGraph, listGraphSections, moduleOf, nodeLabel, parseReport, parseSarif, shortPath, toCsv } from "./af-types";
+import { deriveFeature, extractArchitectureFlow, extractPipelineFlow, filterGraph, generateSmartMermaidGraph, listGraphSections, moduleOf, nodeLabel, parseReport, parseSarif, shortPath, toCsv } from "./af-types";
 
 // Format copied from real `astraflow graph` output (AstraFlow.Cli 2.2.0), without --cluster.
 const GRAPH = [
@@ -160,4 +160,18 @@ test("extracts structured CQRS pipeline flow from graph", () => {
   assert.ok(pipeline.core.length >= 3);
   assert.equal(pipeline.events.length, 1);
   assert.equal(pipeline.events[0].name, "OnUserCreated");
+});
+
+test("generates relationship-aware 2D Bento Mermaid graph", () => {
+  const smart = generateSmartMermaidGraph(GRAPH);
+  assert.ok(smart.shown >= 3);
+  assert.match(smart.text, /subgraph cluster_/);
+  assert.match(smart.text, /-->.*-->/); // Proves 3-node chain: Req --> Handler --> Res!
+  assert.doesNotMatch(smart.text, /handlers -->/); // Proves flat star graph is eliminated!
+});
+
+test("derives feature correctly from class name", () => {
+  assert.equal(deriveFeature("ConfirmReservationCommandHandler"), "Reservation");
+  assert.equal(deriveFeature("SearchAvailabilityQueryHandler"), "Availability");
+  assert.equal(deriveFeature("CreateCourtCommandHandler"), "Court");
 });

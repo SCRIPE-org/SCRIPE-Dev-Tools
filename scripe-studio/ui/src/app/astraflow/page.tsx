@@ -52,6 +52,7 @@ import {
   parseSarif,
   shortPath,
   type SarifReport,
+  type AfReport,
 } from "@/components/astraflow/af-types";
 
 type CommandName = AstraFlowCommandSpec["name"];
@@ -774,6 +775,7 @@ export default function AstraFlowPage() {
   const [graphBusy, setGraphBusy] = useState(false);
   const [graphError, setGraphError] = useState("");
   const [graph, setGraph] = useState<{ mermaid: string; dot: string } | null>(null);
+  const [graphReport, setGraphReport] = useState<AfReport | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -887,12 +889,16 @@ export default function AstraFlowPage() {
         path: graphPath || undefined,
         cluster: graphCluster || undefined,
       };
-      const [m, d] = await Promise.all([
+      const [m, d, r] = await Promise.all([
         engineApi.astraflowPreview({ ...base, format: "mermaid", direction: graphDirection }),
         engineApi.astraflowPreview({ ...base, format: "dot" }),
+        engineApi.astraflowPreview({ command: "report", path: graphPath || undefined, format: "json" }).catch(() => null),
       ]);
       if (!m.ok) throw new Error(m.stderr || "astraflow graph failed");
       setGraph({ mermaid: m.stdout, dot: d.ok ? d.stdout : "" });
+      if (r && r.ok && r.stdout) {
+        setGraphReport(parseReport(r.stdout));
+      }
     } catch (e: any) {
       setGraph(null);
       setGraphError(e.message);
@@ -1456,7 +1462,12 @@ export default function AstraFlowPage() {
 
           {graph && (
             <div className="glass-card p-5">
-              <GraphViewer source={graph.mermaid} dotSource={graph.dot} />
+              <GraphViewer
+                source={graph.mermaid}
+                dotSource={graph.dot}
+                report={graphReport || parsedReport}
+                activeModule={graphPath}
+              />
             </div>
           )}
         </section>

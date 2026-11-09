@@ -38,6 +38,10 @@ import {
   Database,
   Radio,
   FileJson,
+  LayoutGrid,
+  GitBranch,
+  Eye,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -50,10 +54,15 @@ import {
   nodeLabel,
   shortPath,
   extractPipelineFlow,
+  extractArchitectureFlow,
+  generateSmartMermaidGraph,
   type PipelineElement,
+  type ArchitectureChain,
+  type ArchitectureFlowData,
+  type AfReport,
 } from "./af-types";
 
-const CAPS = [50, 100, 250, 500, 1000] as const;
+const CAPS = [25, 50, 100, 250, 500] as const;
 
 /** Reads active Studio theme colors so graph and canvas seamlessly follow theme changes. */
 function readTheme() {
@@ -84,12 +93,17 @@ function readTheme() {
 
 type Theme = ReturnType<typeof readTheme>;
 type ViewMode = "graph" | "pipeline" | "tree" | "source";
+type GraphStyle = "bento" | "nodes" | "star";
 
 interface Props {
   /** Mermaid text exactly as printed by `astraflow graph --format mermaid`. */
   source: string;
   /** Raw DOT text when available, enabling a .dot download. */
   dotSource?: string;
+  /** Parsed JSON report when available, enabling rich generic contract extraction. */
+  report?: AfReport | null;
+  /** Active scope/path from the ScopeSelector. */
+  activeModule?: string;
 }
 
 export interface ParsedGraphItem {
@@ -116,11 +130,15 @@ const MODULE_ICONS: Record<string, string> = {
   Other: "📦",
 };
 
-export function GraphViewer({ source, dotSource }: Props) {
+export function GraphViewer({ source, dotSource, report, activeModule }: Props) {
   const sections = useMemo(() => listGraphSections(source), [source]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [cap, setCap] = useState<number>(250);
+  const [cap, setCap] = useState<number>(50);
   const [viewMode, setViewMode] = useState<ViewMode>("graph");
+  const [graphStyle, setGraphStyle] = useState<GraphStyle>("bento");
+  const [activeFilterModule, setActiveFilterModule] = useState<string>("all");
+  const [hoveredChainId, setHoveredChainId] = useState<string | null>(null);
+
   const [treeQuery, setTreeQuery] = useState("");
   const [treeTypeFilter, setTreeTypeFilter] = useState("all");
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
@@ -132,11 +150,14 @@ export function GraphViewer({ source, dotSource }: Props) {
   const [view, setView] = useState({ x: 0, y: 0, k: 1 });
   const [showMinimap, setShowMinimap] = useState(true);
   const [canvasSearch, setCanvasSearch] = useState("");
-  const [inspectedItem, setInspectedItem] = useState<ParsedGraphItem | PipelineElement | null>(null);
+  const [inspectedItem, setInspectedItem] = useState<ParsedGraphItem | PipelineElement | ArchitectureChain | null>(null);
 
   const frameRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
   const renderId = useRef(0);
+
+  // Extract relational architecture chains
+  const flowData = useMemo(() => extractArchitectureFlow(source, report), [source, report]);
 
   // Default selection: select all sections if small, otherwise smaller sections first
   useEffect(() => {
@@ -144,6 +165,15 @@ export function GraphViewer({ source, dotSource }: Props) {
     const small = sections.filter((s) => s.items <= 150).map((s) => s.id);
     setSelected(new Set(small.length > 0 ? small : sections.map((s) => s.id)));
   }, [sections]);
+
+  // Sync activeFilterModule with activeModule if provided
+  useEffect(() => {
+    if (activeModule && activeModule !== "SCRIPE-Backend") {
+      const match = /Modules\/([^/]+)/.exec(activeModule);
+      if (match) setActiveFilterModule(match[1]);
+      else if (activeModule.includes("/Core")) setActiveFilterModule("Core");
+    }
+  }, [activeModule]);
 
   // Handle body overflow during fullscreen and escape key listener
   useEffect(() => {
@@ -175,7 +205,13 @@ export function GraphViewer({ source, dotSource }: Props) {
     return () => observer.disconnect();
   }, []);
 
-  const filtered = useMemo(() => filterGraph(source, selected, cap), [source, selected, cap]);
+  // Compute active graph text: either Smart 2D Bento Graph (default) or Raw Star Graph
+  const activeGraphData = useMemo(() => {
+    if (graphStyle === "star") {
+      return filterGraph(source, selected, cap);
+    }
+    return generateSmartMermaidGraph(source, report, activeFilterModule, cap);
+  }, [source, report, graphStyle, activeFilterModule, cap, selected]);
 
   // Parse items for Tree View and Inspector
   const treeItems = useMemo<ParsedGraphItem[]>(() => {
@@ -193,24 +229,11 @@ export function GraphViewer({ source, dotSource }: Props) {
         const lineNum = matchFile ? matchFile[2] : undefined;
 
         let mod = "Other";
-        if (rawNodeId.includes("Identity") || rawNodeId.includes("Auth") || rawNodeId.includes("User") || rawNodeId.includes("Role") || rawNodeId.includes("Admin") || rawNodeId.includes("Signup")) {
-          mod = "Identity";
-        } else if (rawNodeId.includes("CRM") || rawNodeId.includes("Pipeline") || rawNodeId.includes("Lead") || rawNodeId.includes("Opportunity") || rawNodeId.includes("Deal")) {
-          mod = "CRM";
-        } else if (rawNodeId.includes("Venue") || rawNodeId.includes("Court") || rawNodeId.includes("Booking")) {
-          mod = "Venue";
-        } else if (rawNodeId.includes("Finance") || rawNodeId.includes("Invoice") || rawNodeId.includes("Commission") || rawNodeId.includes("Billing")) {
-          mod = "Finance";
-        } else if (rawNodeId.includes("WorkManagement") || rawNodeId.includes("Task") || rawNodeId.includes("Board")) {
-          mod = "WorkManagement";
-        } else if (rawNodeId.includes("Hrms") || rawNodeId.includes("Employee") || rawNodeId.includes("Shift")) {
-          mod = "Hrms";
-        } else if (rawNodeId.includes("Compliance") || rawNodeId.includes("Consent") || rawNodeId.includes("Regulation")) {
-          mod = "Compliance";
-        } else if (rawNodeId.includes("Plugins") || rawNodeId.includes("Plugin")) {
-          mod = "Plugins";
-        } else if (rawNodeId.includes("Core") || rawNodeId.includes("Mediator") || rawNodeId.includes("Tenant")) {
-          mod = "Core";
+        for (const k of ["Identity", "CRM", "Venue", "Finance", "WorkManagement", "Hrms", "Compliance", "Plugins", "Core"]) {
+          if (rawNodeId.toLowerCase().includes(k.toLowerCase())) {
+            mod = k;
+            break;
+          }
         }
 
         items.push({
@@ -228,18 +251,20 @@ export function GraphViewer({ source, dotSource }: Props) {
   }, [source]);
 
   // CQRS Pipeline Flow Data
-  const pipelineFlow = useMemo(() => extractPipelineFlow(source), [source]);
+  const pipelineFlow = useMemo(() => extractPipelineFlow(source, report), [source, report]);
 
-  // Group items by module for the tree explorer
-  const moduleGroups = useMemo(() => {
+  // Filtered module groups for the tree explorer with search & section filter
+  const filteredTreeModules = useMemo<Record<string, ParsedGraphItem[]>>(() => {
     const groups: Record<string, ParsedGraphItem[]> = {};
+    const q = treeQuery.trim().toLowerCase();
     for (const item of treeItems) {
-      if (!selected.has(item.section)) continue;
+      if (treeTypeFilter !== "all" && item.section !== treeTypeFilter) continue;
+      if (q && !item.className.toLowerCase().includes(q) && !item.id.toLowerCase().includes(q)) continue;
       if (!groups[item.module]) groups[item.module] = [];
       groups[item.module].push(item);
     }
     return groups;
-  }, [treeItems, selected]);
+  }, [treeItems, treeTypeFilter, treeQuery]);
 
   // Center and fit diagram
   const fit = useCallback(() => {
@@ -253,10 +278,10 @@ export function GraphViewer({ source, dotSource }: Props) {
     if (!w || !h) return;
 
     const naturalFit = Math.min(frame.clientWidth / w, frame.clientHeight / h, 1);
-    const k = Math.min(1.2, Math.max(0.35, naturalFit));
+    const k = Math.min(1.2, Math.max(0.4, naturalFit));
 
     const x = Math.max(20, (frame.clientWidth - w * k) / 2);
-    const y = 24;
+    const y = 32;
 
     setView({ k, x, y });
   }, []);
@@ -279,12 +304,12 @@ export function GraphViewer({ source, dotSource }: Props) {
   };
 
   // Node search & jump
-  const jumpToNode = (item: ParsedGraphItem) => {
+  const jumpToNode = (item: ParsedGraphItem | ArchitectureChain) => {
     setInspectedItem(item);
-    // Pan toward the node if found in DOM
     const frame = frameRef.current;
     if (!frame) return;
-    const nodeEl = frame.querySelector(`[id*="${item.id}"]`) as SVGGraphicsElement;
+    const targetName = "className" in item ? item.className : item.handler.name;
+    const nodeEl = frame.querySelector(`[id*="${targetName}"]`) as SVGGraphicsElement;
     if (nodeEl && typeof nodeEl.getBBox === "function") {
       try {
         const box = nodeEl.getBBox();
@@ -293,7 +318,6 @@ export function GraphViewer({ source, dotSource }: Props) {
         const targetY = frame.clientHeight / 2 - (box.y + box.height / 2) * targetK;
         setView({ k: targetK, x: targetX, y: targetY });
       } catch {
-        // Fallback
         fit();
       }
     }
@@ -304,16 +328,21 @@ export function GraphViewer({ source, dotSource }: Props) {
     const target = (e.target as HTMLElement).closest(".node");
     if (target) {
       const id = target.id;
-      const found = treeItems.find((it) => id.includes(it.id) || it.id.includes(id));
-      if (found) {
-        setInspectedItem(found);
+      const foundChain = flowData.chains.find((c) => id.includes(c.handler.name) || id.includes(c.request.name));
+      if (foundChain) {
+        setInspectedItem(foundChain);
+        return;
+      }
+      const foundItem = treeItems.find((it) => id.includes(it.id) || it.id.includes(id));
+      if (foundItem) {
+        setInspectedItem(foundItem);
       }
     }
   };
 
   // Mermaid render with cycle prevention and theme isolation
   useEffect(() => {
-    if (!theme || selected.size === 0) {
+    if (!theme || (graphStyle === "star" && selected.size === 0)) {
       setSvg("");
       return;
     }
@@ -340,13 +369,13 @@ export function GraphViewer({ source, dotSource }: Props) {
             lineColor: "#64748b",
             secondaryColor: "#1e293b",
             tertiaryColor: "#0f172a",
-            clusterBkg: "#0f172a",
+            clusterBkg: "#0c1322",
             clusterBorder: "#334155",
             fontFamily: "ui-sans-serif, system-ui, sans-serif",
           },
         });
 
-        const out = await mermaid.render(`af-graph-${myId}`, filtered.text);
+        const out = await mermaid.render(`af-graph-${myId}`, activeGraphData.text);
         if (myId === renderId.current) {
           setSvg(out.svg);
           setRendering(false);
@@ -357,11 +386,11 @@ export function GraphViewer({ source, dotSource }: Props) {
           setRendering(false);
           const rawMsg = err?.message || String(err);
           const cleanMsg = rawMsg.replace(/Syntax error in text/gi, "").trim();
-          setError(cleanMsg || "Mermaid topology error. Lower the cap or deselect large sections.");
+          setError(cleanMsg || "Mermaid layout error. Try selecting a specific module above.");
         }
       }
     })();
-  }, [filtered.text, theme, selected, fit]);
+  }, [activeGraphData.text, theme, selected, graphStyle, fit]);
 
   const toggleSection = (id: string) => {
     setSelected((prev) => {
@@ -396,7 +425,7 @@ export function GraphViewer({ source, dotSource }: Props) {
 
   const exportSvg = () => {
     if (!svg) return;
-    downloadText("astraflow-graph.svg", svg, "image/svg+xml");
+    downloadText("astraflow-architecture-flow.svg", svg, "image/svg+xml");
     toast.success("Graph SVG downloaded");
   };
 
@@ -426,7 +455,7 @@ export function GraphViewer({ source, dotSource }: Props) {
       URL.revokeObjectURL(url);
       canvas.toBlob((b) => {
         if (b) {
-          downloadBlob("astraflow-graph.png", b);
+          downloadBlob("astraflow-architecture-flow.png", b);
           toast.success("Graph PNG downloaded");
         }
       });
@@ -435,7 +464,7 @@ export function GraphViewer({ source, dotSource }: Props) {
   };
 
   const copyMermaid = () => {
-    navigator.clipboard.writeText(source).then(() => toast.success("Mermaid source copied"));
+    navigator.clipboard.writeText(activeGraphData.text).then(() => toast.success("Mermaid source copied"));
   };
 
   const copyDot = () => {
@@ -443,28 +472,35 @@ export function GraphViewer({ source, dotSource }: Props) {
     navigator.clipboard.writeText(dotSource).then(() => toast.success("DOT source copied"));
   };
 
-  // Filtered items for Tree View
-  const filteredTreeModules = useMemo(() => {
-    const q = treeQuery.trim().toLowerCase();
-    const typeF = treeTypeFilter;
-    const result: Record<string, ParsedGraphItem[]> = {};
-
-    for (const [mod, items] of Object.entries(moduleGroups)) {
-      const matching = items.filter((it) => {
-        if (typeF !== "all" && it.section !== typeF) return false;
-        if (!q) return true;
-        return (
-          it.className.toLowerCase().includes(q) ||
-          it.label.toLowerCase().includes(q) ||
-          it.rawType.toLowerCase().includes(q)
-        );
-      });
-      if (matching.length > 0) {
-        result[mod] = matching;
-      }
+  // Filtered chains for the Native Node Board
+  const filteredChains = useMemo(() => {
+    let result = flowData.chains;
+    if (activeFilterModule !== "all") {
+      result = result.filter((c) => c.module.toLowerCase() === activeFilterModule.toLowerCase());
+    }
+    const q = canvasSearch.trim().toLowerCase();
+    if (q) {
+      result = result.filter(
+        (c) =>
+          c.request.name.toLowerCase().includes(q) ||
+          c.handler.name.toLowerCase().includes(q) ||
+          c.response.name.toLowerCase().includes(q) ||
+          c.feature.toLowerCase().includes(q)
+      );
     }
     return result;
-  }, [moduleGroups, treeQuery, treeTypeFilter]);
+  }, [flowData.chains, activeFilterModule, canvasSearch]);
+
+  // Group filtered chains by feature for Native Node Board
+  const featureBentoGroups = useMemo(() => {
+    const groups: Record<string, ArchitectureChain[]> = {};
+    for (const c of filteredChains) {
+      const key = `${c.module} • ${c.feature}`;
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(c);
+    }
+    return groups;
+  }, [filteredChains]);
 
   const toggleModule = (mod: string) => {
     setExpandedModules((prev) => {
@@ -475,17 +511,8 @@ export function GraphViewer({ source, dotSource }: Props) {
     });
   };
 
-  const expandAll = () => setExpandedModules(new Set(Object.keys(moduleGroups)));
+  const expandAll = () => setExpandedModules(new Set(Object.keys(filteredTreeModules)));
   const collapseAll = () => setExpandedModules(new Set());
-
-  // Search filtered matches for the canvas search
-  const canvasSearchMatches = useMemo(() => {
-    const q = canvasSearch.trim().toLowerCase();
-    if (!q) return [];
-    return treeItems.filter(
-      (it) => it.className.toLowerCase().includes(q) || it.module.toLowerCase().includes(q)
-    ).slice(0, 8);
-  }, [canvasSearch, treeItems]);
 
   const btn =
     "inline-flex items-center gap-1.5 rounded-lg border border-[rgb(var(--border-default))] bg-[rgb(var(--bg-base))] px-2.5 py-1 text-xs text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--bg-inset))] hover:text-[rgb(var(--text-primary))] transition-colors disabled:opacity-40";
@@ -567,52 +594,26 @@ export function GraphViewer({ source, dotSource }: Props) {
           </div>
         </div>
 
-        {/* Right: Section Filter Chips & Prominent Fullscreen Close Button */}
+        {/* Right: Module Island Filter & Fullscreen Close Button */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Section Chips */}
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Sections">
-            <span className="text-xs font-semibold text-[rgb(var(--text-muted))] mr-1">Include:</span>
-            {sections.map((s) => {
-              const isSelected = selected.has(s.id);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => toggleSection(s.id)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                    isSelected
-                      ? "border-[rgb(var(--accent-primary))] bg-[rgb(var(--accent-primary))]/15 text-[rgb(var(--text-primary))] font-semibold"
-                      : "border-[rgb(var(--border-default))] text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))]"
-                  )}
-                >
-                  {isSelected && <Check className="w-3 h-3 text-[rgb(var(--accent-primary))]" />}
-                  <span>{s.name}</span>
-                  <span className="opacity-70 text-[11px] font-mono">({s.items})</span>
-                </button>
-              );
-            })}
-            <div className="flex items-center gap-1 ml-1 text-xs">
-              <button
-                type="button"
-                onClick={selectAll}
-                className="text-[11px] text-[rgb(var(--accent-primary))] hover:underline px-1"
-              >
-                All
-              </button>
-              <span className="text-[rgb(var(--border-default))]">|</span>
-              <button
-                type="button"
-                onClick={deselectAll}
-                className="text-[11px] text-[rgb(var(--text-muted))] hover:underline px-1"
-              >
-                None
-              </button>
-            </div>
+          {/* Module Island Selector */}
+          <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700/80 rounded-lg p-0.5">
+            <span className="text-[11px] text-slate-400 pl-2 font-medium">Island:</span>
+            <select
+              value={activeFilterModule}
+              onChange={(e) => setActiveFilterModule(e.target.value)}
+              className="bg-transparent text-xs text-white font-medium pr-3 py-1 focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-slate-900">All Modules ({flowData.modules.length})</option>
+              {flowData.modules.map((m) => (
+                <option key={m} value={m} className="bg-slate-900">
+                  {MODULE_ICONS[m] ?? "📦"} {m} ({flowData.chains.filter((c) => c.module === m).length} flows)
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Dedicated Fullscreen Close / Exit Button */}
+          {/* Fullscreen Close / Exit Button */}
           {fullscreen ? (
             <button
               type="button"
@@ -640,10 +641,64 @@ export function GraphViewer({ source, dotSource }: Props) {
         </div>
       </div>
 
-      {/* Toolbar for Graph Canvas */}
+      {/* Toolbar for Graph Canvas: Layout Presets & Quick Tools */}
       {viewMode === "graph" && (
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Zoom controls */}
+          {/* Layout Style Switcher */}
+          <div className="flex items-center gap-1 bg-slate-900 border border-slate-700/70 rounded-lg p-0.5">
+            <button
+              type="button"
+              onClick={() => setGraphStyle("bento")}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors",
+                graphStyle === "bento"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "text-slate-400 hover:text-white"
+              )}
+              title="Relationship-aware 2D Bento diagram (Cmd ──► Handler ──► DTO)"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" /> Architecture Flow (Bento 2D)
+            </button>
+            <button
+              type="button"
+              onClick={() => setGraphStyle("nodes")}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors",
+                graphStyle === "nodes"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "text-slate-400 hover:text-white"
+              )}
+              title="Interactive node-based architecture board"
+            >
+              <GitBranch className="w-3.5 h-3.5" /> Interactive Node Board
+            </button>
+            <button
+              type="button"
+              onClick={() => setGraphStyle("star")}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-semibold transition-colors",
+                graphStyle === "star"
+                  ? "bg-slate-700 text-white shadow-xs"
+                  : "text-slate-500 hover:text-slate-300"
+              )}
+              title="Legacy raw CLI star output"
+            >
+              Raw CLI
+            </button>
+          </div>
+
+          {/* Quick Node Search */}
+          <div className="relative flex-1 max-w-xs min-w-[14rem]">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              value={canvasSearch}
+              onChange={(e) => setCanvasSearch(e.target.value)}
+              placeholder="Search command, handler, DTO..."
+              className="w-full pl-8 pr-3 py-1 text-xs rounded-lg border border-[rgb(var(--border-default))] bg-[rgb(var(--bg-inset))] text-[rgb(var(--text-primary))] focus:outline-none focus:border-[rgb(var(--accent-primary))]"
+            />
+          </div>
+
+          {/* Zoom controls & Exports */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button type="button" className={btn} onClick={() => zoomBy(1.25)} aria-label="Zoom in">
               <ZoomIn className="w-3.5 h-3.5" />
@@ -663,7 +718,6 @@ export function GraphViewer({ source, dotSource }: Props) {
 
             <span className="mx-1 h-4 w-px bg-[rgb(var(--border-default))]" />
 
-            {/* Minimap toggle */}
             <button
               type="button"
               className={cn(btn, showMinimap && "border-blue-500/40 text-blue-400 bg-blue-500/10")}
@@ -672,54 +726,9 @@ export function GraphViewer({ source, dotSource }: Props) {
             >
               <MapIcon className="w-3.5 h-3.5" /> Minimap
             </button>
-          </div>
 
-          {/* Quick Node Search */}
-          <div className="relative flex-1 max-w-xs min-w-[14rem]">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              value={canvasSearch}
-              onChange={(e) => setCanvasSearch(e.target.value)}
-              placeholder="Find & jump to node..."
-              className="w-full pl-8 pr-3 py-1 text-xs rounded-lg border border-[rgb(var(--border-default))] bg-[rgb(var(--bg-inset))] text-[rgb(var(--text-primary))] focus:outline-none focus:border-[rgb(var(--accent-primary))]"
-            />
-            {canvasSearchMatches.length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-[#0f172a] border border-slate-700 rounded-lg shadow-xl overflow-hidden max-h-48 overflow-y-auto">
-                {canvasSearchMatches.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      jumpToNode(m);
-                      setCanvasSearch("");
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center justify-between border-b border-slate-800/60 last:border-0"
-                  >
-                    <span className="font-mono truncate">{m.className}</span>
-                    <span className="text-[10px] text-slate-400 font-sans">{m.module}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Export & Capping */}
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5 text-xs text-[rgb(var(--text-secondary))]">
-              <span>Item cap:</span>
-              <select
-                value={cap}
-                onChange={(e) => setCap(Number(e.target.value))}
-                className="rounded-lg border border-[rgb(var(--border-default))] bg-[rgb(var(--bg-base))] px-2.5 py-1 text-xs text-[rgb(var(--text-primary))]"
-              >
-                {CAPS.map((c) => (
-                  <option key={c} value={c}>
-                    {c} per section
-                  </option>
-                ))}
-              </select>
-            </label>
             <span className="mx-1 h-4 w-px bg-[rgb(var(--border-default))]" />
+
             <button type="button" className={btn} onClick={exportSvg} disabled={!svg}>
               <Download className="w-3.5 h-3.5" /> SVG
             </button>
@@ -729,17 +738,12 @@ export function GraphViewer({ source, dotSource }: Props) {
             <button type="button" className={btn} onClick={copyMermaid}>
               <FileCode2 className="w-3.5 h-3.5" /> Mermaid
             </button>
-            {dotSource && (
-              <button type="button" className={btn} onClick={copyDot}>
-                <FileCode className="w-3.5 h-3.5" /> DOT
-              </button>
-            )}
           </div>
         </div>
       )}
 
-      {/* ─── Mode 1: Infinite Pro Graph Canvas ────────────────────────────────────────── */}
-      {viewMode === "graph" && (
+      {/* ─── Mode 1A: Architecture Flow (Bento 2D or Star in Canvas) ─────────────── */}
+      {viewMode === "graph" && graphStyle !== "nodes" && (
         <div className={cn("relative flex-1 flex flex-col", fullscreen ? "min-h-0" : "space-y-2")}>
           <div
             ref={frameRef}
@@ -793,14 +797,7 @@ export function GraphViewer({ source, dotSource }: Props) {
             {rendering && (
               <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[rgb(var(--bg-inset))]/80 text-sm text-[rgb(var(--text-secondary))] backdrop-blur-xs">
                 <Loader2 className="w-5 h-5 animate-spin text-[rgb(var(--accent-primary))]" />
-                <span>Computing layout and rendering topology…</span>
-              </div>
-            )}
-
-            {selected.size === 0 && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-[rgb(var(--text-muted))] gap-2">
-                <Network className="w-8 h-8 opacity-40" />
-                <p>Select at least one section above to render the graph.</p>
+                <span>Computing relationship-aware topology & layout…</span>
               </div>
             )}
 
@@ -811,7 +808,7 @@ export function GraphViewer({ source, dotSource }: Props) {
                 </div>
                 <div className="max-w-md space-y-1">
                   <h4 className="text-sm font-semibold text-[rgb(var(--text-primary))]">
-                    Graph Layout Warning
+                    Graph Layout Notice
                   </h4>
                   <p className="text-xs text-[rgb(var(--text-muted))] line-clamp-3">
                     {error}
@@ -820,24 +817,17 @@ export function GraphViewer({ source, dotSource }: Props) {
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setCap(50)}
-                    className="rounded-lg bg-[rgb(var(--accent-primary))] px-3.5 py-1.5 text-xs font-semibold text-white"
+                    onClick={() => setActiveFilterModule("Venue")}
+                    className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white"
                   >
-                    Lower cap to 50 nodes
+                    Filter to Venue Module
                   </button>
                   <button
                     type="button"
-                    onClick={() => setViewMode("pipeline")}
+                    onClick={() => setGraphStyle("nodes")}
                     className="rounded-lg border border-[rgb(var(--border-default))] px-3.5 py-1.5 text-xs font-medium text-[rgb(var(--text-primary))]"
                   >
-                    Open CQRS Pipeline
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("tree")}
-                    className="rounded-lg border border-[rgb(var(--border-default))] px-3.5 py-1.5 text-xs font-medium text-[rgb(var(--text-primary))]"
-                  >
-                    Open Tree Explorer
+                    Open Interactive Node Board
                   </button>
                 </div>
               </div>
@@ -859,104 +849,11 @@ export function GraphViewer({ source, dotSource }: Props) {
               <div className="absolute bottom-4 right-4 z-20 w-44 h-28 bg-[#0b0f19]/90 border border-slate-700/80 rounded-xl overflow-hidden backdrop-blur-md shadow-2xl p-2 select-none pointer-events-auto">
                 <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono border-b border-slate-800 pb-1 mb-1">
                   <span>MINIMAP</span>
-                  <span>{filtered.shown} nodes</span>
+                  <span>{activeGraphData.shown} flows</span>
                 </div>
                 <div className="relative w-full h-20 bg-slate-950/70 rounded border border-slate-800 flex items-center justify-center overflow-hidden">
                   <div className="scale-[0.06] opacity-60 pointer-events-none origin-center" dangerouslySetInnerHTML={{ __html: svg }} />
-                  {/* Viewport Frame */}
                   <div className="absolute inset-2 border-2 border-emerald-400/70 rounded pointer-events-none animate-pulse" />
-                </div>
-              </div>
-            )}
-
-            {/* Element Inspector Drawer (Flyout on Click) */}
-            {inspectedItem && (
-              <div className="absolute right-0 top-0 bottom-0 z-30 w-84 md:w-96 bg-[#0a0f1d]/95 backdrop-blur-md border-l border-slate-700/80 shadow-2xl flex flex-col justify-between p-5 text-slate-200 animate-in slide-in-from-right duration-200">
-                <div className="space-y-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 font-bold">
-                        {"rawType" in inspectedItem ? inspectedItem.rawType : inspectedItem.kind}
-                      </span>
-                      <h3 className="text-base font-bold text-white mt-1 break-all">
-                        {"className" in inspectedItem ? inspectedItem.className : inspectedItem.name}
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setInspectedItem(null)}
-                      className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-2 text-xs">
-                    <div className="flex items-center justify-between py-1.5 border-b border-slate-800">
-                      <span className="text-slate-400">Architectural Module:</span>
-                      <span className="font-semibold text-slate-200 flex items-center gap-1">
-                        <span>{MODULE_ICONS[inspectedItem.module] ?? "📦"}</span>
-                        <span>{inspectedItem.module}</span>
-                      </span>
-                    </div>
-
-                    {("line" in inspectedItem && inspectedItem.line) && (
-                      <div className="flex items-center justify-between py-1.5 border-b border-slate-800">
-                        <span className="text-slate-400">Declaration Line:</span>
-                        <span className="font-mono text-emerald-400">Line {inspectedItem.line}</span>
-                      </div>
-                    )}
-
-                    {("signature" in inspectedItem && inspectedItem.signature) && (
-                      <div className="space-y-1 pt-1">
-                        <span className="text-slate-400 text-[11px]">Contract Signature:</span>
-                        <div className="p-2.5 rounded-lg bg-slate-950 font-mono text-[11px] text-emerald-300 break-all border border-slate-800">
-                          {inspectedItem.signature}
-                        </div>
-                      </div>
-                    )}
-
-                    {("file" in inspectedItem && inspectedItem.file) && (
-                      <div className="space-y-1 pt-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-400 text-[11px]">File Location:</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(inspectedItem.file!);
-                              toast.success("Path copied");
-                            }}
-                            className="text-[10px] text-blue-400 hover:underline flex items-center gap-1"
-                          >
-                            <Copy className="w-3 h-3" /> Copy
-                          </button>
-                        </div>
-                        <div className="p-2 rounded bg-slate-950 text-[11px] font-mono text-slate-300 break-all border border-slate-800">
-                          {inspectedItem.file}
-                        </div>
-                        <a
-                          href={`vscode://file/${inspectedItem.file}`}
-                          className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:underline pt-1"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" /> Open in IDE (VS Code)
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-slate-800 flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if ("className" in inspectedItem) {
-                        jumpToNode(inspectedItem as ParsedGraphItem);
-                      }
-                    }}
-                    className="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow-md transition-colors"
-                  >
-                    Center & Focus Node
-                  </button>
                 </div>
               </div>
             )}
@@ -964,10 +861,125 @@ export function GraphViewer({ source, dotSource }: Props) {
 
           <div className="flex items-center justify-between text-xs text-[rgb(var(--text-muted))] px-1">
             <span>
-              Showing {filtered.shown} nodes
-              {filtered.hidden > 0 ? ` (${filtered.hidden} hidden by cap)` : ""}
+              Showing {activeGraphData.shown} architectural chains
+              {activeGraphData.hidden > 0 ? ` (${activeGraphData.hidden} hidden by cap — select an Island above to focus)` : ""}
             </span>
-            <span>Scroll wheel to zoom • Drag to pan • Click any node to inspect</span>
+            <span>2D Bento Flow: Request ──► Handler ──► Response DTO • Click any node to inspect</span>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Mode 1B: Interactive Pro Node Board (Native Canvas Flow) ─────────────── */}
+      {viewMode === "graph" && graphStyle === "nodes" && (
+        <div className={cn("relative flex-1 flex flex-col bg-[#070b14] rounded-xl border border-slate-800 overflow-hidden", fullscreen ? "min-h-0" : "h-[38rem]")}>
+          {/* Bento Feature Clusters Grid */}
+          <div className="flex-1 overflow-y-auto p-5 space-y-6">
+            {Object.entries(featureBentoGroups).map(([groupTitle, chains]) => (
+              <div
+                key={groupTitle}
+                className="rounded-2xl border border-slate-800 bg-[#0a0f1d]/90 p-4 shadow-xl space-y-3"
+              >
+                <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <span className="text-base">{MODULE_ICONS[chains[0]?.module] ?? "📦"}</span>
+                    <span>{groupTitle}</span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                      {chains.length} Flows
+                    </span>
+                  </h4>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    CQRS Relational Chain
+                  </span>
+                </div>
+
+                <div className="grid gap-3">
+                  {chains.map((chain) => {
+                    const isHovered = hoveredChainId === chain.id;
+                    return (
+                      <div
+                        key={chain.id}
+                        onMouseEnter={() => setHoveredChainId(chain.id)}
+                        onMouseLeave={() => setHoveredChainId(null)}
+                        className={cn(
+                          "flex flex-wrap md:flex-nowrap items-center gap-2 p-3 rounded-xl border transition-all duration-150",
+                          isHovered
+                            ? "bg-slate-850 border-blue-500/60 shadow-lg shadow-blue-500/5"
+                            : "bg-slate-900/70 border-slate-800/80 hover:border-slate-700"
+                        )}
+                      >
+                        {/* 1. Request Card */}
+                        <div
+                          onClick={() => setInspectedItem(chain)}
+                          className="flex-1 min-w-[13rem] p-2.5 rounded-lg bg-blue-950/30 border border-blue-500/30 cursor-pointer hover:border-blue-400 transition-colors"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-mono font-bold text-blue-400 uppercase">
+                              {chain.request.kind === "command" ? "⚡ Command" : "🔍 Query"}
+                            </span>
+                            <span className="text-[10px] text-slate-400">{chain.module}</span>
+                          </div>
+                          <div className="text-xs font-semibold text-white mt-1 truncate">
+                            {chain.request.name}
+                          </div>
+                        </div>
+
+                        {/* Arrow 1 */}
+                        <div className="hidden md:flex items-center text-slate-600 px-1">
+                          <ArrowRight className={cn("w-4 h-4 transition-colors", isHovered && "text-blue-400 animate-pulse")} />
+                        </div>
+
+                        {/* 2. Handler Card */}
+                        <div
+                          onClick={() => setInspectedItem(chain)}
+                          className="flex-1 min-w-[15rem] p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-500/30 cursor-pointer hover:border-emerald-400 transition-colors"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-mono font-bold text-emerald-400 uppercase">
+                              ⚙️ Handler
+                            </span>
+                            {chain.handler.line && (
+                              <span className="text-[10px] font-mono text-emerald-500">
+                                Line {chain.handler.line}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-semibold text-white mt-1 truncate">
+                            {chain.handler.name}
+                          </div>
+                        </div>
+
+                        {/* Arrow 2 */}
+                        <div className="hidden md:flex items-center text-slate-600 px-1">
+                          <ArrowRight className={cn("w-4 h-4 transition-colors", isHovered && "text-emerald-400 animate-pulse")} />
+                        </div>
+
+                        {/* 3. Response Card */}
+                        <div
+                          onClick={() => setInspectedItem(chain)}
+                          className="flex-1 min-w-[13rem] p-2.5 rounded-lg bg-purple-950/30 border border-purple-500/30 cursor-pointer hover:border-purple-400 transition-colors"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-mono font-bold text-purple-400 uppercase">
+                              📄 Outcome
+                            </span>
+                            <span className="text-[10px] text-slate-500">Result&lt;T&gt;</span>
+                          </div>
+                          <div className="text-xs font-semibold text-white mt-1 truncate">
+                            {chain.response.name}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+            {filteredChains.length === 0 && (
+              <div className="p-12 text-center text-slate-500 text-xs">
+                No architectural flows found matching filter criteria.
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1029,9 +1041,6 @@ export function GraphViewer({ source, dotSource }: Props) {
                     </div>
                   </button>
                 ))}
-                {pipelineFlow.inbound.length === 0 && (
-                  <p className="text-xs text-slate-500 text-center py-6">No commands/queries in active scope</p>
-                )}
               </div>
             </div>
 
@@ -1176,7 +1185,6 @@ export function GraphViewer({ source, dotSource }: Props) {
       {/* ─── Mode 3: Enterprise Architectural Hierarchy Tree Explorer ──────────────── */}
       {viewMode === "tree" && (
         <div className="space-y-3">
-          {/* Controls Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-[rgb(var(--bg-surface))] rounded-xl border border-[rgb(var(--border-default))] p-3">
             <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[16rem]">
               <div className="relative flex-1 min-w-[14rem]">
@@ -1206,7 +1214,7 @@ export function GraphViewer({ source, dotSource }: Props) {
 
             <div className="flex items-center gap-2">
               <span className="text-xs text-[rgb(var(--text-muted))] font-mono">
-                {Object.values(filteredTreeModules).reduce((acc, items) => acc + items.length, 0)} items in{" "}
+                {Object.values(filteredTreeModules).reduce((acc: number, items: ParsedGraphItem[]) => acc + items.length, 0)} items in{" "}
                 {Object.keys(filteredTreeModules).length} modules
               </span>
               <button
@@ -1226,9 +1234,8 @@ export function GraphViewer({ source, dotSource }: Props) {
             </div>
           </div>
 
-          {/* Module Accordions */}
           <div className="space-y-3">
-            {Object.entries(filteredTreeModules).map(([mod, items]) => {
+            {(Object.entries(filteredTreeModules) as [string, ParsedGraphItem[]][]).map(([mod, items]) => {
               const isExpanded = !expandedModules.has(mod);
               const icon = MODULE_ICONS[mod] ?? "📦";
               return (
@@ -1251,8 +1258,8 @@ export function GraphViewer({ source, dotSource }: Props) {
 
                     <div className="flex items-center gap-2 text-xs text-[rgb(var(--text-muted))]">
                       <span className="font-mono">
-                        {Array.from(new Set(items.map((i) => i.section)))
-                          .map((sec) => `${items.filter((i) => i.section === sec).length}${sec[0]}`)
+                        {Array.from(new Set(items.map((i: ParsedGraphItem) => i.section)))
+                          .map((sec: string) => `${items.filter((i: ParsedGraphItem) => i.section === sec).length}${sec[0]}`)
                           .join(" • ")}
                       </span>
                       {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
@@ -1261,7 +1268,7 @@ export function GraphViewer({ source, dotSource }: Props) {
 
                   {isExpanded && (
                     <div className="p-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {items.map((it) => (
+                      {items.map((it: ParsedGraphItem) => (
                         <div
                           key={it.id}
                           className="group relative rounded-lg border border-[rgb(var(--border-subtle))] bg-[rgb(var(--bg-inset))] p-3 hover:border-[rgb(var(--accent-primary))] transition-all"
@@ -1297,12 +1304,6 @@ export function GraphViewer({ source, dotSource }: Props) {
                 </div>
               );
             })}
-
-            {Object.keys(filteredTreeModules).length === 0 && (
-              <div className="p-8 text-center text-xs text-[rgb(var(--text-muted))] bg-[rgb(var(--bg-surface))] rounded-xl border border-[rgb(var(--border-default))]">
-                No items match your filter criteria.
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -1312,15 +1313,131 @@ export function GraphViewer({ source, dotSource }: Props) {
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs text-[rgb(var(--text-muted))] font-mono">
-              Raw Mermaid graph description ({source.split(/\r?\n/).length} lines)
+              Relationship-Aware Mermaid Graph Source ({activeGraphData.text.split(/\r?\n/).length} lines)
             </span>
             <button type="button" className={btn} onClick={copyMermaid}>
               <Copy className="w-3.5 h-3.5" /> Copy source
             </button>
           </div>
           <pre className="rounded-xl border border-[rgb(var(--border-default))] bg-[rgb(var(--bg-inset))] p-4 font-mono text-xs text-[rgb(var(--text-secondary))] overflow-x-auto max-h-[38rem]">
-            {source}
+            {activeGraphData.text}
           </pre>
+        </div>
+      )}
+
+      {/* ─── Element Inspector Drawer (Flyout on Click) ────────────────────────────── */}
+      {inspectedItem && (
+        <div className="absolute right-0 top-0 bottom-0 z-30 w-84 md:w-96 bg-[#0a0f1d]/95 backdrop-blur-md border-l border-slate-700/80 shadow-2xl flex flex-col justify-between p-5 text-slate-200 animate-in slide-in-from-right duration-200">
+          <div className="space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 font-bold">
+                  {"request" in inspectedItem
+                    ? inspectedItem.request.kind.toUpperCase()
+                    : "rawType" in inspectedItem
+                    ? inspectedItem.rawType
+                    : inspectedItem.kind}
+                </span>
+                <h3 className="text-base font-bold text-white mt-1 break-all">
+                  {"request" in inspectedItem
+                    ? inspectedItem.handler.name
+                    : "className" in inspectedItem
+                    ? inspectedItem.className
+                    : inspectedItem.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedItem(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between py-1.5 border-b border-slate-800">
+                <span className="text-slate-400">Architectural Module:</span>
+                <span className="font-semibold text-slate-200 flex items-center gap-1">
+                  <span>{MODULE_ICONS[inspectedItem.module] ?? "📦"}</span>
+                  <span>{inspectedItem.module}</span>
+                </span>
+              </div>
+
+              {"feature" in inspectedItem && (
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-800">
+                  <span className="text-slate-400">Feature Lifecycle:</span>
+                  <span className="font-mono text-purple-400 font-semibold">{inspectedItem.feature}</span>
+                </div>
+              )}
+
+              {"request" in inspectedItem && (
+                <div className="space-y-1.5 py-1.5 border-b border-slate-800">
+                  <span className="text-slate-400 text-[11px]">CQRS Inbound Contract:</span>
+                  <div className="p-2 rounded bg-slate-950 font-mono text-[11px] text-blue-300 border border-slate-800">
+                    {inspectedItem.request.name}
+                  </div>
+                </div>
+              )}
+
+              {"response" in inspectedItem && (
+                <div className="space-y-1.5 py-1.5 border-b border-slate-800">
+                  <span className="text-slate-400 text-[11px]">Outcome / Return DTO:</span>
+                  <div className="p-2 rounded bg-slate-950 font-mono text-[11px] text-emerald-300 border border-slate-800">
+                    {inspectedItem.response.name}
+                  </div>
+                </div>
+              )}
+
+              {("line" in inspectedItem && inspectedItem.line) && (
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-800">
+                  <span className="text-slate-400">Declaration Line:</span>
+                  <span className="font-mono text-emerald-400">Line {inspectedItem.line}</span>
+                </div>
+              )}
+
+              {("file" in inspectedItem && inspectedItem.file) && (
+                <div className="space-y-1 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 text-[11px]">File Location:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(inspectedItem.file!);
+                        toast.success("Path copied");
+                      }}
+                      className="text-[10px] text-blue-400 hover:underline flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" /> Copy
+                    </button>
+                  </div>
+                  <div className="p-2 rounded bg-slate-950 text-[11px] font-mono text-slate-300 break-all border border-slate-800">
+                    {inspectedItem.file}
+                  </div>
+                  <a
+                    href={`vscode://file/${inspectedItem.file}`}
+                    className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:underline pt-1"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Open in IDE (VS Code)
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-slate-800 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                if ("className" in inspectedItem || "handler" in inspectedItem) {
+                  jumpToNode(inspectedItem as any);
+                }
+              }}
+              className="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow-md transition-colors"
+            >
+              Center & Focus Node
+            </button>
+          </div>
         </div>
       )}
     </div>
