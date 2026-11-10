@@ -93,11 +93,30 @@ export function registerBuildDevCommands(program: Command): void {
       if (!docsRes.ok) process.exit(docsRes.exitCode);
     });
 
-  build.command("cli").description("Rebuild CLI from source")
-    .action(async () => {
-      const { executeWithTelemetry } = await import("../ui/index.js");
+  build.command("cli").description("Rebuild CLI from source (or self-update dependencies and link)")
+    .option("--update", "Perform full self-update (bundle templates, sanitize deps, build, link, and verify)")
+    .option("--clean", "Perform clean reinstall by purging existing node_modules")
+    .option("--pull", "Pull latest git changes before updating")
+    .option("--studio", "Also install dependencies and build SCRIPE Studio")
+    .action(async (opts: { update?: boolean; clean?: boolean; pull?: boolean; studio?: boolean }) => {
       const { resolveDevToolDir } = await import("../config/scripe-config.js");
-      const cliDir = resolveDevToolDir(loadConfig().rootDir, "scripe-cli");
+      const rootDir = loadConfig().rootDir;
+      const cliDir = resolveDevToolDir(rootDir, "scripe-cli");
+
+      if (opts.update || opts.clean || opts.pull || opts.studio) {
+        const { spawnSync } = await import("child_process");
+        const path = await import("path");
+        const setupScript = path.resolve(cliDir, "..", "setup.js");
+        const args = [setupScript];
+        if (opts.clean) args.push("--clean");
+        if (opts.pull) args.push("--pull");
+        if (opts.studio) args.push("--studio");
+        const res = spawnSync(process.execPath, args, { stdio: "inherit", cwd: path.dirname(setupScript) });
+        if (res.status !== 0) process.exit(res.status || 1);
+        return;
+      }
+
+      const { executeWithTelemetry } = await import("../ui/index.js");
       const res = await executeWithTelemetry({
         title: "SCRIPE CLI TypeScript Compilation",
         command: "npm",

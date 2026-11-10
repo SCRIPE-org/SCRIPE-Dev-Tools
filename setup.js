@@ -10,11 +10,36 @@ const colors = {
   cyan: '\x1b[36m',
   green: '\x1b[32m',
   red: '\x1b[31m',
-  yellow: '\x1b[33m'
+  yellow: '\x1b[33m',
+  dim: '\x1b[2m'
 };
 
 function log(msg, color = colors.reset) {
   console.log(`${color}${msg}${colors.reset}`);
+}
+
+const rawArgs = process.argv.slice(2);
+const isHelp = rawArgs.includes('--help') || rawArgs.includes('-h');
+const isClean = rawArgs.includes('--clean');
+const isPull = rawArgs.includes('--pull');
+const isStudio = rawArgs.includes('--studio');
+const isAll = rawArgs.includes('--all');
+
+if (isHelp) {
+  console.log(`
+SCRIPE CLI & Studio Setup & Self-Update Runner
+
+Usage:
+  node setup.js [options]
+
+Options:
+  --clean     Perform a clean reinstall by purging existing node_modules
+  --pull      Pull latest git updates from repository before building
+  --studio    Also install dependencies and build SCRIPE Studio (Engine + Next.js UI)
+  --all       Build entire Dev-Tools suite (codegen, CLI, and Studio)
+  -h, --help  Display this help message
+`);
+  process.exit(0);
 }
 
 function runCommand(command, cwd, allowFailure = false) {
@@ -171,7 +196,7 @@ function findCliFolder() {
 }
 
 function setup() {
-  log('\n🚀 Starting SCRIPE CLI Setup...', colors.cyan);
+  log('\n🚀 Starting SCRIPE CLI Setup & Update...', colors.cyan);
 
   const cliFolderName = findCliFolder();
   if (!cliFolderName) {
@@ -182,7 +207,28 @@ function setup() {
   const cliDir = path.join(TOOLS_DIR, cliFolderName);
   log(`\n📁 Found CLI directory: ${cliFolderName}`, colors.green);
 
+  if (isPull) {
+    log('\n🔄 Pulling latest changes from git repository...', colors.cyan);
+    runCommand('git pull', ROOT_DIR, true);
+  }
+
   const codegenDir = path.join(TOOLS_DIR, 'scripe-codegen');
+
+  if (isClean) {
+    log('\n🧹 Option --clean specified: purging existing node_modules...', colors.yellow);
+    if (fs.existsSync(codegenDir)) {
+      try { fs.rmSync(path.join(codegenDir, 'node_modules'), { recursive: true, force: true }); } catch {}
+    }
+    try { fs.rmSync(path.join(cliDir, 'node_modules'), { recursive: true, force: true }); } catch {}
+    if (isStudio || isAll) {
+      const studioDir = path.join(TOOLS_DIR, 'scripe-studio');
+      try { fs.rmSync(path.join(studioDir, 'node_modules'), { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(path.join(studioDir, 'engine', 'node_modules'), { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(path.join(studioDir, 'ui', 'node_modules'), { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(path.join(studioDir, 'ui', '.next'), { recursive: true, force: true }); } catch {}
+    }
+  }
+
   if (fs.existsSync(codegenDir)) {
     installDependenciesSafely(codegenDir, '@scripe/codegen');
     log('\n🔨 Building @scripe/codegen...', colors.cyan);
@@ -202,7 +248,16 @@ function setup() {
   const versionOutput = execSync(`node "${cliEntry}" --version`, { cwd: ROOT_DIR, encoding: 'utf8' }).trim();
   log(`✔ Verified scripe-cli v${versionOutput}`, colors.green);
 
-  log('\n✅ SCRIPE CLI setup complete!', colors.green);
+  const studioDir = path.join(TOOLS_DIR, 'scripe-studio');
+  if ((isStudio || isAll) && fs.existsSync(studioDir)) {
+    log('\n📦 Installing SCRIPE Studio dependencies (pnpm)...', colors.cyan);
+    runCommand('pnpm install', studioDir);
+    log('\n🔨 Building SCRIPE Studio (Engine + UI)...', colors.cyan);
+    runCommand('pnpm run build', studioDir);
+    log('✔ Verified SCRIPE Studio build', colors.green);
+  }
+
+  log('\n✅ SCRIPE Dev-Tools setup complete!', colors.green);
   log('\nYou can now use the CLI commands globally. For example, run:', colors.cyan);
   log('scripe --help\n', colors.yellow);
 }

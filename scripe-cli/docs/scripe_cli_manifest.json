@@ -1,7 +1,7 @@
 {
   "version": "5.1.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-11-09T14:01:51.739Z",
+  "generatedAt": "2026-11-10T06:44:38.020Z",
   "totalNamespaces": 106,
   "totalLeafCommands": 193,
   "tierCounts": {
@@ -1122,10 +1122,43 @@
       "name": "cli",
       "fullName": "scripe build cli",
       "namespace": "build",
-      "description": "Rebuild CLI from source",
+      "description": "Rebuild CLI from source (or self-update dependencies and link)",
       "aliases": [],
       "arguments": [],
-      "options": [],
+      "options": [
+        {
+          "flags": "--update",
+          "long": "--update",
+          "description": "Perform full self-update (bundle templates, sanitize deps, build, link, and verify)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--clean",
+          "long": "--clean",
+          "description": "Perform clean reinstall by purging existing node_modules",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--pull",
+          "long": "--pull",
+          "description": "Pull latest git changes before updating",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--studio",
+          "long": "--studio",
+          "description": "Also install dependencies and build SCRIPE Studio",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
       "safetyTier": "OPERATIONAL_MUTATING",
       "implementationStatus": "VERIFIED",
       "supportsDryRun": false,

@@ -7,7 +7,7 @@
     "dev": "concurrently -n engine,ui -c cyan,magenta \"pnpm --filter @scripe/studio-engine dev\" \"pnpm --filter ui dev\"",
     "dev:engine": "pnpm --filter @scripe/studio-engine dev",
     "dev:ui": "pnpm --filter ui dev",
-    "build": "pnpm --filter @scripe/codegen build && pnpm --filter @scripe/studio-engine build && pnpm --filter ui build",
+    "build": "pnpm --filter @scripe/studio-engine build && pnpm --filter ui build",
     "build:engine": "pnpm --filter @scripe/studio-engine build",
     "build:ui": "pnpm --filter ui build",
     "test": "pnpm --filter @scripe/studio-engine test && pnpm --filter ui test",

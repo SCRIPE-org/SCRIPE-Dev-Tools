@@ -13,6 +13,7 @@ import { findProjectRoot, resolveDevToolDir } from "../config/scripe-config.js";
 
 interface StudioOptions {
   dev?: boolean;
+  rebuild?: boolean;
   port?: string;
   enginePort?: string;
   browser?: boolean;
@@ -45,6 +46,7 @@ export function registerStudioCommand(program: any) {
     .command("studio")
     .description("Launch SCRIPE Studio (visual developer dashboard)")
     .option("--dev", "Run in development mode with hot-reload")
+    .option("--rebuild", "Force clean rebuild of Studio engine and Next.js UI")
     .option("--port <port>", "UI port (default: 4200)", "4200")
     .option("--engine-port <port>", "Engine port (default: 4201)", "4201")
     .option("--no-browser", "Don't auto-open browser")
@@ -110,13 +112,13 @@ export function registerStudioCommand(program: any) {
         const buildEnv = { ...cleanEnv() };
 
         // Build engine
-        if (!existsSync(resolve(engineDir, "dist", "server.js"))) {
+        if (options.rebuild || !existsSync(resolve(engineDir, "dist", "server.js"))) {
           console.log(chalk.dim("  Building engine..."));
           execSync("pnpm run build:engine", { cwd: studioDir, stdio: "inherit", env: buildEnv });
         }
 
         // Build UI
-        if (!existsSync(resolve(uiDir, ".next", "BUILD_ID"))) {
+        if (options.rebuild || !existsSync(resolve(uiDir, ".next", "BUILD_ID"))) {
           console.log(chalk.dim("  Building UI..."));
           execSync("pnpm run build:ui", { cwd: studioDir, stdio: "inherit", env: buildEnv });
         }
