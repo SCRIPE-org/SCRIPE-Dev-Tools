@@ -70,13 +70,14 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     };
   }
 
-  it("ensures .agents/rules directory exists and contains all 14 platform rules", () => {
+  it("ensures .agents/rules directory exists and contains all 15 platform rules", () => {
     expect(existsSync(rulesDir)).toBe(true);
     const ruleFiles = readdirSync(rulesDir).filter((f) => f.endsWith(".md"));
-    expect(ruleFiles.length).toBe(14);
+    expect(ruleFiles.length).toBe(15);
 
     const expectedRules = [
       "api-conventions.md",
+      "archify-docs-portal-ssot.md",
       "astraflow-ecosystem-and-evolution.md",
       "backend-architecture.md",
       "cli-feedback-and-evolution.md",
@@ -146,6 +147,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
 
   it("activates exact scoped rule sets across backend, frontend, docs, and unrelated file contexts", () => {
     const expectedAlwaysOn = [
+      "archify-docs-portal-ssot.md",
       "astraflow-ecosystem-and-evolution.md",
       "cli-feedback-and-evolution.md",
       "cli-tools.md",

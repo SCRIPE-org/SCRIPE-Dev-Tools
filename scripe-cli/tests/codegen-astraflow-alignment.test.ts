@@ -9,7 +9,7 @@ import { newMapperCommand, wireAstraFlowGeneratorsToCsproj } from "../src/comman
 import { registerCodegenCommands } from "../src/registrars/codegen.js";
 import { generateManifest } from "../scripts/export-manifest.js";
 
-describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-mapper)", () => {
+describe("Milestone 2A: AstraFlow v2.3.0 Generator Alignment (new-event & new-mapper)", () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -145,7 +145,7 @@ describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-ma
 
       const initialCsproj = `<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="AstraFlow.Generators" Version="2.2.0" />
+    <PackageReference Include="AstraFlow.Generators" Version="2.3.0" />
   </ItemGroup>
 </Project>`;
       writeFileSync(csprojPath, initialCsproj, "utf-8");

@@ -26,7 +26,7 @@ const report: AstraFlowReport = {
 
 describe("astraflow workflows", () => {
   it("accepts safe baseline names and rejects unsafe ones", () => {
-    expect(validateBaselineName("release-2.2.0")).toBe("release-2.2.0");
+    expect(validateBaselineName("release-2.3.0")).toBe("release-2.3.0");
     for (const bad of ["", "../evil", "a/b", "a b", "-lead", "x".repeat(65), "a;b"]) {
       expect(() => validateBaselineName(bad)).toThrow(/Invalid baseline name/);
     }
@@ -41,8 +41,8 @@ describe("astraflow workflows", () => {
   });
 
   it("detects package family drift", () => {
-    expect(checkPackageLockstep({ A: "2.2.0", B: "2.2.0" })).toEqual({ ok: true, versions: ["2.2.0"] });
-    expect(checkPackageLockstep({ A: "2.2.0", B: "1.13.0" })).toEqual({ ok: false, versions: ["1.13.0", "2.2.0"] });
+    expect(checkPackageLockstep({ A: "2.3.0", B: "2.3.0" })).toEqual({ ok: true, versions: ["2.3.0"] });
+    expect(checkPackageLockstep({ A: "2.3.0", B: "1.13.0" })).toEqual({ ok: false, versions: ["1.13.0", "2.3.0"] });
   });
 
   it("finds AstraFlow references that pin their own version", () => {

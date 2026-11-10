@@ -29,12 +29,19 @@ export interface AstraFlowCallOptions {
   detail?: boolean;
   output?: string;
   format?: string;
+  f?: string;
   direction?: string;
   cluster?: boolean;
   dryRun?: boolean;
   json?: boolean;
   /** Write the tool's stdout to this file instead of the terminal. */
   out?: string;
+  style?: "relational" | "pipeline" | "events" | string;
+  groupBy?: "module" | "feature" | string;
+  "group-by"?: "module" | "feature" | string;
+  outputFile?: string;
+  "output-file"?: string;
+  o?: string;
 }
 
 // ─── Pure helpers (unit-tested) ──────────────────────────────────
@@ -67,7 +74,7 @@ const OUTPUT_FORMATS: Record<AstraFlowPassthrough, readonly string[]> = {
   validate: ["json", "markdown", "sarif", "text"],
   report: ["json", "markdown", "sarif", "text"],
   diff: ["json", "markdown", "text"],
-  graph: [],
+  graph: ["mermaid", "dot", "canvas-json"],
   scan: ["json", "markdown", "text"],
 };
 
@@ -95,19 +102,43 @@ export function buildAstraFlowArgs(
     if (!OUTPUT_FORMATS[sub].includes(opts.output)) {
       throw new Error(`astraflow ${sub} does not support --output ${opts.output}. Allowed: ${OUTPUT_FORMATS[sub].join(", ") || "none"}`);
     }
-    args.push("-o", opts.output);
+    if (sub !== "graph") {
+      args.push("-o", opts.output);
+    }
   }
   if (sub === "inspect" && opts.detail) args.push("--detail");
   if (sub === "graph") {
-    if (opts.format) {
-      if (!["mermaid", "dot"].includes(opts.format)) throw new Error("astraflow graph --format must be mermaid or dot");
-      args.push("--format", opts.format);
+    const format = opts.format ?? opts.f ?? (opts.output && OUTPUT_FORMATS.graph.includes(opts.output) ? opts.output : undefined);
+    if (format) {
+      if (!["mermaid", "dot", "canvas-json"].includes(format)) throw new Error("astraflow graph --format must be mermaid or dot or canvas-json");
+      args.push("--format", format);
     }
     if (opts.direction) {
       if (!["TB", "LR"].includes(opts.direction)) throw new Error("astraflow graph --direction must be TB or LR");
       args.push("--direction", opts.direction);
     }
     if (opts.cluster) args.push("--cluster");
+
+    const style = opts.style;
+    if (style) {
+      if (!["relational", "pipeline", "events"].includes(style)) {
+        throw new Error("astraflow graph --style must be relational, pipeline or events");
+      }
+      args.push("--style", style);
+    }
+
+    const groupBy = opts.groupBy ?? opts["group-by"];
+    if (groupBy) {
+      if (!["module", "feature"].includes(groupBy)) {
+        throw new Error("astraflow graph --group-by must be module or feature");
+      }
+      args.push("--group-by", groupBy);
+    }
+
+    const outputFile = opts.outputFile ?? opts["output-file"] ?? opts.o;
+    if (outputFile) {
+      args.push("-o", outputFile);
+    }
   }
   return args;
 }

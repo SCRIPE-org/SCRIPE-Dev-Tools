@@ -98,7 +98,10 @@ export function registerInfraCommands(program: Command): void {
     .action((before, after, opts) => astraflowPassthroughCommand("diff", [before, after], opts));
   astraflow.command("graph").description("Export the handler/mapping graph")
     .argument("[path...]", "Path to analyze (default: SCRIPE-Backend)")
-    .option("--format <fmt>", "mermaid | dot")
+    .option("-f, --format <format>", "Graph output format (mermaid, dot, canvas-json)")
+    .option("--style <style>", "Graph layout style (relational, pipeline, events)")
+    .option("--group-by <groupBy>", "Cluster grouping (module, feature)")
+    .option("-o, --output-file <file>", "Save graph output to file")
     .option("--direction <dir>", "TB | LR")
     .option("--cluster", "Cluster nodes by module")
     .option("--dry-run", "Show command only")
