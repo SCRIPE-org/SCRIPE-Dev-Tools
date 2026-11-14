@@ -19,7 +19,10 @@ import { runFeatureWizard } from "../prompts/feature-wizard.js";
 import { selectPrompt, textPrompt } from "../utils/prompts.js";
 import { parseStateMachine } from "../utils/state-machine.js";
 import {
+      blueprintEnablesDataExchange,
       blueprintEnablesLookupProvider,
+      rejectDataExchangeOnFrontendOnly,
+      rejectForbiddenDataExchangeTarget,
       rejectUnsupportedBlueprintOptions,
       rejectLookupFieldsWithoutProvider,
       rejectLookupProviderOnFrontendOnly,
@@ -43,6 +46,7 @@ interface NewFeatureOptions {
       lookupProvider?: boolean;
       lookupDisplayField?: string;
       lookupSearchFields?: string;
+      importExport?: boolean;
       requiresTenantContext?: boolean;
       requiresPlatformContext?: boolean;
       featureFlag?: string;
@@ -87,6 +91,7 @@ export async function newFeatureCommand(
 
       rejectUnsupportedDurableIdempotency(opts.idempotent);
       rejectLookupProviderOnFrontendOnly(opts.lookupProvider, opts.frontendOnly);
+      rejectDataExchangeOnFrontendOnly(opts.importExport, opts.frontendOnly);
       rejectLookupFieldsWithoutProvider(
             opts.lookupProvider,
             opts.lookupDisplayField,
@@ -198,6 +203,18 @@ export async function newFeatureCommand(
 
       const cleanerBgService = !opts.noCleanerBgService;
       const withCustomFields = !opts.noCustomFields;
+      const bpDataExchange = loadedBlueprintEntity?.enterprise?.dataExchange;
+      const dataExchange =
+            opts.importExport === true ||
+            (opts.importExport !== false && blueprintEnablesDataExchange(bpDataExchange));
+      rejectDataExchangeOnFrontendOnly(dataExchange, opts.frontendOnly);
+      rejectForbiddenDataExchangeTarget(
+            dataExchange,
+            moduleName,
+            entityName,
+            opts.requiresPlatformContext,
+            (loadedBlueprint?.module as { contextScope?: string } | undefined)?.contextScope,
+      );
       const bpLookup = loadedBlueprintEntity?.enterprise?.lookupProvider;
       const bpLookupObj = typeof bpLookup === "object" && bpLookup !== null ? bpLookup : undefined;
       let lookupProvider = opts.lookupProvider === true || blueprintEnablesLookupProvider(bpLookup);
@@ -267,6 +284,7 @@ export async function newFeatureCommand(
                               isDdd,
                               stateMachine,
                               blueprintEntity: loadedBlueprintEntity,
+                              dataExchange,
                         }
                   );
                   backendCount = result.filesCreated.length;
@@ -302,6 +320,7 @@ export async function newFeatureCommand(
                         {
                               withCustomFields: loadedBlueprintEntity?.enterprise?.customFields ?? withCustomFields,
                               blueprintEntity: loadedBlueprintEntity,
+                              dataExchange,
                         }
                   );
                   frontendCount = result.filesCreated.length;
@@ -442,6 +461,7 @@ export async function newFeatureCommand(
                                     customFields: withCustomFields,
                                     webhooks: !!opts.withWebhooks,
                                     cache: cacheable,
+                                    dataExchange: dataExchange || undefined,
                                     lookupProvider: lookupProvider
                                           ? {
                                                   enabled: true,

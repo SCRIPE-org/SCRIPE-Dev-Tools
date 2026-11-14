@@ -121,6 +121,14 @@ export const LookupSpecSchema = z.union([
   }),
 ]);
 
+export const DataExchangeSpecSchema = z.union([
+  z.boolean(),
+  z.object({
+    enabled: z.boolean().optional(),
+    quotaFeatureKey: z.string().optional(),
+  }).strict(),
+]);
+
 export const EnterpriseSpecSchema = z.object({
   multiTenant: z.boolean().optional(),
   softDelete: z.boolean().optional(),
@@ -138,6 +146,7 @@ export const EnterpriseSpecSchema = z.object({
     }),
   ]).optional(),
   lookupProvider: LookupSpecSchema.optional(),
+  dataExchange: DataExchangeSpecSchema.optional(),
 }).strict().optional();
 
 export const UiSpecSchema = z.object({
@@ -416,6 +425,34 @@ export function validateBlueprint(
             path: `entities[${entity.name}].relations[${rel.name}].target.entity`,
           });
         }
+      }
+    }
+
+    // Data Exchange safety & tenant scope invariants
+    const dxConfig = entity.enterprise?.dataExchange;
+    const dataExchangeEnabled =
+      dxConfig === true ||
+      (typeof dxConfig === "object" && dxConfig !== null && dxConfig.enabled !== false);
+    if (dataExchangeEnabled) {
+      const entityLower = entity.name.toLowerCase();
+      const moduleLower = blueprint.module.name.toLowerCase();
+      if (entityLower === "tenant" || entityLower === "tenants" || moduleLower === "tenants") {
+        diagnostics.push({
+          code: "DATA_EXCHANGE_FORBIDDEN_ENTITY",
+          message: `Entity '${entity.name}' in module '${blueprint.module.name}' cannot enable enterprise.dataExchange (Tenant & credential stores are strictly excluded).`,
+          severity: "error",
+          entity: entity.name,
+          path: `entities[${entity.name}].enterprise.dataExchange`,
+        });
+      }
+      if (entity.enterprise?.multiTenant === false || blueprint.module.contextScope === "Global") {
+        diagnostics.push({
+          code: "DATA_EXCHANGE_REQUIRES_TENANT_SCOPE",
+          message: `Enterprise Data Exchange on entity '${entity.name}' requires tenant-scoped multi-tenancy (multiTenant !== false and contextScope !== "Global").`,
+          severity: "error",
+          entity: entity.name,
+          path: `entities[${entity.name}].enterprise.dataExchange`,
+        });
       }
     }
 

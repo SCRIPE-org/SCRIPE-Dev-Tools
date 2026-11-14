@@ -1,7 +1,7 @@
 {
   "version": "5.1.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-11-10T06:44:38.020Z",
+  "generatedAt": "2026-11-13T18:55:01.635Z",
   "totalNamespaces": 106,
   "totalLeafCommands": 193,
   "tierCounts": {
@@ -506,9 +506,35 @@
       ],
       "options": [
         {
-          "flags": "--format <fmt>",
+          "flags": "-f, --format <format>",
+          "short": "-f",
           "long": "--format",
-          "description": "mermaid | dot",
+          "description": "Graph output format (mermaid, dot, canvas-json)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--style <style>",
+          "long": "--style",
+          "description": "Graph layout style (relational, pipeline, events)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--group-by <groupBy>",
+          "long": "--group-by",
+          "description": "Cluster grouping (module, feature)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "-o, --output-file <file>",
+          "short": "-o",
+          "long": "--output-file",
+          "description": "Save graph output to file",
           "required": true,
           "optional": false,
           "bool": false
@@ -6117,6 +6143,14 @@
           "bool": false
         },
         {
+          "flags": "--import-export",
+          "long": "--import-export",
+          "description": "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--requires-tenant-context",
           "long": "--requires-tenant-context",
           "description": "Restrict menu item to tenant context",
@@ -6512,6 +6546,14 @@
           "flags": "--lookup-provider",
           "long": "--lookup-provider",
           "description": "Generate a tenant-scoped Name picker for a small reference catalog (substring search can scan authorized rows)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--import-export",
+          "long": "--import-export",
+          "description": "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions",
           "required": false,
           "optional": false,
           "bool": true

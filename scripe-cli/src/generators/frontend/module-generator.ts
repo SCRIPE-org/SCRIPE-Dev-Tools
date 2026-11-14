@@ -12,6 +12,7 @@ import { createNamingContext, toSingular, toPascalCase, type NamingContext } fro
 import { log } from "../../utils/logger.js";
 import type { ResolvedConfig } from "../../config/scripe-config.js";
 import { wirePermissionsTs, wireModuleRegistry } from "./module-wirers.js";
+import { isDataExchangeForbiddenTarget } from "@scripe/codegen";
 
 export interface FrontendModuleResult {
       filesCreated: string[];
@@ -37,6 +38,8 @@ export interface FrontendModuleOptions {
        * never registered anywhere (default: false).
        */
       withNoEntity?: boolean;
+      /** Wire GenericCrudView dataExchange toolbar config for the module's initial entity */
+      importExport?: boolean;
       blueprint?: import("@scripe/codegen").BlueprintV1;
 }
 
@@ -150,6 +153,18 @@ export async function generateFrontendModule(
             ...(withCustomFields && !withNoEntity
                   ? {
                         entityTypeKey: `${moduleNaming.name.toLowerCase()}.${
+                              resolveEntityTypeKeyNaming(moduleNaming, moduleOptions.entityName).kebabName
+                        }`,
+                  }
+                  : {}),
+            ...(moduleOptions.importExport === true &&
+            !withNoEntity &&
+            !isDataExchangeForbiddenTarget(
+                  moduleNaming.name,
+                  resolveEntityTypeKeyNaming(moduleNaming, moduleOptions.entityName).name,
+            )
+                  ? {
+                        dataExchangeEntityKey: `${moduleNaming.name.toLowerCase()}.${
                               resolveEntityTypeKeyNaming(moduleNaming, moduleOptions.entityName).kebabName
                         }`,
                   }

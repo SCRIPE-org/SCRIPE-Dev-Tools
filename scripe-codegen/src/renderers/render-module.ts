@@ -61,6 +61,29 @@ export function renderModule(
       },
     ];
 
+    const entDx = ent.enterprise?.dataExchange;
+    const entHasDataExchange =
+      entDx === true ||
+      (typeof entDx === "object" && entDx !== null && entDx.enabled !== false);
+    if (entHasDataExchange) {
+      actions.push(
+        {
+          action: "import",
+          descEn: `Import ${entNaming.camelNamePlural} from Excel or CSV via Data Exchange.`,
+          descAr: `استيراد ${entNaming.namePlural} من ملف إكسل أو CSV عبر تبادل البيانات.`,
+          nameEn: `Import ${entNaming.namePlural}`,
+          nameAr: `استيراد ${entNaming.namePlural}`,
+        },
+        {
+          action: "export",
+          descEn: `Export ${entNaming.camelNamePlural} to Excel or CSV via Data Exchange.`,
+          descAr: `تصدير ${entNaming.namePlural} إلى ملف إكسل أو CSV عبر تبادل البيانات.`,
+          nameEn: `Export ${entNaming.namePlural}`,
+          nameAr: `تصدير ${entNaming.namePlural}`,
+        }
+      );
+    }
+
     for (const act of actions) {
       // Collect roles granted this action:
       // Supports either action -> [roles] OR role -> [actions]
@@ -88,11 +111,20 @@ export function renderModule(
     }
   }
 
+  const dataExchangeEntities = bp.entities
+    .filter((ent) => {
+      const dx = ent.enterprise?.dataExchange;
+      return dx === true || (typeof dx === "object" && dx !== null && dx.enabled !== false);
+    })
+    .map((ent) => createNamingContext(ent.name).name);
+
   const context: Record<string, unknown> = {
     module: moduleNaming,
     entity: firstEntityNaming,
     entityLocales: firstEntity?.locales,
     permissionEntries: permissionEntries.length > 0 ? permissionEntries : undefined,
+    dataExchangeEntities: dataExchangeEntities.length > 0 ? dataExchangeEntities : undefined,
+    hasDataExchangeEntities: dataExchangeEntities.length > 0,
     targetFramework: "net10.0",
     workspaceType: bp.module.workspaceType || "Module",
     contextScope: bp.module.contextScope || "TenantOnly",

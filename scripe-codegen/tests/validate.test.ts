@@ -224,12 +224,12 @@ describe("validateBlueprint", () => {
     );
     expect(inconsistent).toHaveLength(0);
     expect(PLATFORM_CAPABILITIES["concurrency.idempotentCommand"]).toMatchObject({
-      supported: false,
-      status: "unsupported",
+      supported: true,
+      status: "supported",
     });
   });
 
-  it("rejects only blueprints that request durable idempotency", () => {
+  it("accepts blueprints that request durable idempotency", () => {
     const diagnostics = validateBlueprint({
       version: 1,
       module: { name: "Bookings" },
@@ -239,11 +239,8 @@ describe("validateBlueprint", () => {
         security: { idempotent: true },
       }],
     });
-    expect(diagnostics).toContainEqual(expect.objectContaining({
-      code: "CAPABILITY_UNSUPPORTED",
-      capabilityId: "concurrency.idempotentCommand",
-      severity: "error",
-    }));
+    const errors = diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
   });
 
   it("round-trips Studio ModuleDraft through toModuleBlueprint and fromModuleBlueprint losslessly", async () => {
@@ -623,6 +620,79 @@ describe("validateBlueprint", () => {
         expect(rtFks.length).toBe(origFks.length);
       }
     }
+  });
+
+  it("emits DataExchangeProvider, DI wiring intent, and ListView config while omitting secret fields", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "SalesOps" },
+      entities: [
+        {
+          name: "Prospect",
+          paradigm: "ddd",
+          enterprise: { dataExchange: { enabled: true, quotaFeatureKey: "SalesOps.MaxProspects" } },
+          properties: [
+            { name: "CompanyName", type: "string", required: true, maxLength: 160 },
+            { name: "Budget", type: "decimal", required: false },
+            { name: "ApiSecret", type: "string", required: false },
+            { name: "PasswordHash", type: "string", required: false },
+            { name: "WebhookToken", type: "string", required: false },
+          ],
+        },
+      ],
+    };
+
+    expect(validateBlueprint(bp).filter((d) => d.severity === "error")).toEqual([]);
+
+    const output = renderFeature(bp, "Prospect");
+    const providerFile = output.files.find((f) => f.path.endsWith("DataExchange/ProspectDataExchangeProvider.cs"));
+    const listViewFile = output.files.find((f) => f.path.endsWith("ProspectListView.tsx"));
+
+    expect(providerFile).toBeTruthy();
+    expect(providerFile?.content).toContain('public string EntityKey => "salesops.prospect";');
+    expect(providerFile?.content).toContain('QuotaFeatureKey: "SalesOps.MaxProspects"');
+    expect(providerFile?.content).toContain('"CompanyName"');
+    expect(providerFile?.content).toContain('"Budget"');
+    expect(providerFile?.content).not.toContain('"ApiSecret"');
+    expect(providerFile?.content).not.toContain('"PasswordHash"');
+    expect(output.wiring).toContainEqual({
+      kind: "infra-di-data-exchange",
+      module: "SalesOps",
+      entity: "Prospect",
+    });
+    expect(listViewFile?.content).toContain('dataExchange: { entityKey: "salesops.prospect" }');
+  });
+
+  it("rejects enterprise.dataExchange on Tenant entity or Global / non-tenant scope", () => {
+    const tenantBp: BlueprintV1 = {
+      version: 1,
+      module: { name: "Tenants" },
+      entities: [
+        {
+          name: "Tenant",
+          enterprise: { dataExchange: true },
+          properties: [{ name: "Name", type: "string", required: true }],
+        },
+      ],
+    };
+    const tenantErrors = validateBlueprint(tenantBp).filter((d) => d.severity === "error");
+    expect(tenantErrors.some((d) => d.code === "DATA_EXCHANGE_FORBIDDEN_ENTITY")).toBe(true);
+    expect(() => renderFeature(tenantBp, "Tenant")).toThrow("forbidden");
+
+    const globalBp: BlueprintV1 = {
+      version: 1,
+      module: { name: "GlobalRef", contextScope: "Global" },
+      entities: [
+        {
+          name: "Country",
+          enterprise: { dataExchange: true, multiTenant: false },
+          properties: [{ name: "Code", type: "string", required: true }],
+        },
+      ],
+    };
+    const scopeErrors = validateBlueprint(globalBp).filter((d) => d.severity === "error");
+    expect(scopeErrors.some((d) => d.code === "DATA_EXCHANGE_REQUIRES_TENANT_SCOPE")).toBe(true);
+    expect(() => renderFeature(globalBp, "Country")).toThrow("requires tenant-scoped");
   });
 });
 

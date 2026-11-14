@@ -28,6 +28,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--with-webhooks", "Include IWebhookEmitter on generated CRUD commands; does not select transactional Outbox/Inbox workflow behavior (see docs/shared-foundations-generation.md)")
     .option("--idempotent", "Require durable idempotency; currently fails closed until module receipt/fingerprint and transaction policies are defined")
     .option("--lookup-provider", "Generate a tenant-scoped Name picker for a small reference catalog (substring search can scan authorized rows)")
+    .option("--import-export", "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions")
     .option("--workspace-type <type>", "Workspace type: Admin | Module (default: Module)")
     .option("--context-scope <scope>", "Visibility context scope: Both | PlatformOnly | TenantOnly (default: TenantOnly)")
     .option("--feature-flag <flag>", "License gating feature flag (default: auto-generated {ModuleName}.Access)")
@@ -50,6 +51,7 @@ export function registerScaffoldingCommands(program: Command): void {
         withWebhooks: opts.withWebhooks as boolean | undefined,
         idempotent: opts.idempotent as boolean | undefined,
         lookupProvider: opts.lookupProvider as boolean | undefined,
+        importExport: opts.importExport as boolean | undefined,
         workspaceType: opts.workspaceType as string | undefined,
         contextScope: opts.contextScope as string | undefined,
         featureFlag: opts.featureFlag as string | undefined,
@@ -79,6 +81,7 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--lookup-provider", "Generate a tenant-scoped IEntityLookupProvider for a small reference catalog (substring search can scan authorized rows)")
     .option("--lookup-display-field <field>", "Explicit non-PII string lookup label (requires --lookup-provider)")
     .option("--lookup-search-fields <fields>", "Comma-separated non-PII lookup fields (requires --lookup-provider)")
+    .option("--import-export", "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions")
     .option("--requires-tenant-context", "Restrict menu item to tenant context")
     .option("--requires-platform-context", "Restrict menu item to platform context")
     .option("--feature-flag <flag>", "License gating feature flag for this menu item")
@@ -100,6 +103,7 @@ export function registerScaffoldingCommands(program: Command): void {
         lookupProvider: opts.lookupProvider as boolean | undefined,
         lookupDisplayField: opts.lookupDisplayField as string | undefined,
         lookupSearchFields: opts.lookupSearchFields as string | undefined,
+        importExport: opts.importExport as boolean | undefined,
         requiresTenantContext: opts.requiresTenantContext as boolean | undefined,
         requiresPlatformContext: opts.requiresPlatformContext as boolean | undefined,
         featureFlag: opts.featureFlag as string | undefined,

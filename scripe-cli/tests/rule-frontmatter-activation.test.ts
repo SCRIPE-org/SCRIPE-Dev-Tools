@@ -70,10 +70,10 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     };
   }
 
-  it("ensures .agents/rules directory exists and contains all 15 platform rules", () => {
+  it("ensures .agents/rules directory exists and contains all 16 platform rules", () => {
     expect(existsSync(rulesDir)).toBe(true);
     const ruleFiles = readdirSync(rulesDir).filter((f) => f.endsWith(".md"));
-    expect(ruleFiles.length).toBe(15);
+    expect(ruleFiles.length).toBe(16);
 
     const expectedRules = [
       "api-conventions.md",
@@ -83,6 +83,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       "cli-feedback-and-evolution.md",
       "cli-tools.md",
       "code-documentation.md",
+      "crm-workflow-and-canvas-standards.md",
       "deployment-and-environment.md",
       "domain-modeling-and-performance.md",
       "frontend-architecture.md",

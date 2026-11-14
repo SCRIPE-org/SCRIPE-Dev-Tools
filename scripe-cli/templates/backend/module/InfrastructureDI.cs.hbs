@@ -19,6 +19,10 @@ using {{module.name}}.Infrastructure.Persistence;
 {{#unless withNoEntity}}
 using {{module.name}}.Infrastructure.Persistence.Repositories;
 {{/unless}}
+{{#if hasDataExchangeEntities}}
+using Core.Application.DataExchange;
+using {{module.name}}.Infrastructure.DataExchange;
+{{/if}}
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -70,6 +74,9 @@ public static class DependencyInjection
         {{#if lookupProvider}}
         services.AddScoped<Core.Application.Abstractions.IEntityLookupProvider, {{entity.name}}EntityLookupProvider>();
         {{/if}}
+        {{#each dataExchangeEntities}}
+        services.AddScoped<IEntityDataExchangeProvider, {{this}}DataExchangeProvider>();
+        {{/each}}
         {{/unless}}
 
         // Register soft-delete cleanup background job (IAutoRegisteredJob — auto-discovered by all providers)

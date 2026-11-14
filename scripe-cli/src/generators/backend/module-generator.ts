@@ -13,6 +13,8 @@ import { createNamingContext, toSingular, toPascalCase, assertSafeName, type Nam
 import { addModuleToSln } from "./sln-modifier.js";
 import { log } from "../../utils/logger.js";
 import type { ResolvedConfig } from "../../config/scripe-config.js";
+import { buildDataExchangeTemplateMetadata, isDataExchangeForbiddenTarget } from "@scripe/codegen";
+import { blueprintEnablesDataExchange } from "../../utils/shared-foundations-capabilities.js";
 import {
   wireApiCsproj, wireProgramCs, wireCleanupJobRegistration,
   wireAppsettingsDatabase, wireDockerCompose, wireServiceDiscovery, wireGatewayDockerEnv, wireFrontendEnv,
@@ -35,6 +37,8 @@ export interface BackendModuleOptions {
       /** Whether to include IWebhookEmitter on generated CRUD commands */
       withWebhooks?: boolean;
       lookupProvider?: boolean;
+      /** Whether to generate Data Exchange provider + permissions on initial entity */
+      importExport?: boolean;
       /** Whether to register this module's entity with the cross-module entity-type catalog (default: true) */
       withCustomFields?: boolean;
       workspaceType?: string;
@@ -69,6 +73,7 @@ export async function generateBackendModule(
       const withNoEntity = moduleOptions.withNoEntity === true;
       const withWebhooks = moduleOptions.withWebhooks === true; // default false
       const lookupProvider = moduleOptions.lookupProvider === true;
+      const dataExchange = moduleOptions.importExport === true && !withNoEntity;
       const withCustomFields = moduleOptions.withCustomFields !== false; // default true
 
       if (moduleOptions.blueprint?.entities?.some((e) => e.security?.idempotent === true)) {
@@ -105,6 +110,15 @@ export async function generateBackendModule(
             log.info(`Entity: ${entityNaming.name} (${entityNaming.namePlural})`);
       } else {
             log.info("No initial entity (--with-no-entity)");
+      }
+
+      if (dataExchange && entityNaming) {
+            if (isDataExchangeForbiddenTarget(naming.name, entityNaming.name)) {
+                  throw new Error(`Data Exchange scaffolding is forbidden on entity '${entityNaming.name}' in module '${naming.name}'.`);
+            }
+            if (moduleOptions.contextScope === "PlatformOnly") {
+                  throw new Error(`Data Exchange scaffolding on entity '${entityNaming.name}' requires tenant scope and cannot run with PlatformOnly context.`);
+            }
       }
 
       const result: BackendModuleResult = {
@@ -149,6 +163,24 @@ export async function generateBackendModule(
                               nameAr: `حذف ${entNaming.name}`,
                         },
                   ];
+                  if (moduleOptions.importExport === true || blueprintEnablesDataExchange(ent.enterprise?.dataExchange)) {
+                        actions.push(
+                              {
+                                    action: "import",
+                                    descEn: `Import ${entNaming.camelNamePlural} from Excel or CSV via Data Exchange.`,
+                                    descAr: `استيراد ${entNaming.namePlural} من ملف إكسل أو CSV عبر تبادل البيانات.`,
+                                    nameEn: `Import ${entNaming.namePlural}`,
+                                    nameAr: `استيراد ${entNaming.namePlural}`,
+                              },
+                              {
+                                    action: "export",
+                                    descEn: `Export ${entNaming.camelNamePlural} to Excel or CSV via Data Exchange.`,
+                                    descAr: `تصدير ${entNaming.namePlural} إلى ملف إكسل أو CSV عبر تبادل البيانات.`,
+                                    nameEn: `Export ${entNaming.namePlural}`,
+                                    nameAr: `تصدير ${entNaming.namePlural}`,
+                              },
+                        );
+                  }
                   for (const act of actions) {
                         const grantedRoles = new Set<string>();
                         for (const [k, vals] of Object.entries(roleGrantsMap)) {
@@ -175,6 +207,23 @@ export async function generateBackendModule(
             }
       }
 
+      const bpDataExchangeEntities = bp
+            ? bp.entities
+                    .filter((ent) => moduleOptions.importExport === true || blueprintEnablesDataExchange(ent.enterprise?.dataExchange))
+                    .map((ent) => createNamingContext(ent.name).name)
+            : [];
+      const dxMeta = dataExchange && entityNaming
+            ? buildDataExchangeTemplateMetadata([
+                    { name: "Name", csharpType: "string", isRequired: true, maxLengthValue: 200 },
+                    { name: "Description", csharpType: "string?", isNullable: true, maxLengthValue: 500 },
+              ])
+            : undefined;
+      const dataExchangeEntities = bpDataExchangeEntities.length > 0
+            ? bpDataExchangeEntities
+            : dataExchange && entityNaming
+              ? [entityNaming.name]
+              : [];
+
       const templateContext: Record<string, unknown> = {
             module: naming,
             targetFramework: config.defaults.targetFramework,
@@ -183,6 +232,17 @@ export async function generateBackendModule(
             withWebhooks,
             withCustomFields,
             lookupProvider,
+            dataExchange,
+            hasDataExchangeEntities: dataExchangeEntities.length > 0,
+            dataExchangeEntities: dataExchangeEntities.length > 0 ? dataExchangeEntities : undefined,
+            ...(dataExchange && entityNaming
+                  ? {
+                          dataExchangeEntityKey: `${naming.name.toLowerCase()}.${entityNaming.kebabName}`,
+                          isDdd: false,
+                          searchProperties: [{ name: "Name" }, { name: "Description" }],
+                          ...(dxMeta ?? {}),
+                    }
+                  : {}),
             lookupDisplayField: "Name",
             lookupHasIsActive: false,
             lookupRepositoryClass: entityNaming ? `${entityNaming.name}Repository` : "EntityRepository",
@@ -372,6 +432,15 @@ export async function generateBackendModule(
                   "backend/module/EntityConfig.cs.hbs",
                   templateContext, templatesDir, result, dryRun
             );
+
+            if (dataExchange) {
+                  await createProjectFile(
+                        join(infraDir, "DataExchange"),
+                        `${entityNaming.name}DataExchangeProvider.cs`,
+                        "backend/feature/FeatureEntityDataExchangeProvider.cs.hbs",
+                        templateContext, templatesDir, result, dryRun
+                  );
+            }
       }
 
       // ── 3b. Background Jobs (Soft-Delete Cleanup) ──

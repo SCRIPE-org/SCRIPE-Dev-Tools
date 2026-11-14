@@ -57,7 +57,7 @@ export function wireDbContext(infraDir: string, module: NamingContext, entity: N
 /**
  * Add repository registration to the existing module Infrastructure DI.
  */
-export function wireDI(infraDir: string, module: NamingContext, entity: NamingContext, lookupProvider = false): void {
+export function wireDI(infraDir: string, module: NamingContext, entity: NamingContext, lookupProvider = false, dataExchange = false): void {
   const diPath = join(infraDir, "DependencyInjection.cs");
   let content = readFile(diPath);
 
@@ -85,12 +85,20 @@ export function wireDI(infraDir: string, module: NamingContext, entity: NamingCo
     if (returnIdx !== -1) content = content.slice(0, returnIdx) + providerRegistration + "\r\n        " + content.slice(returnIdx);
   }
 
+  if (dataExchange && !content.includes(`${entity.name}DataExchangeProvider`)) {
+    const dxRegistration = `        services.AddScoped<Core.Application.DataExchange.IEntityDataExchangeProvider, ${entity.name}DataExchangeProvider>();`;
+    const returnIdx = content.indexOf("return services;");
+    if (returnIdx !== -1) content = content.slice(0, returnIdx) + dxRegistration + "\r\n        " + content.slice(returnIdx);
+  }
+
   const domainUsing = `using ${module.name}.Domain.Interfaces;`;
   const repoUsing = `using ${module.name}.Infrastructure.Persistence.Repositories;`;
   if (!content.includes(domainUsing)) content = domainUsing + "\r\n" + content;
   if (!content.includes(repoUsing)) content = repoUsing + "\r\n" + content;
   const providerUsing = `using ${module.name}.Application.Services;`;
   if (lookupProvider && !content.includes(providerUsing)) content = providerUsing + "\r\n" + content;
+  const dxUsing = `using ${module.name}.Infrastructure.DataExchange;`;
+  if (dataExchange && !content.includes(dxUsing)) content = dxUsing + "\r\n" + content;
 
   writeFileSync(diPath, content, "utf-8");
 }
@@ -133,7 +141,7 @@ export function wireApplicationMappingRule(appDir: string, _module: NamingContex
 /**
  * Append CRUD permissions for the new entity to Identity's PermissionSeeder.cs.
  */
-export function wirePermissionSeeder(seederPath: string, naming: NamingContext, moduleName: string): void {
+export function wirePermissionSeeder(seederPath: string, naming: NamingContext, moduleName: string, dataExchange = false): void {
   let content = readFile(seederPath);
   const resourceKey = naming.kebabNamePlural;
   if (content.includes(`"${resourceKey}"`)) return;
@@ -145,6 +153,12 @@ export function wirePermissionSeeder(seederPath: string, naming: NamingContext, 
  { action: "update", descEn: `Modify existing ${naming.camelName} details.`, descAr: ` ${naming.name} .`, nameEn: `Update ${naming.name}`, nameAr: ` ${naming.name}` },
  { action: "delete", descEn: `Delete a ${naming.camelName} record (soft delete).`, descAr: ` ${naming.name} ( ).`, nameEn: `Delete ${naming.name}`, nameAr: ` ${naming.name}` },
   ];
+  if (dataExchange) {
+    permissions.push(
+      { action: "import", descEn: `Import ${naming.camelNamePlural} from Excel or CSV via Data Exchange.`, descAr: `استيراد ${naming.namePlural} من ملف إكسل أو CSV.`, nameEn: `Import ${naming.namePlural}`, nameAr: `استيراد ${naming.namePlural}` },
+      { action: "export", descEn: `Export ${naming.camelNamePlural} to Excel or CSV via Data Exchange.`, descAr: `تصدير ${naming.namePlural} إلى ملف إكسل أو CSV.`, nameEn: `Export ${naming.namePlural}`, nameAr: `تصدير ${naming.namePlural}` },
+    );
+  }
 
   const pCalls = permissions.map(p =>
     `            P(\r\n` +
@@ -160,7 +174,7 @@ export function wirePermissionSeeder(seederPath: string, naming: NamingContext, 
   ).join(",\r\n");
 
   const block =
-    `\r\n            // ═══ ${naming.name.toUpperCase()} MANAGEMENT (4 permissions) ═══\r\n` +
+    `\r\n            // ═══ ${naming.name.toUpperCase()} MANAGEMENT (${permissions.length} permissions) ═══\r\n` +
     pCalls + ",";
 
   const getDefsIdx = content.indexOf("GetDefinitions()");
