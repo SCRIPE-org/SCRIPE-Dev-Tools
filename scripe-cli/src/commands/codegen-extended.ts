@@ -498,8 +498,8 @@ export async function newTestCommand(
   const testFile = join(testDir, `${entity}Tests.cs`);
 
   const content = `using Xunit;
-using Moq;
-using AwesomeAssertions;
+using NSubstitute;
+using AstraFlow.Assertions;
 using ${module}.Application.Commands;
 using ${module}.Domain.Entities;
 using ${module}.Domain.Interfaces;
@@ -508,11 +508,11 @@ namespace ${module}.${testType === "unit" ? "UnitTests" : "IntegrationTests"};
 
 public class ${entity}Tests
 {
-    private readonly Mock<I${entity}Repository> _repositoryMock;
+    private readonly I${entity}Repository _repository;
 
     public ${entity}Tests()
     {
-        _repositoryMock = new Mock<I${entity}Repository>();
+        _repository = Substitute.For<I${entity}Repository>();
     }
 
     [Fact]
@@ -520,11 +520,11 @@ public class ${entity}Tests
     {
         // Arrange
         var id = Guid.NewGuid();
-        _repositoryMock.Setup(r => r.GetByIdAsync(id, default))
-            .ReturnsAsync((${module}.Domain.Entities.${entity}?)null);
+        _repository.GetByIdAsync(id, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<${module}.Domain.Entities.${entity}?>(null));
 
         // Act
-        var result = await _repositoryMock.Object.GetByIdAsync(id, default);
+        var result = await _repository.GetByIdAsync(id, CancellationToken.None);
 
         // Assert
         result.Should().BeNull();
@@ -535,14 +535,14 @@ public class ${entity}Tests
     {
         // Arrange
         var id = Guid.NewGuid();
-        _repositoryMock.Setup(r => r.GetByIdAsync(id, default))
-            .ReturnsAsync((${module}.Domain.Entities.${entity}?)null);
+        _repository.GetByIdAsync(id, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<${module}.Domain.Entities.${entity}?>(null));
 
         // Act
-        await _repositoryMock.Object.GetByIdAsync(id, default);
+        await _repository.GetByIdAsync(id, CancellationToken.None);
 
         // Assert
-        _repositoryMock.Verify(r => r.GetByIdAsync(id, default), Times.Once);
+        await _repository.Received(1).GetByIdAsync(id, Arg.Any<CancellationToken>());
     }
 }
 `;
@@ -774,7 +774,6 @@ export async function newIntegrationTestCommand(
   const baseTestFile = join(testDir, "BaseIntegrationTest.cs");
 
   const targetFramework = config.defaults?.targetFramework || "net10.0";
-  const mvcTestingVersion = targetFramework.replace("net", "") + ".*";
 
   const csprojContent = `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -785,11 +784,12 @@ export async function newIntegrationTestCommand(
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="${mvcTestingVersion}" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
-    <PackageReference Include="xunit" Version="2.*" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="2.*" />
-    <PackageReference Include="AwesomeAssertions" Version="7.*" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="AstraFlow.Assertions" />
+    <PackageReference Include="AstraFlow.Testing" />
   </ItemGroup>
 
   <ItemGroup>

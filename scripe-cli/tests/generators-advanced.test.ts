@@ -60,6 +60,8 @@ describe("renderers", () => {
     const tests = renderStateMachineTests("Billing", "Invoice", sm);
     expect(tests).toContain("CanApply_Send_OnlyFromDeclaredStates");
     expect(tests).toContain("CanApply_MarkPaid_OnlyFromDeclaredStates");
+    expect(tests).toContain("using AstraFlow.Assertions;");
+    expect(tests).not.toContain("AwesomeAssertions");
   });
 
   it("storybook and e2e specs are importable/typed", () => {
