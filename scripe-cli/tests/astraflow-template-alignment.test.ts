@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
+const cliRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const template = (path: string) =>
-  readFileSync(join(process.cwd(), "templates", "backend", path), "utf8");
+  readFileSync(join(cliRoot, "templates", "backend", path), "utf8");
 
 describe("AstraFlow 2.4.7 backend scaffolding", () => {
   it("keeps generated domain events on the dependency-light contracts package", () => {
@@ -16,6 +18,7 @@ describe("AstraFlow 2.4.7 backend scaffolding", () => {
     const applicationProject = template("module/Application.csproj.hbs");
     expect(applicationProject).toContain('<PackageReference Include="AstraFlow.Mediator" />');
     expect(applicationProject).toContain('<PackageReference Include="AstraFlow.Mapper" />');
+    expect(applicationProject).toContain('<PackageReference Include="AstraFlow.Mapper.Conventions" />');
     expect(applicationProject).toContain('Include="AstraFlow.Generators"');
     expect(applicationProject).toContain('OutputItemType="Analyzer"');
     expect(applicationProject).toContain('ReferenceOutputAssembly="false"');

@@ -13,10 +13,10 @@ describe("scripe astraflow helpers", () => {
     const out = [
       "Package Id      Version      Commands",
       "-------------------------------------",
-      "astraflow.cli   2.3.0        astraflow",
+      "astraflow.cli   2.4.7        astraflow",
       "dotnet-ef       10.0.0       dotnet-ef",
     ].join("\n");
-    expect(parseToolListVersion(out)).toBe("2.3.0");
+    expect(parseToolListVersion(out)).toBe("2.4.7");
   });
 
   it("returns null when AstraFlow.Cli is not installed", () => {
@@ -25,13 +25,13 @@ describe("scripe astraflow helpers", () => {
 
   it("reads pinned AstraFlow versions from Directory.Packages.props", () => {
     const xml = `<Project><ItemGroup>
-      <PackageVersion Include="AstraFlow.Cli" Version="2.3.0" />
-      <PackageVersion Include="AstraFlow.Mediator" Version="2.3.0" />
+      <PackageVersion Include="AstraFlow.Cli" Version="2.4.7" />
+      <PackageVersion Include="AstraFlow.Mediator" Version="2.4.7" />
       <PackageVersion Include="Other.Package" Version="1.0.0" />
     </ItemGroup></Project>`;
     expect(parsePinnedAstraFlowVersions(xml)).toEqual({
-      "AstraFlow.Cli": "2.3.0",
-      "AstraFlow.Mediator": "2.3.0",
+      "AstraFlow.Cli": "2.4.7",
+      "AstraFlow.Mediator": "2.4.7",
     });
   });
 
@@ -51,7 +51,7 @@ describe("scripe astraflow helpers", () => {
     ]);
   });
 
-  it("builds graph args with 2.3.0 options (canvas-json, style, group-by, output-file)", () => {
+  it("builds graph args with AstraFlow 2.4.7 options (canvas-json, style, group-by, output-file)", () => {
     expect(
       buildAstraFlowArgs("graph", ["src"], {
         format: "canvas-json",

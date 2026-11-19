@@ -26,7 +26,7 @@ const report: AstraFlowReport = {
 
 describe("astraflow workflows", () => {
   it("accepts safe baseline names and rejects unsafe ones", () => {
-    expect(validateBaselineName("release-2.3.0")).toBe("release-2.3.0");
+    expect(validateBaselineName("release-2.4.7")).toBe("release-2.4.7");
     for (const bad of ["", "../evil", "a/b", "a b", "-lead", "x".repeat(65), "a;b"]) {
       expect(() => validateBaselineName(bad)).toThrow(/Invalid baseline name/);
     }
@@ -41,13 +41,13 @@ describe("astraflow workflows", () => {
   });
 
   it("detects package family drift", () => {
-    expect(checkPackageLockstep({ A: "2.3.0", B: "2.3.0" })).toEqual({ ok: true, versions: ["2.3.0"] });
-    expect(checkPackageLockstep({ A: "2.3.0", B: "1.13.0" })).toEqual({ ok: false, versions: ["1.13.0", "2.3.0"] });
+    expect(checkPackageLockstep({ A: "2.4.7", B: "2.4.7" })).toEqual({ ok: true, versions: ["2.4.7"] });
+    expect(checkPackageLockstep({ A: "2.4.7", B: "2.4.6" })).toEqual({ ok: false, versions: ["2.4.6", "2.4.7"] });
   });
 
   it("finds AstraFlow references that pin their own version", () => {
     const csproj = `<Project><ItemGroup>
-      <PackageReference Include="AstraFlow.Mediator" Version="1.13.0" />
+      <PackageReference Include="AstraFlow.Mediator" Version="2.4.7" />
       <PackageReference Include="AstraFlow.Mapper" />
       <PackageReference Include="Other" Version="1.0.0" />
     </ItemGroup></Project>`;

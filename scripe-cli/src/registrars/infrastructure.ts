@@ -152,7 +152,7 @@ export function registerInfraCommands(program: Command): void {
 
   // ── Monitoring ──
   program.command("health").description("Check application health endpoints")
-    .argument("[url]", "Base URL (default: http://localhost:5000)")
+    .argument("[url]", "Base URL (default: http://localhost:5035)")
     .option("--ready", "Check /health/ready (readiness probe)")
     .option("--watch", "Poll every 5s with live status")
     .option("--json", "JSON output")

@@ -3,7 +3,7 @@
  * Standardized shell command execution with spinners, colors, and error handling.
  */
 
-import { execSync, spawn, type ChildProcess, type SpawnOptions } from "child_process";
+import { execFileSync, execSync, spawn, type ChildProcess, type SpawnOptions } from "child_process";
 import chalk from "chalk";
 
 export interface RunOptions {
@@ -183,4 +183,50 @@ export function validatePortNumber(portStr: string, flagName = "--port"): string
             process.exit(1);
       }
       return portStr;
+}
+
+/**
+ * Execute a native executable synchronously with an explicit argument array
+ * and `shell: false`, preventing shell metacharacter interpolation.
+ */
+export function runFile(cmd: string, args: string[], opts: RunOptions): string {
+      const label = opts.label ? chalk.bold.cyan(`[${opts.label}]`) + " " : "";
+      if (opts.stdio === "inherit" && (process.env.SCRIPE_DEBUG === "1" || process.argv.includes("--verbose"))) {
+            console.log(`${label}${chalk.dim("$")} ${chalk.white([cmd, ...args].join(" "))}`);
+      }
+
+      try {
+            const result = execFileSync(cmd, args, {
+                  cwd: opts.cwd,
+                  stdio: opts.stdio ?? "pipe",
+                  encoding: "utf-8",
+                  maxBuffer: 64 * 1024 * 1024,
+                  shell: false,
+                  env: { ...cleanEnv(), ...opts.env },
+            });
+            return typeof result === "string" ? result.trim() : "";
+      } catch (err: any) {
+            if (opts.ignoreError) {
+                  return err.stdout?.toString()?.trim() ?? "";
+            }
+            if (opts.stdio !== "inherit") {
+                  const stderr = err.stderr?.toString()?.trim();
+                  if (stderr) console.error(chalk.red(stderr));
+            }
+            throw err;
+      }
+}
+
+/**
+ * Execute a native executable synchronously with `shell: false` and return
+ * `{ ok, output }` without throwing.
+ */
+export function tryRunFile(cmd: string, args: string[], opts: RunOptions): { ok: boolean; output: string } {
+      try {
+            const output = runFile(cmd, args, { ...opts, stdio: "pipe" });
+            return { ok: true, output };
+      } catch (err: any) {
+            const output = err.stdout?.toString()?.trim() ?? err.stderr?.toString()?.trim() ?? "";
+            return { ok: false, output };
+      }
 }

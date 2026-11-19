@@ -3,6 +3,7 @@
 //            add-bg-service, remove-bg-service, sync-api, rebrand, scaffold full
 
 import type { Command } from "commander";
+import { mergeCommandOptions } from "../utils/command-options.js";
 import { newModuleCommand } from "../commands/new-module.js";
 import { newFeatureCommand } from "../commands/new-feature.js";
 import { removeModuleCommand } from "../commands/remove-module.js";
@@ -134,7 +135,8 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--frontend-only", "Only remove frontend module")
     .option("--dry-run", "Preview what will be removed without making changes")
     .option("--confirm", "Skip confirmation prompt")
-    .action(async (name: string | undefined, opts: Record<string, unknown>) => {
+    .action(async (name: string | undefined, rawOpts: Record<string, unknown>, command: Command) => {
+      const opts = mergeCommandOptions(rawOpts, command);
       await removeModuleCommand(name, {
         dryRun: opts.dryRun as boolean | undefined,
         confirm: opts.confirm as boolean | undefined,
@@ -152,8 +154,8 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--frontend-only", "Only remove frontend files")
     .option("--dry-run", "Preview what will be removed")
     .option("--confirm", "Skip confirmation prompt")
-    .action(async (module: string, entity: string, opts: Record<string, unknown>) => {
-      await removeFeatureCommand(module, entity, opts);
+    .action(async (module: string, entity: string, rawOpts: Record<string, unknown>, command: Command) => {
+      await removeFeatureCommand(module, entity, mergeCommandOptions(rawOpts, command));
     });
 
   program.command("add-bg-service")
@@ -169,8 +171,8 @@ export function registerScaffoldingCommands(program: Command): void {
     .argument("<module>", "Module name")
     .option("--confirm", "Skip confirmation prompt")
     .option("--dry-run", "Preview")
-    .action(async (module: string, opts: Record<string, unknown>) => {
-      await removeBgServiceCommand(module, opts);
+    .action(async (module: string, rawOpts: Record<string, unknown>, command: Command) => {
+      await removeBgServiceCommand(module, mergeCommandOptions(rawOpts, command));
     });
 
   program.command("rebrand")
@@ -181,7 +183,8 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--skip-rename", "Skip directory/file renaming")
     .option("--dry-run", "Preview changes without applying them")
     .option("--confirm", "Skip confirmation prompt")
-    .action(async (opts: Record<string, unknown>) => {
+    .action(async (rawOpts: Record<string, unknown>, command: Command) => {
+      const opts = mergeCommandOptions(rawOpts, command);
       await rebrandCommand({
         name: opts.name as string,
         prefix: opts.prefix as string | undefined,

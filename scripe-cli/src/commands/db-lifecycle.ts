@@ -7,7 +7,8 @@ import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readFileSync, mkdirSync, readdirSync } from "fs";
 import { join } from "path";
-import { run, tryRun } from "../utils/runner.js";
+import { run, tryRun, tryRunFile } from "../utils/runner.js";
+import { assertSafeName } from "../utils/naming.js";
 import * as print from "../utils/printer.js";
 import { resolveEnvironment, readMergedConfig, ensureRestore, detectDatabaseProviderForEnv } from "../utils/resolve-environment.js";
 
@@ -200,6 +201,7 @@ export async function dbStatusCommand(opts: {
       json?: boolean;
       env?: string;
 }): Promise<void> {
+      if (opts.module) assertSafeName(opts.module, "module name");
       const config = loadConfig();
       ensureRestore();
       const resolved = resolveEnvironment(opts.env);
@@ -222,11 +224,18 @@ export async function dbStatusCommand(opts: {
             if (!infraDir) continue;
 
             const contextName = `${provider}${mod}DbContext`;
-            const result = tryRun(
-                  `dotnet ef migrations list --project "${infraDir}" --startup-project "${config.paths.backend.hostDir}" --context ${contextName} --no-build`,
-                  { 
+            const result = tryRunFile(
+                  "dotnet",
+                  [
+                        "ef", "migrations", "list",
+                        "--project", infraDir,
+                        "--startup-project", config.paths.backend.hostDir,
+                        "--context", contextName,
+                        "--no-build",
+                  ],
+                  {
                         cwd: config.paths.backend.root,
-                        env: resolved.envVars
+                        env: resolved.envVars,
                   }
             );
 

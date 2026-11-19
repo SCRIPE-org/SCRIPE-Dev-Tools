@@ -1,7 +1,7 @@
 {
   "version": "5.1.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-11-13T18:55:01.635Z",
+  "generatedAt": "2026-11-19T12:28:58.291Z",
   "totalNamespaces": 106,
   "totalLeafCommands": 193,
   "tierCounts": {
@@ -1732,6 +1732,15 @@
           "bool": false
         },
         {
+          "flags": "-k, --key-version <version>",
+          "short": "-k",
+          "long": "--key-version",
+          "description": "Key version number to revoke (alias for -v)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
           "flags": "-e, --env <env>",
           "short": "-e",
           "long": "--env",
@@ -2364,7 +2373,7 @@
       "name": "purge",
       "fullName": "scripe db outbox purge",
       "namespace": "db outbox",
-      "description": "Purge processed outbox and inbox records older than retention threshold",
+      "description": "Purge processed outbox and inbox records older than retention threshold (destructive)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -2394,6 +2403,14 @@
           "bool": false
         },
         {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive purge",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview records that would be purged",
@@ -2414,7 +2431,7 @@
       "safetyTier": "DESTRUCTIVE",
       "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Database"
     },
     {
@@ -3154,6 +3171,14 @@
       "aliases": [],
       "arguments": [],
       "options": [
+        {
+          "flags": "--no-browser",
+          "long": "--no-browser",
+          "description": "Don't auto-open browser",
+          "required": false,
+          "optional": false,
+          "bool": false
+        },
         {
           "flags": "-p, --port <port>",
           "short": "-p",
@@ -4538,6 +4563,14 @@
           "required": false,
           "optional": false,
           "bool": true
+        },
+        {
+          "flags": "--project <browser>",
+          "long": "--project",
+          "description": "Playwright browser project (e.g. chromium)",
+          "required": true,
+          "optional": false,
+          "bool": false
         }
       ],
       "safetyTier": "READ_ONLY",
@@ -5071,7 +5104,7 @@
       "arguments": [
         {
           "name": "url",
-          "description": "Base URL (default: http://localhost:5000)",
+          "description": "Base URL (default: http://localhost:5035)",
           "required": false,
           "variadic": false
         }
@@ -7166,7 +7199,7 @@
       "name": "purge",
       "fullName": "scripe outbox purge",
       "namespace": "outbox",
-      "description": "Purge processed outbox and inbox records older than retention threshold",
+      "description": "Purge processed outbox and inbox records older than retention threshold (destructive)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -7196,6 +7229,14 @@
           "bool": false
         },
         {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive purge",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview records that would be purged",
@@ -7216,7 +7257,7 @@
       "safetyTier": "READ_ONLY",
       "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Diagnostics & Introspection"
     },
     {

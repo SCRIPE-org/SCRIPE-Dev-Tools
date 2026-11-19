@@ -215,7 +215,7 @@ export async function outboxReplayCommand(opts: {
 }
 
 /**
- * scripe outbox purge [--all|-m <module>] [--older-than <days>]
+ * scripe outbox purge [--all|-m <module>] [--older-than <days>] --confirm
  *
  * Purges successfully processed outbox and inbox records older than retention threshold.
  */
@@ -224,6 +224,7 @@ export async function outboxPurgeCommand(opts: {
   all?: boolean;
   olderThan?: number;
   env?: string;
+  confirm?: boolean;
   dryRun?: boolean;
 }): Promise<void> {
   const config = loadConfig();
@@ -248,6 +249,14 @@ export async function outboxPurgeCommand(opts: {
     }
     return;
   }
+
+  if (!opts.confirm) {
+    log.error("Refusing destructive outbox/inbox purge without explicit --confirm authorization (Tier 4 DESTRUCTIVE).");
+    process.exitCode = 1;
+    return;
+  }
+
+  log.warn("SIMULATION NOTICE: Direct SQL purge execution is not yet wired; printing retention plan only.");
 
   const tree = createStepTree(`Purging Processed Messages (> ${retentionDays} days)`);
 

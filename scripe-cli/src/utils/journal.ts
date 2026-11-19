@@ -41,6 +41,15 @@ export function isJournaledCommand(name: string, opts: Record<string, unknown> =
       return MUTATING_PREFIXES.some((p) => name === p || name.startsWith(p));
 }
 
+export const SAFE_JOURNAL_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+export function assertSafeJournalId(id: string): string {
+      if (typeof id !== "string" || !SAFE_JOURNAL_ID_PATTERN.test(id)) {
+            throw new Error(`Invalid journal id "${id}": only letters, digits, hyphens, and underscores are allowed.`);
+      }
+      return id;
+}
+
 export function journalDir(rootDir: string): string {
       return join(rootDir, ".scripe", "undo");
 }
@@ -183,6 +192,7 @@ export function listJournals(rootDir: string): JournalManifest[] {
       const dir = journalDir(rootDir);
       if (!fs.existsSync(dir)) return [];
       return fs.readdirSync(dir)
+            .filter((id) => SAFE_JOURNAL_ID_PATTERN.test(id))
             .map((id) => join(dir, id, "manifest.json"))
             .filter((p) => fs.existsSync(p))
             .map((p) => JSON.parse(fs.readFileSync(p, "utf-8")) as JournalManifest)
@@ -213,15 +223,28 @@ export function planUndo(rootDir: string, manifest: JournalManifest, force = fal
 }
 
 export function applyUndo(rootDir: string, manifest: JournalManifest, plan: UndoPlanItem[]): { restored: number; deleted: number; skipped: number } {
-      const base = join(journalDir(rootDir), manifest.id);
+      const safeId = assertSafeJournalId(manifest.id);
+      const resolvedRoot = resolve(rootDir);
+      const rootPrefix = resolvedRoot.endsWith(sep) ? resolvedRoot : resolvedRoot + sep;
+      const base = resolve(journalDir(resolvedRoot), safeId);
+      const basePrefix = base.endsWith(sep) ? base : base + sep;
+
       let restored = 0, deleted = 0, skipped = 0;
       for (const item of plan) {
-            const p = item.entry.path;
             if (item.action === "skip") { skipped++; continue; }
+            const p = resolve(item.entry.path);
+            if (!p.startsWith(rootPrefix)) {
+                  throw new Error(`Refusing undo path outside project root: "${item.entry.path}"`);
+            }
             if (item.action === "delete-file") { fs.rmSync(p, { force: true }); deleted++; continue; }
             if (item.action === "restore-file") {
+                  if (!item.entry.backup) { skipped++; continue; }
+                  const backupPath = resolve(base, item.entry.backup);
+                  if (!backupPath.startsWith(basePrefix)) {
+                        throw new Error(`Refusing undo backup path outside journal directory: "${item.entry.backup}"`);
+                  }
                   fs.mkdirSync(dirname(p), { recursive: true });
-                  fs.copyFileSync(join(base, item.entry.backup!), p);
+                  fs.copyFileSync(backupPath, p);
                   restored++;
                   continue;
             }

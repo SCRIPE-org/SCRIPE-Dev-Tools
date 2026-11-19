@@ -103,7 +103,14 @@ export interface MapperGenerationResult {
 
 export function wireAstraFlowGeneratorsToCsproj(csprojPath: string): boolean {
   if (!existsSync(csprojPath)) return false;
-  let content = readFileSync(csprojPath, "utf-8");
+  const originalContent = readFileSync(csprojPath, "utf-8");
+  let content = originalContent.replace(
+    /<PackageReference\b([^>]*)(\/>|>)/g,
+    (reference, attributes: string, close: string) => {
+      if (!/\bInclude="AstraFlow(?:\.[^"]+)?"/.test(attributes)) return reference;
+      return `<PackageReference${attributes.replace(/\s+Version=(?:"[^"]*"|'[^']*')/, "")}${close}`;
+    },
+  );
   const packageRef = '    <PackageReference Include="AstraFlow.Generators" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />';
 
   if (content.includes("AstraFlow.Generators")) {
@@ -112,7 +119,9 @@ export function wireAstraFlowGeneratorsToCsproj(csprojPath: string): boolean {
       content.includes('ReferenceOutputAssembly="false"') &&
       content.includes('PrivateAssets="all"')
     ) {
-      return false;
+      if (content === originalContent) return false;
+      writeFileSync(csprojPath, content, "utf-8");
+      return true;
     }
     content = content.replace(
       /<PackageReference\s+Include="AstraFlow\.Generators"[\s\S]*?(?:\/>|<\/PackageReference>)/g,

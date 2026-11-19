@@ -18,7 +18,41 @@ import { readFileSync, writeFileSync, renameSync } from "fs";
 import { join, relative, basename, dirname } from "path";
 import chalk from "chalk";
 import { createSpinner, confirmPrompt } from "../utils/prompts.js";
+import { assertSafeName } from "../utils/naming.js";
 import { collectFiles, collectFilesForRename, collectDirsForRename, SKIP_DIRS, REPLACEABLE_EXTENSIONS, MAX_FILE_SIZE } from "./rebrand-helpers.js";
+
+const SAFE_BRAND_PREFIX_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const SAFE_DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+export function validateRebrandInputs(options: { name: string; prefix?: string; domain?: string }): {
+      name: string;
+      prefix: string;
+      domain: string;
+} {
+      const name = assertSafeName(options.name, "brand name");
+      if (!SAFE_BRAND_PREFIX_PATTERN.test(name)) {
+            throw new Error(
+                  `Invalid brand name "${name}": must start with a letter and contain only letters, digits, hyphens, or underscores.`
+            );
+      }
+
+      const prefix = options.prefix ?? name.toLowerCase();
+      assertSafeName(prefix, "brand prefix");
+      if (!SAFE_BRAND_PREFIX_PATTERN.test(prefix)) {
+            throw new Error(
+                  `Invalid brand prefix "${prefix}": must start with a letter and contain only letters, digits, hyphens, or underscores.`
+            );
+      }
+
+      const domain = options.domain ?? `${name.toLowerCase()}.com`;
+      if (!SAFE_DOMAIN_PATTERN.test(domain)) {
+            throw new Error(
+                  `Invalid brand domain "${domain}": must be a valid DNS hostname (e.g., acme.com).`
+            );
+      }
+
+      return { name, prefix, domain };
+}
 
 interface RebrandOptions {
       name: string;
@@ -31,16 +65,17 @@ interface RebrandOptions {
 
 
 export async function rebrandCommand(options: RebrandOptions): Promise<void> {
+      const validated = validateRebrandInputs(options);
       const { loadConfig } = await import("../config/scripe-config.js");
       const config = loadConfig();
       const rootDir = config.rootDir;
 
-      const newName = options.name;
+      const newName = validated.name;
       const newNameUpper = newName.toUpperCase();
       const newNameLower = newName.toLowerCase();
       const newNamePascal = newName.charAt(0).toUpperCase() + newName.slice(1);
-      const newPrefix = options.prefix ?? newNameLower;
-      const newDomain = options.domain ?? `${newNameLower}.com`;
+      const newPrefix = validated.prefix;
+      const newDomain = validated.domain;
 
       // ── Build replacement map ──
       // ── CRITICAL: Order matters  longer/more-specific strings FIRST ──

@@ -10,6 +10,7 @@ import * as fs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { createRequire } from 'module';
 import { cleanEnv } from '../utils/runner.js';
+import { mergeCommandOptions } from '../utils/command-options.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,7 +96,8 @@ export function registerDocsCommands(program: Command) {
     .option('--quiet', 'Suppress output (exit code only)')
     .option('--no-health', 'Skip health score calculation')
     .option('--parallel', 'Generate languages in parallel (use with --lang all)')
-    .action(async (opts) => {
+    .action(async (rawOpts, command: Command) => {
+      const opts = mergeCommandOptions(rawOpts, command) as Record<string, any>;
       const args: string[] = [];
       if (opts.clean)    args.push('--clean');
       if (opts.dryRun)   args.push('--dry-run');
