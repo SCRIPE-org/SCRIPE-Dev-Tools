@@ -80,8 +80,9 @@ scripe <command> [subcommand] [arguments] [options]
 | `db update` | `scripe db update [-m <Mod> [--no-build] \| --all]` | OPERATIONAL | Apply pending EF migrations across schemas |
 | `db remove-migration`| `scripe db remove-migration -m <Mod>` | OPERATIONAL | Roll back latest pending migration file |
 | `db status` | `scripe db status [--all \| -m <Mod>]` | READ_ONLY | Show applied vs pending migrations per schema |
-| `db seed` | `scripe db seed [--dev -m <Mod> \| --reset]` | OPERATIONAL | Execute module seeders (prod, dev, reset) |
-| `db reset` | `scripe db reset -m <Mod> --confirm` | DESTRUCTIVE | **Explicit auth required:** rollback, re-apply, re-seed |
+| `db seed` | `scripe db seed [--dev] [-m <Mod>]` | OPERATIONAL | Execute module seeders (`--dev` non-production only) |
+| `db reseed` | `scripe db reseed -m <Mod> [--dev] --confirm` | DESTRUCTIVE | **Explicit auth required:** rollback, re-apply, re-seed (non-production only) |
+| `db reset` | `scripe db reset -m <Mod> [--dev] --confirm` | DESTRUCTIVE | **Explicit auth required:** rollback, re-apply, re-seed |
 | `db backup` | `scripe db backup [--all -e <env> \| -m <Mod>]` | OPERATIONAL | Create timestamped SQL/dump database backup |
 | `db restore` | `scripe db restore <file> -e <env>` | OPERATIONAL | Restore database schema and data from backup |
 | `db list-backups` | `scripe db list-backups` | READ_ONLY | List available backup snapshots |

@@ -2245,7 +2245,7 @@
       "name": "generate-seed",
       "fullName": "scripe db generate-seed",
       "namespace": "db",
-      "description": "Scaffold an empty seeder class template (does not read current DB rows)",
+      "description": "Scaffold a registered IModuleDevDataSeeder class template (does not read current DB rows)",
       "aliases": [],
       "arguments": [
         {
@@ -2663,7 +2663,7 @@
       "name": "reseed",
       "fullName": "scripe db reseed",
       "namespace": "db",
-      "description": "Reseed database (truncate tables first, then seed)",
+      "description": "Roll back module migrations, reapply schema, and reseed (destructive; non-production only)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -2671,15 +2671,31 @@
           "flags": "-m, --module <name>",
           "short": "-m",
           "long": "--module",
-          "description": "Module-specific seeders only",
-          "required": true,
+          "description": "Single module",
+          "required": false,
           "optional": false,
           "bool": false
         },
         {
+          "flags": "--all",
+          "long": "--all",
+          "description": "All modules",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dev",
           "long": "--dev",
-          "description": "Include DevSeeder (fake test data)",
+          "description": "Include development/UAT seeders (non-production only)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive schema reset and reseed",
           "required": false,
           "optional": false,
           "bool": true
@@ -2687,7 +2703,7 @@
         {
           "flags": "--dry-run",
           "long": "--dry-run",
-          "description": "Preview which seeders would run",
+          "description": "Preview steps",
           "required": false,
           "optional": false,
           "bool": true
@@ -2696,16 +2712,16 @@
           "flags": "-e, --env <environment>",
           "short": "-e",
           "long": "--env",
-          "description": "Target environment (production, development, local)",
-          "required": true,
+          "description": "Target environment (development, local, uat)",
+          "required": false,
           "optional": false,
           "bool": false
         }
       ],
-      "safetyTier": "READ_ONLY",
-      "implementationStatus": "REGISTERED",
+      "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Database"
     },
     {
@@ -2838,22 +2854,14 @@
           "short": "-m",
           "long": "--module",
           "description": "Module-specific seeders only",
-          "required": true,
+          "required": false,
           "optional": false,
           "bool": false
         },
         {
           "flags": "--dev",
           "long": "--dev",
-          "description": "Include DevSeeder (fake test data)",
-          "required": false,
-          "optional": false,
-          "bool": true
-        },
-        {
-          "flags": "--reset",
-          "long": "--reset",
-          "description": "Truncate tables first, then seed",
+          "description": "Include development/UAT seeders (non-production only)",
           "required": false,
           "optional": false,
           "bool": true
@@ -2870,8 +2878,8 @@
           "flags": "-e, --env <environment>",
           "short": "-e",
           "long": "--env",
-          "description": "Target environment (production, development, local)",
-          "required": true,
+          "description": "Target environment (production, development, local, uat)",
+          "required": false,
           "optional": false,
           "bool": false
         }

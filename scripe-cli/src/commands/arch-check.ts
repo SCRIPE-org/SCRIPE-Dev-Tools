@@ -23,6 +23,8 @@ import { renderScorecard } from "../ui/engine/scorecard.js";
 import {
   type Violation,
   type ArchReport,
+  type FrontendScanContext,
+  buildFrontendRouteOwnershipMap,
   calculateScore,
   discoverFrontendModules, scanFrontendFeature,
   discoverBackendModules,  scanBackendModule,
@@ -250,6 +252,9 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     // ── Frontend Scan ──
     if (target === "all" || target === "frontend") {
       const frontendModules = discoverFrontendModules(config.paths.frontend.root);
+      const frontendContext: FrontendScanContext = {
+        routeOwnershipMap: buildFrontendRouteOwnershipMap(config.paths.frontend.root, frontendModules),
+      };
       for (const mod of frontendModules) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => mod.module.toLowerCase().includes(e.toLowerCase()))) continue;
@@ -258,7 +263,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         const featureScores: ArchReport["modules"][0]["featureScores"] = [];
 
         for (const feat of mod.features) {
-          let fv = scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth, feat.moduleRoot);
+          let fv = scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth, feat.moduleRoot, frontendContext);
           if (opts.rules?.length) {
             const rulesFilter = opts.rules.flatMap(r => r.split(","));
             fv = fv.filter(v => rulesFilter.includes(v.rule.split(":")[0]));

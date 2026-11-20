@@ -7,7 +7,7 @@
  */
 
 import { existsSync, readdirSync, statSync, readFileSync } from "fs";
-import { join, resolve, basename } from "path";
+import { join, resolve, basename, dirname } from "path";
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -43,6 +43,10 @@ export interface ArchReport {
   violations: Violation[];
 }
 
+export interface FrontendScanContext {
+  routeOwnershipMap: Map<string, Array<{ route: string; pagePath: string }>>;
+}
+
 // ── Score Calculation ─────────────────────────────────────────────
 
 export function calculateScore(violations: Violation[]): number {
@@ -52,11 +56,11 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "BE-034", "BE-035", "MO-001", "MO-002", "MO-005"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "BE-033", "BE-034", "BE-035", "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
-    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "MO-003", "MO-004"
+    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "FE-030", "FE-033", "MO-003", "MO-004"
   ];
 
   let archScore = 100, patternScore = 100, orgScore = 100;
@@ -70,6 +74,496 @@ export function calculateScore(violations: Violation[]): number {
   }
 
   return Math.round((archScore * archWeight) + (patternScore * patternWeight) + (orgScore * orgWeight));
+}
+
+// ── TypeScript Scanner Helpers ────────────────────────────────────
+
+const TS_REGEX_PRECEDING_KEYWORDS = new Set([
+  "return", "throw", "case", "in", "of", "typeof", "void",
+  "delete", "await", "yield", "new", "else", "do",
+]);
+
+/**
+ * Strips TypeScript single-line and multi-line comments while preserving
+ * string/template literals and all newline characters so 1-indexed lines stay exact.
+ */
+export function stripTsComments(source: string): string {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : "";
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      out += source[i++];
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += source[i] + source[i + 1];
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          out += source[i++];
+          break;
+        }
+        out += source[i++];
+      }
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < len) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Strips TypeScript comments, string/template literal contents, and regex
+ * literals while preserving newlines and outer quotes/backticks.
+ */
+export function stripTypeScriptCommentsAndStrings(source: string): string {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+  let canBeRegex = true;
+  const templateBraceStack: number[] = [];
+  let braceDepth = 0;
+
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : "";
+
+    // Resume template literal when closing `${ ... }`
+    if (ch === "}" && templateBraceStack.length > 0 && braceDepth === templateBraceStack[templateBraceStack.length - 1]) {
+      templateBraceStack.pop();
+      braceDepth--;
+      out += "}";
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += source[i + 1] === "\n" ? " \n" : "  ";
+          i += 2;
+          continue;
+        }
+        if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
+          out += "${";
+          i += 2;
+          braceDepth++;
+          templateBraceStack.push(braceDepth);
+          canBeRegex = true;
+          break;
+        }
+        if (source[i] === "`") {
+          out += "`";
+          i++;
+          canBeRegex = false;
+          break;
+        }
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      continue;
+    }
+
+    // Comments
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < len) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+
+    // Single or double-quoted strings
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out += quote;
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += source[i + 1] === "\n" ? " \n" : "  ";
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          out += quote;
+          i++;
+          break;
+        }
+        if (source[i] === "\n") {
+          out += "\n";
+          i++;
+          break;
+        }
+        out += " ";
+        i++;
+      }
+      canBeRegex = false;
+      continue;
+    }
+
+    // Template literals
+    if (ch === "`") {
+      out += "`";
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += source[i + 1] === "\n" ? " \n" : "  ";
+          i += 2;
+          continue;
+        }
+        if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
+          out += "${";
+          i += 2;
+          braceDepth++;
+          templateBraceStack.push(braceDepth);
+          canBeRegex = true;
+          break;
+        }
+        if (source[i] === "`") {
+          out += "`";
+          i++;
+          canBeRegex = false;
+          break;
+        }
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      continue;
+    }
+
+    // Regex literals
+    if (ch === "/" && canBeRegex) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len && source[j] !== "\n") {
+        if (source[j] === "\\" && j + 1 < len && source[j + 1] !== "\n") {
+          j += 2;
+          continue;
+        }
+        if (source[j] === "[") {
+          inClass = true;
+        } else if (source[j] === "]" && inClass) {
+          inClass = false;
+        } else if (source[j] === "/" && !inClass) {
+          j++;
+          while (j < len && /[a-zA-Z]/.test(source[j])) j++;
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        for (let k = i; k < j; k++) {
+          out += source[k] === "\n" ? "\n" : " ";
+        }
+        i = j;
+        canBeRegex = false;
+        continue;
+      }
+    }
+
+    if (/\s/.test(ch)) {
+      out += ch;
+      i++;
+      continue;
+    }
+
+    if (/[a-zA-Z_$]/.test(ch)) {
+      let j = i + 1;
+      while (j < len && /[a-zA-Z0-9_$]/.test(source[j])) j++;
+      const word = source.slice(i, j);
+      out += word;
+      i = j;
+      canBeRegex = TS_REGEX_PRECEDING_KEYWORDS.has(word);
+      continue;
+    }
+
+    if (/[0-9]/.test(ch)) {
+      let j = i + 1;
+      while (j < len && /[0-9a-fA-FxXbBoO_.]/.test(source[j])) j++;
+      out += source.slice(i, j);
+      i = j;
+      canBeRegex = false;
+      continue;
+    }
+
+    if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+
+    if (ch === ")" || ch === "]") {
+      canBeRegex = false;
+    } else if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+      out += ch + next;
+      i += 2;
+      canBeRegex = false;
+      continue;
+    } else {
+      canBeRegex = true;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Skips whitespace and an optional balanced generic parameter list `<...>` starting at `idx`.
+ */
+export function skipBalancedGenerics(src: string, idx: number): number {
+  let i = idx;
+  while (i < src.length && /\s/.test(src[i])) i++;
+  if (src[i] !== "<") return i;
+  let depth = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "<") {
+      depth++;
+    } else if (ch === ">" && (i === 0 || src[i - 1] !== "=")) {
+      depth--;
+      if (depth === 0) {
+        i++;
+        break;
+      }
+    }
+    i++;
+  }
+  while (i < src.length && /\s/.test(src[i])) i++;
+  return i;
+}
+
+function hasArchException(rawContent: string, startLine?: number, endLine?: number): boolean {
+  const marker = /\/\/\s*ARCH-EXCEPTION\b|\/\*\s*ARCH-EXCEPTION\b/;
+  if (startLine === undefined || endLine === undefined) {
+    return marker.test(rawContent);
+  }
+  const lines = rawContent.split(/\r?\n/);
+  const head = lines.slice(0, 5).join("\n");
+  if (marker.test(head)) return true;
+  const from = Math.max(0, startLine - 2);
+  const to = Math.min(lines.length, endLine + 1);
+  return marker.test(lines.slice(from, to).join("\n"));
+}
+
+function resolveFrontendRootFromSrcPath(srcPath: string, moduleRootDir: string): string {
+  let cur = resolve(srcPath);
+  while (true) {
+    if (basename(cur) === "modules" && basename(dirname(cur)) === "src") {
+      return dirname(dirname(cur));
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  const candidate = resolve(moduleRootDir, "..", "..", "..");
+  if (existsSync(join(candidate, "src", "app"))) return candidate;
+  const fallback = resolve(srcPath, "..", "..");
+  return existsSync(join(fallback, "src", "app")) ? fallback : resolve(srcPath, "..");
+}
+
+function normalizeAppBaseRoute(relPagePath: string): string {
+  const normalized = relPagePath.replace(/\\/g, "/").replace(/(?:^|\/)page\.tsx$/, "");
+  const segments = normalized
+    .split("/")
+    .filter(s => s.length > 0 && !/^\(.*\)$/.test(s));
+  while (segments.length > 0) {
+    const tail = segments[segments.length - 1].toLowerCase();
+    if (/^\[.*\]$/.test(tail) || tail === "create" || tail === "edit" || tail === "new") {
+      segments.pop();
+      continue;
+    }
+    if (tail === "overview" && segments.length > 1) {
+      segments.pop();
+      continue;
+    }
+    break;
+  }
+  return "/" + segments.join("/");
+}
+
+function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; targetDir: string }> {
+  const aliases: Array<{ prefix: string; targetDir: string }> = [];
+  const tsconfigPath = join(frontendRoot, "tsconfig.json");
+  if (existsSync(tsconfigPath)) {
+    try {
+      const raw = stripTsComments(readFileSync(tsconfigPath, "utf-8"));
+      const parsed = JSON.parse(raw) as { compilerOptions?: { paths?: Record<string, string[]> } };
+      const paths = parsed?.compilerOptions?.paths ?? {};
+      for (const [key, targets] of Object.entries(paths)) {
+        if (!key.endsWith("/*") || (!key.startsWith("@modules/") && !key.startsWith("@/"))) continue;
+        const target = targets?.[0];
+        if (!target) continue;
+        const prefix = key.slice(0, -1); // keep trailing '/'
+        const targetRel = target.endsWith("/*") ? target.slice(0, -1) : target;
+        aliases.push({
+          prefix,
+          targetDir: resolve(frontendRoot, targetRel).replace(/\\/g, "/").replace(/\/$/, ""),
+        });
+      }
+    } catch {
+      // Fall back to default @modules/* and @/* aliases below
+    }
+  }
+  aliases.sort((a, b) => b.prefix.length - a.prefix.length);
+  aliases.push({ prefix: "@modules/", targetDir: join(frontendRoot, "src", "modules").replace(/\\/g, "/") });
+  aliases.push({ prefix: "@/", targetDir: join(frontendRoot, "src").replace(/\\/g, "/") });
+  return aliases;
+}
+
+/**
+ * Walks `src/app/**\/page.tsx` once per frontend root and maps each discovered
+ * feature (`module::feature`) to the distinct normalized base routes importing it.
+ */
+export function buildFrontendRouteOwnershipMap(
+  frontendRoot: string,
+  discoveredModules?: ReturnType<typeof discoverFrontendModules>
+): Map<string, Array<{ route: string; pagePath: string }>> {
+  const ownershipMap = new Map<string, Array<{ route: string; pagePath: string }>>();
+  const appDir = join(frontendRoot, "src", "app");
+  if (!existsSync(appDir)) return ownershipMap;
+
+  const modules = discoveredModules ?? discoverFrontendModules(frontendRoot);
+  const featureRoots: Array<{ key: string; module: string; feature: string; root: string }> = [];
+  for (const mod of modules) {
+    for (const feat of mod.features) {
+      featureRoots.push({
+        key: `${mod.module}::${feat.name}`,
+        module: mod.module,
+        feature: feat.name,
+        root: resolve(feat.srcPath, "..").replace(/\\/g, "/"),
+      });
+    }
+  }
+  featureRoots.sort((a, b) => b.root.length - a.root.length);
+
+  const aliases = loadFrontendPathAliases(frontendRoot);
+  const pageFiles: string[] = [];
+  const walkPages = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walkPages(full);
+      else if (entry.name === "page.tsx") pageFiles.push(full);
+    }
+  };
+  walkPages(appDir);
+
+  const seenPerFeature = new Map<string, Set<string>>();
+
+  for (const pagePath of pageFiles) {
+    const rel = pagePath.slice(appDir.length + 1).replace(/\\/g, "/");
+    const route = normalizeAppBaseRoute(rel);
+    const content = stripTsComments(readFileSync(pagePath, "utf-8"));
+    const importRegex = /(?:from\s+|import\s*\(\s*)["'](@modules\/[^"']+|@\/modules\/[^"']+)["']/g;
+    let m: RegExpExecArray | null;
+    while ((m = importRegex.exec(content)) !== null) {
+      const spec = m[1];
+      // Ignore 1-segment root barrels such as "@modules/crm" or "@/modules/marketplace"
+      if (spec.startsWith("@modules/") && !spec.slice("@modules/".length).includes("/")) continue;
+      if (spec.startsWith("@/modules/") && !spec.slice("@/modules/".length).includes("/")) continue;
+
+      let matchedKey: string | undefined;
+      for (const alias of aliases) {
+        if (!spec.startsWith(alias.prefix)) continue;
+        const resolvedImp = `${alias.targetDir}/${spec.slice(alias.prefix.length)}`.replace(/\\/g, "/");
+        const hit = featureRoots.find(fr => resolvedImp === fr.root || resolvedImp.startsWith(`${fr.root}/`));
+        if (hit) {
+          matchedKey = hit.key;
+          break;
+        }
+      }
+
+      if (!matchedKey && spec.startsWith("@modules/")) {
+        const segs = spec.slice("@modules/".length).split("/");
+        if (segs.length >= 2) {
+          const fallbackHit = featureRoots.find(
+            fr => fr.module.split("/").pop() === segs[0] && fr.feature === segs[1]
+          );
+          matchedKey = fallbackHit?.key;
+        }
+      }
+
+      if (!matchedKey) continue;
+      let routeSet = seenPerFeature.get(matchedKey);
+      if (!routeSet) {
+        routeSet = new Set<string>();
+        seenPerFeature.set(matchedKey, routeSet);
+      }
+      if (!routeSet.has(route)) {
+        routeSet.add(route);
+        const list = ownershipMap.get(matchedKey) ?? [];
+        list.push({ route, pagePath });
+        ownershipMap.set(matchedKey, list);
+      }
+    }
+  }
+
+  return ownershipMap;
+}
+
+function extractPersistOptionsSlice(stripped: string, persistCallIdx: number): string | null {
+  const afterName = skipBalancedGenerics(stripped, persistCallIdx + "persist".length);
+  if (stripped[afterName] !== "(") return null;
+  let i = afterName + 1;
+  let parenDepth = 1;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let secondArgStart = -1;
+  while (i < stripped.length && parenDepth > 0) {
+    const ch = stripped[i];
+    if (ch === "(") parenDepth++;
+    else if (ch === ")") {
+      parenDepth--;
+      if (parenDepth === 0) {
+        if (secondArgStart !== -1) {
+          return stripped.slice(secondArgStart, i).trim();
+        }
+        return null;
+      }
+    } else if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+    else if (ch === "," && parenDepth === 1 && braceDepth === 0 && bracketDepth === 0 && secondArgStart === -1) {
+      secondArgStart = i + 1;
+    }
+    i++;
+  }
+  return null;
 }
 
 // ── Frontend Scanner ──────────────────────────────────────────────
@@ -144,7 +638,14 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
   return results;
 }
 
-export function scanFrontendFeature(srcPath: string, featureName: string, moduleName: string, depth: string, moduleRootDir: string = resolve(srcPath, "..")): Violation[] {
+export function scanFrontendFeature(
+  srcPath: string,
+  featureName: string,
+  moduleName: string,
+  depth: string,
+  moduleRootDir: string = resolve(srcPath, ".."),
+  context?: FrontendScanContext
+): Violation[] {
   const violations: Violation[] = [];
   let idCounter = 0;
   const vid = () => `FE-V${String(++idCounter).padStart(3, "0")}`;
@@ -300,7 +801,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
               actual: trimmed,
               fix: "Move shared components/logic to @core/ or communicate via public hooks in @core"
             });
-          } else if (featureName && importSubModule && importSubModule !== featureName && !["di", "core", "index", "locales", "permissions", "permission-constants", "types"].includes(importSubModule) && !importSubModule.endsWith(".endpoints") && !importSubModule.includes("endpoints")) {
+          } else if (featureName && importSubModule && importSubModule !== featureName && !["di", "core", "index", "locales", "permissions", "permission-constants", "shared", "types"].includes(importSubModule) && !importSubModule.endsWith(".endpoints") && !importSubModule.includes("endpoints")) {
             violations.push({
               id: vid(),
               severity: "critical",
@@ -477,6 +978,75 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
     }
   }
 
+  // ── FE-031: Zustand Persist Server State / Un-Scoped Storage ──
+  for (const filePath of frontendFiles) {
+    if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next") || filePath.includes(".test.") || filePath.includes(".spec.") || filePath.endsWith(".d.ts")) continue;
+    const raw = readFileSync(filePath, "utf-8");
+    if (hasArchException(raw)) continue;
+    const strippedComments = stripTsComments(raw);
+    if (!/import\s+(?!type\b)\{[^}]*\bpersist\b[^}]*\}\s*from\s*["']zustand(?:\/middleware)?["']/.test(strippedComments)) continue;
+
+    let persistCallIndex = -1;
+    for (const pm of strippedComments.matchAll(/\bpersist\b/g)) {
+      const idx = pm.index ?? -1;
+      if (idx < 0) continue;
+      const after = skipBalancedGenerics(strippedComments, idx + "persist".length);
+      if (strippedComments[after] === "(") {
+        persistCallIndex = idx;
+        break;
+      }
+    }
+    if (persistCallIndex < 0) continue;
+
+    const optionsSlice = extractPersistOptionsSlice(strippedComments, persistCallIndex) ?? "";
+    const persistLine = strippedComments.slice(0, persistCallIndex).split("\n").length;
+
+    const hasServerCoupling =
+      /(?:from\s+["'][^"']*\/data\/(?:repositories|services)\/|from\s+["'][^"']*\.\.\/(?:repositories|services)\/|from\s+["'][^"']*\/di["']|\bget[A-Z]\w*Container\b|\bfetch\s*\(|\baxios(?:\.\w+|\s*\()|from\s+["']axios["']|\bsync\w*To(?:Server|Backend)\b|\bhydrateFrom(?:Server|Backend)\w*\b|\bserverHydrationInFlight\b|\bisServerHydrated\b)/.test(strippedComments) ||
+      /\b\w+(?:Repository|Service)\b/.test(strippedComments);
+
+    const hasDomainCollection = /\b\w+\s*:\s*(?:[A-Z]\w*\[\]|Array\s*<[^>]+>|Record\s*<\s*string\s*,\s*[A-Z]\w*[^>]*>)/.test(strippedComments);
+    const hasTenantScopedStorage = /storage\s*:\s*[^,}]*(?:tenant|scope)/i.test(optionsSlice) ||
+      (/createJSONStorage\s*\([^)]*(?:tenant|scope)/i.test(optionsSlice));
+    const hasDynamicTenantName = /name\s*:\s*(?:`[^`]*\$\{[^}]*(?:tenant|scope)[^}]*\}[^`]*`|[^,}]*(?:tenant|scope)\w*\s*\()/i.test(optionsSlice);
+    const hasStaticName = /name\s*:\s*(?:"[^"]+"|'[^']+'|`[^`$]+`)/.test(optionsSlice) && !hasDynamicTenantName;
+
+    if (hasServerCoupling || (hasDomainCollection && hasStaticName && !hasTenantScopedStorage)) {
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        feature: featureName,
+        rule: "FE-031: Zustand Persist Server State",
+        message: `Zustand persist() store in ${basename(filePath)} persists server state or un-scoped domain collections without tenantId isolation`,
+        file: filePath,
+        line: persistLine,
+        expected: "TanStack Query v5 for server state; tenant-scoped storage keys for client-only preferences",
+        actual: hasServerCoupling ? "Server/repository/container coupling inside persist() store" : "Domain collection with static non-tenant storage key",
+        fix: "Move server state to TanStack Query v5 (useQuery/useMutation) and scope any client-only persisted preferences by tenantId/userId."
+      });
+    }
+  }
+
+  // ── FE-032: Route-to-Submodule 1:1 Ownership ──
+  const resolvedFrontendRoot = resolveFrontendRootFromSrcPath(srcPath, moduleRootDir);
+  const ownershipMap = context?.routeOwnershipMap ?? (existsSync(resolvedFrontendRoot) ? buildFrontendRouteOwnershipMap(resolvedFrontendRoot) : undefined);
+  const routeEntries = ownershipMap?.get(`${moduleName}::${featureName}`);
+  if (routeEntries && routeEntries.length >= 2) {
+    violations.push({
+      id: vid(),
+      severity: "warning",
+      module: moduleName,
+      feature: featureName,
+      rule: "FE-032: Route-to-Submodule 1:1 Ownership",
+      message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
+      file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
+      expected: "1 normalized base route per sub-module",
+      actual: routeEntries.map(e => e.route).sort().join(", "),
+      fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
+    });
+  }
+
   if (depth === "standard") return violations;
 
   // ── Deep checks ──
@@ -583,20 +1153,222 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
     });
   }
 
-  // ── FE-025: Hook File Naming ──
+  // ── FE-025: Hook File Naming & Authenticity ──
   const viewModelsPathLoc = join(srcPath, "presentation", "viewmodels");
   if (existsSync(viewModelsPathLoc)) {
-    for (const file of readdirSync(viewModelsPathLoc).filter(f => f.endsWith(".ts") && f !== "index.ts" && !f.includes(".test.") && !f.includes(".spec."))) {
-      if (!file.startsWith("use")) {
+    const vmFiles = [...findFiles(viewModelsPathLoc, ".ts"), ...findFiles(viewModelsPathLoc, ".tsx")]
+      .filter(f => basename(f) !== "index.ts" && !f.includes(".test.") && !f.includes(".spec."));
+    for (const vmFile of vmFiles) {
+      const fileBase = basename(vmFile);
+      const relVm = vmFile.slice(viewModelsPathLoc.length + 1).replace(/\\/g, "/");
+      const isTopLevel = !relVm.includes("/");
+      const raw = readFileSync(vmFile, "utf-8");
+      if (hasArchException(raw)) continue;
+
+      if (!fileBase.startsWith("use")) {
+        if (isTopLevel) {
+          violations.push({
+            id: vid(),
+            severity: "warning",
+            module: moduleName,
+            feature: featureName,
+            rule: "FE-025: Hook File Naming",
+            message: `ViewModel file '${fileBase}' in presentation/viewmodels does not start with the 'use' prefix`,
+            file: vmFile,
+            fix: "Rename the viewmodel file and function to use the standard 'use' hook prefix (e.g. useXxxViewModel.ts)"
+          });
+        }
+        continue;
+      }
+
+      const stripped = stripTypeScriptCommentsAndStrings(raw);
+      const barrelCheck = stripped
+        .replace(/import\s+[\s\S]*?from\s+["'][^"']*["']\s*;?/g, "")
+        .replace(/export\s+type\s+[\s\S]*?(?:from\s+["'][^"']*["'])?\s*;?/g, "")
+        .replace(/export\s+(?:\*|\{[^}]*\})\s+from\s+["'][^"']*["']\s*;?/g, "");
+      if (!/\b(?:function|const|let|var|class)\b/.test(barrelCheck)) continue;
+
+      if (/\bfrom\s+["']zustand(?:\/[^"']*)?["']/.test(raw) && /\bcreate(?:WithEqualityFn)?\s*(?:<|\()/.test(stripped)) {
+        continue;
+      }
+
+      const localUseFns = new Set<string>();
+      for (const m of stripped.matchAll(/\bfunction\s+(use[A-Za-z0-9_]*)\b/g)) {
+        localUseFns.add(m[1]);
+      }
+      for (const m of stripped.matchAll(/\bconst\s+(use[A-Za-z0-9_]*)\s*(?::[^=]+)?=/g)) {
+        localUseFns.add(m[1]);
+      }
+
+      const withoutDecls = stripped
+        .replace(/\b(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+use[A-Za-z0-9_]*/g, "")
+        .replace(/\b(?:export\s+)?const\s+use[A-Za-z0-9_]*(?:\s*:\s*[^=]+)?\s*=/g, "");
+
+      let invokesHook = false;
+      for (const m of withoutDecls.matchAll(/\b(use[A-Z][A-Za-z0-9_]*)\b/g)) {
+        const hookId = m[1];
+        if (localUseFns.has(hookId)) continue;
+        const after = skipBalancedGenerics(withoutDecls, (m.index ?? 0) + hookId.length);
+        if (withoutDecls[after] === "(") {
+          invokesHook = true;
+          break;
+        }
+      }
+
+      if (!invokesHook) {
         violations.push({
           id: vid(),
           severity: "warning",
           module: moduleName,
           feature: featureName,
-          rule: "FE-025: Hook File Naming",
-          message: `ViewModel file '${file}' in presentation/viewmodels does not start with the 'use' prefix`,
-          file: join(viewModelsPathLoc, file),
-          fix: "Rename the viewmodel file and function to use the standard 'use' hook prefix (e.g. useXxxViewModel.ts)"
+          rule: "FE-025: Hook Authenticity",
+          message: `ViewModel hook file '${fileBase}' does not invoke any React hook`,
+          file: vmFile,
+          fix: "Call a React hook (e.g. useState, useQuery, useCrudViewModel) or move non-hook helpers to presentation/utils/"
+        });
+      }
+    }
+  }
+
+  // ── FE-030: No Hollow Mappers / Dead Entities ──
+  if (!isUtility) {
+    const repoFiles = findFiles(join(srcPath, "data", "repositories"), ".ts")
+      .concat(findFiles(join(srcPath, "data", "repositories"), ".tsx"))
+      .concat(findFiles(join(srcPath, "data", "services"), ".ts"))
+      .concat(findFiles(join(srcPath, "data", "services"), ".tsx"))
+      .filter(f => !f.includes(".test.") && !f.includes(".spec."));
+
+    const cleanRepoAndSvcContent = repoFiles
+      .map(f => stripTypeScriptCommentsAndStrings(readFileSync(f, "utf-8")).replace(/\bimport\s+[\s\S]*?from\s+["'][^"']*["']\s*;?/g, ""))
+      .join("\n");
+
+    const mappersDir = join(srcPath, "data", "mappers");
+    const nonHollowMapperContents: string[] = [];
+    if (existsSync(mappersDir)) {
+      const mapperFiles = findFiles(mappersDir, ".ts")
+        .filter(f => basename(f) !== "index.ts" && !f.includes(".test.") && !f.includes(".spec."));
+      for (const mapperFile of mapperFiles) {
+        const raw = readFileSync(mapperFile, "utf-8");
+        if (hasArchException(raw)) {
+          nonHollowMapperContents.push(raw);
+          continue;
+        }
+        const stripped = stripTypeScriptCommentsAndStrings(raw);
+        const exports: string[] = [];
+        for (const m of stripped.matchAll(/\bexport\s+(?:default\s+)?(?:class|const|function)\s+(\w+)/g)) {
+          exports.push(m[1]);
+        }
+        const isReferenced = exports.some(sym => new RegExp(`\\b${sym}\\b`).test(cleanRepoAndSvcContent));
+        const isPassthroughStub = /\bstatic\s+toEntity\s*\(\s*(\w+)[^)]*\)[^{]*\{\s*return\s+\1(?:\s+as\s+[^;{}]+)?\s*;?\s*\}/m.test(stripped);
+        if (!isReferenced || isPassthroughStub) {
+          violations.push({
+            id: vid(),
+            severity: "warning",
+            module: moduleName,
+            feature: featureName,
+            rule: "FE-030: Hollow Mapper",
+            message: `Mapper '${basename(mapperFile)}' is ${isPassthroughStub ? "a pass-through stub" : "never invoked by data/repositories/ or data/services/"}`,
+            file: mapperFile,
+            fix: "Invoke Mapper.toEntity(dto) inside Repository methods and map DTOs to Domain Entities."
+          });
+        } else {
+          nonHollowMapperContents.push(raw);
+        }
+      }
+    }
+
+    const instantiationPool = cleanRepoAndSvcContent + "\n" +
+      nonHollowMapperContents.map(c => stripTypeScriptCommentsAndStrings(c)).join("\n");
+    const entitiesDir = join(srcPath, "domain", "entities");
+    if (existsSync(entitiesDir)) {
+      const entityFiles = findFiles(entitiesDir, ".ts")
+        .filter(f => basename(f) !== "index.ts" && !/Requests?\.ts$/i.test(basename(f)) && !/Error\.ts$/i.test(basename(f)) && !f.includes(".test.") && !f.includes(".spec."));
+      for (const entityFile of entityFiles) {
+        const raw = readFileSync(entityFile, "utf-8");
+        if (hasArchException(raw)) continue;
+        const stripped = stripTypeScriptCommentsAndStrings(raw);
+        for (const m of stripped.matchAll(/\bexport\s+class\s+(\w+)/g)) {
+          const cls = m[1];
+          if (new RegExp(`\\bexport\\s+class\\s+${cls}\\b[^\\{]*\\bextends\\s+Error\\b`).test(stripped)) continue;
+          if (!new RegExp(`\\bnew\\s+${cls}\\b`).test(instantiationPool)) {
+            violations.push({
+              id: vid(),
+              severity: "warning",
+              module: moduleName,
+              feature: featureName,
+              rule: "FE-030: Dead Entity",
+              message: `Domain entity '${cls}' in ${basename(entityFile)} is never instantiated by repositories, services, or active mappers`,
+              file: entityFile,
+              fix: `Instantiate new ${cls}(...) inside a repository-wired Mapper.toEntity().`
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // ── FE-033: React 19 Compiler Member Dependency Check ──
+  const presFiles = [
+    ...findFiles(join(srcPath, "presentation"), ".ts"),
+    ...findFiles(join(srcPath, "presentation"), ".tsx"),
+  ].filter(f => !f.includes(".test.") && !f.includes(".spec."));
+  for (const filePath of presFiles) {
+    const raw = readFileSync(filePath, "utf-8");
+    const stripped = stripTypeScriptCommentsAndStrings(raw);
+    const rawLines = raw.split(/\r?\n/);
+    const hookRegex = /\b(?:React\s*\.\s*)?(useEffect|useMemo|useCallback)\b/g;
+    let m: RegExpExecArray | null;
+    while ((m = hookRegex.exec(stripped)) !== null) {
+      const afterName = skipBalancedGenerics(stripped, m.index + m[0].length);
+      if (stripped[afterName] !== "(") continue;
+      let i = afterName + 1;
+      let parenDepth = 1;
+      let braceDepth = 0;
+      let bracketDepth = 0;
+      let argStart = i;
+      const args: Array<{ start: number; end: number }> = [];
+      while (i < stripped.length && parenDepth > 0) {
+        const ch = stripped[i];
+        if (ch === "(") parenDepth++;
+        else if (ch === ")") {
+          parenDepth--;
+          if (parenDepth === 0) {
+            args.push({ start: argStart, end: i });
+            break;
+          }
+        } else if (ch === "{") braceDepth++;
+        else if (ch === "}" && braceDepth > 0) braceDepth--;
+        else if (ch === "[") bracketDepth++;
+        else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+        else if (ch === "," && parenDepth === 1 && braceDepth === 0 && bracketDepth === 0) {
+          args.push({ start: argStart, end: i });
+          argStart = i + 1;
+        }
+        i++;
+      }
+      const nonEmptyArgs = args.filter(a => stripped.slice(a.start, a.end).trim().length > 0);
+      if (nonEmptyArgs.length < 2) continue;
+      const depArg = nonEmptyArgs[nonEmptyArgs.length - 1];
+      const rawSlice = stripped.slice(depArg.start, depArg.end);
+      const rawDep = rawSlice.trim();
+      if (!rawDep.startsWith("[") || !rawDep.endsWith("]")) continue;
+      const leadingWs = rawSlice.indexOf("[");
+      const hookStartLine = stripped.slice(0, m.index).split("\n").length;
+      const depLine = stripped.slice(0, depArg.start + Math.max(0, leadingWs)).split("\n").length;
+      if (hasArchException(raw, hookStartLine, depLine)) continue;
+      const inner = rawDep.slice(1, -1);
+      if (/([a-zA-Z_$][\w$]*|\]|\))\s*(?:\?\.|(?<!\.)\.(?!\.))\s*[a-zA-Z_$][\w$]*/.test(inner)) {
+        violations.push({
+          id: vid(),
+          severity: "warning",
+          module: moduleName,
+          feature: featureName,
+          rule: "FE-033: React 19 Member Dependency",
+          message: `Hook '${m[1]}' in ${basename(filePath)} passes a member expression in its dependency array (breaks React 19 compiler memoization)`,
+          file: filePath,
+          line: depLine,
+          actual: rawLines[depLine - 1]?.trim(),
+          fix: "Destructure primitive properties before the hook and pass primitives in the dependency array"
         });
       }
     }

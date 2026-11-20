@@ -6,7 +6,7 @@
 import type { Command } from "commander";
 import { mergeCommandOptions } from "../utils/command-options.js";
 import { dbAddMigrationCommand, dbUpdateCommand, dbRemoveMigrationCommand, dbUpdateAllCommand, dbDiffCommand } from "../commands/db.js";
-import { dbSeedCommand, dbResetCommand, dbStatusCommand } from "../commands/db-lifecycle.js";
+import { dbSeedCommand, dbReseedCommand, dbResetCommand, dbStatusCommand } from "../commands/db-lifecycle.js";
 import { dbBackupCommand, dbRestoreCommand } from "../commands/db-backup-restore.js";
 import { dbListBackupsCommand, dbPruneBackupsCommand } from "../commands/db-backup-manage.js";
 import { dbCompareCommand, dbSnapshotCommand, dbHistoryCommand, dbGenerateSeedCommand, dbAnonymizeCommand, dbExportCommand, dbImportCommand } from "../commands/db-extended.js";
@@ -83,18 +83,19 @@ export function registerDatabaseCommands(program: Command): void {
 
   db.command("seed").description("Run database seeders")
     .option("-m, --module <name>", "Module-specific seeders only")
-    .option("--dev", "Include DevSeeder (fake test data)")
-    .option("--reset", "Truncate tables first, then seed")
+    .option("--dev", "Include development/UAT seeders (non-production only)")
     .option("--dry-run", "Preview which seeders would run")
-    .option("-e, --env <environment>", "Target environment (production, development, local)")
+    .option("-e, --env <environment>", "Target environment (production, development, local, uat)")
     .action((opts, command: Command) => dbSeedCommand(mergeCommandOptions(opts, command)));
 
-  db.command("reseed").description("Reseed database (truncate tables first, then seed)")
-    .option("-m, --module <name>", "Module-specific seeders only")
-    .option("--dev", "Include DevSeeder (fake test data)")
-    .option("--dry-run", "Preview which seeders would run")
-    .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action((opts, command: Command) => dbSeedCommand({ ...mergeCommandOptions(opts, command), reset: true }));
+  db.command("reseed").description("Roll back module migrations, reapply schema, and reseed (destructive; non-production only)")
+    .option("-m, --module <name>", "Single module")
+    .option("--all", "All modules")
+    .option("--dev", "Include development/UAT seeders (non-production only)")
+    .option("--confirm", "Confirm destructive schema reset and reseed")
+    .option("--dry-run", "Preview steps")
+    .option("-e, --env <environment>", "Target environment (development, local, uat)")
+    .action((opts, command: Command) => dbReseedCommand(mergeCommandOptions(opts, command)));
 
   db.command("reset").description("Reset selected module migrations and seed data (destructive)")
     .option("-m, --module <name>", "Single module")
@@ -182,7 +183,7 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-m, --module <name>", "Specific module")
     .action((opts) => dbHistoryCommand(opts));
 
-  db.command("generate-seed").description("Scaffold an empty seeder class template (does not read current DB rows)")
+  db.command("generate-seed").description("Scaffold a registered IModuleDevDataSeeder class template (does not read current DB rows)")
     .argument("<module>", "Module name")
     .argument("<entity>", "Entity name")
     .option("--dry-run", "Preview files")

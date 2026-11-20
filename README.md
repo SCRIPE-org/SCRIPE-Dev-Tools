@@ -316,10 +316,10 @@ All database commands work identically in `Single` (shared database) and `Multi`
 | `scripe db remove-migration -m <Module>` | Remove last migration from all 3 providers |
 | `scripe db remove-migration -m <Module> -p PostgreSql` | Remove from a specific provider only |
 | `scripe db seed` | Run production seeders |
-| `scripe db seed --dev -m Identity` | Run dev seeders for a specific module |
-| `scripe db seed --reset` | Truncate all seeded data + re-seed |
+| `scripe db seed --dev -m Identity` | Run dev seeders for a specific module (non-production only) |
+| `scripe db reseed -m <Module> --confirm` | **DESTRUCTIVE** — Roll back/reapply module migrations and reseed (non-production only) |
 | `scripe db status --all` | Show pending vs applied migrations per module |
-| `scripe db reset -m <Module> --confirm` | **DESTRUCTIVE** — Drop + recreate database for module |
+| `scripe db reset -m <Module> --confirm` | **DESTRUCTIVE** — Roll back/reapply module migrations, then reseed (non-production only) |
 | `scripe db backup --all` | Backup all module databases |
 | `scripe db backup -m <Module> -o ./backups` | Backup a specific module to a custom path |
 
@@ -330,7 +330,7 @@ All database commands work identically in `Single` (shared database) and `Multi`
 | `scripe db compare <source> <target> [-m <Module>]` | Compare two database schemas to detect drift |
 | `scripe db snapshot [-m <Module>] [--output <dir>]` | Point-in-time backup (auto-triggered before `db reset`) |
 | `scripe db history [-m <Module>]` | Timeline of all applied migrations with dates |
-| `scripe db generate-seed <Module> <Entity> [--max-rows N]` | Auto-generate seeder class from current database rows |
+| `scripe db generate-seed <Module> <Entity>` | Scaffold a registered `IModuleDevDataSeeder` class template (no DB read) |
 | `scripe db anonymize [-m <Module>] [--dry-run]` | Scramble PII columns (names, emails, phones) for GDPR-safe dev |
 | `scripe db export [-m <Module>] [--format sql\|json] [--output dir]` | Export module data as SQL or JSON dump |
 | `scripe db import <file> [-m <Module>]` | Import data from SQL/JSON file (auto-detects format) |

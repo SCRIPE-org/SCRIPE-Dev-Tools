@@ -1,21 +1,71 @@
 /**
- * scripe db seed / scripe db reset / scripe db status / scripe db backup
+ * scripe db seed / scripe db reseed / scripe db reset / scripe db status / scripe db backup
  * Extended database lifecycle commands
  */
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { existsSync, readFileSync, mkdirSync, readdirSync } from "fs";
+import { existsSync, readdirSync } from "fs";
 import { join } from "path";
-import { run, tryRun, tryRunFile } from "../utils/runner.js";
+import { tryRunFile } from "../utils/runner.js";
 import { assertSafeName } from "../utils/naming.js";
 import * as print from "../utils/printer.js";
-import { resolveEnvironment, readMergedConfig, ensureRestore, detectDatabaseProviderForEnv } from "../utils/resolve-environment.js";
+import { resolveEnvironment, ensureRestore, detectDatabaseProviderForEnv, type EnvironmentInfo } from "../utils/resolve-environment.js";
 
 import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
 import { resolveDiagnosticFlags } from "../config/scripe-config.js";
 import { StepTree } from "../ui/engine/step-manager.js";
 import { renderScorecard } from "../ui/engine/scorecard.js";
+
+function isProductionTarget(envOpt: string | undefined, resolved: EnvironmentInfo): boolean {
+      const explicitEnv = (envOpt || "").trim().toLowerCase();
+      if (explicitEnv === "production" || explicitEnv === "prod") {
+            return true;
+      }
+
+      const resolvedEnv = (resolved.aspnetEnv || "").trim().toLowerCase();
+      if (resolvedEnv === "production" || resolvedEnv === "prod") {
+            return true;
+      }
+
+      if (!envOpt) {
+            const aspEnv = (process.env.ASPNETCORE_ENVIRONMENT || "").trim().toLowerCase();
+            const dotnetEnv = (process.env.DOTNET_ENVIRONMENT || "").trim().toLowerCase();
+            const genericEnv = (process.env.ENVIRONMENT || "").trim().toLowerCase();
+            if (
+                  aspEnv === "production" || aspEnv === "prod" ||
+                  dotnetEnv === "production" || dotnetEnv === "prod" ||
+                  genericEnv === "production" || genericEnv === "prod"
+            ) {
+                  return true;
+            }
+      }
+
+      return false;
+}
+
+function resolveCanonicalModuleName(config: any, requestedModule: string): string {
+      assertSafeName(requestedModule, "module name");
+      const modulesDir = config.paths?.backend?.modulesDir;
+      if (!modulesDir || !existsSync(modulesDir)) {
+            return requestedModule;
+      }
+
+      const existing = readdirSync(modulesDir, { withFileTypes: true })
+            .filter((d: any) => d.isDirectory())
+            .map((d: any) => d.name);
+
+      if (existing.length === 0) {
+            return requestedModule;
+      }
+
+      const matched = existing.find((name: string) => name.toLowerCase() === requestedModule.toLowerCase());
+      if (!matched) {
+            throw new Error(`Module "${requestedModule}" not found in ${modulesDir}. Available: ${existing.join(", ")}`);
+      }
+
+      return matched;
+}
 
 // ── DB Seed ──
 
@@ -31,22 +81,51 @@ export async function dbSeedCommand(opts: {
       verbose?: boolean;
 }): Promise<void> {
       const config = loadConfig();
-      ensureRestore();
       const resolved = resolveEnvironment(opts.env);
+
+      if (isProductionTarget(opts.env, resolved)) {
+            if (opts.reset) {
+                  print.error("Database reset/reseed is permanently disabled for production environments.");
+                  process.exitCode = 1;
+                  return;
+            }
+            if (opts.dev) {
+                  print.error("Development data seeding (--dev) is permanently disabled for production environments.");
+                  process.exitCode = 1;
+                  return;
+            }
+      }
+
+      if (opts.reset) {
+            print.error("The '--reset' flag on 'scripe db seed' has been removed because in-place truncation is unsafe. Use 'scripe db reset -m <module> --confirm' or 'scripe db reseed -m <module> --confirm'.");
+            process.exitCode = 1;
+            return;
+      }
+
+      let targetModule: string | undefined;
+      if (opts.module) {
+            try {
+                  targetModule = resolveCanonicalModuleName(config, opts.module);
+            } catch (err: any) {
+                  print.error(err.message);
+                  process.exitCode = 1;
+                  return;
+            }
+      }
 
       if (opts.dryRun) {
             print.dryRunBanner();
             console.log(`  Would run database seeders (${resolved.label})`);
-            if (opts.module) console.log(`  Module: ${opts.module}`);
-            if (opts.dev) console.log(`  Including: DevSeeder (fake/test data)`);
-            if (opts.reset) console.log(`  Action: Truncate tables first, then seed`);
+            console.log(`  Scope: ${targetModule ?? "ALL modules"}`);
+            if (opts.dev) console.log(`  Including: DevDataSeeders (development/UAT test data)`);
             return;
       }
 
+      ensureRestore();
+
       const seedFlags: string[] = ["--seed"];
-      if (opts.module) seedFlags.push(`--seed-module=${opts.module}`);
+      if (targetModule) seedFlags.push(`--seed-module=${targetModule}`);
       if (opts.dev) seedFlags.push("--seed-dev");
-      if (opts.reset) seedFlags.push("--seed-reset");
 
       const diagFlags = resolveDiagnosticFlags(opts);
 
@@ -57,7 +136,7 @@ export async function dbSeedCommand(opts: {
             mode: "dotnet-run",
             cwd: config.paths.backend.hostDir,
             env: resolved.envVars,
-            totalEstimatedSteps: opts.module ? 4 : 20,
+            totalEstimatedSteps: targetModule ? 4 : 20,
             showErrors: diagFlags.showErrors,
             showWarnings: diagFlags.showWarnings,
             showSummary: diagFlags.showSummary,
@@ -65,8 +144,26 @@ export async function dbSeedCommand(opts: {
       });
 
       if (!res.ok) {
+            process.exitCode = res.exitCode || 1;
             process.exit(res.exitCode || 1);
       }
+}
+
+// ── DB Reseed ──
+
+export async function dbReseedCommand(opts: {
+      module?: string;
+      all?: boolean;
+      dev?: boolean;
+      confirm?: boolean;
+      dryRun?: boolean;
+      env?: string;
+      showErrors?: boolean;
+      showWarnings?: boolean;
+      showSummary?: boolean;
+      verbose?: boolean;
+}): Promise<void> {
+      return dbResetCommand(opts);
 }
 
 // ── DB Reset ──
@@ -74,6 +171,7 @@ export async function dbSeedCommand(opts: {
 export async function dbResetCommand(opts: {
       module?: string;
       all?: boolean;
+      dev?: boolean;
       confirm?: boolean;
       dryRun?: boolean;
       env?: string;
@@ -92,14 +190,30 @@ export async function dbResetCommand(opts: {
             return;
       }
 
-      const targetEnv = (opts.env || resolved.aspnetEnv || "").toLowerCase();
-      if (targetEnv === "production" || targetEnv === "prod") {
+      if (opts.module && opts.all) {
+            print.error("Cannot specify both -m/--module and --all.");
+            process.exitCode = 1;
+            return;
+      }
+
+      if (isProductionTarget(opts.env, resolved)) {
             print.error("Database reset is permanently disabled for production environments.");
             process.exitCode = 1;
             return;
       }
 
-      const modules = getTargetModules(config, opts.module, opts.all);
+      let targetModule: string | undefined;
+      if (opts.module) {
+            try {
+                  targetModule = resolveCanonicalModuleName(config, opts.module);
+            } catch (err: any) {
+                  print.error(err.message);
+                  process.exitCode = 1;
+                  return;
+            }
+      }
+
+      const modules = getTargetModules(config, targetModule, opts.all);
 
       if (opts.dryRun) {
             print.dryRunBanner();
@@ -107,7 +221,7 @@ export async function dbResetCommand(opts: {
             console.log(`  Steps:`);
             console.log(`    1. Roll back each selected module to migration 0`);
             console.log(`    2. Reapply that module's migrations`);
-            console.log(`    3. Run seeders`);
+            console.log(`    3. Run seeders${opts.dev ? " (including dev data)" : ""}`);
             return;
       }
 
@@ -181,10 +295,10 @@ export async function dbResetCommand(opts: {
             }
       }
 
-      // 3. Run seeders
+      // 3. Run seeders (module-scoped when -m is given, full when --all is given)
       await dbSeedCommand({
-            module: opts.module,
-            reset: true,
+            module: targetModule,
+            dev: opts.dev,
             env: opts.env,
             showErrors: diagFlags.showErrors,
             showWarnings: diagFlags.showWarnings,
@@ -374,16 +488,4 @@ function getTargetModules(config: any, module?: string, all?: boolean): string[]
 function getInfraDir(config: any, module: string): string | null {
       const infraDir = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`);
       return existsSync(infraDir) ? infraDir : null;
-}
-
-function extractDbName(connString: string, provider: string): string | null {
-      if (provider === "sqlserver") {
-            const match = connString.match(/(?:Database|Initial Catalog)=([^;]+)/i);
-            return match ? match[1] : null;
-      }
-      if (provider === "postgresql") {
-            const match = connString.match(/Database=([^;]+)/i);
-            return match ? match[1] : null;
-      }
-      return null;
 }

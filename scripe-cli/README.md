@@ -1059,15 +1059,15 @@ Includes constructor injection boilerplate for `IUnitOfWork`, `ILogger<T>`, and 
 
 ### `new-seeder`
 
-Generate a database seeder class wired into `DatabaseSeeder.cs`.
+Generate a development/UAT `IModuleDevDataSeeder` class and wire it into `{Module}.Infrastructure/DependencyInjection.cs`.
 
 ```bash
 scripe new-seeder <module> <name> [--dry-run]
 ```
 
-**Generated file:** `{Module}.Infrastructure/Persistence/{Name}Seeder.cs`
+**Generated file:** `{Module}.Infrastructure/Persistence/Seeding/{Name}Seeder.cs`
 
-**Auto-wiring:** Registers the seeder call in `DatabaseSeeder.cs` so it runs during `scripe db seed`.
+**Auto-wiring:** Registers `services.AddScoped<IModuleDevDataSeeder, {Name}Seeder>();` in `{Module}.Infrastructure/DependencyInjection.cs` so `DevDataSeederRunner` discovers it during `scripe db seed --dev`.
 
 ---
 
@@ -1516,12 +1516,10 @@ scripe db history [-m <module>]
 
 ### `db generate-seed`
 
-Scaffolds a C# seeder class file for the given module/entity. **Does not query the database
-or read current rows** -- the generated class is an empty template (`SeedAsync()` with a
-`// TODO: Add seed data from current DB state` placeholder) for you to fill in by hand.
+Scaffolds a registered `IModuleDevDataSeeder` class file (`{Module}.Infrastructure/Persistence/Seeding/{Entity}DevDataSeeder.cs`) and wires it into `{Module}.Infrastructure/DependencyInjection.cs`. **Does not query the database or read current rows** -- populate `GetSeedData()` with your dev/UAT dataset.
 
 ```bash
-scripe db generate-seed <module> <entity>
+scripe db generate-seed <module> <entity> [--dry-run]
 ```
 
 ---
@@ -1932,14 +1930,15 @@ scripe db remove-migration -m <Module>
 scripe db compare <source> <target> [-m <Module>] # NOT YET IMPLEMENTED -- lists local migration counts only
 scripe db snapshot [-m <Module>]                  # Backup snapshot
 scripe db history [-m <Module>]                   # Migration timeline
-scripe db generate-seed <Module> <Entity>         # Scaffolds an empty seeder template (no DB read)
+scripe db generate-seed <Module> <Entity>         # Scaffolds & registers IModuleDevDataSeeder template (no DB read)
 scripe db anonymize [-m <Module>] [--dry-run]     # NOT YET IMPLEMENTED -- prints guidance only
 scripe db export [--format sql|json] [-m <Module>] # sql = schema script; json (default) NOT YET IMPLEMENTED
 scripe db import <file> [-m <Module>]             # NOT YET IMPLEMENTED -- validates file exists only
 
 scripe db seed                                    # Production seeders
-scripe db seed --dev -m Identity                  # Dev seeders
-scripe db seed --reset                            # Truncate + re-seed
+scripe db seed -m Venue                           # Module-scoped production seeder
+scripe db seed --dev -m Identity                  # Module-scoped dev seeders (non-production only)
+scripe db reseed -m <Module> --confirm            # Roll back/reapply module migrations, then reseed (non-production only)
 scripe db status --all                            # Pending vs applied
 scripe db reset -m <Module> --confirm             # Roll back/reapply selected module migrations, then reset seed data (development/local only)
 scripe db backup --all                            # Backup all databases
