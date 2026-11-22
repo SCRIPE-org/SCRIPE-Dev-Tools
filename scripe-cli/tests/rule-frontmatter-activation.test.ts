@@ -78,7 +78,6 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     const expectedRules = [
       "api-conventions.md",
       "archify-docs-portal-ssot.md",
-      "astraflow-ecosystem-and-evolution.md",
       "backend-architecture.md",
       "cli-feedback-and-evolution.md",
       "cli-tools.md",
@@ -88,6 +87,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       "domain-modeling-and-performance.md",
       "frontend-architecture.md",
       "frontend-patterns.md",
+      "naming-conventions.md",
       "security-and-infrastructure.md",
       "shared-foundations-generation.md",
       "uat-readiness-and-seeding.md",
@@ -149,9 +149,9 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
   it("activates exact scoped rule sets across backend, frontend, docs, and unrelated file contexts", () => {
     const expectedAlwaysOn = [
       "archify-docs-portal-ssot.md",
-      "astraflow-ecosystem-and-evolution.md",
       "cli-feedback-and-evolution.md",
       "cli-tools.md",
+      "naming-conventions.md",
       "uat-readiness-and-seeding.md",
     ];
 

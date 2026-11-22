@@ -56,7 +56,7 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "BE-033", "BE-034", "BE-035", "MO-001", "MO-002", "MO-005"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "BE-033", "BE-034", "BE-035", "BE-036", "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
@@ -664,6 +664,16 @@ export function scanFrontendFeature(
   const isUtilityCategory = modPartsList.some(p => UTILITY_CATEGORIES.includes(p));
   const isUtility = (!hasDomain && !hasData) ||
     (isUtilityCategory && !existsSync(join(srcPath, "domain", "entities")));
+
+  // ── FE-034: Domain-First Naming Governance ──
+  const featureBaseDir = resolve(srcPath, "..");
+  const namingCandidateFiles = [
+    ...findFilesFiltered(srcPath, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS),
+    ...findFilesFiltered(join(featureBaseDir, "locales"), FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS),
+  ];
+  for (const file of namingCandidateFiles) {
+    violations.push(...scanFrontendNamingFile(file, featureBaseDir, moduleName, vid, featureName));
+  }
 
   // ── Quick checks (structure) ──
   if (!isUtility) {
@@ -1678,6 +1688,9 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const backendFiles = [...findFiles(modDir, ".cs"), ...findFiles(modDir, ".csproj")];
   let moduleUsesLazyLoadingProxies = false;
   for (const file of backendFiles) {
+    if (file.endsWith(".cs") && !shouldSkipCSharpScanFile(file)) {
+      violations.push(...scanCSharpNamingFile(file, modDir, moduleName, vid));
+    }
     const content = readFileSync(file, "utf-8");
     if (content.includes("UseLazyLoadingProxies") || content.includes("Microsoft.EntityFrameworkCore.Proxies")) {
       moduleUsesLazyLoadingProxies = true;
@@ -3010,6 +3023,331 @@ export function scanMobileApp(mobileRoot: string): Violation[] {
           }
         }
       }
+    }
+  }
+
+  return violations;
+}
+
+// ── Domain-First Naming Governance (BE-036 / FE-034) ─────────────
+
+const EPHEMERAL_PASCAL_TOKEN_RE =
+  /(?:Wave\d+|Phase[A-D](?=\b|[A-Z0-9._-])|Phase\d+|Task\d+|Sprint\d+|Ticket\d+|Milestone\d+)/;
+const EPHEMERAL_DELIMITED_TOKEN_RE =
+  /(?:^|[-_.])(?:wave[-_]?\d+|phase[-_]?\d+|phase[-_][a-d]|phase[a-c]|task[-_]?\d+|sprint[-_]?\d+|ticket[-_]?\d+|milestone[-_]?\d+)(?=$|[-_.])/;
+
+const FRONTEND_CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
+const FRONTEND_SKIP_DIRS = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git"]);
+const BACKEND_SKIP_DIRS = new Set(["bin", "obj", "Migrations", ".git", "node_modules"]);
+
+/**
+ * Returns the matched ephemeral delivery-artifact token if `identifierOrFilename`
+ * violates Domain-First Naming Governance (BE-036 / FE-034), or null when compliant.
+ *
+ * Preserves safe domain vocabulary: `GradientWaveLayout`, `*Ticket` auth tokens without
+ * trailing delivery indices, WorkManagement `Task` domain nouns, and UI wizard `Step\d+`.
+ */
+export function findEphemeralNamingToken(identifierOrFilename: string): string | null {
+  const stem = identifierOrFilename
+    .replace(/(?:\.(?:test|spec))?\.(?:cs|tsx?|jsx?|mjs|cjs)$/i, "");
+  const pascalMatch = stem.match(EPHEMERAL_PASCAL_TOKEN_RE);
+  if (pascalMatch) return pascalMatch[0];
+  const lowerStem = stem.toLowerCase();
+  const delimMatch = lowerStem.match(EPHEMERAL_DELIMITED_TOKEN_RE);
+  if (delimMatch) {
+    return delimMatch[0].replace(/^[-_.]+/, "");
+  }
+  return null;
+}
+
+function shouldSkipCSharpScanFile(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, "/");
+  return (
+    normalized.includes("/Migrations/") ||
+    normalized.includes("/obj/") ||
+    normalized.includes("/bin/") ||
+    normalized.endsWith(".g.cs")
+  );
+}
+
+/**
+ * Strips C# comments and string/char literal contents while preserving line breaks
+ * so 1-indexed declaration line numbers stay exact.
+ */
+function stripCSharpCommentsAndStrings(source: string): string {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : "";
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < len) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    if ((ch === "@" && next === '"') || (ch === "$" && next === "@") || ch === '"') {
+      const isVerbatim = (ch === "@" && next === '"') || (ch === "$" && next === "@");
+      if (ch === "$" && next === "@" && i + 2 < len && source[i + 2] === '"') {
+        out += '  "';
+        i += 3;
+      } else if (ch === "@" && next === '"') {
+        out += ' "';
+        i += 2;
+      } else {
+        out += '"';
+        i++;
+      }
+      while (i < len) {
+        if (isVerbatim) {
+          if (source[i] === '"' && i + 1 < len && source[i + 1] === '"') {
+            out += "  ";
+            i += 2;
+            continue;
+          }
+          if (source[i] === '"') {
+            out += '"';
+            i++;
+            break;
+          }
+          out += source[i] === "\n" ? "\n" : " ";
+          i++;
+        } else {
+          if (source[i] === "\\" && i + 1 < len) {
+            out += source[i + 1] === "\n" ? " \n" : "  ";
+            i += 2;
+            continue;
+          }
+          if (source[i] === '"' || source[i] === "\n") {
+            out += source[i];
+            i++;
+            break;
+          }
+          out += " ";
+          i++;
+        }
+      }
+      continue;
+    }
+    if (ch === "'") {
+      out += "'";
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += "  ";
+          i += 2;
+          continue;
+        }
+        if (source[i] === "'" || source[i] === "\n") {
+          out += source[i];
+          i++;
+          break;
+        }
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function findFilesFiltered(dir: string, exts: string[], skipDirs: Set<string>): string[] {
+  const results: string[] = [];
+  if (!existsSync(dir)) return results;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (skipDirs.has(entry.name)) continue;
+      results.push(...findFilesFiltered(join(dir, entry.name), exts, skipDirs));
+    } else if (exts.some(ext => entry.name.endsWith(ext))) {
+      results.push(join(dir, entry.name));
+    }
+  }
+  return results;
+}
+
+function findPathEphemeralHit(filePath: string, rootDir: string): { segment: string; token: string } | null {
+  const normFile = resolve(filePath).replace(/\\/g, "/");
+  const normRoot = resolve(rootDir).replace(/\\/g, "/").replace(/\/$/, "");
+  const rel = normFile.startsWith(`${normRoot}/`) ? normFile.slice(normRoot.length + 1) : basename(filePath);
+  for (const seg of rel.split("/").filter(Boolean)) {
+    const token = findEphemeralNamingToken(seg);
+    if (token) return { segment: seg, token };
+  }
+  return null;
+}
+
+function scanCSharpNamingFile(
+  filePath: string,
+  rootDir: string,
+  moduleName: string,
+  vid: () => string
+): Violation[] {
+  const violations: Violation[] = [];
+  const pathHit = findPathEphemeralHit(filePath, rootDir);
+  if (pathHit) {
+    violations.push({
+      id: vid(),
+      severity: "critical",
+      module: moduleName,
+      rule: "BE-036: Domain-First Naming",
+      message: `Backend path segment '${pathHit.segment}' contains ephemeral delivery token '${pathHit.token}'`,
+      file: filePath,
+      actual: pathHit.segment,
+      expected: "Domain-first capability name ({Subject}{Capability}Tests.cs or domain noun)",
+      fix: "Rename file/directory after its bounded domain, capability, and invariant (never Wave/Phase/Task/Sprint/Ticket/Milestone)",
+    });
+  }
+
+  const raw = readFileSync(filePath, "utf-8");
+  const stripped = stripCSharpCommentsAndStrings(raw);
+  const rawLines = raw.split(/\r?\n/);
+  const declRegex =
+    /^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|internal|private|protected|file|sealed|abstract|static|partial|readonly|new|unsafe)\s+)*(?:class|interface|record(?:\s+(?:class|struct))?|enum|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm;
+  let m: RegExpExecArray | null;
+  while ((m = declRegex.exec(stripped)) !== null) {
+    const typeName = m[1];
+    const token = findEphemeralNamingToken(typeName);
+    if (token) {
+      const lineNum = getLineNumberAtOffset(stripped, m.index);
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        rule: "BE-036: Domain-First Naming",
+        message: `C# type declaration '${typeName}' in ${basename(filePath)} contains ephemeral delivery token '${token}'`,
+        file: filePath,
+        line: lineNum,
+        actual: (rawLines[lineNum - 1] || typeName).trim(),
+        expected: "Domain-first type identifier describing subject and capability",
+        fix: `Rename '${typeName}' to describe its domain responsibility without '${token}'`,
+      });
+    }
+  }
+  return violations;
+}
+
+function scanFrontendNamingFile(
+  filePath: string,
+  rootDir: string,
+  moduleName: string,
+  vid: () => string,
+  featureName?: string
+): Violation[] {
+  const pathHit = findPathEphemeralHit(filePath, rootDir);
+  if (!pathHit) return [];
+  return [{
+    id: vid(),
+    severity: "critical",
+    module: moduleName,
+    ...(featureName ? { feature: featureName } : {}),
+    rule: "FE-034: Domain-First Naming",
+    message: `Frontend path segment '${pathHit.segment}' contains ephemeral delivery token '${pathHit.token}'`,
+    file: filePath,
+    actual: pathHit.segment,
+    expected: "Domain-first filename ({subject}.{behavior}.test.ts(x) or {domain-feature}.spec.ts)",
+    fix: "Rename file/directory after its domain capability and behavior (never Wave/Phase/Task/Sprint/Ticket/Milestone)",
+  }];
+}
+
+/**
+ * Scans Backend `src/` and `tests/` for BE-036 Domain-First Naming violations
+ * across file/directory names and C# type declarations.
+ */
+export function scanBackendNamingGovernance(
+  backendRoot: string,
+  opts?: { includeModules?: boolean; modules?: string[]; exclude?: string[] }
+): Violation[] {
+  const violations: Violation[] = [];
+  let idCounter = 0;
+  const vid = () => `BE-N${String(++idCounter).padStart(3, "0")}`;
+  const includeModules = opts?.includeModules ?? true;
+
+  const srcDir = join(backendRoot, "src");
+  if (existsSync(srcDir)) {
+    const modulesRoot = resolve(srcDir, "Modules").replace(/\\/g, "/");
+    for (const file of findFilesFiltered(srcDir, [".cs"], BACKEND_SKIP_DIRS)) {
+      if (shouldSkipCSharpScanFile(file)) continue;
+      const norm = resolve(file).replace(/\\/g, "/");
+      if (!includeModules && norm.startsWith(`${modulesRoot}/`)) continue;
+      const rel = norm.slice(resolve(srcDir).replace(/\\/g, "/").length + 1);
+      const area = rel.split("/")[0] || "Backend";
+      violations.push(...scanCSharpNamingFile(file, srcDir, area, vid));
+    }
+  }
+
+  const testsDir = join(backendRoot, "tests");
+  if (existsSync(testsDir)) {
+    for (const entry of readdirSync(testsDir, { withFileTypes: true })) {
+      const entryPath = join(testsDir, entry.name);
+      if (entry.isDirectory()) {
+        if (BACKEND_SKIP_DIRS.has(entry.name)) continue;
+        if (opts?.modules?.length && !opts.modules.some(m => entry.name.toLowerCase().includes(m.toLowerCase()))) continue;
+        if (opts?.exclude?.some(e => entry.name.toLowerCase().includes(e.toLowerCase()))) continue;
+        for (const file of findFilesFiltered(entryPath, [".cs"], BACKEND_SKIP_DIRS)) {
+          if (shouldSkipCSharpScanFile(file)) continue;
+          violations.push(...scanCSharpNamingFile(file, testsDir, entry.name, vid));
+        }
+      } else if (entry.name.endsWith(".cs") && !opts?.modules?.length) {
+        violations.push(...scanCSharpNamingFile(entryPath, testsDir, "Backend.Tests", vid));
+      }
+    }
+  }
+
+  return violations;
+}
+
+/**
+ * Scans Frontend `src/` and `e2e/` for FE-034 Domain-First Naming violations
+ * across file and directory names.
+ */
+export function scanFrontendNamingGovernance(
+  frontendRoot: string,
+  opts?: { includeModuleSrc?: boolean; modules?: string[]; exclude?: string[] }
+): Violation[] {
+  const violations: Violation[] = [];
+  let idCounter = 0;
+  const vid = () => `FE-N${String(++idCounter).padStart(3, "0")}`;
+  const includeModuleSrc = opts?.includeModuleSrc ?? true;
+
+  const srcDir = join(frontendRoot, "src");
+  if (existsSync(srcDir)) {
+    const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
+    for (const file of findFilesFiltered(srcDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
+      const norm = resolve(file).replace(/\\/g, "/");
+      if (!includeModuleSrc && norm.startsWith(`${modulesDirNorm}/`) && /\/src\//.test(norm.slice(modulesDirNorm.length))) {
+        continue;
+      }
+      const rel = norm.slice(resolve(srcDir).replace(/\\/g, "/").length + 1);
+      const topSegment = rel.split("/")[0] || "frontend";
+      if (opts?.modules?.length && !opts.modules.some(m => rel.toLowerCase().includes(m.toLowerCase()))) continue;
+      if (opts?.exclude?.some(e => topSegment.toLowerCase().includes(e.toLowerCase()))) continue;
+      const area = topSegment === "core" ? "core" : topSegment === "app" ? "app" : topSegment;
+      violations.push(...scanFrontendNamingFile(file, srcDir, area, vid));
+    }
+  }
+
+  const e2eDir = join(frontendRoot, "e2e");
+  if (existsSync(e2eDir) && !opts?.modules?.length && !opts?.exclude?.some(e => e.toLowerCase() === "e2e")) {
+    for (const file of findFilesFiltered(e2eDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
+      violations.push(...scanFrontendNamingFile(file, e2eDir, "e2e", vid));
     }
   }
 
