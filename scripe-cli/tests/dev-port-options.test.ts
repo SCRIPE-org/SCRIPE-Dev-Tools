@@ -7,6 +7,11 @@ import {
   resolveDevCommandOptions,
 } from "../src/registrars/build-dev.js";
 import { buildDevAllLaunchSpecs } from "../src/commands/dev-all.js";
+import {
+  buildStartAllLaunchSpecs,
+  buildStartInvocation,
+  resolveFrontendPort,
+} from "../src/commands/start.js";
 import { applyGlobalProgramOptions } from "../src/utils/command-options.js";
 
 function parseDevInvocation(argv: string[]): {
@@ -143,6 +148,61 @@ describe("Port Option Configuration & Validation Suite", () => {
       const startCmd = program.commands.find((c) => c.name() === "start");
       expect(startCmd?.options.some((o) => o.short === "-p")).toBe(true);
       expect(startCmd?.options.some((o) => o.long === "--backend-port")).toBe(true);
+      expect(startCmd?.options.some((o) => o.long === "--docs-port")).toBe(true);
+    });
+  });
+
+  describe("startCommand port validation & Next.js start invocations", () => {
+    it("validates resolveFrontendPort strictly within 1-65535", () => {
+      expect(resolveFrontendPort("3005")).toBe("3005");
+      expect(resolveFrontendPort("65535")).toBe("65535");
+
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+        throw new Error("process.exit called");
+      }) as any);
+      const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      try {
+        expect(() => resolveFrontendPort("0")).toThrow("process.exit called");
+        expect(() => resolveFrontendPort("99999")).toThrow("process.exit called");
+        expect(() => resolveFrontendPort("abc")).toThrow("process.exit called");
+      } finally {
+        exitSpy.mockRestore();
+        consoleSpy.mockRestore();
+      }
+    });
+
+    it("uses pnpm exec next start -p <port> without duplicating package.json -p 3002", () => {
+      const docsDefault = buildStartInvocation("docs", {});
+      expect(docsDefault).toEqual({
+        command: "pnpm exec next start -p 3002",
+        port: "3002",
+      });
+
+      const docsCustom = buildStartInvocation("docs", { port: "3015" });
+      expect(docsCustom).toEqual({
+        command: "pnpm exec next start -p 3015",
+        port: "3015",
+      });
+
+      const feCustom = buildStartInvocation("frontend", { port: "3008" });
+      expect(feCustom).toEqual({
+        command: "pnpm exec next start -p 3008",
+        port: "3008",
+      });
+
+      const allSpecs = buildStartAllLaunchSpecs({
+        port: "3008",
+        backendPort: "5035",
+        docsPort: "3015",
+      });
+      expect(allSpecs).toEqual({
+        fePort: "3008",
+        feArgs: ["exec", "next", "start", "-p", "3008"],
+        docsPort: "3015",
+        docsArgs: ["exec", "next", "start", "-p", "3015"],
+        bePort: "5035",
+      });
     });
   });
 

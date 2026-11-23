@@ -315,8 +315,11 @@ export function registerBuildDevCommands(program: Command): void {
     .option("--published", "Start from pre-compiled DLL (backend)")
     .option("-p, --port <port>", "Custom port (backend, frontend, or docs)")
     .option("--backend-port <port>", "Custom backend port (for start all)")
+    .option("--docs-port <port>", "Custom docs portal port (for start all)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action(async (target, opts) => { await startCommand(target, opts); });
+    .action(async (target, rawOpts, command: Command) => {
+      await startCommand(target, mergeCommandOptions(rawOpts, command));
+    });
 
   // ── Clean & Restore ──
   program.command("clean").description("Clean build artifacts and caches")

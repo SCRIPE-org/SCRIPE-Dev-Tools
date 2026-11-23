@@ -20,35 +20,29 @@ import { resolveEnvironment, ensureRestore } from "../utils/resolve-environment.
 import { getActiveTheme } from "../ui/index.js";
 import { buildFramedCardString } from "../ui/engine/cards.js";
 
-interface StartOptions {
+export interface StartOptions {
   browser?: boolean;
   published?: boolean;
   port?: string;
   backendPort?: string;
+  docsPort?: string;
   env?: string;
 }
 
 /**
- * Resolve frontend port: CLI flag config scanning env fallback 3000
+ * Resolve frontend port: CLI flag -> frontend .env/.env.local -> PORT env -> fallback 3000.
+ * Always validates CLI override against TCP port bounds (1..65535) via validatePortNumber.
  */
-
-function resolveBackendPort(overridePort?: string): string | undefined {
+export function resolveBackendPort(overridePort?: string): string | undefined {
   if (overridePort) {
     return validatePortNumber(overridePort, "--port / --backend-port");
   }
   return undefined;
 }
 
-function resolveFrontendPort(overridePort?: string): string {
-  if (overridePort) {
-    // `port` is later passed to `pnpm` (a Windows .cmd shim spawned through a
-    // shell -- see spawnPrefixed), so it must be validated here at the
-    // source rather than relying on shell quoting to neutralize it.
-    if (!/^\d{1,5}$/.test(overridePort)) {
-      console.error(chalk.red(` Invalid --port "${overridePort}": must be a number.`));
-      process.exit(1);
-    }
-    return overridePort;
+export function resolveFrontendPort(overridePort?: string): string {
+  if (overridePort !== undefined) {
+    return validatePortNumber(overridePort, "-p/--port");
   }
 
   // Try to read from frontend .env files
@@ -61,41 +55,95 @@ function resolveFrontendPort(overridePort?: string): string {
       try {
         const content = readFileSync(path, "utf-8");
         const match = content.match(/^PORT=(\d+)/m);
-        if (match) return match[1];
+        if (match) {
+          const parsed = Number(match[1]);
+          if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+            return String(parsed);
+          }
+        }
       } catch { /* ignore */ }
     }
   }
 
-  return process.env.PORT ?? "3000";
+  if (process.env.PORT) {
+    const envPort = Number(process.env.PORT);
+    if (Number.isInteger(envPort) && envPort >= 1 && envPort <= 65535) {
+      return String(envPort);
+    }
+  }
+
+  return "3000";
+}
+
+export function buildStartInvocation(
+  target: "frontend" | "docs",
+  opts: StartOptions
+): { command: string; port: string } {
+  if (target === "docs") {
+    const docsPort = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3002";
+    // Docs package.json hardcodes `next start -p 3002`; invoke `pnpm exec next start -p <port>` directly to avoid duplicate -p flags.
+    return {
+      command: `pnpm exec next start -p ${docsPort}`,
+      port: docsPort,
+    };
+  }
+
+  const fePort = resolveFrontendPort(opts.port);
+  return {
+    command: `pnpm exec next start -p ${fePort}`,
+    port: fePort,
+  };
+}
+
+export function buildStartAllLaunchSpecs(opts: StartOptions): {
+  fePort: string;
+  feArgs: string[];
+  docsPort: string;
+  docsArgs: string[];
+  bePort?: string;
+} {
+  const fePort = resolveFrontendPort(opts.port);
+  const docsPort = opts.docsPort ? validatePortNumber(opts.docsPort, "--docs-port") : "3002";
+  const bePort = resolveBackendPort(opts.backendPort);
+
+  return {
+    fePort,
+    feArgs: ["exec", "next", "start", "-p", fePort],
+    docsPort,
+    docsArgs: ["exec", "next", "start", "-p", docsPort],
+    bePort,
+  };
 }
 
 export async function startCommand(
   target: string,
   opts: StartOptions
 ): Promise<void> {
-  const config = loadConfig();
-  if ((target === "backend" || target === "all") && !opts.published) {
-    ensureRestore();
-  }
-  const port = resolveFrontendPort(opts.port);
-  const noBrowser = opts.browser === false;
-  const envFlag = opts.env || "production";
-  const resolved = resolveEnvironment(envFlag);
-
   if (!["frontend", "backend", "docs", "all"].includes(target)) {
     console.error(chalk.red(` Unknown target "${target}". Use: frontend | backend | docs | all`));
     process.exit(1);
   }
 
+  const config = loadConfig();
+  if ((target === "backend" || target === "all") && !opts.published) {
+    ensureRestore();
+  }
+  const noBrowser = opts.browser === false;
+  const envFlag = opts.env || "production";
+  const resolved = resolveEnvironment(envFlag);
+
   if (target === "all") {
+    const specs = buildStartAllLaunchSpecs(opts);
+    const port = specs.fePort;
+    const docsPort = specs.docsPort;
     const theme = getActiveTheme();
     const dashboardLines: string[] = [
       `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION TRIPLE-STACK SERVER (ALL)")}`,
       `${theme.colors.muted("Backend    :")} ${theme.colors.success(`Kestrel (.NET 10) [${resolved.label}]`)}`,
       `${theme.colors.muted("Frontend   :")} ${theme.colors.primary(`Next.js (Port ${port})`)}`,
-      `${theme.colors.muted("Docs       :")} ${theme.colors.secondary(`Next.js (Port 3002)`)}`,
+      `${theme.colors.muted("Docs       :")} ${theme.colors.secondary(`Next.js (Port ${docsPort})`)}`,
       `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
-      `${theme.colors.muted("Docs URL   :")} ${theme.colors.secondary(`http://localhost:3002`)}`,
+      `${theme.colors.muted("Docs URL   :")} ${theme.colors.secondary(`http://localhost:${docsPort}`)}`,
       `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
       `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • LISTENING FOR TRAFFIC")}`,
       `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop all servers")}`,
@@ -107,7 +155,7 @@ export async function startCommand(
     const children: ReturnType<typeof spawnPrefixed>[] = [];
 
     // Backend
-    const allBackendPort = resolveBackendPort(opts.backendPort);
+    const allBackendPort = specs.bePort;
     const allBackendEnv: Record<string, string> = {
       ...resolved.envVars,
       ...(allBackendPort
@@ -156,7 +204,7 @@ export async function startCommand(
       process.exit(1);
     }
 
-    children.push(spawnPrefixed("pnpm", ["start", "-p", port], {
+    children.push(spawnPrefixed("pnpm", specs.feArgs, {
       cwd: config.paths.frontend.root,
       prefix: "FE",
       color: chalk.blue,
@@ -164,14 +212,14 @@ export async function startCommand(
     }));
 
     // Docs Portal
-    console.log(chalk.cyan(`  [DOCS] `) + chalk.dim(`next start -p 3002`));
+    console.log(chalk.cyan(`  [DOCS] `) + chalk.dim(`next start -p ${docsPort}`));
 
     if (!existsSync(join(config.paths.docs.root, ".next", "BUILD_ID"))) {
       console.error(chalk.red(" Docs portal not built. Run `scripe build docs` first."));
       process.exit(1);
     }
 
-    children.push(spawnPrefixed("pnpm", ["start", "-p", "3002"], {
+    children.push(spawnPrefixed("pnpm", specs.docsArgs, {
       cwd: config.paths.docs.root,
       prefix: "DOCS",
       color: chalk.cyan,
@@ -215,6 +263,8 @@ export async function startCommand(
       process.exit(1);
     }
 
+    const feInvocation = buildStartInvocation("frontend", opts);
+    const port = feInvocation.port;
     const theme = getActiveTheme();
     const feDashboardLines: string[] = [
       `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION NEXT.JS SERVER")}`,
@@ -236,9 +286,8 @@ export async function startCommand(
     }
 
     // pnpm resolves to a .cmd/.ps1 shim on Windows and needs a shell to launch;
-    // `port` is validated as numeric in resolveFrontendPort() above, so it
-    // can't carry shell metacharacters through this shell:true invocation.
-    const fe = spawn(`pnpm start -p ${port}`, [], {
+    // `port` is validated via validatePortNumber() (1..65535) in buildStartInvocation().
+    const fe = spawn(feInvocation.command, [], {
       cwd: config.paths.frontend.root,
       stdio: "inherit",
       shell: true,
@@ -260,7 +309,8 @@ export async function startCommand(
       process.exit(1);
     }
 
-    const docsPort = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3002";
+    const docsInvocation = buildStartInvocation("docs", opts);
+    const docsPort = docsInvocation.port;
     const theme = getActiveTheme();
     const docsDashboardLines: string[] = [
       `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION DOCS PORTAL SERVER")}`,
@@ -281,7 +331,7 @@ export async function startCommand(
       }, 3000);
     }
 
-    const docs = spawn(`pnpm start -p ${docsPort}`, [], {
+    const docs = spawn(docsInvocation.command, [], {
       cwd: config.paths.docs.root,
       stdio: "inherit",
       shell: true,
