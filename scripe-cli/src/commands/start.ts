@@ -107,7 +107,19 @@ export async function startCommand(
     const children: ReturnType<typeof spawnPrefixed>[] = [];
 
     // Backend
-    const beLabel = opts.published ? `Published DLL (${resolved.label})` : `dotnet run (Release) [${resolved.label}]`;
+    const allBackendPort = resolveBackendPort(opts.backendPort);
+    const allBackendEnv: Record<string, string> = {
+      ...resolved.envVars,
+      ...(allBackendPort
+        ? {
+            ASPNETCORE_URLS: `http://localhost:${allBackendPort}`,
+            ASPNETCORE_HTTP_PORTS: allBackendPort,
+          }
+        : {}),
+    };
+    const beLabel = opts.published
+      ? `Published DLL (${resolved.label})${allBackendPort ? ` (Port ${allBackendPort})` : ""}`
+      : `dotnet run (Release) [${resolved.label}]${allBackendPort ? ` (Port ${allBackendPort})` : ""}`;
     console.log(chalk.green(`  [BE] `) + chalk.dim(beLabel));
 
     if (opts.published) {
@@ -117,18 +129,22 @@ export async function startCommand(
         console.error(chalk.red(" No published output found. Run `scripe build backend` first."));
         process.exit(1);
       }
-      children.push(spawnPrefixed("dotnet", [dllName], {
+      const beArgs = [dllName];
+      if (allBackendPort) beArgs.push("--urls", `http://localhost:${allBackendPort}`);
+      children.push(spawnPrefixed("dotnet", beArgs, {
         cwd: publishDir,
         prefix: "BE",
         color: chalk.green,
-        env: resolved.envVars,
+        env: allBackendEnv,
       }));
     } else {
-      children.push(spawnPrefixed("dotnet", ["run", "--configuration", "Release"], {
+      const beArgs = ["run", "--configuration", "Release"];
+      if (allBackendPort) beArgs.push("--urls", `http://localhost:${allBackendPort}`);
+      children.push(spawnPrefixed("dotnet", beArgs, {
         cwd: config.paths.backend.hostDir,
         prefix: "BE",
         color: chalk.green,
-        env: resolved.envVars,
+        env: allBackendEnv,
       }));
     }
 
@@ -244,7 +260,7 @@ export async function startCommand(
       process.exit(1);
     }
 
-    const docsPort = opts.port || "3002";
+    const docsPort = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3002";
     const theme = getActiveTheme();
     const docsDashboardLines: string[] = [
       `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION DOCS PORTAL SERVER")}`,
