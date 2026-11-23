@@ -2973,6 +2973,44 @@ const IGNORED_GUID_PROPERTY_NAMES = new Set([
 const PRE_AUTH_REPO_METHOD_NAME_RE =
   /(?:ForLogin|ForPasswordReset|ForAccountSetup|SetupToken|MagicLink|ResetToken|AcrossTenants|LoginDiscovery|ByUsernameOrEmail|ByEmail(?!s)|ByPhone|BySessionToken|ByClientId|BySamlSpEntityId|ByRef|ByCheckoutSessionId|ForAuthorization|PasswordReset|VerifySetup)/;
 
+const BE037_CRITICAL_AUTH_PATH_RE =
+  /(?:^|\/)(?:Controllers\/Auth|Commands\/Auth|Queries\/Auth|Commands\/Account|Queries\/Account|Commands\/Passkey|Queries\/Passkey|Commands\/Signup|Queries\/Signup|Commands\/QrLogin|Commands\/IdentityProvider|Queries\/IdentityProvider|Commands\/OAuthApplication|Queries\/OAuthApplication|Queries\/GetOidc\w+|Queries\/ValidateOidc\w+|Commands\/Workspace|Queries\/Workspace)(?:\/|$)/i;
+
+const BE037_CRITICAL_AUTH_FILE_RE =
+  /(?:Auth|Login|Logout|Reset|Recovery|Password|TwoFactor|2FA|Mfa|Passkey|Sudo|Signup|Setup|Oidc|Saml|QrLogin|QrSignIn|Session|Impersonat|ExternalLogin|MagicLink|Verification|Verify|AccountController)/i;
+
+const BE037_LEGACY_RBAC_PATH_RE =
+  /(?:^|\/)(?:Commands|Queries)\/(?:Role|UserGroup|Permission)s?(?:\/|$)|\/Controllers\/Identity\/(?:Roles|UserGroups|Permissions)Controller/i;
+
+const BE037_LEGACY_RBAC_FILE_RE =
+  /(?:Role|UserGroup|Permission).*(?:Handler|Validator|Controller)(?:\.[A-Za-z]+)?\.cs$/i;
+
+/**
+ * Classifies BE-037 severity so auth, setup, recovery, and session boundaries fail closed
+ * as `critical`, while legacy authorized RBAC Role/UserGroup/Permission management handlers
+ * emit `warning` without breaking existing raw-GUID callers.
+ */
+function resolveBe037Severity(filePath: string): "critical" | "warning" {
+  const normalized = filePath.replace(/\\/g, "/");
+  const fileName = basename(normalized);
+
+  if (
+    BE037_CRITICAL_AUTH_PATH_RE.test(normalized) ||
+    BE037_CRITICAL_AUTH_FILE_RE.test(fileName)
+  ) {
+    return "critical";
+  }
+
+  if (
+    BE037_LEGACY_RBAC_PATH_RE.test(normalized) ||
+    BE037_LEGACY_RBAC_FILE_RE.test(fileName)
+  ) {
+    return "warning";
+  }
+
+  return "critical";
+}
+
 function extractCSharpCallArgs(source: string, openParenIdx: number): string {
   if (source[openParenIdx] !== "(") return "";
   let depth = 0;
@@ -3143,9 +3181,10 @@ function scanIdentityAuthSecurityInvariants(params: {
       }
 
       if (isExternalIdViolation) {
+        const be037Severity = resolveBe037Severity(file);
         violations.push({
           id: vid(),
-          severity: "critical",
+          severity: be037Severity,
           module: moduleName,
           rule: "BE-037: Encrypted ID Parsing Invariant",
           message: `${basename(file)} (line ${lineNum}) calls Guid.TryParse('${firstArg}') on an external identifier instead of _idEncryption.TryDecrypt or EncryptedGuidModelBinder`,

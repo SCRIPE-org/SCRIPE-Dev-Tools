@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   calculateScore,
   scanBackendModule,
@@ -110,8 +110,12 @@ public class OtpCode : AuditableEntity<Guid> {
       return { backendRoot, modulesDir, domainEntities, appCommands, appQueries, infraRepos, authControllers, apiServices };
     }
 
-    it("BE-037: flags Guid.TryParse on external encrypted IDs in Identity handlers/controllers while permitting internal claims", () => {
+    it("BE-037: flags Auth/Session Guid.TryParse as critical, emits warning for legacy RBAC Role/UserGroup/Permission handlers, and permits internal claims", () => {
       const { modulesDir, appCommands, appQueries, authControllers } = setupIdentityFixture();
+      const tenantQueries = join(appQueries, "Tenant");
+      const roleCommands = join(appCommands, "Role");
+      mkdirSync(tenantQueries, { recursive: true });
+      mkdirSync(roleCommands, { recursive: true });
 
       writeFileSync(
         join(appCommands, "BadPasskeyCommandHandler.cs"),
@@ -126,11 +130,23 @@ public sealed class BadPasskeyCommandHandler {
       );
 
       writeFileSync(
-        join(appQueries, "BadRoleQueryHandler.cs"),
-        `namespace Identity.Application.Queries;
-public sealed class BadRoleQueryHandler {
-    public void Handle(GetRoleQuery request) {
+        join(roleCommands, "BulkAllRolesCommandHandlers.cs"),
+        `namespace Identity.Application.Commands.Role;
+public sealed class BulkAllRolesCommandHandlers {
+    public void Handle(BulkRolesCommand request) {
         if (Guid.TryParse(request.Filter.TenantId, out var tenantId)) { }
+    }
+}
+`,
+        "utf-8"
+      );
+
+      writeFileSync(
+        join(tenantQueries, "GetTenantPermissionsQueryHandler.cs"),
+        `namespace Identity.Application.Queries.Tenant;
+public sealed class GetTenantPermissionsQueryHandler {
+    public void Handle(GetTenantPermissionsQuery query) {
+        if (Guid.TryParse(query.TenantId, out var tenantId)) { }
     }
 }
 `,
@@ -167,9 +183,11 @@ public sealed class GoodEncryptedCommandHandler {
       const violations = scanBackendModule(modulesDir, "Identity", "deep", tempRoot);
       const be037 = violations.filter((v) => v.rule.startsWith("BE-037"));
 
-      expect(be037).toHaveLength(3);
-      expect(be037.every((v) => v.severity === "critical")).toBe(true);
-      expect(be037.map((v) => v.line)).toEqual([4, 4, 4]);
+      expect(be037).toHaveLength(4);
+      const criticalFiles = be037.filter((v) => v.severity === "critical").map((v) => basename(v.file || "")).sort();
+      const warningFiles = be037.filter((v) => v.severity === "warning").map((v) => basename(v.file || "")).sort();
+      expect(criticalFiles).toEqual(["BadPasskeyCommandHandler.cs", "ExternalAuthController.cs"]);
+      expect(warningFiles).toEqual(["BulkAllRolesCommandHandlers.cs", "GetTenantPermissionsQueryHandler.cs"]);
       expect(be037.some((v) => v.file?.endsWith("ExternalAuthController.cs") && v.line === 9)).toBe(false);
     });
 
