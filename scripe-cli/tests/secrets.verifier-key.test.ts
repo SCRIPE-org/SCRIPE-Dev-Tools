@@ -94,6 +94,11 @@ describe("Security Secrets Registry & Verification.VerifierKey", () => {
             VerifierKey: "change-this-to-a-local-otp-verifier-key-min-32-chars",
             CodeLength: 6,
           },
+          Authentication: {
+            CentralFederation: {
+              SessionRelayHmacSecret: "change-this-to-relay-hmac-secret",
+            },
+          },
         },
         null,
         2
@@ -115,6 +120,31 @@ describe("Security Secrets Registry & Verification.VerifierKey", () => {
     const envMatch = updatedEnv.match(/^Verification__VerifierKey=([0-9a-f]{64})$/m);
     expect(envMatch).not.toBeNull();
     expect(envMatch![1]).toBe(verifierKey);
+
+    const relaySecret = updatedAppSettings.Authentication?.CentralFederation?.SessionRelayHmacSecret;
+    expect(relaySecret).toMatch(/^[0-9a-f]{64}$/);
+    const relayFeEnvMatch = updatedEnv.match(/^SCRIPE_SESSION_RELAY_HMAC_SECRET=([0-9a-f]{64})$/m);
+    expect(relayFeEnvMatch).not.toBeNull();
+    const relayBeEnvMatch = updatedEnv.match(/^Authentication__CentralFederation__SessionRelayHmacSecret=([0-9a-f]{64})$/m);
+    expect(relayBeEnvMatch).not.toBeNull();
+    expect(relayFeEnvMatch![1]).toBe(relayBeEnvMatch![1]);
+  });
+
+  it("registers Authentication.CentralFederation.SessionRelayHmacSecret as a generatable 32-byte (64-hex) S2S HMAC secret", () => {
+    const entry = SECRET_REGISTRY.find(
+      (s) => s.key === "Authentication.CentralFederation.SessionRelayHmacSecret"
+    );
+    expect(entry).toMatchObject({
+      key: "Authentication.CentralFederation.SessionRelayHmacSecret",
+      label: "Central Federation Session Relay HMAC Secret",
+      category: "Authentication",
+      bytes: 32,
+      format: "hex",
+      generatable: true,
+      frontendEnvKey: "SCRIPE_SESSION_RELAY_HMAC_SECRET",
+    });
+    expect(looksSecret("Authentication.CentralFederation.SessionRelayHmacSecret")).toBe(true);
+    expect(looksSecret("SCRIPE_SESSION_RELAY_HMAC_SECRET")).toBe(true);
   });
 
   it("audits Verification.VerifierKey placeholder vs configured state cleanly", async () => {

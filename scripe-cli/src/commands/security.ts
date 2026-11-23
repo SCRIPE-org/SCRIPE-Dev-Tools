@@ -23,6 +23,7 @@ export interface SecretDefinition {
       bytes?: number;      // default: 32
       format?: "base64" | "hex"; // default: base64
       generatable: boolean; // true for crypto keys, false for API keys/tokens
+      frontendEnvKey?: string; // optional companion env key for shared S2S secrets (e.g., Next.js BFF relay)
 }
 
 export const SECRET_REGISTRY: SecretDefinition[] = [
@@ -74,6 +75,15 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
             bytes: 32,
             format: "hex",
             generatable: true
+      },
+      {
+            key: "Authentication.CentralFederation.SessionRelayHmacSecret",
+            label: "Central Federation Session Relay HMAC Secret",
+            category: "Authentication",
+            bytes: 32,
+            format: "hex",
+            generatable: true,
+            frontendEnvKey: "SCRIPE_SESSION_RELAY_HMAC_SECRET"
       },
       // User-provided secrets
       {
@@ -229,12 +239,17 @@ function parseEnvFile(filePath: string): Record<string, string> {
       return vars;
 }
 
-function getEnvValue(envVars: Record<string, string>, keyPath: string): { envKey: string; value: string } | undefined {
+function getEnvValue(
+      envVars: Record<string, string>,
+      keyPath: string,
+      extraEnvKeys: string[] = []
+): { envKey: string; value: string } | undefined {
       const parts = keyPath.split(".");
       const candidates = [
             parts.join("__"),
             parts.join("__").toUpperCase(),
-            parts.join("_").toUpperCase()
+            parts.join("_").toUpperCase(),
+            ...extraEnvKeys
       ];
       for (const c of candidates) {
             if (envVars[c] !== undefined) {
@@ -244,7 +259,12 @@ function getEnvValue(envVars: Record<string, string>, keyPath: string): { envKey
       return undefined;
 }
 
-function updateEnvContent(content: string, keyPath: string, value: string): string {
+function updateEnvContent(
+      content: string,
+      keyPath: string,
+      value: string,
+      extraEnvKeys: string[] = []
+): string {
       const parts = keyPath.split(".");
       const envKey = parts.join("__");
       const candidates = [
@@ -252,22 +272,40 @@ function updateEnvContent(content: string, keyPath: string, value: string): stri
             parts.join("__").toUpperCase(),
             parts.join("_").toUpperCase()
       ];
+      let next = content;
+      let matchedPrimary = false;
       for (const c of candidates) {
             const regex = new RegExp(`^${c}=.*`, "m");
-            if (regex.test(content)) {
-                  return content.replace(regex, `${c}=${value}`);
+            if (regex.test(next)) {
+                  next = next.replace(regex, `${c}=${value}`);
+                  matchedPrimary = true;
+                  break;
             }
       }
-      const topSection = parts[0];
-      const sectionMarker = `# ── ${topSection}`;
-      const idx = content.indexOf(sectionMarker);
-      if (idx !== -1) {
-            const nextLineIdx = content.indexOf("\n", idx);
-            if (nextLineIdx !== -1) {
-                  return content.slice(0, nextLineIdx + 1) + `${envKey}=${value}\n` + content.slice(nextLineIdx + 1);
+      if (!matchedPrimary) {
+            const topSection = parts[0];
+            const sectionMarker = `# ── ${topSection}`;
+            const idx = next.indexOf(sectionMarker);
+            if (idx !== -1) {
+                  const nextLineIdx = next.indexOf("\n", idx);
+                  if (nextLineIdx !== -1) {
+                        next = next.slice(0, nextLineIdx + 1) + `${envKey}=${value}\n` + next.slice(nextLineIdx + 1);
+                  } else {
+                        next = next + `\n${envKey}=${value}`;
+                  }
+            } else {
+                  next = next + `\n${envKey}=${value}`;
             }
       }
-      return content + `\n${envKey}=${value}`;
+      for (const extraKey of extraEnvKeys) {
+            const extraRegex = new RegExp(`^${extraKey}=.*`, "m");
+            if (extraRegex.test(next)) {
+                  next = next.replace(extraRegex, `${extraKey}=${value}`);
+            } else {
+                  next = next.endsWith("\n") ? `${next}${extraKey}=${value}\n` : `${next}\n${extraKey}=${value}\n`;
+            }
+      }
+      return next;
 }
 
 const PLACEHOLDERS = [
@@ -411,7 +449,7 @@ export async function secretsGenerateCommand(opts: {
             envContent = readFileSync(envPath, "utf-8");
             const envVars = parseEnvFile(envPath);
             for (const s of toGenerate) {
-                  const match = getEnvValue(envVars, s.key);
+                  const match = getEnvValue(envVars, s.key, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                   if (match && !isPlaceholder(match.value)) {
                         overwrittenKeys.push(`${envFileName} → ${match.envKey}`);
                   }
@@ -485,14 +523,14 @@ export async function secretsGenerateCommand(opts: {
                   if (!existsSync(envPath)) {
                         let content = `# Env file targeted: ${envFileName}\n`;
                         for (const s of secrets) {
-                              content = updateEnvContent(content, s.key, s.value);
+                              content = updateEnvContent(content, s.key, s.value, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                         }
                         writeFileSync(envPath, content, "utf-8");
                         print.success(`Secrets successfully written to new file ${envFileName}`);
                   } else {
                         let updated = envContent || readFileSync(envPath, "utf-8");
                         for (const s of secrets) {
-                              updated = updateEnvContent(updated, s.key, s.value);
+                              updated = updateEnvContent(updated, s.key, s.value, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                         }
                         writeFileSync(envPath, updated, "utf-8");
                         print.success(`Secrets successfully written to ${envFileName}`);
@@ -575,7 +613,7 @@ function runSecretsAudit(config: any): void {
                   try {
                         const envVars = parseEnvFile(file.path);
                         for (const s of SECRET_REGISTRY) {
-                              const match = getEnvValue(envVars, s.key);
+                              const match = getEnvValue(envVars, s.key, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                               if (!match) {
                                     if (isExampleFile) {
                                           print.statusLine(true, s.label, "[MISSING]", "expected in example file");
