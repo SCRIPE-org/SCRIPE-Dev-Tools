@@ -67,6 +67,14 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
             format: "base64",
             generatable: true
       },
+      {
+            key: "Verification.VerifierKey",
+            label: "OTP Verification HMAC Key",
+            category: "Authentication",
+            bytes: 32,
+            format: "hex",
+            generatable: true
+      },
       // User-provided secrets
       {
             key: "Stripe.SecretKey",
