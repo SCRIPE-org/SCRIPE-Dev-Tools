@@ -203,7 +203,7 @@ export function scanBackendSecurityGates(backendRoot: string): Violation[] {
         rule: "BE-042: Host, Container & NuGet Hardening",
         message: ".dockerignore must exclude .env* and secret appsettings.*.json files from Docker build context.",
         file: dockerignorePath,
-        fix: "Add **/.env, **/.env.*, and **/appsettings.{local,Secrets,Production}.json to .dockerignore.",
+        fix: "Add **/.env, **/.env.*, and **/appsettings.{local,Secrets,Development}.json to .dockerignore.",
       });
     }
   }
