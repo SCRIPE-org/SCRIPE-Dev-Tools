@@ -13,7 +13,7 @@ importers:
         version: 1.8.1
       '@scripe/codegen':
         specifier: file:../scripe-codegen
-        version: link:../scripe-codegen
+        version: file:../scripe-codegen
       '@types/marked':
         specifier: ^5.0.2
         version: 5.0.2
@@ -27,8 +27,8 @@ importers:
         specifier: ^9.15.0
         version: 9.15.0
       handlebars:
-        specifier: ^4.7.8
-        version: 4.7.9
+        specifier: ^4.7.10
+        version: 4.7.10
       highlight.js:
         specifier: ^11.11.1
         version: 11.11.1
@@ -546,6 +546,9 @@ packages:
       zen-observable:
         optional: true
 
+  '@scripe/codegen@file:../scripe-codegen':
+    resolution: {directory: ../scripe-codegen, type: directory}
+
   '@tootallnate/quickjs-emscripten@0.23.0':
     resolution: {integrity: sha512-C5Mc6rdnsaJDjO3UpGW/CQTHtCKaYlScZTly4JIu97Jxo/odCiH0ITnDXSJPTOrEKk/ycSZ0AOgTmkDtkOsvIA==}
 
@@ -1009,6 +1012,11 @@ packages:
   gray-matter@4.0.3:
     resolution: {integrity: sha512-5v6yZd4JK3eMI3FqqCouswVqwugaA9r4dNZB1wwcmrD02QkV5H0y7XBQW8QwQqEaZY1pM9aqORSORhJRdNK44Q==}
     engines: {node: '>=6.0'}
+
+  handlebars@4.7.10:
+    resolution: {integrity: sha512-P5VJMVM7qgBn6vjXMw8WG9uVI+ncf2pi72j4de4yz5ZULLj2RGqLYaKOYGsgyrViQ0tePOVlN1tDCCXXtFqXKg==}
+    engines: {node: '>=0.4.7'}
+    hasBin: true
 
   handlebars@4.7.9:
     resolution: {integrity: sha512-4E71E0rpOaQuJR2A3xDZ+GM1HyWYv1clR58tC8emQNeQe3RH7MAzSbat+V0wG78LQBo6m6bzSG/L4pBuCsgnUQ==}
@@ -1920,6 +1928,12 @@ snapshots:
     transitivePeerDependencies:
       - zenObservable
 
+  '@scripe/codegen@file:../scripe-codegen':
+    dependencies:
+      handlebars: 4.7.10
+      pluralize: 8.0.0
+      zod: 3.25.76
+
   '@tootallnate/quickjs-emscripten@0.23.0': {}
 
   '@types/chai@5.2.3':
@@ -2370,6 +2384,15 @@ snapshots:
       kind-of: 6.0.3
       section-matter: 1.0.0
       strip-bom-string: 1.0.0
+
+  handlebars@4.7.10:
+    dependencies:
+      minimist: 1.2.8
+      neo-async: 2.6.2
+      source-map: 0.6.1
+      wordwrap: 1.0.0
+    optionalDependencies:
+      uglify-js: 3.19.3
 
   handlebars@4.7.9:
     dependencies:

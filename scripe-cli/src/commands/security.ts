@@ -5,6 +5,7 @@
 
 import chalk from "chalk";
 import { randomBytes } from "crypto";
+import { execFileSync } from "child_process";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -85,6 +86,30 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
             generatable: true,
             frontendEnvKey: "SCRIPE_SESSION_RELAY_HMAC_SECRET"
       },
+      {
+            key: "Security.InternalApiKey",
+            label: "Internal S2S API Key",
+            category: "Authentication",
+            bytes: 32,
+            format: "hex",
+            generatable: true
+      },
+      {
+            key: "CustomFields.EncryptionKey",
+            label: "Custom Fields AES Encryption Key",
+            category: "Encryption",
+            bytes: 32,
+            format: "base64",
+            generatable: true
+      },
+      {
+            key: "GeoIp.OriginVerificationSecret",
+            label: "Edge Origin Verification Secret",
+            category: "Security",
+            bytes: 32,
+            format: "hex",
+            generatable: true
+      },
       // User-provided secrets
       {
             key: "Stripe.SecretKey",
@@ -150,6 +175,30 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
             key: "ExternalAuth.Microsoft.ClientSecret",
             label: "Microsoft OAuth Secret",
             category: "OAuth",
+            generatable: false
+      },
+      {
+            key: "Email.Resend.ApiKey",
+            label: "Resend Email API Key",
+            category: "Email",
+            generatable: false
+      },
+      {
+            key: "BlobStorage.AwsAccessKey",
+            label: "Blob Storage S3 Access Key",
+            category: "Storage",
+            generatable: false
+      },
+      {
+            key: "BlobStorage.AwsSecretKey",
+            label: "Blob Storage S3 Secret Key",
+            category: "Storage",
+            generatable: false
+      },
+      {
+            key: "Database.ConnectionString",
+            label: "Primary Database Connection String",
+            category: "Database",
             generatable: false
       }
 ];
@@ -487,10 +536,14 @@ export async function secretsGenerateCommand(opts: {
       print.header("Secret Generation", "🔑");
 
       console.log(chalk.blue("  ── Generatable Secrets ──"));
+      const redactStdout = Boolean(opts.apply || opts.env);
       for (const s of secrets) {
             console.log(`\n  ✓ ${chalk.bold(s.label)}`);
             console.log(`    ${chalk.dim("Key:")} ${s.key}`);
-            console.log(`    ${chalk.green("Value:")} ${s.value}`);
+            const renderedValue = redactStdout
+                  ? "[REDACTED — written directly to target configuration]"
+                  : s.value;
+            console.log(`    ${chalk.green("Value:")} ${renderedValue}`);
       }
 
       console.log(chalk.blue("\n  ── User-Provided Secrets (not auto-generated) ──"));
@@ -567,7 +620,12 @@ function runSecretsAudit(config: any): void {
             { name: ".env.production", path: join(hostDir, ".env.production"), type: "env", side: "Backend" },
             { name: ".env.development", path: join(hostDir, ".env.development"), type: "env", side: "Backend" },
             { name: ".env.local", path: join(hostDir, ".env.local"), type: "env", side: "Backend" },
-            { name: ".env.example", path: join(hostDir, ".env.example"), type: "env", side: "Backend" }
+            { name: ".env.example", path: join(hostDir, ".env.example"), type: "env", side: "Backend" },
+
+            { name: ".env", path: join(frontendDir, ".env"), type: "env", side: "Frontend" },
+            { name: ".env.production", path: join(frontendDir, ".env.production"), type: "env", side: "Frontend" },
+            { name: ".env.local", path: join(frontendDir, ".env.local"), type: "env", side: "Frontend" },
+            { name: ".env.example", path: join(frontendDir, ".env.example"), type: "env", side: "Frontend" }
       ];
       
       let totalIssues = 0;
@@ -652,6 +710,93 @@ function runSecretsAudit(config: any): void {
 
 // ── Dependency Vulnerability Audit Command ──
 
+export interface PnpmAuditSummary {
+      low: number;
+      moderate: number;
+      high: number;
+      critical: number;
+      total: number;
+}
+
+export function parsePnpmAuditJson(rawOutput: string): PnpmAuditSummary {
+      try {
+            const jsonStart = rawOutput.indexOf("{");
+            const parsed = JSON.parse(jsonStart >= 0 ? rawOutput.slice(jsonStart) : rawOutput);
+            const v = parsed?.metadata?.vulnerabilities ?? {};
+            const low = Number(v.low ?? 0);
+            const moderate = Number(v.moderate ?? 0);
+            const high = Number(v.high ?? 0);
+            const critical = Number(v.critical ?? 0);
+            return { low, moderate, high, critical, total: low + moderate + high + critical };
+      } catch {
+            return { low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
+      }
+}
+
+export interface DotnetVulnerablePackage {
+      project: string;
+      id: string;
+      resolvedVersion: string;
+      severity: string;
+}
+
+export function parseDotnetVulnerableJson(rawOutput: string): DotnetVulnerablePackage[] {
+      const results: DotnetVulnerablePackage[] = [];
+      try {
+            const jsonStart = rawOutput.indexOf("{");
+            const parsed = JSON.parse(jsonStart >= 0 ? rawOutput.slice(jsonStart) : rawOutput);
+            for (const proj of parsed?.projects ?? []) {
+                  for (const fw of proj?.frameworks ?? []) {
+                        const pkgs = [...(fw?.topLevelPackages ?? []), ...(fw?.transitivePackages ?? [])];
+                        for (const pkg of pkgs) {
+                              for (const vuln of pkg?.vulnerabilities ?? []) {
+                                    results.push({
+                                          project: String(proj.path ?? ""),
+                                          id: String(pkg.id ?? ""),
+                                          resolvedVersion: String(pkg.resolvedVersion ?? ""),
+                                          severity: String(vuln.severity ?? "Unknown"),
+                                    });
+                              }
+                        }
+                  }
+            }
+      } catch {
+            // Fallback empty on unparseable output
+      }
+      return results;
+}
+
+function runPnpmAuditRaw(cwd: string): { exitCode: number; stdout: string } {
+      const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+      try {
+            const stdout = execFileSync(pnpmCmd, ["audit", "--json"], {
+                  cwd,
+                  encoding: "utf-8",
+                  stdio: ["ignore", "pipe", "pipe"],
+                  shell: process.platform === "win32",
+            });
+            return { exitCode: 0, stdout };
+      } catch (err: any) {
+            return {
+                  exitCode: typeof err?.status === "number" ? err.status : 1,
+                  stdout: String(err?.stdout ?? ""),
+            };
+      }
+}
+
+function runDotnetVulnJson(backendRoot: string, solutionFile: string): DotnetVulnerablePackage[] {
+      try {
+            const stdout = execFileSync(
+                  "dotnet",
+                  ["list", solutionFile, "package", "--vulnerable", "--include-transitive", "--format", "json"],
+                  { cwd: backendRoot, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }
+            );
+            return parseDotnetVulnerableJson(stdout);
+      } catch (err: any) {
+            return parseDotnetVulnerableJson(String(err?.stdout ?? ""));
+      }
+}
+
 export async function auditCommand(
       target?: "frontend" | "backend",
       opts?: { json?: boolean; fix?: boolean; dryRun?: boolean }
@@ -663,13 +808,55 @@ export async function auditCommand(
             const dryRunLines: string[] = [
                   `${theme.colors.muted("Target Scope :")} ${theme.colors.highlight((target || "all").toUpperCase())}`,
                   `${theme.colors.muted("Frontend     :")} ${theme.colors.text("pnpm audit" + (opts?.fix ? " --fix" : ""))}`,
-                  `${theme.colors.muted("Backend      :")} ${theme.colors.text("dotnet list package --vulnerable")}`,
+                  `${theme.colors.muted("Workspace    :")} ${theme.colors.text("pnpm audit (root)")}`,
+                  `${theme.colors.muted("Backend      :")} ${theme.colors.text("dotnet list package --vulnerable --include-transitive")}`,
                   "",
                   `${theme.colors.accent(theme.glyphs.diamond)} ${theme.colors.muted("Dry-run preview mode. Zero dependency scans executed.")}`,
             ];
+            if (opts?.json) {
+                  console.log(JSON.stringify({ dryRun: true, target: target || "all" }, null, 2));
+                  return;
+            }
             console.log();
             console.log(buildFramedCardString("SECURITY VULNERABILITY AUDIT DRY-RUN PREVIEW", dryRunLines, theme));
             console.log();
+            return;
+      }
+
+      if (opts?.json) {
+            const frontend = !target || target === "frontend"
+                  ? parsePnpmAuditJson(runPnpmAuditRaw(config.paths.frontend.root).stdout)
+                  : null;
+            const workspace = !target && existsSync(join(config.rootDir, "pnpm-lock.yaml"))
+                  ? parsePnpmAuditJson(runPnpmAuditRaw(config.rootDir).stdout)
+                  : null;
+            const backendVulns = !target || target === "backend"
+                  ? runDotnetVulnJson(config.paths.backend.root, config.paths.backend.solutionFile)
+                  : null;
+
+            const blockingFrontend = (frontend?.high ?? 0) + (frontend?.critical ?? 0) + (frontend?.moderate ?? 0);
+            const blockingWorkspace = (workspace?.high ?? 0) + (workspace?.critical ?? 0);
+            const blockingBackend = backendVulns?.length ?? 0;
+            const ok = blockingFrontend === 0 && blockingWorkspace === 0 && blockingBackend === 0;
+
+            console.log(
+                  JSON.stringify(
+                        {
+                              timestamp: new Date().toISOString(),
+                              ok,
+                              frontend,
+                              workspace,
+                              backend: backendVulns
+                                    ? { count: backendVulns.length, vulnerabilities: backendVulns }
+                                    : null,
+                        },
+                        null,
+                        2
+                  )
+            );
+            if (!ok) {
+                  process.exitCode = 1;
+            }
             return;
       }
 
@@ -685,23 +872,27 @@ export async function auditCommand(
                   totalEstimatedSteps: 12,
             });
             if (!res.ok && !opts?.fix) {
-                  // exit on non-zero unless fixing
                   process.exit(res.exitCode || 1);
             }
       }
 
-      // Backend
+      // Backend (include transitive + inspect JSON because dotnet list exits 0 even with CVEs)
       if (!target || target === "backend") {
             const res = await executeWithTelemetry({
                   title: "Backend NuGet Package Security Vulnerability Audit (dotnet)",
                   command: "dotnet",
-                  args: ["list", config.paths.backend.solutionFile, "package", "--vulnerable"],
+                  args: ["list", config.paths.backend.solutionFile, "package", "--vulnerable", "--include-transitive"],
                   mode: "dotnet-build",
                   cwd: config.paths.backend.root,
                   totalEstimatedSteps: 24,
             });
             if (!res.ok) {
                   process.exit(res.exitCode || 1);
+            }
+            const backendVulns = runDotnetVulnJson(config.paths.backend.root, config.paths.backend.solutionFile);
+            if (backendVulns.length > 0) {
+                  print.error(`Detected ${backendVulns.length} vulnerable NuGet package advisory(ies) across solution.`);
+                  process.exit(1);
             }
       }
 }

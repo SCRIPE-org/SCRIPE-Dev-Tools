@@ -18,7 +18,20 @@ const SECRET_PATTERNS = [
   { name: "Bearer Token",      regex: /Bearer\s+[a-zA-Z0-9\-._~+\/]+=*/g },
   { name: "Connection String", regex: /(?:Server|Data Source)=.+?;(?:Password|Pwd)=.+?;/gi },
   { name: "JWT Secret",        regex: /"Secret"\s*:\s*"(?!CHANGE)[^"]{20,}"/g },
+  { name: "SCRIPE PAT",        regex: /scr_pat_[A-Za-z0-9_-]{20,}/g },
+  { name: "Stripe Live Key",   regex: /sk_live_[A-Za-z0-9]{20,}/g },
+  { name: "Webhook Secret",    regex: /whsec_[A-Za-z0-9]{20,}/g },
 ];
+
+export function isScannableSecretFile(fileName: string): boolean {
+  if (fileName.endsWith(".dll") || fileName.endsWith(".exe")) return false;
+  if (fileName.toLowerCase().endsWith(".example") || fileName.toLowerCase().includes(".example.")) {
+    return false;
+  }
+  if (fileName === ".env" || fileName.startsWith(".env.")) return true;
+  const ext = fileName.split(".").pop() || "";
+  return ["cs", "ts", "tsx", "json", "env", "yml", "yaml", "xml", "config"].includes(ext);
+}
 
 export function scanForSecrets(
   dir: string,
@@ -32,16 +45,16 @@ export function scanForSecrets(
       const full = join(dir, e.name);
       if (e.isDirectory() && !skip.includes(e.name)) {
         scanForSecrets(full, patterns, root, onFound);
-      } else if (e.isFile() && !e.name.endsWith(".dll") && !e.name.endsWith(".exe")) {
-        const ext = e.name.split(".").pop() || "";
-        if (["cs","ts","tsx","json","env","yml","yaml","xml","config"].includes(ext)) {
-          try {
-            const lines = readFileSync(full, "utf-8").split("\n");
-            for (let i = 0; i < lines.length; i++) {
-              for (const p of patterns) { p.regex.lastIndex = 0; if (p.regex.test(lines[i])) onFound(full, p, i + 1); }
+      } else if (e.isFile() && isScannableSecretFile(e.name)) {
+        try {
+          const lines = readFileSync(full, "utf-8").split("\n");
+          for (let i = 0; i < lines.length; i++) {
+            for (const p of patterns) {
+              p.regex.lastIndex = 0;
+              if (p.regex.test(lines[i])) onFound(full, p, i + 1);
             }
-          } catch {}
-        }
+          }
+        } catch {}
       }
     }
   } catch {}
@@ -148,7 +161,7 @@ export async function ciPipelineCommand(opts: { provider?: string }): Promise<vo
  console.log(chalk.bold(`\n Generating CI Pipeline (${provider})\n`));
   if (provider === "github") {
     const file = join(config.rootDir, ".github", "workflows", "ci.yml");
-    const content = `name: SCRIPE CI\n\non:\n  push:\n    branches: [main, develop]\n  pull_request:\n    branches: [main]\n\njobs:\n  backend:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-dotnet@v4\n        with:\n          dotnet-version: '9.0.x'\n      - run: dotnet restore\n        working-directory: SCRIPE-Backend\n      - run: dotnet build --no-restore\n        working-directory: SCRIPE-Backend\n      - run: dotnet test --no-build\n        working-directory: SCRIPE-Backend\n\n  frontend:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: '20'\n      - uses: pnpm/action-setup@v2\n        with:\n          version: 9\n      - run: pnpm install --frozen-lockfile\n        working-directory: SCRIPE-Frontend\n      - run: pnpm run build\n        working-directory: SCRIPE-Frontend\n`;
+    const content = `name: SCRIPE CI\n\non:\n  push:\n    branches: [main, develop]\n  pull_request:\n    branches: [main]\n\npermissions:\n  contents: read\n\njobs:\n  backend:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - uses: actions/setup-dotnet@v4\n        with:\n          dotnet-version: '10.0.x'\n      - run: dotnet restore\n        working-directory: SCRIPE-Backend\n      - run: dotnet list SCRIPE-Backend.slnx package --vulnerable --include-transitive\n        working-directory: SCRIPE-Backend\n      - run: dotnet build --no-restore\n        working-directory: SCRIPE-Backend\n      - run: dotnet test --no-build\n        working-directory: SCRIPE-Backend\n\n  frontend:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - uses: actions/setup-node@v4\n        with:\n          node-version: '22'\n      - uses: pnpm/action-setup@v4\n        with:\n          version: 10\n      - run: pnpm install --frozen-lockfile\n        working-directory: SCRIPE-Frontend\n      - run: pnpm audit --audit-level=high\n        working-directory: SCRIPE-Frontend\n      - run: pnpm run build\n        working-directory: SCRIPE-Frontend\n`;
     const dir = join(file, "..");
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     writeFileSync(file, content, "utf-8");
