@@ -84,13 +84,22 @@ describe("Permanent Architecture Security Gates (BE-040..042, FE-035..036)", () 
 });
 
 describe("Security Audit JSON Parsers & Secret Registry", () => {
-  it("parses pnpm and dotnet vulnerability JSON accurately", () => {
+  it("parses pnpm and dotnet vulnerability JSON accurately and fails closed on invalid output", () => {
     const pnpmSummary = parsePnpmAuditJson(
       JSON.stringify({ metadata: { vulnerabilities: { low: 1, moderate: 2, high: 3, critical: 0 } } })
     );
-    expect(pnpmSummary).toEqual({ low: 1, moderate: 2, high: 3, critical: 0, total: 6 });
+    expect(pnpmSummary).toEqual({
+      low: 1,
+      moderate: 2,
+      high: 3,
+      critical: 0,
+      total: 6,
+      parseError: false,
+    });
+    expect(parsePnpmAuditJson("ERR_PNPM_AUDIT_OFFLINE").parseError).toBe(true);
+    expect(parsePnpmAuditJson(JSON.stringify({ error: "registry down" })).parseError).toBe(true);
 
-    const dotnetVulns = parseDotnetVulnerableJson(
+    const dotnetAudit = parseDotnetVulnerableJson(
       JSON.stringify({
         projects: [
           {
@@ -111,12 +120,14 @@ describe("Security Audit JSON Parsers & Secret Registry", () => {
         ],
       })
     );
-    expect(dotnetVulns).toHaveLength(1);
-    expect(dotnetVulns[0]).toMatchObject({
+    expect(dotnetAudit.parseError).toBe(false);
+    expect(dotnetAudit.vulnerabilities).toHaveLength(1);
+    expect(dotnetAudit.vulnerabilities[0]).toMatchObject({
       id: "System.Formats.Cbor",
       resolvedVersion: "9.0.0",
       severity: "Moderate",
     });
+    expect(parseDotnetVulnerableJson("MSBUILD : error MSB1009").parseError).toBe(true);
   });
 
   it("scans .env and .env.local while skipping .example templates and covers platform secrets", () => {

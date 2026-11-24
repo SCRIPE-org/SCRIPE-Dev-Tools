@@ -716,20 +716,62 @@ export interface PnpmAuditSummary {
       high: number;
       critical: number;
       total: number;
+      parseError: boolean;
+      error?: string;
 }
 
-export function parsePnpmAuditJson(rawOutput: string): PnpmAuditSummary {
+export function parsePnpmAuditJson(rawOutput: string, stderrHint = ""): PnpmAuditSummary {
       try {
             const jsonStart = rawOutput.indexOf("{");
-            const parsed = JSON.parse(jsonStart >= 0 ? rawOutput.slice(jsonStart) : rawOutput);
-            const v = parsed?.metadata?.vulnerabilities ?? {};
+            if (jsonStart < 0) {
+                  return {
+                        low: 0,
+                        moderate: 0,
+                        high: 0,
+                        critical: 0,
+                        total: 0,
+                        parseError: true,
+                        error: (stderrHint || rawOutput || "pnpm audit returned no JSON payload").trim().slice(0, 300),
+                  };
+            }
+            const parsed = JSON.parse(rawOutput.slice(jsonStart));
+            const v = parsed?.metadata?.vulnerabilities;
+            if (!v || typeof v !== "object") {
+                  return {
+                        low: 0,
+                        moderate: 0,
+                        high: 0,
+                        critical: 0,
+                        total: 0,
+                        parseError: true,
+                        error: (parsed?.error?.summary || parsed?.message || stderrHint || "Missing metadata.vulnerabilities in pnpm audit output")
+                              .toString()
+                              .trim()
+                              .slice(0, 300),
+                  };
+            }
             const low = Number(v.low ?? 0);
             const moderate = Number(v.moderate ?? 0);
             const high = Number(v.high ?? 0);
             const critical = Number(v.critical ?? 0);
-            return { low, moderate, high, critical, total: low + moderate + high + critical };
-      } catch {
-            return { low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
+            return {
+                  low,
+                  moderate,
+                  high,
+                  critical,
+                  total: low + moderate + high + critical,
+                  parseError: false,
+            };
+      } catch (err: any) {
+            return {
+                  low: 0,
+                  moderate: 0,
+                  high: 0,
+                  critical: 0,
+                  total: 0,
+                  parseError: true,
+                  error: (stderrHint || err?.message || "Malformed JSON from pnpm audit").toString().trim().slice(0, 300),
+            };
       }
 }
 
@@ -740,12 +782,32 @@ export interface DotnetVulnerablePackage {
       severity: string;
 }
 
-export function parseDotnetVulnerableJson(rawOutput: string): DotnetVulnerablePackage[] {
+export interface DotnetAuditSummary {
+      vulnerabilities: DotnetVulnerablePackage[];
+      parseError: boolean;
+      error?: string;
+}
+
+export function parseDotnetVulnerableJson(rawOutput: string, stderrHint = ""): DotnetAuditSummary {
       const results: DotnetVulnerablePackage[] = [];
       try {
             const jsonStart = rawOutput.indexOf("{");
-            const parsed = JSON.parse(jsonStart >= 0 ? rawOutput.slice(jsonStart) : rawOutput);
-            for (const proj of parsed?.projects ?? []) {
+            if (jsonStart < 0) {
+                  return {
+                        vulnerabilities: [],
+                        parseError: true,
+                        error: (stderrHint || rawOutput || "dotnet list package returned no JSON payload").trim().slice(0, 300),
+                  };
+            }
+            const parsed = JSON.parse(rawOutput.slice(jsonStart));
+            if (!Array.isArray(parsed?.projects)) {
+                  return {
+                        vulnerabilities: [],
+                        parseError: true,
+                        error: (stderrHint || "Missing projects[] array in dotnet vulnerability JSON").trim().slice(0, 300),
+                  };
+            }
+            for (const proj of parsed.projects) {
                   for (const fw of proj?.frameworks ?? []) {
                         const pkgs = [...(fw?.topLevelPackages ?? []), ...(fw?.transitivePackages ?? [])];
                         for (const pkg of pkgs) {
@@ -760,13 +822,17 @@ export function parseDotnetVulnerableJson(rawOutput: string): DotnetVulnerablePa
                         }
                   }
             }
-      } catch {
-            // Fallback empty on unparseable output
+            return { vulnerabilities: results, parseError: false };
+      } catch (err: any) {
+            return {
+                  vulnerabilities: [],
+                  parseError: true,
+                  error: (stderrHint || err?.message || "Malformed JSON from dotnet list package").toString().trim().slice(0, 300),
+            };
       }
-      return results;
 }
 
-function runPnpmAuditRaw(cwd: string): { exitCode: number; stdout: string } {
+function runPnpmAuditRaw(cwd: string): { exitCode: number; stdout: string; stderr: string } {
       const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
       try {
             const stdout = execFileSync(pnpmCmd, ["audit", "--json"], {
@@ -775,16 +841,17 @@ function runPnpmAuditRaw(cwd: string): { exitCode: number; stdout: string } {
                   stdio: ["ignore", "pipe", "pipe"],
                   shell: process.platform === "win32",
             });
-            return { exitCode: 0, stdout };
+            return { exitCode: 0, stdout, stderr: "" };
       } catch (err: any) {
             return {
                   exitCode: typeof err?.status === "number" ? err.status : 1,
                   stdout: String(err?.stdout ?? ""),
+                  stderr: String(err?.stderr ?? err?.message ?? ""),
             };
       }
 }
 
-function runDotnetVulnJson(backendRoot: string, solutionFile: string): DotnetVulnerablePackage[] {
+function runDotnetVulnJson(backendRoot: string, solutionFile: string): DotnetAuditSummary {
       try {
             const stdout = execFileSync(
                   "dotnet",
@@ -793,7 +860,10 @@ function runDotnetVulnJson(backendRoot: string, solutionFile: string): DotnetVul
             );
             return parseDotnetVulnerableJson(stdout);
       } catch (err: any) {
-            return parseDotnetVulnerableJson(String(err?.stdout ?? ""));
+            return parseDotnetVulnerableJson(
+                  String(err?.stdout ?? ""),
+                  String(err?.stderr ?? err?.message ?? "")
+            );
       }
 }
 
@@ -824,20 +894,30 @@ export async function auditCommand(
       }
 
       if (opts?.json) {
-            const frontend = !target || target === "frontend"
-                  ? parsePnpmAuditJson(runPnpmAuditRaw(config.paths.frontend.root).stdout)
+            const feRaw = !target || target === "frontend"
+                  ? runPnpmAuditRaw(config.paths.frontend.root)
                   : null;
-            const workspace = !target && existsSync(join(config.rootDir, "pnpm-lock.yaml"))
-                  ? parsePnpmAuditJson(runPnpmAuditRaw(config.rootDir).stdout)
+            const frontend = feRaw ? parsePnpmAuditJson(feRaw.stdout, feRaw.stderr) : null;
+            const wsRaw = !target && existsSync(join(config.rootDir, "pnpm-lock.yaml"))
+                  ? runPnpmAuditRaw(config.rootDir)
                   : null;
-            const backendVulns = !target || target === "backend"
+            const workspace = wsRaw ? parsePnpmAuditJson(wsRaw.stdout, wsRaw.stderr) : null;
+            const backendAudit = !target || target === "backend"
                   ? runDotnetVulnJson(config.paths.backend.root, config.paths.backend.solutionFile)
                   : null;
 
+            const hasParseFailure =
+                  Boolean(frontend?.parseError) ||
+                  Boolean(workspace?.parseError) ||
+                  Boolean(backendAudit?.parseError);
             const blockingFrontend = (frontend?.high ?? 0) + (frontend?.critical ?? 0) + (frontend?.moderate ?? 0);
             const blockingWorkspace = (workspace?.high ?? 0) + (workspace?.critical ?? 0);
-            const blockingBackend = backendVulns?.length ?? 0;
-            const ok = blockingFrontend === 0 && blockingWorkspace === 0 && blockingBackend === 0;
+            const blockingBackend = backendAudit?.vulnerabilities.length ?? 0;
+            const ok =
+                  !hasParseFailure &&
+                  blockingFrontend === 0 &&
+                  blockingWorkspace === 0 &&
+                  blockingBackend === 0;
 
             console.log(
                   JSON.stringify(
@@ -846,8 +926,13 @@ export async function auditCommand(
                               ok,
                               frontend,
                               workspace,
-                              backend: backendVulns
-                                    ? { count: backendVulns.length, vulnerabilities: backendVulns }
+                              backend: backendAudit
+                                    ? {
+                                            count: backendAudit.vulnerabilities.length,
+                                            parseError: backendAudit.parseError,
+                                            ...(backendAudit.error ? { error: backendAudit.error } : {}),
+                                            vulnerabilities: backendAudit.vulnerabilities,
+                                      }
                                     : null,
                         },
                         null,
@@ -889,9 +974,13 @@ export async function auditCommand(
             if (!res.ok) {
                   process.exit(res.exitCode || 1);
             }
-            const backendVulns = runDotnetVulnJson(config.paths.backend.root, config.paths.backend.solutionFile);
-            if (backendVulns.length > 0) {
-                  print.error(`Detected ${backendVulns.length} vulnerable NuGet package advisory(ies) across solution.`);
+            const backendAudit = runDotnetVulnJson(config.paths.backend.root, config.paths.backend.solutionFile);
+            if (backendAudit.parseError || backendAudit.vulnerabilities.length > 0) {
+                  print.error(
+                        backendAudit.parseError
+                              ? "Failed to parse NuGet vulnerability report (failing closed)."
+                              : `Detected ${backendAudit.vulnerabilities.length} vulnerable NuGet package advisory(ies) across solution.`
+                  );
                   process.exit(1);
             }
       }
