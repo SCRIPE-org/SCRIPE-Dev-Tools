@@ -47,6 +47,8 @@ jobs:
         run: |
           node ../scripe-codegen/scripts/bundle-templates.mjs
           npx tsc -p ../scripe-codegen/tsconfig.json
+          rm -rf node_modules/@scripe/codegen/dist
+          cp -r ../scripe-codegen/dist node_modules/@scripe/codegen/dist
 
       - name: Compile CLI (TypeScript)
         run: pnpm run build

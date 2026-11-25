@@ -15,7 +15,7 @@ importers:
   ../scripe-codegen:
     dependencies:
       handlebars:
-        specifier: ^4.7.8
+        specifier: ^4.7.10
         version: 4.7.10
       pluralize:
         specifier: ^8.0.0

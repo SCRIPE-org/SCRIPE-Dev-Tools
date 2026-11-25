@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as ui from "../src/ui/index.js";
 import * as print from "../src/utils/printer.js";
 import * as scripeConfig from "../src/config/scripe-config.js";
@@ -33,6 +33,36 @@ describe("SCRIPE CLI database seeding remediation", () => {
   const prevDotnetEnv = process.env.DOTNET_ENVIRONMENT;
   const prevEnv = process.env.ENVIRONMENT;
   const tempDirs: string[] = [];
+
+  beforeEach(() => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "scripe-seed-lifecycle-"));
+    tempDirs.push(tmpRoot);
+    const modulesDir = path.join(tmpRoot, "SCRIPE-Backend", "src", "Modules");
+    const hostDir = path.join(tmpRoot, "SCRIPE-Backend", "src", "Host", "API");
+    fs.mkdirSync(path.join(modulesDir, "CRM", "CRM.Infrastructure"), { recursive: true });
+    fs.mkdirSync(path.join(modulesDir, "Venue", "Venue.Infrastructure"), { recursive: true });
+    fs.mkdirSync(path.join(hostDir, "obj"), { recursive: true });
+    fs.writeFileSync(path.join(hostDir, "obj", "project.assets.json"), "{}", "utf-8");
+    const dbCfg = JSON.stringify({ Database: { Provider: "PostgreSql" } });
+    fs.writeFileSync(path.join(hostDir, "appsettings.json"), dbCfg, "utf-8");
+    fs.writeFileSync(path.join(hostDir, "appsettings.Development.json"), dbCfg, "utf-8");
+
+    vi.spyOn(scripeConfig, "loadConfig").mockReturnValue({
+      rootDir: tmpRoot,
+      paths: {
+        backend: {
+          root: path.join(tmpRoot, "SCRIPE-Backend"),
+          solutionFile: path.join(tmpRoot, "SCRIPE-Backend", "SCRIPE-Backend.slnx"),
+          modulesDir,
+          hostDir,
+          programCs: path.join(hostDir, "Program.cs"),
+          moduleRegistrationCs: path.join(hostDir, "Extensions", "ModuleRegistration.cs"),
+          apiCsproj: path.join(hostDir, "API.csproj"),
+          coreDir: path.join(tmpRoot, "SCRIPE-Backend", "src", "Core"),
+        },
+      },
+    } as any);
+  });
 
   afterEach(() => {
     vi.restoreAllMocks();

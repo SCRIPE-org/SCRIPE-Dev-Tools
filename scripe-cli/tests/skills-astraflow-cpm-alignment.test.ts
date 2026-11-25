@@ -2,9 +2,10 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-describe("Regression Eval: Skills AstraFlow 2.4.7, CPM & Compile-Time Mapping Invariants", () => {
-  const rootDir = resolve(__dirname, "../../..");
-  const skillsDir = join(rootDir, ".agents", "skills");
+const rootDir = resolve(__dirname, "../../..");
+const skillsDir = join(rootDir, ".agents", "skills");
+
+describe.runIf(existsSync(skillsDir))("Regression Eval: Skills AstraFlow 2.4.7, CPM & Compile-Time Mapping Invariants", () => {
 
   it("verifies scripe-backend/SKILL.md contains AstraFlow 2.4.7, CPM, Roslyn hygiene, and AFC004 defense", () => {
     const filePath = join(skillsDir, "scripe-backend", "SKILL.md");

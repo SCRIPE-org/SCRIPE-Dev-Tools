@@ -770,7 +770,7 @@ ${code}
       const first = sm.transitions[0];
       if (first) {
         const testFile = `SCRIPE-Backend/tests/${modName}.Application.Tests/Domain/${smClassName}Tests.cs`;
-        const testContent = `using AwesomeAssertions;
+        const testContent = `using AstraFlow.Assertions;
 using Xunit;
 using ${modName}.Domain.Enums;
 using ${modName}.Domain.StateMachines;
@@ -1267,7 +1267,7 @@ export const ArabicRtl: Story = {
 
       const emitUnitTest = () => {
         const file = `SCRIPE-Backend/tests/${modName}.Application.Tests/Services/${entity}UnitTests.cs`;
-        const content = `using AwesomeAssertions;
+        const content = `using AstraFlow.Assertions;
 using NSubstitute;
 using Xunit;
 using ${modName}.Domain.Entities;
@@ -1312,7 +1312,7 @@ public class ${entity}UnitTests
 
       const emitIntegrationTest = () => {
         const file = `SCRIPE-Backend/tests/${modName}.IntegrationTests/${entity}EndpointIntegrationTests.cs`;
-        const content = `using AwesomeAssertions;
+        const content = `using AstraFlow.Assertions;
 using NSubstitute;
 using Xunit;
 using ${modName}.Application.Queries;
