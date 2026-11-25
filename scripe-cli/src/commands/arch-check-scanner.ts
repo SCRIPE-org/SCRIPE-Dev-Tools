@@ -56,7 +56,9 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "BE-033", "BE-034", "BE-035", "BE-036", "MO-001", "MO-002", "MO-005"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036",
+    "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042",
+    "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
@@ -659,7 +661,7 @@ export function scanFrontendFeature(
 
   const hasDomain = existsSync(join(srcPath, "domain"));
   const hasData = existsSync(join(srcPath, "data"));
-  const UTILITY_CATEGORIES = ["auth", "docs"];
+  const UTILITY_CATEGORIES = ["docs"];
   const modPartsList = moduleName.split("/");
   const isUtilityCategory = modPartsList.some(p => UTILITY_CATEGORIES.includes(p));
   const isUtility = (!hasDomain && !hasData) ||
@@ -2703,6 +2705,22 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     }
   }
 
+  // ── BE-037 / BE-038 / BE-039: Identity & Auth Security Invariants ──
+  if (moduleName === "Identity") {
+    violations.push(
+      ...scanIdentityAuthSecurityInvariants({
+        backendRoot,
+        modDir,
+        entitiesDir,
+        application,
+        infrastructure,
+        controllerFiles: allControllerFiles,
+        moduleName,
+        vid,
+      })
+    );
+  }
+
   // ── BE-032: Public Member XML Documentation ──
   for (const file of csFiles) {
     if (file.includes("Migrations") || file.includes("obj") || file.includes("bin") || file.endsWith(".g.cs")) continue;
@@ -2932,6 +2950,408 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   // Suppress scripeRoot unused warning
   void scripeRoot;
+
+  return violations;
+}
+
+// ── Identity Auth Security Invariants (BE-037, BE-038, BE-039) ──────
+
+const TRUSTED_CLAIM_OR_INTERNAL_SOURCE_RE =
+  /\b(?:FindFirst|GetClaim|ClaimTypes|GetUserId|AuthenticateAsync|HttpContext\.User|OpenIddictConstants|sourcePrincipal|sessionPrincipal|principal\.|_currentUser|HierarchyPath|aaguid|GetValue)\b|\.Split\s*\(/;
+
+const EXTERNAL_ENCRYPTED_ID_VAR_RE =
+  /^(?:id|(?:raw|encrypted)?(?:tenant|provider|admin|user|role|permission|session|externalLogin|passkey|delegation|group|workspace|account|target|item)Id|encryptedId|rawId)$/i;
+
+const IGNORED_GUID_PROPERTY_NAMES = new Set([
+  "CorrelationId",
+  "TraceId",
+  "RequestId",
+  "ClientId",
+  "SpanId",
+  "EventId",
+  "Aaguid",
+]);
+
+const PRE_AUTH_REPO_METHOD_NAME_RE =
+  /(?:ForLogin|ForPasswordReset|ForAccountSetup|SetupToken|MagicLink|ResetToken|AcrossTenants|LoginDiscovery|ByUsernameOrEmail|ByEmail(?!s)|ByPhone|BySessionToken|ByClientId|BySamlSpEntityId|ByRef|ByCheckoutSessionId|ForAuthorization|PasswordReset|VerifySetup)/;
+
+const BE037_CRITICAL_AUTH_PATH_RE =
+  /(?:^|\/)(?:Controllers\/Auth|Commands\/Auth|Queries\/Auth|Commands\/Account|Queries\/Account|Commands\/Passkey|Queries\/Passkey|Commands\/Signup|Queries\/Signup|Commands\/QrLogin|Commands\/IdentityProvider|Queries\/IdentityProvider|Commands\/OAuthApplication|Queries\/OAuthApplication|Queries\/GetOidc\w+|Queries\/ValidateOidc\w+|Commands\/Workspace|Queries\/Workspace)(?:\/|$)/i;
+
+const BE037_CRITICAL_AUTH_FILE_RE =
+  /(?:Auth|Login|Logout|Reset|Recovery|Password|TwoFactor|2FA|Mfa|Passkey|Sudo|Signup|Setup|Oidc|Saml|QrLogin|QrSignIn|Session|Impersonat|ExternalLogin|MagicLink|Verification|Verify|AccountController)/i;
+
+const BE037_LEGACY_RBAC_PATH_RE =
+  /(?:^|\/)(?:Commands|Queries)\/(?:Role|UserGroup|Permission)s?(?:\/|$)|\/Controllers\/Identity\/(?:Roles|UserGroups|Permissions)Controller/i;
+
+const BE037_LEGACY_RBAC_FILE_RE =
+  /(?:Role|UserGroup|Permission).*(?:Handler|Validator|Controller)(?:\.[A-Za-z]+)?\.cs$/i;
+
+/**
+ * Classifies BE-037 severity so auth, setup, recovery, and session boundaries fail closed
+ * as `critical`, while legacy authorized RBAC Role/UserGroup/Permission management handlers
+ * emit `warning` without breaking existing raw-GUID callers.
+ */
+function resolveBe037Severity(filePath: string): "critical" | "warning" {
+  const normalized = filePath.replace(/\\/g, "/");
+  const fileName = basename(normalized);
+
+  if (
+    BE037_CRITICAL_AUTH_PATH_RE.test(normalized) ||
+    BE037_CRITICAL_AUTH_FILE_RE.test(fileName)
+  ) {
+    return "critical";
+  }
+
+  if (
+    BE037_LEGACY_RBAC_PATH_RE.test(normalized) ||
+    BE037_LEGACY_RBAC_FILE_RE.test(fileName)
+  ) {
+    return "warning";
+  }
+
+  return "critical";
+}
+
+function extractCSharpCallArgs(source: string, openParenIdx: number): string {
+  if (source[openParenIdx] !== "(") return "";
+  let depth = 0;
+  for (let i = openParenIdx; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return source.slice(openParenIdx + 1, i);
+    }
+  }
+  return "";
+}
+
+function splitFirstCSharpArg(argsText: string): string {
+  let paren = 0;
+  let angle = 0;
+  let bracket = 0;
+  for (let i = 0; i < argsText.length; i++) {
+    const ch = argsText[i];
+    if (ch === "(") paren++;
+    else if (ch === ")" && paren > 0) paren--;
+    else if (ch === "<") angle++;
+    else if (ch === ">" && angle > 0 && argsText[i - 1] !== "=") angle--;
+    else if (ch === "[") bracket++;
+    else if (ch === "]" && bracket > 0) bracket--;
+    else if (ch === "," && paren === 0 && angle === 0 && bracket === 0) {
+      return argsText.slice(0, i).trim();
+    }
+  }
+  return argsText.trim();
+}
+
+function resolveRepositoryEntityFromDbSetProp(
+  propName: string,
+  tenantFilteredEntities: Set<string>
+): string | null {
+  if (tenantFilteredEntities.has(propName)) return propName;
+  if (propName.endsWith("ies")) {
+    const singular = propName.slice(0, -3) + "y";
+    if (tenantFilteredEntities.has(singular)) return singular;
+  }
+  if (propName.endsWith("es")) {
+    const singular = propName.slice(0, -2);
+    if (tenantFilteredEntities.has(singular)) return singular;
+  }
+  if (propName.endsWith("s")) {
+    const singular = propName.slice(0, -1);
+    if (tenantFilteredEntities.has(singular)) return singular;
+  }
+  return null;
+}
+
+function extractCSharpMethodBody(
+  stripped: string,
+  headerEndIdx: number
+): string {
+  let i = headerEndIdx;
+  while (i < stripped.length && /\s/.test(stripped[i])) i++;
+  if (stripped[i] === "=" && stripped[i + 1] === ">") {
+    const semi = stripped.indexOf(";", i + 2);
+    return semi === -1 ? stripped.slice(i) : stripped.slice(i, semi + 1);
+  }
+  if (stripped[i] !== "{") return "";
+  let depth = 0;
+  for (let j = i; j < stripped.length; j++) {
+    if (stripped[j] === "{") depth++;
+    else if (stripped[j] === "}") {
+      depth--;
+      if (depth === 0) return stripped.slice(i, j + 1);
+    }
+  }
+  return stripped.slice(i);
+}
+
+function collectTenantFilteredIdentityEntities(entitiesDir: string): Set<string> {
+  const result = new Set<string>();
+  if (!existsSync(entitiesDir)) return result;
+  for (const file of findFiles(entitiesDir, ".cs")) {
+    const stripped = stripCSharpCommentsAndStrings(readFileSync(file, "utf-8"));
+    if (/\bpublic\s+(?:virtual\s+|required\s+)?Guid\??\s+TenantId\b/.test(stripped)) {
+      const classMatch = stripped.match(/\bclass\s+(\w+)\b/);
+      result.add(classMatch ? classMatch[1] : basename(file, ".cs").split(".")[0]);
+    }
+  }
+  return result;
+}
+
+function discoverHostApiSecurityFiles(backendRoot: string): string[] {
+  const results: string[] = [];
+  for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
+    const apiDir = join(backendRoot, "src", hostCandidate, "API");
+    const rootDir = existsSync(apiDir) ? apiDir : join(backendRoot, "src", hostCandidate);
+    if (!existsSync(rootDir)) continue;
+    for (const sub of ["Middleware", "Services", "Extensions"]) {
+      const subDir = join(rootDir, sub);
+      if (existsSync(subDir)) {
+        results.push(...findFiles(subDir, ".cs"));
+      }
+    }
+    break;
+  }
+  return results;
+}
+
+function scanIdentityAuthSecurityInvariants(params: {
+  backendRoot: string;
+  modDir: string;
+  entitiesDir: string;
+  application: string;
+  infrastructure: string;
+  controllerFiles: string[];
+  moduleName: string;
+  vid: () => string;
+}): Violation[] {
+  const {
+    backendRoot,
+    modDir,
+    entitiesDir,
+    application,
+    infrastructure,
+    controllerFiles,
+    moduleName,
+    vid,
+  } = params;
+  const violations: Violation[] = [];
+
+  // ── BE-037: Encrypted ID Parsing Invariant (prohibit Guid.TryParse on external encrypted IDs) ──
+  const be037Files = Array.from(
+    new Set([
+      ...controllerFiles,
+      ...(existsSync(application) ? findFiles(application, ".cs") : []),
+    ])
+  ).filter((f) => !shouldSkipCSharpScanFile(f) && !f.includes("Tests"));
+
+  for (const file of be037Files) {
+    const raw = readFileSync(file, "utf-8");
+    if (hasArchException(raw)) continue;
+    const stripped = stripCSharpCommentsAndStrings(raw);
+    const rawLines = raw.split(/\r?\n/);
+    const strippedLines = stripped.split(/\r?\n/);
+
+    const tryParseRe = /\bGuid\s*\.\s*TryParse\s*\(/g;
+    let match: RegExpExecArray | null;
+    while ((match = tryParseRe.exec(stripped)) !== null) {
+      const lineNum = getLineNumberAtOffset(stripped, match.index);
+      if (hasArchException(raw, lineNum, lineNum)) continue;
+
+      const openParenIdx = stripped.indexOf("(", match.index);
+      const firstArg = splitFirstCSharpArg(extractCSharpCallArgs(stripped, openParenIdx));
+      if (!firstArg || TRUSTED_CLAIM_OR_INTERNAL_SOURCE_RE.test(firstArg)) continue;
+
+      const memberMatch = firstArg.match(
+        /^(?:request|command|cmd|query|dto|input|model|payload|filter|assignment|item|p)(?:\.[A-Za-z_]\w*)*\.([A-Za-z_]\w*)$/
+      );
+      let isExternalIdViolation = false;
+      if (memberMatch) {
+        const propName = memberMatch[1];
+        if (/^(?:Id|[A-Za-z_]\w*Id)$/.test(propName) && !IGNORED_GUID_PROPERTY_NAMES.has(propName)) {
+          isExternalIdViolation = true;
+        }
+      } else if (EXTERNAL_ENCRYPTED_ID_VAR_RE.test(firstArg)) {
+        const lookbackStart = Math.max(0, lineNum - 41);
+        const precedingSlice = strippedLines.slice(lookbackStart, lineNum).join("\n");
+        if (!TRUSTED_CLAIM_OR_INTERNAL_SOURCE_RE.test(precedingSlice)) {
+          isExternalIdViolation = true;
+        }
+      }
+
+      if (isExternalIdViolation) {
+        const be037Severity = resolveBe037Severity(file);
+        violations.push({
+          id: vid(),
+          severity: be037Severity,
+          module: moduleName,
+          rule: "BE-037: Encrypted ID Parsing Invariant",
+          message: `${basename(file)} (line ${lineNum}) calls Guid.TryParse('${firstArg}') on an external identifier instead of _idEncryption.TryDecrypt or EncryptedGuidModelBinder`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] || match[0]).trim(),
+          expected: "EncryptedGuidModelBinder or _idEncryption.TryDecrypt(...) failing closed with 422/404",
+          fix: "Remove Guid.TryParse fallback on external encrypted IDs and resolve exclusively via EncryptedGuidModelBinder or _idEncryption.TryDecrypt",
+        });
+      }
+    }
+  }
+
+  // ── BE-038: Hardcoded Session Lifetime Prohibited ──
+  const be038Files = Array.from(
+    new Set([
+      ...findFiles(modDir, ".cs"),
+      ...controllerFiles,
+      ...discoverHostApiSecurityFiles(backendRoot),
+    ])
+  ).filter(
+    (f) =>
+      !shouldSkipCSharpScanFile(f) &&
+      !f.replace(/\\/g, "/").includes("/Seeding/") &&
+      !f.includes("Tests")
+  );
+
+  for (const file of be038Files) {
+    const raw = readFileSync(file, "utf-8");
+    if (hasArchException(raw)) continue;
+    const stripped = stripCSharpCommentsAndStrings(raw);
+    const rawLines = raw.split(/\r?\n/);
+    const strippedLines = stripped.split(/\r?\n/);
+
+    const addHoursRe =
+      /\b(?:DateTime|DateTimeOffset)\s*\.\s*UtcNow\s*\.\s*AddHours\s*\(\s*1\s*\)|\b(?:now|utcNow)\s*\.\s*AddHours\s*\(\s*1\s*\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = addHoursRe.exec(stripped)) !== null) {
+      const lineNum = getLineNumberAtOffset(stripped, match.index);
+      if (hasArchException(raw, lineNum, lineNum)) continue;
+
+      let stmtStart = lineNum - 1;
+      for (let i = lineNum - 2; i >= Math.max(0, lineNum - 8); i--) {
+        const prev = strippedLines[i]?.trim() ?? "";
+        if (prev.includes(";") || prev === "}" || prev.startsWith("public ") || prev.startsWith("private ") || prev.startsWith("internal ") || prev.startsWith("protected ")) {
+          break;
+        }
+        stmtStart = i;
+      }
+      let stmtEnd = lineNum;
+      for (let i = lineNum; i < Math.min(strippedLines.length, lineNum + 5); i++) {
+        const next = strippedLines[i]?.trim() ?? "";
+        stmtEnd = i + 1;
+        if (next.includes(";") || next === "}") {
+          break;
+        }
+      }
+      const contextSlice = strippedLines.slice(stmtStart, stmtEnd).join("\n");
+      const isSessionLifetimeContext =
+        /\b(?:ExpiresAt|ExpiresAtUtc|TokenResponse|AdminTokenData|RefreshToken|JwtSecurityToken|SecurityTokenDescriptor)\b/.test(
+          contextSlice
+        ) || /\bexpires\s*:/.test(contextSlice);
+
+      if (isSessionLifetimeContext) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-038: Hardcoded Session Lifetime Prohibited",
+          message: `${basename(file)} (line ${lineNum}) hardcodes a 1-hour JWT/session lifetime via AddHours(1) instead of resolving IJwtService/ISessionIssuerService policy expiration`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] || match[0]).trim(),
+          expected: "IJwtService.GetAccessTokenExpiresAtUtc(...) or ISessionIssuerService policy-derived ExpiresAt",
+          fix: "Route token/session expiration through ISessionIssuerService / IJwtService using JwtOptions and ISecurityPolicyService",
+        });
+      }
+    }
+  }
+
+  // ── BE-039: Pre-Auth Query Filter Bypass ──
+  const reposDir = join(infrastructure, "Persistence", "Repositories");
+  const tenantFilteredEntities = collectTenantFilteredIdentityEntities(entitiesDir);
+  if (existsSync(reposDir) && tenantFilteredEntities.size > 0) {
+    const repoFiles = findFiles(reposDir, ".cs").filter((f) => !shouldSkipCSharpScanFile(f));
+    for (const file of repoFiles) {
+      const raw = readFileSync(file, "utf-8");
+      if (hasArchException(raw)) continue;
+      const stripped = stripCSharpCommentsAndStrings(raw);
+      const rawLines = raw.split(/\r?\n/);
+
+      const baseEntityMatch = stripped.match(/\bRepository\s*<\s*(\w+)\s*,/);
+      const defaultRepoEntity = baseEntityMatch ? baseEntityMatch[1] : null;
+
+      const methodRe =
+        /\bpublic\s+(?:(?:override|virtual|new|sealed|static|async)\s+)*Task(?:<[^>]+>)?\s+(\w+)\s*\([^)]*\)/g;
+      let m: RegExpExecArray | null;
+      while ((m = methodRe.exec(stripped)) !== null) {
+        const methodName = m[1];
+        if (!PRE_AUTH_REPO_METHOD_NAME_RE.test(methodName)) continue;
+
+        const body = extractCSharpMethodBody(stripped, m.index + m[0].length);
+        if (!body) continue;
+
+        const executesEfQuery =
+          /\b(?:AsQueryable|AsNoTracking|DbSet|FirstOrDefaultAsync|SingleOrDefaultAsync|ToListAsync|AnyAsync|CountAsync|ExecuteUpdateAsync)\b/.test(
+            body
+          ) || /_(?:context|db)\.\w+/.test(body);
+        if (!executesEfQuery) continue;
+
+        let targetsTenantFilteredEntity = false;
+        for (const setMatch of body.matchAll(/\.Set<\s*(\w+)\s*>\s*\(/g)) {
+          if (tenantFilteredEntities.has(setMatch[1])) {
+            targetsTenantFilteredEntity = true;
+            break;
+          }
+        }
+        if (!targetsTenantFilteredEntity) {
+          for (const propMatch of body.matchAll(/(?:_(?:context|db)|Context)\.(\w+)/g)) {
+            if (resolveRepositoryEntityFromDbSetProp(propMatch[1], tenantFilteredEntities)) {
+              targetsTenantFilteredEntity = true;
+              break;
+            }
+          }
+        }
+        if (
+          !targetsTenantFilteredEntity &&
+          defaultRepoEntity &&
+          tenantFilteredEntities.has(defaultRepoEntity) &&
+          /\b(?:AsQueryable|AsNoTracking|DbSet)\b/.test(body)
+        ) {
+          targetsTenantFilteredEntity = true;
+        }
+        if (!targetsTenantFilteredEntity) continue;
+
+        const bypassesFilter =
+          /\.(?:IgnoreQueryFilters|AsQueryableIgnoreFilters|AsNoTrackingIgnoreFilters|Unfiltered)\s*\(/.test(
+            body
+          ) ||
+          /\b(?:AsQueryableIgnoreFilters|AsNoTrackingIgnoreFilters|Unfiltered)\s*\(/.test(body);
+        if (bypassesFilter) continue;
+
+        const lineNum = getLineNumberAtOffset(stripped, m.index);
+        const rawBlock = rawLines
+          .slice(Math.max(0, lineNum - 6), Math.min(rawLines.length, lineNum + body.split("\n").length))
+          .join("\n");
+        const hasDocumentedPreAuthScope =
+          /\/\/\s*(?:ARCH-EXCEPTION|Pre-auth\s+(?:tenant-scoped|lookup))/i.test(rawBlock);
+        if (hasDocumentedPreAuthScope) continue;
+
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-039: Pre-Auth Query Filter Bypass",
+          message: `Pre-auth repository query '${methodName}' in ${basename(file)} queries a tenant-filtered entity without IgnoreQueryFilters()`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] || m[0]).trim(),
+          expected: ".IgnoreQueryFilters() / AsQueryableIgnoreFilters() / AsNoTrackingIgnoreFilters() with explicit !IsDeleted and tenant/status predicates",
+          fix: "Add .IgnoreQueryFilters() (or AsNoTrackingIgnoreFilters()/AsQueryableIgnoreFilters()) and enforce explicit !IsDeleted and tenant/active predicates",
+        });
+      }
+    }
+  }
 
   return violations;
 }

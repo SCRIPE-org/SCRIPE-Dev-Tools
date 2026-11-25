@@ -14,6 +14,104 @@ import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { buildBackendCommand, buildBackendWithRetry } from "../commands/build.js";
 
+export interface DevCommandInvocation {
+  command: string;
+  port?: string;
+  env: NodeJS.ProcessEnv;
+}
+
+/**
+ * Resolves options across `scripe dev [parent-opts] <target> [subcommand-opts]`
+ * so both `scripe dev frontend -p 3000` and `scripe dev -p 3000 frontend` work reliably,
+ * including boolean `--no-browser` negation flags in either position.
+ */
+export function resolveDevCommandOptions<T extends { browser?: boolean; port?: string; env?: string }>(
+  rawOpts: T,
+  command?: Command
+): T {
+  const merged = mergeCommandOptions(rawOpts, command) as T;
+  if (!command) return merged;
+
+  const parent = command.parent;
+  const subSource = (key: string) =>
+    typeof command.getOptionValueSource === "function" ? command.getOptionValueSource(key) : undefined;
+  const parentSource = (key: string) =>
+    parent && typeof parent.getOptionValueSource === "function" ? parent.getOptionValueSource(key) : undefined;
+
+  const subOpts = command.opts() as Record<string, unknown>;
+  const parentOpts = (parent?.opts() ?? {}) as Record<string, unknown>;
+
+  const port =
+    subSource("port") === "cli"
+      ? (subOpts.port as string | undefined)
+      : parentSource("port") === "cli"
+        ? (parentOpts.port as string | undefined)
+        : merged.port;
+
+  const env =
+    subSource("env") === "cli"
+      ? (subOpts.env as string | undefined)
+      : parentSource("env") === "cli"
+        ? (parentOpts.env as string | undefined)
+        : merged.env;
+
+  const browser =
+    subSource("browser") === "cli"
+      ? (subOpts.browser as boolean | undefined)
+      : parentSource("browser") === "cli"
+        ? (parentOpts.browser as boolean | undefined)
+        : merged.browser;
+
+  return {
+    ...merged,
+    ...(port !== undefined ? { port } : {}),
+    ...(env !== undefined ? { env } : {}),
+    ...(browser !== undefined ? { browser } : {}),
+  };
+}
+
+/**
+ * Builds the exact shell command, validated port, and environment variables for `scripe dev <target>`.
+ */
+export function buildDevInvocation(
+  target: "frontend" | "docs" | "backend",
+  opts: { browser?: boolean; port?: string },
+  baseEnv: NodeJS.ProcessEnv = process.env
+): DevCommandInvocation {
+  if (target === "frontend") {
+    const port = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3000";
+    return {
+      command: opts.port ? `pnpm run dev -- -p ${port}` : "pnpm run dev",
+      port,
+      env: { ...baseEnv, PORT: port },
+    };
+  }
+
+  if (target === "docs") {
+    const port = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3002";
+    return {
+      // Docs package.json hardcodes `next dev -p 3002`, so invoke `next dev -p <port>` directly when overriding.
+      command: opts.port ? `pnpm exec next dev -p ${port}` : "pnpm run dev",
+      port,
+      env: { ...baseEnv, PORT: port },
+    };
+  }
+
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  let command = "dotnet watch run";
+  if (opts.browser === false) {
+    env.DOTNET_WATCH_SUPPRESS_LAUNCH_BROWSER = "1";
+  }
+  let port: string | undefined;
+  if (opts.port) {
+    port = validatePortNumber(opts.port, "-p/--port");
+    env.ASPNETCORE_URLS = `http://localhost:${port}`;
+    env.ASPNETCORE_HTTP_PORTS = port;
+    command += ` --urls http://localhost:${port}`;
+  }
+  return { command, port, env };
+}
+
 export function registerBuildDevCommands(program: Command): void {
   // ── Build ──
   const build = program.command("build").description("Build backend, frontend, or CLI");
@@ -138,63 +236,64 @@ export function registerBuildDevCommands(program: Command): void {
     });
 
   // ── Dev servers ──
-  const dev = program.command("dev").description("Start development servers");
+  const dev = program.command("dev").description("Start development servers")
+    .option("--no-browser", "Don't auto-open browser")
+    .option("-p, --port <port>", "Custom port for the selected target")
+    .option("-e, --env <environment>", "Target environment (production, development, local)");
+
   dev.command("frontend").description("Next.js dev server")
     .option("--no-browser", "Don't auto-open browser")
     .option("-p, --port <port>", "Port to listen on (default: 3000)")
-    .action(async (opts: { browser?: boolean; port?: string }) => {
+    .action(async (rawOpts: { browser?: boolean; port?: string }, command: Command) => {
+      const opts = resolveDevCommandOptions(rawOpts, command);
       const { execSync } = await import("child_process");
-      const port = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3000";
-      const feCmd = opts.port ? `pnpm run dev -- -p ${port}` : "pnpm run dev";
-      execSync(feCmd, { 
-        stdio: "inherit", 
+      const invocation = buildDevInvocation("frontend", opts);
+      if (opts.browser !== false && invocation.port) {
+        setTimeout(() => openBrowser(`http://localhost:${invocation.port}`), 3000).unref();
+      }
+      execSync(invocation.command, {
+        stdio: "inherit",
         cwd: loadConfig().paths.frontend.root,
-        env: { ...process.env, PORT: port }
+        env: invocation.env,
       });
-      if (opts.browser !== false) openBrowser(`http://localhost:${port}`);
     });
 
   dev.command("docs").description("Docs portal Next.js dev server (port 3002)")
     .option("--no-browser", "Don't auto-open browser")
     .option("-p, --port <port>", "Port to listen on (default: 3002)")
-    .action(async (opts: { browser?: boolean; port?: string }) => {
+    .action(async (rawOpts: { browser?: boolean; port?: string }, command: Command) => {
+      const opts = resolveDevCommandOptions(rawOpts, command);
       const { execSync } = await import("child_process");
-      const port = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3002";
-      const docsCmd = opts.port ? `pnpm run dev -- -p ${port}` : "pnpm run dev";
-      execSync(docsCmd, { 
-        stdio: "inherit", 
+      const invocation = buildDevInvocation("docs", opts);
+      if (opts.browser !== false && invocation.port) {
+        setTimeout(() => openBrowser(`http://localhost:${invocation.port}`), 3000).unref();
+      }
+      execSync(invocation.command, {
+        stdio: "inherit",
         cwd: loadConfig().paths.docs.root,
-        env: { ...process.env, PORT: port }
+        env: invocation.env,
       });
-      if (opts.browser !== false) openBrowser(`http://localhost:${port}`);
     });
 
   dev.command("backend").description(".NET dev server")
     .option("--no-browser", "Don't auto-open browser")
     .option("-p, --port <port>", "Port to listen on (default: 5000)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action(async (opts: { browser?: boolean; env?: string; port?: string }) => {
+    .action(async (rawOpts: { browser?: boolean; env?: string; port?: string }, command: Command) => {
+      const opts = resolveDevCommandOptions(rawOpts, command);
       const { execSync } = await import("child_process");
       const { resolveEnvironment, ensureRestore } = await import("../utils/resolve-environment.js");
       const { cleanEnv } = await import("../utils/runner.js");
       ensureRestore();
       const resolved = resolveEnvironment(opts.env);
-      const env: NodeJS.ProcessEnv = { ...cleanEnv(), ...resolved.envVars };
-      let runCmd = "dotnet watch run";
-      if (opts.browser === false) {
-        env.DOTNET_WATCH_SUPPRESS_LAUNCH_BROWSER = "1";
+      const invocation = buildDevInvocation("backend", opts, { ...cleanEnv(), ...resolved.envVars });
+      if (invocation.port) {
+        console.log(chalk.green(`  [BE] `) + chalk.dim(`Configured backend to listen on port ${invocation.port} (http://localhost:${invocation.port})`));
       }
-      if (opts.port) {
-        const port = validatePortNumber(opts.port, "-p/--port");
-        env.ASPNETCORE_URLS = `http://localhost:${port}`;
-        env.ASPNETCORE_HTTP_PORTS = port;
-        runCmd += ` --urls http://localhost:${port}`;
-        console.log(chalk.green(`  [BE] `) + chalk.dim(`Configured backend to listen on port ${port} (http://localhost:${port})`));
-      }
-      execSync(runCmd, { 
-        stdio: "inherit", 
+      execSync(invocation.command, {
+        stdio: "inherit",
         cwd: loadConfig().paths.backend.hostDir,
-        env
+        env: invocation.env,
       });
     });
 
@@ -204,7 +303,9 @@ export function registerBuildDevCommands(program: Command): void {
     .option("--backend-port <port>", "Custom backend port (default: 5000)")
     .option("--docs-port <port>", "Custom docs portal port (default: 3002)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action(async (opts) => { await devAllCommand(opts); });
+    .action(async (rawOpts, command: Command) => {
+      await devAllCommand(resolveDevCommandOptions(rawOpts, command));
+    });
 
   // ── Start (production) ──
   program.command("start")
@@ -214,8 +315,11 @@ export function registerBuildDevCommands(program: Command): void {
     .option("--published", "Start from pre-compiled DLL (backend)")
     .option("-p, --port <port>", "Custom port (backend, frontend, or docs)")
     .option("--backend-port <port>", "Custom backend port (for start all)")
+    .option("--docs-port <port>", "Custom docs portal port (for start all)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action(async (target, opts) => { await startCommand(target, opts); });
+    .action(async (target, rawOpts, command: Command) => {
+      await startCommand(target, mergeCommandOptions(rawOpts, command));
+    });
 
   // ── Clean & Restore ──
   program.command("clean").description("Clean build artifacts and caches")

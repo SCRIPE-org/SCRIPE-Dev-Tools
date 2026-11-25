@@ -587,7 +587,7 @@ describe("opt-in entity lookup provider scaffolding", () => {
       const testsProject = readFileSync(join(config.paths.backend.root, "tests", "Inventory.Application.Tests", "Inventory.Application.Tests.csproj"), "utf-8");
       expect(testsProject).toContain("Microsoft.EntityFrameworkCore.InMemory");
       expect(testsProject).toContain("Inventory.Infrastructure.csproj");
-      expect(testsProject).toContain("Version=\"10.0.12\"");
+      expect(testsProject).not.toMatch(/Version\s*=/);
       expect(readFileSync(join(moduleRoot, "Inventory.Infrastructure", "DependencyInjection.cs"), "utf-8"))
         .toContain("IEntityLookupProvider, AssetEntityLookupProvider");
     } finally {

@@ -30,6 +30,10 @@ import {
   discoverBackendModules,  scanBackendModule, scanBackendNamingGovernance,
   scanMobileApp,
 } from "./arch-check-scanner.js";
+import {
+  scanBackendSecurityGates,
+  scanFrontendSecurityGates,
+} from "./arch-check-security-rules.js";
 
 interface ArchCheckCliOpts {
   target?: string;
@@ -334,6 +338,13 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       }
       const feExtra: Violation[] = [];
       pushDeduped(feExtra, feNaming);
+      if (!opts.module?.length && depth !== "quick") {
+        let feSec = scanFrontendSecurityGates(config.paths.frontend.root);
+        if (rulesFilter) {
+          feSec = feSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
+        pushDeduped(feExtra, feSec);
+      }
       allViolations.push(...feExtra);
       appendExtraScores(feExtra, "frontend");
     }
@@ -375,6 +386,13 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       }
       const beExtra: Violation[] = [];
       pushDeduped(beExtra, beNaming);
+      if (!opts.module?.length && depth !== "quick") {
+        let beSec = scanBackendSecurityGates(config.paths.backend.root);
+        if (rulesFilter) {
+          beSec = beSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
+        pushDeduped(beExtra, beSec);
+      }
       allViolations.push(...beExtra);
       appendExtraScores(beExtra, "backend");
     }

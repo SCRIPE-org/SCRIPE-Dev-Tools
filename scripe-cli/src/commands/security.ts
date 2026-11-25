@@ -5,6 +5,7 @@
 
 import chalk from "chalk";
 import { randomBytes } from "crypto";
+import { execFileSync } from "child_process";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -23,6 +24,7 @@ export interface SecretDefinition {
       bytes?: number;      // default: 32
       format?: "base64" | "hex"; // default: base64
       generatable: boolean; // true for crypto keys, false for API keys/tokens
+      frontendEnvKey?: string; // optional companion env key for shared S2S secrets (e.g., Next.js BFF relay)
 }
 
 export const SECRET_REGISTRY: SecretDefinition[] = [
@@ -65,6 +67,47 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
             category: "Signup",
             bytes: 32,
             format: "base64",
+            generatable: true
+      },
+      {
+            key: "Verification.VerifierKey",
+            label: "OTP Verification HMAC Key",
+            category: "Authentication",
+            bytes: 32,
+            format: "hex",
+            generatable: true
+      },
+      {
+            key: "Authentication.CentralFederation.SessionRelayHmacSecret",
+            label: "Central Federation Session Relay HMAC Secret",
+            category: "Authentication",
+            bytes: 32,
+            format: "hex",
+            generatable: true,
+            frontendEnvKey: "SCRIPE_SESSION_RELAY_HMAC_SECRET"
+      },
+      {
+            key: "Security.InternalApiKey",
+            label: "Internal S2S API Key",
+            category: "Authentication",
+            bytes: 32,
+            format: "hex",
+            generatable: true
+      },
+      {
+            key: "CustomFields.EncryptionKey",
+            label: "Custom Fields AES Encryption Key",
+            category: "Encryption",
+            bytes: 32,
+            format: "base64",
+            generatable: true
+      },
+      {
+            key: "GeoIp.OriginVerificationSecret",
+            label: "Edge Origin Verification Secret",
+            category: "Security",
+            bytes: 32,
+            format: "hex",
             generatable: true
       },
       // User-provided secrets
@@ -132,6 +175,30 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
             key: "ExternalAuth.Microsoft.ClientSecret",
             label: "Microsoft OAuth Secret",
             category: "OAuth",
+            generatable: false
+      },
+      {
+            key: "Email.Resend.ApiKey",
+            label: "Resend Email API Key",
+            category: "Email",
+            generatable: false
+      },
+      {
+            key: "BlobStorage.AwsAccessKey",
+            label: "Blob Storage S3 Access Key",
+            category: "Storage",
+            generatable: false
+      },
+      {
+            key: "BlobStorage.AwsSecretKey",
+            label: "Blob Storage S3 Secret Key",
+            category: "Storage",
+            generatable: false
+      },
+      {
+            key: "Database.ConnectionString",
+            label: "Primary Database Connection String",
+            category: "Database",
             generatable: false
       }
 ];
@@ -221,12 +288,17 @@ function parseEnvFile(filePath: string): Record<string, string> {
       return vars;
 }
 
-function getEnvValue(envVars: Record<string, string>, keyPath: string): { envKey: string; value: string } | undefined {
+function getEnvValue(
+      envVars: Record<string, string>,
+      keyPath: string,
+      extraEnvKeys: string[] = []
+): { envKey: string; value: string } | undefined {
       const parts = keyPath.split(".");
       const candidates = [
             parts.join("__"),
             parts.join("__").toUpperCase(),
-            parts.join("_").toUpperCase()
+            parts.join("_").toUpperCase(),
+            ...extraEnvKeys
       ];
       for (const c of candidates) {
             if (envVars[c] !== undefined) {
@@ -236,7 +308,12 @@ function getEnvValue(envVars: Record<string, string>, keyPath: string): { envKey
       return undefined;
 }
 
-function updateEnvContent(content: string, keyPath: string, value: string): string {
+function updateEnvContent(
+      content: string,
+      keyPath: string,
+      value: string,
+      extraEnvKeys: string[] = []
+): string {
       const parts = keyPath.split(".");
       const envKey = parts.join("__");
       const candidates = [
@@ -244,22 +321,40 @@ function updateEnvContent(content: string, keyPath: string, value: string): stri
             parts.join("__").toUpperCase(),
             parts.join("_").toUpperCase()
       ];
+      let next = content;
+      let matchedPrimary = false;
       for (const c of candidates) {
             const regex = new RegExp(`^${c}=.*`, "m");
-            if (regex.test(content)) {
-                  return content.replace(regex, `${c}=${value}`);
+            if (regex.test(next)) {
+                  next = next.replace(regex, `${c}=${value}`);
+                  matchedPrimary = true;
+                  break;
             }
       }
-      const topSection = parts[0];
-      const sectionMarker = `# ── ${topSection}`;
-      const idx = content.indexOf(sectionMarker);
-      if (idx !== -1) {
-            const nextLineIdx = content.indexOf("\n", idx);
-            if (nextLineIdx !== -1) {
-                  return content.slice(0, nextLineIdx + 1) + `${envKey}=${value}\n` + content.slice(nextLineIdx + 1);
+      if (!matchedPrimary) {
+            const topSection = parts[0];
+            const sectionMarker = `# ── ${topSection}`;
+            const idx = next.indexOf(sectionMarker);
+            if (idx !== -1) {
+                  const nextLineIdx = next.indexOf("\n", idx);
+                  if (nextLineIdx !== -1) {
+                        next = next.slice(0, nextLineIdx + 1) + `${envKey}=${value}\n` + next.slice(nextLineIdx + 1);
+                  } else {
+                        next = next + `\n${envKey}=${value}`;
+                  }
+            } else {
+                  next = next + `\n${envKey}=${value}`;
             }
       }
-      return content + `\n${envKey}=${value}`;
+      for (const extraKey of extraEnvKeys) {
+            const extraRegex = new RegExp(`^${extraKey}=.*`, "m");
+            if (extraRegex.test(next)) {
+                  next = next.replace(extraRegex, `${extraKey}=${value}`);
+            } else {
+                  next = next.endsWith("\n") ? `${next}${extraKey}=${value}\n` : `${next}\n${extraKey}=${value}\n`;
+            }
+      }
+      return next;
 }
 
 const PLACEHOLDERS = [
@@ -403,7 +498,7 @@ export async function secretsGenerateCommand(opts: {
             envContent = readFileSync(envPath, "utf-8");
             const envVars = parseEnvFile(envPath);
             for (const s of toGenerate) {
-                  const match = getEnvValue(envVars, s.key);
+                  const match = getEnvValue(envVars, s.key, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                   if (match && !isPlaceholder(match.value)) {
                         overwrittenKeys.push(`${envFileName} → ${match.envKey}`);
                   }
@@ -441,10 +536,14 @@ export async function secretsGenerateCommand(opts: {
       print.header("Secret Generation", "🔑");
 
       console.log(chalk.blue("  ── Generatable Secrets ──"));
+      const redactStdout = Boolean(opts.apply || opts.env);
       for (const s of secrets) {
             console.log(`\n  ✓ ${chalk.bold(s.label)}`);
             console.log(`    ${chalk.dim("Key:")} ${s.key}`);
-            console.log(`    ${chalk.green("Value:")} ${s.value}`);
+            const renderedValue = redactStdout
+                  ? "[REDACTED — written directly to target configuration]"
+                  : s.value;
+            console.log(`    ${chalk.green("Value:")} ${renderedValue}`);
       }
 
       console.log(chalk.blue("\n  ── User-Provided Secrets (not auto-generated) ──"));
@@ -477,14 +576,14 @@ export async function secretsGenerateCommand(opts: {
                   if (!existsSync(envPath)) {
                         let content = `# Env file targeted: ${envFileName}\n`;
                         for (const s of secrets) {
-                              content = updateEnvContent(content, s.key, s.value);
+                              content = updateEnvContent(content, s.key, s.value, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                         }
                         writeFileSync(envPath, content, "utf-8");
                         print.success(`Secrets successfully written to new file ${envFileName}`);
                   } else {
                         let updated = envContent || readFileSync(envPath, "utf-8");
                         for (const s of secrets) {
-                              updated = updateEnvContent(updated, s.key, s.value);
+                              updated = updateEnvContent(updated, s.key, s.value, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                         }
                         writeFileSync(envPath, updated, "utf-8");
                         print.success(`Secrets successfully written to ${envFileName}`);
@@ -521,7 +620,12 @@ function runSecretsAudit(config: any): void {
             { name: ".env.production", path: join(hostDir, ".env.production"), type: "env", side: "Backend" },
             { name: ".env.development", path: join(hostDir, ".env.development"), type: "env", side: "Backend" },
             { name: ".env.local", path: join(hostDir, ".env.local"), type: "env", side: "Backend" },
-            { name: ".env.example", path: join(hostDir, ".env.example"), type: "env", side: "Backend" }
+            { name: ".env.example", path: join(hostDir, ".env.example"), type: "env", side: "Backend" },
+
+            { name: ".env", path: join(frontendDir, ".env"), type: "env", side: "Frontend" },
+            { name: ".env.production", path: join(frontendDir, ".env.production"), type: "env", side: "Frontend" },
+            { name: ".env.local", path: join(frontendDir, ".env.local"), type: "env", side: "Frontend" },
+            { name: ".env.example", path: join(frontendDir, ".env.example"), type: "env", side: "Frontend" }
       ];
       
       let totalIssues = 0;
@@ -567,7 +671,7 @@ function runSecretsAudit(config: any): void {
                   try {
                         const envVars = parseEnvFile(file.path);
                         for (const s of SECRET_REGISTRY) {
-                              const match = getEnvValue(envVars, s.key);
+                              const match = getEnvValue(envVars, s.key, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                               if (!match) {
                                     if (isExampleFile) {
                                           print.statusLine(true, s.label, "[MISSING]", "expected in example file");
@@ -606,6 +710,163 @@ function runSecretsAudit(config: any): void {
 
 // ── Dependency Vulnerability Audit Command ──
 
+export interface PnpmAuditSummary {
+      low: number;
+      moderate: number;
+      high: number;
+      critical: number;
+      total: number;
+      parseError: boolean;
+      error?: string;
+}
+
+export function parsePnpmAuditJson(rawOutput: string, stderrHint = ""): PnpmAuditSummary {
+      try {
+            const jsonStart = rawOutput.indexOf("{");
+            if (jsonStart < 0) {
+                  return {
+                        low: 0,
+                        moderate: 0,
+                        high: 0,
+                        critical: 0,
+                        total: 0,
+                        parseError: true,
+                        error: (stderrHint || rawOutput || "pnpm audit returned no JSON payload").trim().slice(0, 300),
+                  };
+            }
+            const parsed = JSON.parse(rawOutput.slice(jsonStart));
+            const v = parsed?.metadata?.vulnerabilities;
+            if (!v || typeof v !== "object") {
+                  return {
+                        low: 0,
+                        moderate: 0,
+                        high: 0,
+                        critical: 0,
+                        total: 0,
+                        parseError: true,
+                        error: (parsed?.error?.summary || parsed?.message || stderrHint || "Missing metadata.vulnerabilities in pnpm audit output")
+                              .toString()
+                              .trim()
+                              .slice(0, 300),
+                  };
+            }
+            const low = Number(v.low ?? 0);
+            const moderate = Number(v.moderate ?? 0);
+            const high = Number(v.high ?? 0);
+            const critical = Number(v.critical ?? 0);
+            return {
+                  low,
+                  moderate,
+                  high,
+                  critical,
+                  total: low + moderate + high + critical,
+                  parseError: false,
+            };
+      } catch (err: any) {
+            return {
+                  low: 0,
+                  moderate: 0,
+                  high: 0,
+                  critical: 0,
+                  total: 0,
+                  parseError: true,
+                  error: (stderrHint || err?.message || "Malformed JSON from pnpm audit").toString().trim().slice(0, 300),
+            };
+      }
+}
+
+export interface DotnetVulnerablePackage {
+      project: string;
+      id: string;
+      resolvedVersion: string;
+      severity: string;
+}
+
+export interface DotnetAuditSummary {
+      vulnerabilities: DotnetVulnerablePackage[];
+      parseError: boolean;
+      error?: string;
+}
+
+export function parseDotnetVulnerableJson(rawOutput: string, stderrHint = ""): DotnetAuditSummary {
+      const results: DotnetVulnerablePackage[] = [];
+      try {
+            const jsonStart = rawOutput.indexOf("{");
+            if (jsonStart < 0) {
+                  return {
+                        vulnerabilities: [],
+                        parseError: true,
+                        error: (stderrHint || rawOutput || "dotnet list package returned no JSON payload").trim().slice(0, 300),
+                  };
+            }
+            const parsed = JSON.parse(rawOutput.slice(jsonStart));
+            if (!Array.isArray(parsed?.projects)) {
+                  return {
+                        vulnerabilities: [],
+                        parseError: true,
+                        error: (stderrHint || "Missing projects[] array in dotnet vulnerability JSON").trim().slice(0, 300),
+                  };
+            }
+            for (const proj of parsed.projects) {
+                  for (const fw of proj?.frameworks ?? []) {
+                        const pkgs = [...(fw?.topLevelPackages ?? []), ...(fw?.transitivePackages ?? [])];
+                        for (const pkg of pkgs) {
+                              for (const vuln of pkg?.vulnerabilities ?? []) {
+                                    results.push({
+                                          project: String(proj.path ?? ""),
+                                          id: String(pkg.id ?? ""),
+                                          resolvedVersion: String(pkg.resolvedVersion ?? ""),
+                                          severity: String(vuln.severity ?? "Unknown"),
+                                    });
+                              }
+                        }
+                  }
+            }
+            return { vulnerabilities: results, parseError: false };
+      } catch (err: any) {
+            return {
+                  vulnerabilities: [],
+                  parseError: true,
+                  error: (stderrHint || err?.message || "Malformed JSON from dotnet list package").toString().trim().slice(0, 300),
+            };
+      }
+}
+
+function runPnpmAuditRaw(cwd: string): { exitCode: number; stdout: string; stderr: string } {
+      const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+      try {
+            const stdout = execFileSync(pnpmCmd, ["audit", "--json"], {
+                  cwd,
+                  encoding: "utf-8",
+                  stdio: ["ignore", "pipe", "pipe"],
+                  shell: process.platform === "win32",
+            });
+            return { exitCode: 0, stdout, stderr: "" };
+      } catch (err: any) {
+            return {
+                  exitCode: typeof err?.status === "number" ? err.status : 1,
+                  stdout: String(err?.stdout ?? ""),
+                  stderr: String(err?.stderr ?? err?.message ?? ""),
+            };
+      }
+}
+
+function runDotnetVulnJson(backendRoot: string, solutionFile: string): DotnetAuditSummary {
+      try {
+            const stdout = execFileSync(
+                  "dotnet",
+                  ["list", solutionFile, "package", "--vulnerable", "--include-transitive", "--format", "json"],
+                  { cwd: backendRoot, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }
+            );
+            return parseDotnetVulnerableJson(stdout);
+      } catch (err: any) {
+            return parseDotnetVulnerableJson(
+                  String(err?.stdout ?? ""),
+                  String(err?.stderr ?? err?.message ?? "")
+            );
+      }
+}
+
 export async function auditCommand(
       target?: "frontend" | "backend",
       opts?: { json?: boolean; fix?: boolean; dryRun?: boolean }
@@ -617,13 +878,70 @@ export async function auditCommand(
             const dryRunLines: string[] = [
                   `${theme.colors.muted("Target Scope :")} ${theme.colors.highlight((target || "all").toUpperCase())}`,
                   `${theme.colors.muted("Frontend     :")} ${theme.colors.text("pnpm audit" + (opts?.fix ? " --fix" : ""))}`,
-                  `${theme.colors.muted("Backend      :")} ${theme.colors.text("dotnet list package --vulnerable")}`,
+                  `${theme.colors.muted("Workspace    :")} ${theme.colors.text("pnpm audit (root)")}`,
+                  `${theme.colors.muted("Backend      :")} ${theme.colors.text("dotnet list package --vulnerable --include-transitive")}`,
                   "",
                   `${theme.colors.accent(theme.glyphs.diamond)} ${theme.colors.muted("Dry-run preview mode. Zero dependency scans executed.")}`,
             ];
+            if (opts?.json) {
+                  console.log(JSON.stringify({ dryRun: true, target: target || "all" }, null, 2));
+                  return;
+            }
             console.log();
             console.log(buildFramedCardString("SECURITY VULNERABILITY AUDIT DRY-RUN PREVIEW", dryRunLines, theme));
             console.log();
+            return;
+      }
+
+      if (opts?.json) {
+            const feRaw = !target || target === "frontend"
+                  ? runPnpmAuditRaw(config.paths.frontend.root)
+                  : null;
+            const frontend = feRaw ? parsePnpmAuditJson(feRaw.stdout, feRaw.stderr) : null;
+            const wsRaw = !target && existsSync(join(config.rootDir, "pnpm-lock.yaml"))
+                  ? runPnpmAuditRaw(config.rootDir)
+                  : null;
+            const workspace = wsRaw ? parsePnpmAuditJson(wsRaw.stdout, wsRaw.stderr) : null;
+            const backendAudit = !target || target === "backend"
+                  ? runDotnetVulnJson(config.paths.backend.root, config.paths.backend.solutionFile)
+                  : null;
+
+            const hasParseFailure =
+                  Boolean(frontend?.parseError) ||
+                  Boolean(workspace?.parseError) ||
+                  Boolean(backendAudit?.parseError);
+            const blockingFrontend = (frontend?.high ?? 0) + (frontend?.critical ?? 0) + (frontend?.moderate ?? 0);
+            const blockingWorkspace = (workspace?.high ?? 0) + (workspace?.critical ?? 0);
+            const blockingBackend = backendAudit?.vulnerabilities.length ?? 0;
+            const ok =
+                  !hasParseFailure &&
+                  blockingFrontend === 0 &&
+                  blockingWorkspace === 0 &&
+                  blockingBackend === 0;
+
+            console.log(
+                  JSON.stringify(
+                        {
+                              timestamp: new Date().toISOString(),
+                              ok,
+                              frontend,
+                              workspace,
+                              backend: backendAudit
+                                    ? {
+                                            count: backendAudit.vulnerabilities.length,
+                                            parseError: backendAudit.parseError,
+                                            ...(backendAudit.error ? { error: backendAudit.error } : {}),
+                                            vulnerabilities: backendAudit.vulnerabilities,
+                                      }
+                                    : null,
+                        },
+                        null,
+                        2
+                  )
+            );
+            if (!ok) {
+                  process.exitCode = 1;
+            }
             return;
       }
 
@@ -639,23 +957,31 @@ export async function auditCommand(
                   totalEstimatedSteps: 12,
             });
             if (!res.ok && !opts?.fix) {
-                  // exit on non-zero unless fixing
                   process.exit(res.exitCode || 1);
             }
       }
 
-      // Backend
+      // Backend (include transitive + inspect JSON because dotnet list exits 0 even with CVEs)
       if (!target || target === "backend") {
             const res = await executeWithTelemetry({
                   title: "Backend NuGet Package Security Vulnerability Audit (dotnet)",
                   command: "dotnet",
-                  args: ["list", config.paths.backend.solutionFile, "package", "--vulnerable"],
+                  args: ["list", config.paths.backend.solutionFile, "package", "--vulnerable", "--include-transitive"],
                   mode: "dotnet-build",
                   cwd: config.paths.backend.root,
                   totalEstimatedSteps: 24,
             });
             if (!res.ok) {
                   process.exit(res.exitCode || 1);
+            }
+            const backendAudit = runDotnetVulnJson(config.paths.backend.root, config.paths.backend.solutionFile);
+            if (backendAudit.parseError || backendAudit.vulnerabilities.length > 0) {
+                  print.error(
+                        backendAudit.parseError
+                              ? "Failed to parse NuGet vulnerability report (failing closed)."
+                              : `Detected ${backendAudit.vulnerabilities.length} vulnerable NuGet package advisory(ies) across solution.`
+                  );
+                  process.exit(1);
             }
       }
 }
