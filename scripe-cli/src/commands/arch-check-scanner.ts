@@ -7,7 +7,7 @@
  */
 
 import { existsSync, readdirSync, statSync, readFileSync } from "fs";
-import { join, resolve, basename } from "path";
+import { join, resolve, basename, dirname } from "path";
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -43,6 +43,10 @@ export interface ArchReport {
   violations: Violation[];
 }
 
+export interface FrontendScanContext {
+  routeOwnershipMap: Map<string, Array<{ route: string; pagePath: string }>>;
+}
+
 // ── Score Calculation ─────────────────────────────────────────────
 
 export function calculateScore(violations: Violation[]): number {
@@ -52,11 +56,13 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "BE-033", "BE-034", "MO-001", "MO-002", "MO-005"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036",
+    "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042",
+    "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
-    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "MO-003", "MO-004"
+    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "FE-030", "FE-033", "MO-003", "MO-004"
   ];
 
   let archScore = 100, patternScore = 100, orgScore = 100;
@@ -70,6 +76,496 @@ export function calculateScore(violations: Violation[]): number {
   }
 
   return Math.round((archScore * archWeight) + (patternScore * patternWeight) + (orgScore * orgWeight));
+}
+
+// ── TypeScript Scanner Helpers ────────────────────────────────────
+
+const TS_REGEX_PRECEDING_KEYWORDS = new Set([
+  "return", "throw", "case", "in", "of", "typeof", "void",
+  "delete", "await", "yield", "new", "else", "do",
+]);
+
+/**
+ * Strips TypeScript single-line and multi-line comments while preserving
+ * string/template literals and all newline characters so 1-indexed lines stay exact.
+ */
+export function stripTsComments(source: string): string {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : "";
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      out += source[i++];
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += source[i] + source[i + 1];
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          out += source[i++];
+          break;
+        }
+        out += source[i++];
+      }
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < len) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Strips TypeScript comments, string/template literal contents, and regex
+ * literals while preserving newlines and outer quotes/backticks.
+ */
+export function stripTypeScriptCommentsAndStrings(source: string): string {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+  let canBeRegex = true;
+  const templateBraceStack: number[] = [];
+  let braceDepth = 0;
+
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : "";
+
+    // Resume template literal when closing `${ ... }`
+    if (ch === "}" && templateBraceStack.length > 0 && braceDepth === templateBraceStack[templateBraceStack.length - 1]) {
+      templateBraceStack.pop();
+      braceDepth--;
+      out += "}";
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += source[i + 1] === "\n" ? " \n" : "  ";
+          i += 2;
+          continue;
+        }
+        if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
+          out += "${";
+          i += 2;
+          braceDepth++;
+          templateBraceStack.push(braceDepth);
+          canBeRegex = true;
+          break;
+        }
+        if (source[i] === "`") {
+          out += "`";
+          i++;
+          canBeRegex = false;
+          break;
+        }
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      continue;
+    }
+
+    // Comments
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < len) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+
+    // Single or double-quoted strings
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out += quote;
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += source[i + 1] === "\n" ? " \n" : "  ";
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          out += quote;
+          i++;
+          break;
+        }
+        if (source[i] === "\n") {
+          out += "\n";
+          i++;
+          break;
+        }
+        out += " ";
+        i++;
+      }
+      canBeRegex = false;
+      continue;
+    }
+
+    // Template literals
+    if (ch === "`") {
+      out += "`";
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += source[i + 1] === "\n" ? " \n" : "  ";
+          i += 2;
+          continue;
+        }
+        if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
+          out += "${";
+          i += 2;
+          braceDepth++;
+          templateBraceStack.push(braceDepth);
+          canBeRegex = true;
+          break;
+        }
+        if (source[i] === "`") {
+          out += "`";
+          i++;
+          canBeRegex = false;
+          break;
+        }
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      continue;
+    }
+
+    // Regex literals
+    if (ch === "/" && canBeRegex) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len && source[j] !== "\n") {
+        if (source[j] === "\\" && j + 1 < len && source[j + 1] !== "\n") {
+          j += 2;
+          continue;
+        }
+        if (source[j] === "[") {
+          inClass = true;
+        } else if (source[j] === "]" && inClass) {
+          inClass = false;
+        } else if (source[j] === "/" && !inClass) {
+          j++;
+          while (j < len && /[a-zA-Z]/.test(source[j])) j++;
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        for (let k = i; k < j; k++) {
+          out += source[k] === "\n" ? "\n" : " ";
+        }
+        i = j;
+        canBeRegex = false;
+        continue;
+      }
+    }
+
+    if (/\s/.test(ch)) {
+      out += ch;
+      i++;
+      continue;
+    }
+
+    if (/[a-zA-Z_$]/.test(ch)) {
+      let j = i + 1;
+      while (j < len && /[a-zA-Z0-9_$]/.test(source[j])) j++;
+      const word = source.slice(i, j);
+      out += word;
+      i = j;
+      canBeRegex = TS_REGEX_PRECEDING_KEYWORDS.has(word);
+      continue;
+    }
+
+    if (/[0-9]/.test(ch)) {
+      let j = i + 1;
+      while (j < len && /[0-9a-fA-FxXbBoO_.]/.test(source[j])) j++;
+      out += source.slice(i, j);
+      i = j;
+      canBeRegex = false;
+      continue;
+    }
+
+    if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+
+    if (ch === ")" || ch === "]") {
+      canBeRegex = false;
+    } else if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+      out += ch + next;
+      i += 2;
+      canBeRegex = false;
+      continue;
+    } else {
+      canBeRegex = true;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Skips whitespace and an optional balanced generic parameter list `<...>` starting at `idx`.
+ */
+export function skipBalancedGenerics(src: string, idx: number): number {
+  let i = idx;
+  while (i < src.length && /\s/.test(src[i])) i++;
+  if (src[i] !== "<") return i;
+  let depth = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "<") {
+      depth++;
+    } else if (ch === ">" && (i === 0 || src[i - 1] !== "=")) {
+      depth--;
+      if (depth === 0) {
+        i++;
+        break;
+      }
+    }
+    i++;
+  }
+  while (i < src.length && /\s/.test(src[i])) i++;
+  return i;
+}
+
+function hasArchException(rawContent: string, startLine?: number, endLine?: number): boolean {
+  const marker = /\/\/\s*ARCH-EXCEPTION\b|\/\*\s*ARCH-EXCEPTION\b/;
+  if (startLine === undefined || endLine === undefined) {
+    return marker.test(rawContent);
+  }
+  const lines = rawContent.split(/\r?\n/);
+  const head = lines.slice(0, 5).join("\n");
+  if (marker.test(head)) return true;
+  const from = Math.max(0, startLine - 2);
+  const to = Math.min(lines.length, endLine + 1);
+  return marker.test(lines.slice(from, to).join("\n"));
+}
+
+function resolveFrontendRootFromSrcPath(srcPath: string, moduleRootDir: string): string {
+  let cur = resolve(srcPath);
+  while (true) {
+    if (basename(cur) === "modules" && basename(dirname(cur)) === "src") {
+      return dirname(dirname(cur));
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  const candidate = resolve(moduleRootDir, "..", "..", "..");
+  if (existsSync(join(candidate, "src", "app"))) return candidate;
+  const fallback = resolve(srcPath, "..", "..");
+  return existsSync(join(fallback, "src", "app")) ? fallback : resolve(srcPath, "..");
+}
+
+function normalizeAppBaseRoute(relPagePath: string): string {
+  const normalized = relPagePath.replace(/\\/g, "/").replace(/(?:^|\/)page\.tsx$/, "");
+  const segments = normalized
+    .split("/")
+    .filter(s => s.length > 0 && !/^\(.*\)$/.test(s));
+  while (segments.length > 0) {
+    const tail = segments[segments.length - 1].toLowerCase();
+    if (/^\[.*\]$/.test(tail) || tail === "create" || tail === "edit" || tail === "new") {
+      segments.pop();
+      continue;
+    }
+    if (tail === "overview" && segments.length > 1) {
+      segments.pop();
+      continue;
+    }
+    break;
+  }
+  return "/" + segments.join("/");
+}
+
+function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; targetDir: string }> {
+  const aliases: Array<{ prefix: string; targetDir: string }> = [];
+  const tsconfigPath = join(frontendRoot, "tsconfig.json");
+  if (existsSync(tsconfigPath)) {
+    try {
+      const raw = stripTsComments(readFileSync(tsconfigPath, "utf-8"));
+      const parsed = JSON.parse(raw) as { compilerOptions?: { paths?: Record<string, string[]> } };
+      const paths = parsed?.compilerOptions?.paths ?? {};
+      for (const [key, targets] of Object.entries(paths)) {
+        if (!key.endsWith("/*") || (!key.startsWith("@modules/") && !key.startsWith("@/"))) continue;
+        const target = targets?.[0];
+        if (!target) continue;
+        const prefix = key.slice(0, -1); // keep trailing '/'
+        const targetRel = target.endsWith("/*") ? target.slice(0, -1) : target;
+        aliases.push({
+          prefix,
+          targetDir: resolve(frontendRoot, targetRel).replace(/\\/g, "/").replace(/\/$/, ""),
+        });
+      }
+    } catch {
+      // Fall back to default @modules/* and @/* aliases below
+    }
+  }
+  aliases.sort((a, b) => b.prefix.length - a.prefix.length);
+  aliases.push({ prefix: "@modules/", targetDir: join(frontendRoot, "src", "modules").replace(/\\/g, "/") });
+  aliases.push({ prefix: "@/", targetDir: join(frontendRoot, "src").replace(/\\/g, "/") });
+  return aliases;
+}
+
+/**
+ * Walks `src/app/**\/page.tsx` once per frontend root and maps each discovered
+ * feature (`module::feature`) to the distinct normalized base routes importing it.
+ */
+export function buildFrontendRouteOwnershipMap(
+  frontendRoot: string,
+  discoveredModules?: ReturnType<typeof discoverFrontendModules>
+): Map<string, Array<{ route: string; pagePath: string }>> {
+  const ownershipMap = new Map<string, Array<{ route: string; pagePath: string }>>();
+  const appDir = join(frontendRoot, "src", "app");
+  if (!existsSync(appDir)) return ownershipMap;
+
+  const modules = discoveredModules ?? discoverFrontendModules(frontendRoot);
+  const featureRoots: Array<{ key: string; module: string; feature: string; root: string }> = [];
+  for (const mod of modules) {
+    for (const feat of mod.features) {
+      featureRoots.push({
+        key: `${mod.module}::${feat.name}`,
+        module: mod.module,
+        feature: feat.name,
+        root: resolve(feat.srcPath, "..").replace(/\\/g, "/"),
+      });
+    }
+  }
+  featureRoots.sort((a, b) => b.root.length - a.root.length);
+
+  const aliases = loadFrontendPathAliases(frontendRoot);
+  const pageFiles: string[] = [];
+  const walkPages = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walkPages(full);
+      else if (entry.name === "page.tsx") pageFiles.push(full);
+    }
+  };
+  walkPages(appDir);
+
+  const seenPerFeature = new Map<string, Set<string>>();
+
+  for (const pagePath of pageFiles) {
+    const rel = pagePath.slice(appDir.length + 1).replace(/\\/g, "/");
+    const route = normalizeAppBaseRoute(rel);
+    const content = stripTsComments(readFileSync(pagePath, "utf-8"));
+    const importRegex = /(?:from\s+|import\s*\(\s*)["'](@modules\/[^"']+|@\/modules\/[^"']+)["']/g;
+    let m: RegExpExecArray | null;
+    while ((m = importRegex.exec(content)) !== null) {
+      const spec = m[1];
+      // Ignore 1-segment root barrels such as "@modules/crm" or "@/modules/marketplace"
+      if (spec.startsWith("@modules/") && !spec.slice("@modules/".length).includes("/")) continue;
+      if (spec.startsWith("@/modules/") && !spec.slice("@/modules/".length).includes("/")) continue;
+
+      let matchedKey: string | undefined;
+      for (const alias of aliases) {
+        if (!spec.startsWith(alias.prefix)) continue;
+        const resolvedImp = `${alias.targetDir}/${spec.slice(alias.prefix.length)}`.replace(/\\/g, "/");
+        const hit = featureRoots.find(fr => resolvedImp === fr.root || resolvedImp.startsWith(`${fr.root}/`));
+        if (hit) {
+          matchedKey = hit.key;
+          break;
+        }
+      }
+
+      if (!matchedKey && spec.startsWith("@modules/")) {
+        const segs = spec.slice("@modules/".length).split("/");
+        if (segs.length >= 2) {
+          const fallbackHit = featureRoots.find(
+            fr => fr.module.split("/").pop() === segs[0] && fr.feature === segs[1]
+          );
+          matchedKey = fallbackHit?.key;
+        }
+      }
+
+      if (!matchedKey) continue;
+      let routeSet = seenPerFeature.get(matchedKey);
+      if (!routeSet) {
+        routeSet = new Set<string>();
+        seenPerFeature.set(matchedKey, routeSet);
+      }
+      if (!routeSet.has(route)) {
+        routeSet.add(route);
+        const list = ownershipMap.get(matchedKey) ?? [];
+        list.push({ route, pagePath });
+        ownershipMap.set(matchedKey, list);
+      }
+    }
+  }
+
+  return ownershipMap;
+}
+
+function extractPersistOptionsSlice(stripped: string, persistCallIdx: number): string | null {
+  const afterName = skipBalancedGenerics(stripped, persistCallIdx + "persist".length);
+  if (stripped[afterName] !== "(") return null;
+  let i = afterName + 1;
+  let parenDepth = 1;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let secondArgStart = -1;
+  while (i < stripped.length && parenDepth > 0) {
+    const ch = stripped[i];
+    if (ch === "(") parenDepth++;
+    else if (ch === ")") {
+      parenDepth--;
+      if (parenDepth === 0) {
+        if (secondArgStart !== -1) {
+          return stripped.slice(secondArgStart, i).trim();
+        }
+        return null;
+      }
+    } else if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+    else if (ch === "," && parenDepth === 1 && braceDepth === 0 && bracketDepth === 0 && secondArgStart === -1) {
+      secondArgStart = i + 1;
+    }
+    i++;
+  }
+  return null;
 }
 
 // ── Frontend Scanner ──────────────────────────────────────────────
@@ -144,7 +640,14 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
   return results;
 }
 
-export function scanFrontendFeature(srcPath: string, featureName: string, moduleName: string, depth: string, moduleRootDir: string = resolve(srcPath, "..")): Violation[] {
+export function scanFrontendFeature(
+  srcPath: string,
+  featureName: string,
+  moduleName: string,
+  depth: string,
+  moduleRootDir: string = resolve(srcPath, ".."),
+  context?: FrontendScanContext
+): Violation[] {
   const violations: Violation[] = [];
   let idCounter = 0;
   const vid = () => `FE-V${String(++idCounter).padStart(3, "0")}`;
@@ -158,11 +661,21 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
 
   const hasDomain = existsSync(join(srcPath, "domain"));
   const hasData = existsSync(join(srcPath, "data"));
-  const UTILITY_CATEGORIES = ["auth", "docs"];
+  const UTILITY_CATEGORIES = ["docs"];
   const modPartsList = moduleName.split("/");
   const isUtilityCategory = modPartsList.some(p => UTILITY_CATEGORIES.includes(p));
   const isUtility = (!hasDomain && !hasData) ||
     (isUtilityCategory && !existsSync(join(srcPath, "domain", "entities")));
+
+  // ── FE-034: Domain-First Naming Governance ──
+  const featureBaseDir = resolve(srcPath, "..");
+  const namingCandidateFiles = [
+    ...findFilesFiltered(srcPath, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS),
+    ...findFilesFiltered(join(featureBaseDir, "locales"), FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS),
+  ];
+  for (const file of namingCandidateFiles) {
+    violations.push(...scanFrontendNamingFile(file, featureBaseDir, moduleName, vid, featureName));
+  }
 
   // ── Quick checks (structure) ──
   if (!isUtility) {
@@ -300,7 +813,7 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
               actual: trimmed,
               fix: "Move shared components/logic to @core/ or communicate via public hooks in @core"
             });
-          } else if (featureName && importSubModule && importSubModule !== featureName && !["di", "core", "index", "locales", "permissions", "permission-constants", "types"].includes(importSubModule) && !importSubModule.endsWith(".endpoints") && !importSubModule.includes("endpoints")) {
+          } else if (featureName && importSubModule && importSubModule !== featureName && !["di", "core", "index", "locales", "permissions", "permission-constants", "shared", "types"].includes(importSubModule) && !importSubModule.endsWith(".endpoints") && !importSubModule.includes("endpoints")) {
             violations.push({
               id: vid(),
               severity: "critical",
@@ -477,6 +990,75 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
     }
   }
 
+  // ── FE-031: Zustand Persist Server State / Un-Scoped Storage ──
+  for (const filePath of frontendFiles) {
+    if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next") || filePath.includes(".test.") || filePath.includes(".spec.") || filePath.endsWith(".d.ts")) continue;
+    const raw = readFileSync(filePath, "utf-8");
+    if (hasArchException(raw)) continue;
+    const strippedComments = stripTsComments(raw);
+    if (!/import\s+(?!type\b)\{[^}]*\bpersist\b[^}]*\}\s*from\s*["']zustand(?:\/middleware)?["']/.test(strippedComments)) continue;
+
+    let persistCallIndex = -1;
+    for (const pm of strippedComments.matchAll(/\bpersist\b/g)) {
+      const idx = pm.index ?? -1;
+      if (idx < 0) continue;
+      const after = skipBalancedGenerics(strippedComments, idx + "persist".length);
+      if (strippedComments[after] === "(") {
+        persistCallIndex = idx;
+        break;
+      }
+    }
+    if (persistCallIndex < 0) continue;
+
+    const optionsSlice = extractPersistOptionsSlice(strippedComments, persistCallIndex) ?? "";
+    const persistLine = strippedComments.slice(0, persistCallIndex).split("\n").length;
+
+    const hasServerCoupling =
+      /(?:from\s+["'][^"']*\/data\/(?:repositories|services)\/|from\s+["'][^"']*\.\.\/(?:repositories|services)\/|from\s+["'][^"']*\/di["']|\bget[A-Z]\w*Container\b|\bfetch\s*\(|\baxios(?:\.\w+|\s*\()|from\s+["']axios["']|\bsync\w*To(?:Server|Backend)\b|\bhydrateFrom(?:Server|Backend)\w*\b|\bserverHydrationInFlight\b|\bisServerHydrated\b)/.test(strippedComments) ||
+      /\b\w+(?:Repository|Service)\b/.test(strippedComments);
+
+    const hasDomainCollection = /\b\w+\s*:\s*(?:[A-Z]\w*\[\]|Array\s*<[^>]+>|Record\s*<\s*string\s*,\s*[A-Z]\w*[^>]*>)/.test(strippedComments);
+    const hasTenantScopedStorage = /storage\s*:\s*[^,}]*(?:tenant|scope)/i.test(optionsSlice) ||
+      (/createJSONStorage\s*\([^)]*(?:tenant|scope)/i.test(optionsSlice));
+    const hasDynamicTenantName = /name\s*:\s*(?:`[^`]*\$\{[^}]*(?:tenant|scope)[^}]*\}[^`]*`|[^,}]*(?:tenant|scope)\w*\s*\()/i.test(optionsSlice);
+    const hasStaticName = /name\s*:\s*(?:"[^"]+"|'[^']+'|`[^`$]+`)/.test(optionsSlice) && !hasDynamicTenantName;
+
+    if (hasServerCoupling || (hasDomainCollection && hasStaticName && !hasTenantScopedStorage)) {
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        feature: featureName,
+        rule: "FE-031: Zustand Persist Server State",
+        message: `Zustand persist() store in ${basename(filePath)} persists server state or un-scoped domain collections without tenantId isolation`,
+        file: filePath,
+        line: persistLine,
+        expected: "TanStack Query v5 for server state; tenant-scoped storage keys for client-only preferences",
+        actual: hasServerCoupling ? "Server/repository/container coupling inside persist() store" : "Domain collection with static non-tenant storage key",
+        fix: "Move server state to TanStack Query v5 (useQuery/useMutation) and scope any client-only persisted preferences by tenantId/userId."
+      });
+    }
+  }
+
+  // ── FE-032: Route-to-Submodule 1:1 Ownership ──
+  const resolvedFrontendRoot = resolveFrontendRootFromSrcPath(srcPath, moduleRootDir);
+  const ownershipMap = context?.routeOwnershipMap ?? (existsSync(resolvedFrontendRoot) ? buildFrontendRouteOwnershipMap(resolvedFrontendRoot) : undefined);
+  const routeEntries = ownershipMap?.get(`${moduleName}::${featureName}`);
+  if (routeEntries && routeEntries.length >= 2) {
+    violations.push({
+      id: vid(),
+      severity: "warning",
+      module: moduleName,
+      feature: featureName,
+      rule: "FE-032: Route-to-Submodule 1:1 Ownership",
+      message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
+      file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
+      expected: "1 normalized base route per sub-module",
+      actual: routeEntries.map(e => e.route).sort().join(", "),
+      fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
+    });
+  }
+
   if (depth === "standard") return violations;
 
   // ── Deep checks ──
@@ -583,20 +1165,222 @@ export function scanFrontendFeature(srcPath: string, featureName: string, module
     });
   }
 
-  // ── FE-025: Hook File Naming ──
+  // ── FE-025: Hook File Naming & Authenticity ──
   const viewModelsPathLoc = join(srcPath, "presentation", "viewmodels");
   if (existsSync(viewModelsPathLoc)) {
-    for (const file of readdirSync(viewModelsPathLoc).filter(f => f.endsWith(".ts") && f !== "index.ts" && !f.includes(".test.") && !f.includes(".spec."))) {
-      if (!file.startsWith("use")) {
+    const vmFiles = [...findFiles(viewModelsPathLoc, ".ts"), ...findFiles(viewModelsPathLoc, ".tsx")]
+      .filter(f => basename(f) !== "index.ts" && !f.includes(".test.") && !f.includes(".spec."));
+    for (const vmFile of vmFiles) {
+      const fileBase = basename(vmFile);
+      const relVm = vmFile.slice(viewModelsPathLoc.length + 1).replace(/\\/g, "/");
+      const isTopLevel = !relVm.includes("/");
+      const raw = readFileSync(vmFile, "utf-8");
+      if (hasArchException(raw)) continue;
+
+      if (!fileBase.startsWith("use")) {
+        if (isTopLevel) {
+          violations.push({
+            id: vid(),
+            severity: "warning",
+            module: moduleName,
+            feature: featureName,
+            rule: "FE-025: Hook File Naming",
+            message: `ViewModel file '${fileBase}' in presentation/viewmodels does not start with the 'use' prefix`,
+            file: vmFile,
+            fix: "Rename the viewmodel file and function to use the standard 'use' hook prefix (e.g. useXxxViewModel.ts)"
+          });
+        }
+        continue;
+      }
+
+      const stripped = stripTypeScriptCommentsAndStrings(raw);
+      const barrelCheck = stripped
+        .replace(/import\s+[\s\S]*?from\s+["'][^"']*["']\s*;?/g, "")
+        .replace(/export\s+type\s+[\s\S]*?(?:from\s+["'][^"']*["'])?\s*;?/g, "")
+        .replace(/export\s+(?:\*|\{[^}]*\})\s+from\s+["'][^"']*["']\s*;?/g, "");
+      if (!/\b(?:function|const|let|var|class)\b/.test(barrelCheck)) continue;
+
+      if (/\bfrom\s+["']zustand(?:\/[^"']*)?["']/.test(raw) && /\bcreate(?:WithEqualityFn)?\s*(?:<|\()/.test(stripped)) {
+        continue;
+      }
+
+      const localUseFns = new Set<string>();
+      for (const m of stripped.matchAll(/\bfunction\s+(use[A-Za-z0-9_]*)\b/g)) {
+        localUseFns.add(m[1]);
+      }
+      for (const m of stripped.matchAll(/\bconst\s+(use[A-Za-z0-9_]*)\s*(?::[^=]+)?=/g)) {
+        localUseFns.add(m[1]);
+      }
+
+      const withoutDecls = stripped
+        .replace(/\b(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+use[A-Za-z0-9_]*/g, "")
+        .replace(/\b(?:export\s+)?const\s+use[A-Za-z0-9_]*(?:\s*:\s*[^=]+)?\s*=/g, "");
+
+      let invokesHook = false;
+      for (const m of withoutDecls.matchAll(/\b(use[A-Z][A-Za-z0-9_]*)\b/g)) {
+        const hookId = m[1];
+        if (localUseFns.has(hookId)) continue;
+        const after = skipBalancedGenerics(withoutDecls, (m.index ?? 0) + hookId.length);
+        if (withoutDecls[after] === "(") {
+          invokesHook = true;
+          break;
+        }
+      }
+
+      if (!invokesHook) {
         violations.push({
           id: vid(),
           severity: "warning",
           module: moduleName,
           feature: featureName,
-          rule: "FE-025: Hook File Naming",
-          message: `ViewModel file '${file}' in presentation/viewmodels does not start with the 'use' prefix`,
-          file: join(viewModelsPathLoc, file),
-          fix: "Rename the viewmodel file and function to use the standard 'use' hook prefix (e.g. useXxxViewModel.ts)"
+          rule: "FE-025: Hook Authenticity",
+          message: `ViewModel hook file '${fileBase}' does not invoke any React hook`,
+          file: vmFile,
+          fix: "Call a React hook (e.g. useState, useQuery, useCrudViewModel) or move non-hook helpers to presentation/utils/"
+        });
+      }
+    }
+  }
+
+  // ── FE-030: No Hollow Mappers / Dead Entities ──
+  if (!isUtility) {
+    const repoFiles = findFiles(join(srcPath, "data", "repositories"), ".ts")
+      .concat(findFiles(join(srcPath, "data", "repositories"), ".tsx"))
+      .concat(findFiles(join(srcPath, "data", "services"), ".ts"))
+      .concat(findFiles(join(srcPath, "data", "services"), ".tsx"))
+      .filter(f => !f.includes(".test.") && !f.includes(".spec."));
+
+    const cleanRepoAndSvcContent = repoFiles
+      .map(f => stripTypeScriptCommentsAndStrings(readFileSync(f, "utf-8")).replace(/\bimport\s+[\s\S]*?from\s+["'][^"']*["']\s*;?/g, ""))
+      .join("\n");
+
+    const mappersDir = join(srcPath, "data", "mappers");
+    const nonHollowMapperContents: string[] = [];
+    if (existsSync(mappersDir)) {
+      const mapperFiles = findFiles(mappersDir, ".ts")
+        .filter(f => basename(f) !== "index.ts" && !f.includes(".test.") && !f.includes(".spec."));
+      for (const mapperFile of mapperFiles) {
+        const raw = readFileSync(mapperFile, "utf-8");
+        if (hasArchException(raw)) {
+          nonHollowMapperContents.push(raw);
+          continue;
+        }
+        const stripped = stripTypeScriptCommentsAndStrings(raw);
+        const exports: string[] = [];
+        for (const m of stripped.matchAll(/\bexport\s+(?:default\s+)?(?:class|const|function)\s+(\w+)/g)) {
+          exports.push(m[1]);
+        }
+        const isReferenced = exports.some(sym => new RegExp(`\\b${sym}\\b`).test(cleanRepoAndSvcContent));
+        const isPassthroughStub = /\bstatic\s+toEntity\s*\(\s*(\w+)[^)]*\)[^{]*\{\s*return\s+\1(?:\s+as\s+[^;{}]+)?\s*;?\s*\}/m.test(stripped);
+        if (!isReferenced || isPassthroughStub) {
+          violations.push({
+            id: vid(),
+            severity: "warning",
+            module: moduleName,
+            feature: featureName,
+            rule: "FE-030: Hollow Mapper",
+            message: `Mapper '${basename(mapperFile)}' is ${isPassthroughStub ? "a pass-through stub" : "never invoked by data/repositories/ or data/services/"}`,
+            file: mapperFile,
+            fix: "Invoke Mapper.toEntity(dto) inside Repository methods and map DTOs to Domain Entities."
+          });
+        } else {
+          nonHollowMapperContents.push(raw);
+        }
+      }
+    }
+
+    const instantiationPool = cleanRepoAndSvcContent + "\n" +
+      nonHollowMapperContents.map(c => stripTypeScriptCommentsAndStrings(c)).join("\n");
+    const entitiesDir = join(srcPath, "domain", "entities");
+    if (existsSync(entitiesDir)) {
+      const entityFiles = findFiles(entitiesDir, ".ts")
+        .filter(f => basename(f) !== "index.ts" && !/Requests?\.ts$/i.test(basename(f)) && !/Error\.ts$/i.test(basename(f)) && !f.includes(".test.") && !f.includes(".spec."));
+      for (const entityFile of entityFiles) {
+        const raw = readFileSync(entityFile, "utf-8");
+        if (hasArchException(raw)) continue;
+        const stripped = stripTypeScriptCommentsAndStrings(raw);
+        for (const m of stripped.matchAll(/\bexport\s+class\s+(\w+)/g)) {
+          const cls = m[1];
+          if (new RegExp(`\\bexport\\s+class\\s+${cls}\\b[^\\{]*\\bextends\\s+Error\\b`).test(stripped)) continue;
+          if (!new RegExp(`\\bnew\\s+${cls}\\b`).test(instantiationPool)) {
+            violations.push({
+              id: vid(),
+              severity: "warning",
+              module: moduleName,
+              feature: featureName,
+              rule: "FE-030: Dead Entity",
+              message: `Domain entity '${cls}' in ${basename(entityFile)} is never instantiated by repositories, services, or active mappers`,
+              file: entityFile,
+              fix: `Instantiate new ${cls}(...) inside a repository-wired Mapper.toEntity().`
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // ── FE-033: React 19 Compiler Member Dependency Check ──
+  const presFiles = [
+    ...findFiles(join(srcPath, "presentation"), ".ts"),
+    ...findFiles(join(srcPath, "presentation"), ".tsx"),
+  ].filter(f => !f.includes(".test.") && !f.includes(".spec."));
+  for (const filePath of presFiles) {
+    const raw = readFileSync(filePath, "utf-8");
+    const stripped = stripTypeScriptCommentsAndStrings(raw);
+    const rawLines = raw.split(/\r?\n/);
+    const hookRegex = /\b(?:React\s*\.\s*)?(useEffect|useMemo|useCallback)\b/g;
+    let m: RegExpExecArray | null;
+    while ((m = hookRegex.exec(stripped)) !== null) {
+      const afterName = skipBalancedGenerics(stripped, m.index + m[0].length);
+      if (stripped[afterName] !== "(") continue;
+      let i = afterName + 1;
+      let parenDepth = 1;
+      let braceDepth = 0;
+      let bracketDepth = 0;
+      let argStart = i;
+      const args: Array<{ start: number; end: number }> = [];
+      while (i < stripped.length && parenDepth > 0) {
+        const ch = stripped[i];
+        if (ch === "(") parenDepth++;
+        else if (ch === ")") {
+          parenDepth--;
+          if (parenDepth === 0) {
+            args.push({ start: argStart, end: i });
+            break;
+          }
+        } else if (ch === "{") braceDepth++;
+        else if (ch === "}" && braceDepth > 0) braceDepth--;
+        else if (ch === "[") bracketDepth++;
+        else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+        else if (ch === "," && parenDepth === 1 && braceDepth === 0 && bracketDepth === 0) {
+          args.push({ start: argStart, end: i });
+          argStart = i + 1;
+        }
+        i++;
+      }
+      const nonEmptyArgs = args.filter(a => stripped.slice(a.start, a.end).trim().length > 0);
+      if (nonEmptyArgs.length < 2) continue;
+      const depArg = nonEmptyArgs[nonEmptyArgs.length - 1];
+      const rawSlice = stripped.slice(depArg.start, depArg.end);
+      const rawDep = rawSlice.trim();
+      if (!rawDep.startsWith("[") || !rawDep.endsWith("]")) continue;
+      const leadingWs = rawSlice.indexOf("[");
+      const hookStartLine = stripped.slice(0, m.index).split("\n").length;
+      const depLine = stripped.slice(0, depArg.start + Math.max(0, leadingWs)).split("\n").length;
+      if (hasArchException(raw, hookStartLine, depLine)) continue;
+      const inner = rawDep.slice(1, -1);
+      if (/([a-zA-Z_$][\w$]*|\]|\))\s*(?:\?\.|(?<!\.)\.(?!\.))\s*[a-zA-Z_$][\w$]*/.test(inner)) {
+        violations.push({
+          id: vid(),
+          severity: "warning",
+          module: moduleName,
+          feature: featureName,
+          rule: "FE-033: React 19 Member Dependency",
+          message: `Hook '${m[1]}' in ${basename(filePath)} passes a member expression in its dependency array (breaks React 19 compiler memoization)`,
+          file: filePath,
+          line: depLine,
+          actual: rawLines[depLine - 1]?.trim(),
+          fix: "Destructure primitive properties before the hook and pass primitives in the dependency array"
         });
       }
     }
@@ -884,13 +1668,19 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const backendRoot = resolve(modulesDir, "..", "..");
   const entityNames = discoverAllEntityNames(backendRoot);
   const entityOwnership = discoverAllEntityOwnership(backendRoot);
-  let controllersDir = "";
-  for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
-    const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", moduleName);
-    if (existsSync(p1)) { controllersDir = p1; break; }
-    const p2 = join(backendRoot, "src", hostCandidate, "Controllers", moduleName);
-    if (existsSync(p2)) { controllersDir = p2; break; }
+  const controllerFolderNames = moduleName === "Identity"
+    ? [moduleName, "Auth", "Tenancy"]
+    : [moduleName];
+  const controllerDirs: string[] = [];
+  for (const folderName of controllerFolderNames) {
+    for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
+      const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", folderName);
+      if (existsSync(p1)) { controllerDirs.push(p1); break; }
+      const p2 = join(backendRoot, "src", hostCandidate, "Controllers", folderName);
+      if (existsSync(p2)) { controllerDirs.push(p2); break; }
+    }
   }
+  const controllersDir = controllerDirs[0] || "";
 
   if (!existsSync(domain))         violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Domain Project", message: `Missing ${moduleName}.Domain project`, fix: "Create Domain project with Entities/, Enums/, Events/, Interfaces/" });
   if (!existsSync(application))    violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Application Project", message: `Missing ${moduleName}.Application project`, fix: "Create Application project with Commands/, Queries/, DTOs/" });
@@ -900,6 +1690,9 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const backendFiles = [...findFiles(modDir, ".cs"), ...findFiles(modDir, ".csproj")];
   let moduleUsesLazyLoadingProxies = false;
   for (const file of backendFiles) {
+    if (file.endsWith(".cs") && !shouldSkipCSharpScanFile(file)) {
+      violations.push(...scanCSharpNamingFile(file, modDir, moduleName, vid));
+    }
     const content = readFileSync(file, "utf-8");
     if (content.includes("UseLazyLoadingProxies") || content.includes("Microsoft.EntityFrameworkCore.Proxies")) {
       moduleUsesLazyLoadingProxies = true;
@@ -1626,32 +2419,100 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     }
   }
 
-  // ── BE-027: Controller Pagination Guard ──
-  if (controllersDir && existsSync(controllersDir)) {
-    for (const file of findFiles(controllersDir, ".cs")) {
-      const content = readFileSync(file, "utf-8");
-      const lines = content.split(/\r?\n/);
-      let hasPageSizeParam = false;
-      lines.forEach(line => {
-        if (/\bint\s+pageSize\b/.test(line)) {
-          hasPageSizeParam = true;
+  // ── BE-027: Controller Pagination Guard & BE-035: Unified Idempotency / Thin Controller ──
+  const allControllerFiles = controllerDirs.flatMap(dir => existsSync(dir) ? findFiles(dir, ".cs") : []);
+  for (const file of allControllerFiles) {
+    const content = readFileSync(file, "utf-8");
+    const lines = content.split(/\r?\n/);
+
+    lines.forEach((line, idx) => {
+      if (/\bint\s+pageSize\b/.test(line)) {
+        // Scan forward until the next [Http...] attribute or end of file to verify this specific action guards pageSize
+        let actionSlice = "";
+        for (let j = idx; j < lines.length; j++) {
+          if (j > idx && /^\s*\[\s*Http(?:Get|Post|Put|Delete|Patch)\b/.test(lines[j])) {
+            break;
+          }
+          actionSlice += lines[j] + "\n";
         }
-      });
-      if (hasPageSizeParam) {
-        const hasGuard = /Math\.Min\(\s*pageSize\s*,\s*\d+\s*\)/.test(content) || /pageSize\s*>\s*\d+/.test(content);
+        const hasGuard =
+          /Math\.(?:Min|Clamp)\(\s*pageSize\b/.test(actionSlice) ||
+          /\bpageSize\s*>\s*\d+/.test(actionSlice);
         if (!hasGuard) {
           violations.push({
             id: vid(),
             severity: "warning",
             module: moduleName,
             rule: "BE-027: Controller Pagination Guard",
-            message: `Controller ${basename(file)} accepts pageSize but lacks a maximum bounding guard`,
+            message: `Controller ${basename(file)} (line ${idx + 1}) accepts pageSize but lacks a maximum bounding guard in that action`,
             file,
+            line: idx + 1,
             fix: "Add page size protection guard in controller action: pageSize = Math.Min(pageSize, 100);"
           });
         }
       }
-    }
+    });
+
+    // ── BE-035: Unified Idempotency Transport & Thin Controller Boundary (ADR-039) ──
+    lines.forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+      if (/Request\.Headers\[\s*["'](?:X-)?Idempotency-Key["']\s*\]/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Unified Idempotency Transport",
+          message: `Controller ${basename(file)} manually extracts Idempotency-Key from Request.Headers instead of using this.GetIdempotencyKey(...)`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "this.GetIdempotencyKey(out var idempotencyKey) or ErrorResultExtensions.GetIdempotencyKey(this)",
+          fix: "Use ErrorResultExtensions.GetIdempotencyKey / GetIdempotencyKeyOrEmpty to support both Idempotency-Key and X-Idempotency-Key with format validation"
+        });
+      }
+      if (/\brequest\.IdempotencyKey\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Request DTO IdempotencyKey Prohibited",
+          message: `Controller ${basename(file)} (line ${idx + 1}) accesses request.IdempotencyKey. Idempotency keys must be transported solely via HTTP header, never in the request body.`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "Header-only transport via this.GetIdempotencyKey() or ambient IdempotencyContext",
+          fix: "Remove IdempotencyKey from request body DTO and read from HTTP header"
+        });
+      }
+      if (/\[\s*IdempotentEndpoint\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-035: Unified Idempotency Transport",
+          message: `Controller ${basename(file)} uses retired [IdempotentEndpoint] attribute`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          expected: "Handler-level transactional idempotency with this.GetIdempotencyKey(...)",
+          fix: "Remove [IdempotentEndpoint] and enforce idempotency through the command handler and module idempotency store"
+        });
+      }
+      if (/\[\s*FromServices\s*\]\s*(?:global::)?(?:[\w.]+\.)?I\w*(?:Repository|UnitOfWork)\b/.test(trimmed)) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-007: Controller Injection",
+          message: `Controller ${basename(file)} directly injects a Repository or UnitOfWork via [FromServices] (violates ADR-039 Thin Controller Standard)`,
+          file,
+          line: idx + 1,
+          actual: trimmed,
+          fix: "Move persistence logic into an Application Command/Query handler and dispatch via ISender"
+        });
+      }
+    });
   }
 
   // ── BE-028: Exception Throwing in Handlers ──
@@ -1757,6 +2618,109 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     }
   }
 
+  // ── BE-035: In-Module Command Idempotency Policy ──
+  const idempotencyCommandsDir = join(application, "Commands");
+  if (idempotencyCommandsDir && existsSync(idempotencyCommandsDir)) {
+    for (const file of findFiles(idempotencyCommandsDir, ".cs")) {
+      if (file.includes("Handler") || file.includes("Validator") || file.includes("Dto") || file.endsWith(".g.cs")) continue;
+      const content = readFileSync(file, "utf-8");
+      const commandMatch = content.match(/\bpublic\s+(?:sealed\s+)?(?:record|class)\s+(\w+)[^:]*:\s*[^{;]*\bICommand\b/);
+      if (commandMatch) {
+        const commandName = commandMatch[1];
+
+        const implementsIdempotent = /\bIIdempotentCommand\b/.test(content);
+        const naturalMatch = content.match(/\[\s*NaturallyIdempotent\s*\(\s*(".*?")\s*\)\s*\]/s);
+        const exemptMatch = content.match(/\[\s*IdempotencyExempt\s*\(\s*(".*?")\s*\)\s*\]/s);
+
+        if (!implementsIdempotent && !naturalMatch && !exemptMatch) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-035: Command Idempotency Policy",
+            message: `Mutating command '${commandName}' in ${basename(file)} lacks an explicit idempotency policy (must implement IIdempotentCommand, [NaturallyIdempotent], or [IdempotencyExempt])`,
+            file,
+            fix: "Implement IIdempotentCommand, or annotate with [NaturallyIdempotent(\"...\")] or [IdempotencyExempt(\"...\")] with non-empty justification"
+          });
+        } else if (naturalMatch || exemptMatch) {
+          const rawReason = (naturalMatch ? naturalMatch[1] : exemptMatch![1]).slice(1, -1).trim();
+          const boilerplate = /^(TODO|TBD|boilerplate|reason|none|n\/a|fixme)$/i;
+          if (!rawReason || rawReason.length < 10 || boilerplate.test(rawReason) || rawReason.toLowerCase().includes("todo") || rawReason.toLowerCase().includes("boilerplate")) {
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-035: Command Idempotency Policy",
+              message: `Command '${commandName}' in ${basename(file)} has boilerplate or insufficient idempotency justification: "${rawReason}"`,
+              file,
+              fix: "Provide a concrete architectural justification (at least 10 characters) explaining why this command is naturally idempotent or exempt"
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // ── BE-035: Request DTO IdempotencyKey Prohibited ──
+  if (application && existsSync(application)) {
+    for (const file of findFiles(application, ".cs")) {
+      if (file.includes("Migrations") || file.includes("obj") || file.includes("bin") || file.endsWith(".g.cs")) continue;
+      if (file.includes("Response") && !file.includes("Request")) continue;
+      const isDtoOrRequest = file.includes("DTO") || file.includes("Dto") || file.includes("Request") ||
+        /[\\/](?:DTOs|Dtos|Requests)[\\/]/.test(file);
+      if (!isDtoOrRequest) continue;
+
+      const content = readFileSync(file, "utf-8");
+      if (/\bICommand\b/.test(content)) continue;
+
+      let inResponse = false;
+      const lines = content.split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+        if (/\b(?:record|class)\s+\w*Response\b/.test(trimmed)) {
+          inResponse = true;
+        } else if (/\b(?:record|class)\s+\w*(?:Request|Dto|Command)\b/.test(trimmed)) {
+          inResponse = false;
+        }
+        if (inResponse) {
+          if (trimmed.includes(");") || trimmed.endsWith("}")) inResponse = false;
+          return;
+        }
+        if (/\bIdempotencyKey\b/.test(trimmed)) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-035: Request DTO IdempotencyKey Prohibited",
+            message: `Request DTO '${basename(file)}' (line ${idx + 1}) declares IdempotencyKey. Idempotency keys must be transported solely via HTTP header, never in the request body.`,
+            file,
+            line: idx + 1,
+            actual: trimmed,
+            expected: "Header-only transport via Idempotency-Key / X-Idempotency-Key",
+            fix: "Remove IdempotencyKey from request DTO and retrieve it via ambient IdempotencyContext in command pipeline"
+          });
+        }
+      });
+    }
+  }
+
+  // ── BE-037 / BE-038 / BE-039: Identity & Auth Security Invariants ──
+  if (moduleName === "Identity") {
+    violations.push(
+      ...scanIdentityAuthSecurityInvariants({
+        backendRoot,
+        modDir,
+        entitiesDir,
+        application,
+        infrastructure,
+        controllerFiles: allControllerFiles,
+        moduleName,
+        vid,
+      })
+    );
+  }
+
   // ── BE-032: Public Member XML Documentation ──
   for (const file of csFiles) {
     if (file.includes("Migrations") || file.includes("obj") || file.includes("bin") || file.endsWith(".g.cs")) continue;
@@ -1849,7 +2813,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   // BE-007: Controller dispatches only via ISender
 
-  if (controllersDir && existsSync(controllersDir)) {
+  if (allControllerFiles.length > 0) {
     const businessLogicPatterns = [
       /(?:_context|_dbContext|_repository|\.Set<\w+>\(\))\s*\.\s*(?:Where|Select|Any|First|Single)\s*\(/,
       /\.SaveChangesAsync/,
@@ -1858,7 +2822,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       /\.DeleteAsync\s*\(/,
       /\.RemoveRange\s*\(/
     ];
-    for (const file of findFiles(controllersDir, ".cs")) {
+    for (const file of allControllerFiles) {
       const content = readFileSync(file, "utf-8");
       if (content.includes("CQRS-EXCEPTION") || content.includes("ARCH-EXCEPTION")) continue;
 
@@ -1866,7 +2830,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       const unauthorizedInjections = [
         { pattern: /\breadonly\s+\w*DbContext\b/, name: "DbContext" },
         { pattern: /\breadonly\s+I\w*Repository\b/, name: "Repository" },
-        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|FileService\b)\w*Service\b/, name: "Service" }
+        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, name: "Service" }
       ];
       for (const injection of unauthorizedInjections) {
         if (injection.pattern.test(content)) {
@@ -1990,6 +2954,408 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   return violations;
 }
 
+// ── Identity Auth Security Invariants (BE-037, BE-038, BE-039) ──────
+
+const TRUSTED_CLAIM_OR_INTERNAL_SOURCE_RE =
+  /\b(?:FindFirst|GetClaim|ClaimTypes|GetUserId|AuthenticateAsync|HttpContext\.User|OpenIddictConstants|sourcePrincipal|sessionPrincipal|principal\.|_currentUser|HierarchyPath|aaguid|GetValue)\b|\.Split\s*\(/;
+
+const EXTERNAL_ENCRYPTED_ID_VAR_RE =
+  /^(?:id|(?:raw|encrypted)?(?:tenant|provider|admin|user|role|permission|session|externalLogin|passkey|delegation|group|workspace|account|target|item)Id|encryptedId|rawId)$/i;
+
+const IGNORED_GUID_PROPERTY_NAMES = new Set([
+  "CorrelationId",
+  "TraceId",
+  "RequestId",
+  "ClientId",
+  "SpanId",
+  "EventId",
+  "Aaguid",
+]);
+
+const PRE_AUTH_REPO_METHOD_NAME_RE =
+  /(?:ForLogin|ForPasswordReset|ForAccountSetup|SetupToken|MagicLink|ResetToken|AcrossTenants|LoginDiscovery|ByUsernameOrEmail|ByEmail(?!s)|ByPhone|BySessionToken|ByClientId|BySamlSpEntityId|ByRef|ByCheckoutSessionId|ForAuthorization|PasswordReset|VerifySetup)/;
+
+const BE037_CRITICAL_AUTH_PATH_RE =
+  /(?:^|\/)(?:Controllers\/Auth|Commands\/Auth|Queries\/Auth|Commands\/Account|Queries\/Account|Commands\/Passkey|Queries\/Passkey|Commands\/Signup|Queries\/Signup|Commands\/QrLogin|Commands\/IdentityProvider|Queries\/IdentityProvider|Commands\/OAuthApplication|Queries\/OAuthApplication|Queries\/GetOidc\w+|Queries\/ValidateOidc\w+|Commands\/Workspace|Queries\/Workspace)(?:\/|$)/i;
+
+const BE037_CRITICAL_AUTH_FILE_RE =
+  /(?:Auth|Login|Logout|Reset|Recovery|Password|TwoFactor|2FA|Mfa|Passkey|Sudo|Signup|Setup|Oidc|Saml|QrLogin|QrSignIn|Session|Impersonat|ExternalLogin|MagicLink|Verification|Verify|AccountController)/i;
+
+const BE037_LEGACY_RBAC_PATH_RE =
+  /(?:^|\/)(?:Commands|Queries)\/(?:Role|UserGroup|Permission)s?(?:\/|$)|\/Controllers\/Identity\/(?:Roles|UserGroups|Permissions)Controller/i;
+
+const BE037_LEGACY_RBAC_FILE_RE =
+  /(?:Role|UserGroup|Permission).*(?:Handler|Validator|Controller)(?:\.[A-Za-z]+)?\.cs$/i;
+
+/**
+ * Classifies BE-037 severity so auth, setup, recovery, and session boundaries fail closed
+ * as `critical`, while legacy authorized RBAC Role/UserGroup/Permission management handlers
+ * emit `warning` without breaking existing raw-GUID callers.
+ */
+function resolveBe037Severity(filePath: string): "critical" | "warning" {
+  const normalized = filePath.replace(/\\/g, "/");
+  const fileName = basename(normalized);
+
+  if (
+    BE037_CRITICAL_AUTH_PATH_RE.test(normalized) ||
+    BE037_CRITICAL_AUTH_FILE_RE.test(fileName)
+  ) {
+    return "critical";
+  }
+
+  if (
+    BE037_LEGACY_RBAC_PATH_RE.test(normalized) ||
+    BE037_LEGACY_RBAC_FILE_RE.test(fileName)
+  ) {
+    return "warning";
+  }
+
+  return "critical";
+}
+
+function extractCSharpCallArgs(source: string, openParenIdx: number): string {
+  if (source[openParenIdx] !== "(") return "";
+  let depth = 0;
+  for (let i = openParenIdx; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return source.slice(openParenIdx + 1, i);
+    }
+  }
+  return "";
+}
+
+function splitFirstCSharpArg(argsText: string): string {
+  let paren = 0;
+  let angle = 0;
+  let bracket = 0;
+  for (let i = 0; i < argsText.length; i++) {
+    const ch = argsText[i];
+    if (ch === "(") paren++;
+    else if (ch === ")" && paren > 0) paren--;
+    else if (ch === "<") angle++;
+    else if (ch === ">" && angle > 0 && argsText[i - 1] !== "=") angle--;
+    else if (ch === "[") bracket++;
+    else if (ch === "]" && bracket > 0) bracket--;
+    else if (ch === "," && paren === 0 && angle === 0 && bracket === 0) {
+      return argsText.slice(0, i).trim();
+    }
+  }
+  return argsText.trim();
+}
+
+function resolveRepositoryEntityFromDbSetProp(
+  propName: string,
+  tenantFilteredEntities: Set<string>
+): string | null {
+  if (tenantFilteredEntities.has(propName)) return propName;
+  if (propName.endsWith("ies")) {
+    const singular = propName.slice(0, -3) + "y";
+    if (tenantFilteredEntities.has(singular)) return singular;
+  }
+  if (propName.endsWith("es")) {
+    const singular = propName.slice(0, -2);
+    if (tenantFilteredEntities.has(singular)) return singular;
+  }
+  if (propName.endsWith("s")) {
+    const singular = propName.slice(0, -1);
+    if (tenantFilteredEntities.has(singular)) return singular;
+  }
+  return null;
+}
+
+function extractCSharpMethodBody(
+  stripped: string,
+  headerEndIdx: number
+): string {
+  let i = headerEndIdx;
+  while (i < stripped.length && /\s/.test(stripped[i])) i++;
+  if (stripped[i] === "=" && stripped[i + 1] === ">") {
+    const semi = stripped.indexOf(";", i + 2);
+    return semi === -1 ? stripped.slice(i) : stripped.slice(i, semi + 1);
+  }
+  if (stripped[i] !== "{") return "";
+  let depth = 0;
+  for (let j = i; j < stripped.length; j++) {
+    if (stripped[j] === "{") depth++;
+    else if (stripped[j] === "}") {
+      depth--;
+      if (depth === 0) return stripped.slice(i, j + 1);
+    }
+  }
+  return stripped.slice(i);
+}
+
+function collectTenantFilteredIdentityEntities(entitiesDir: string): Set<string> {
+  const result = new Set<string>();
+  if (!existsSync(entitiesDir)) return result;
+  for (const file of findFiles(entitiesDir, ".cs")) {
+    const stripped = stripCSharpCommentsAndStrings(readFileSync(file, "utf-8"));
+    if (/\bpublic\s+(?:virtual\s+|required\s+)?Guid\??\s+TenantId\b/.test(stripped)) {
+      const classMatch = stripped.match(/\bclass\s+(\w+)\b/);
+      result.add(classMatch ? classMatch[1] : basename(file, ".cs").split(".")[0]);
+    }
+  }
+  return result;
+}
+
+function discoverHostApiSecurityFiles(backendRoot: string): string[] {
+  const results: string[] = [];
+  for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
+    const apiDir = join(backendRoot, "src", hostCandidate, "API");
+    const rootDir = existsSync(apiDir) ? apiDir : join(backendRoot, "src", hostCandidate);
+    if (!existsSync(rootDir)) continue;
+    for (const sub of ["Middleware", "Services", "Extensions"]) {
+      const subDir = join(rootDir, sub);
+      if (existsSync(subDir)) {
+        results.push(...findFiles(subDir, ".cs"));
+      }
+    }
+    break;
+  }
+  return results;
+}
+
+function scanIdentityAuthSecurityInvariants(params: {
+  backendRoot: string;
+  modDir: string;
+  entitiesDir: string;
+  application: string;
+  infrastructure: string;
+  controllerFiles: string[];
+  moduleName: string;
+  vid: () => string;
+}): Violation[] {
+  const {
+    backendRoot,
+    modDir,
+    entitiesDir,
+    application,
+    infrastructure,
+    controllerFiles,
+    moduleName,
+    vid,
+  } = params;
+  const violations: Violation[] = [];
+
+  // ── BE-037: Encrypted ID Parsing Invariant (prohibit Guid.TryParse on external encrypted IDs) ──
+  const be037Files = Array.from(
+    new Set([
+      ...controllerFiles,
+      ...(existsSync(application) ? findFiles(application, ".cs") : []),
+    ])
+  ).filter((f) => !shouldSkipCSharpScanFile(f) && !f.includes("Tests"));
+
+  for (const file of be037Files) {
+    const raw = readFileSync(file, "utf-8");
+    if (hasArchException(raw)) continue;
+    const stripped = stripCSharpCommentsAndStrings(raw);
+    const rawLines = raw.split(/\r?\n/);
+    const strippedLines = stripped.split(/\r?\n/);
+
+    const tryParseRe = /\bGuid\s*\.\s*TryParse\s*\(/g;
+    let match: RegExpExecArray | null;
+    while ((match = tryParseRe.exec(stripped)) !== null) {
+      const lineNum = getLineNumberAtOffset(stripped, match.index);
+      if (hasArchException(raw, lineNum, lineNum)) continue;
+
+      const openParenIdx = stripped.indexOf("(", match.index);
+      const firstArg = splitFirstCSharpArg(extractCSharpCallArgs(stripped, openParenIdx));
+      if (!firstArg || TRUSTED_CLAIM_OR_INTERNAL_SOURCE_RE.test(firstArg)) continue;
+
+      const memberMatch = firstArg.match(
+        /^(?:request|command|cmd|query|dto|input|model|payload|filter|assignment|item|p)(?:\.[A-Za-z_]\w*)*\.([A-Za-z_]\w*)$/
+      );
+      let isExternalIdViolation = false;
+      if (memberMatch) {
+        const propName = memberMatch[1];
+        if (/^(?:Id|[A-Za-z_]\w*Id)$/.test(propName) && !IGNORED_GUID_PROPERTY_NAMES.has(propName)) {
+          isExternalIdViolation = true;
+        }
+      } else if (EXTERNAL_ENCRYPTED_ID_VAR_RE.test(firstArg)) {
+        const lookbackStart = Math.max(0, lineNum - 41);
+        const precedingSlice = strippedLines.slice(lookbackStart, lineNum).join("\n");
+        if (!TRUSTED_CLAIM_OR_INTERNAL_SOURCE_RE.test(precedingSlice)) {
+          isExternalIdViolation = true;
+        }
+      }
+
+      if (isExternalIdViolation) {
+        const be037Severity = resolveBe037Severity(file);
+        violations.push({
+          id: vid(),
+          severity: be037Severity,
+          module: moduleName,
+          rule: "BE-037: Encrypted ID Parsing Invariant",
+          message: `${basename(file)} (line ${lineNum}) calls Guid.TryParse('${firstArg}') on an external identifier instead of _idEncryption.TryDecrypt or EncryptedGuidModelBinder`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] || match[0]).trim(),
+          expected: "EncryptedGuidModelBinder or _idEncryption.TryDecrypt(...) failing closed with 422/404",
+          fix: "Remove Guid.TryParse fallback on external encrypted IDs and resolve exclusively via EncryptedGuidModelBinder or _idEncryption.TryDecrypt",
+        });
+      }
+    }
+  }
+
+  // ── BE-038: Hardcoded Session Lifetime Prohibited ──
+  const be038Files = Array.from(
+    new Set([
+      ...findFiles(modDir, ".cs"),
+      ...controllerFiles,
+      ...discoverHostApiSecurityFiles(backendRoot),
+    ])
+  ).filter(
+    (f) =>
+      !shouldSkipCSharpScanFile(f) &&
+      !f.replace(/\\/g, "/").includes("/Seeding/") &&
+      !f.includes("Tests")
+  );
+
+  for (const file of be038Files) {
+    const raw = readFileSync(file, "utf-8");
+    if (hasArchException(raw)) continue;
+    const stripped = stripCSharpCommentsAndStrings(raw);
+    const rawLines = raw.split(/\r?\n/);
+    const strippedLines = stripped.split(/\r?\n/);
+
+    const addHoursRe =
+      /\b(?:DateTime|DateTimeOffset)\s*\.\s*UtcNow\s*\.\s*AddHours\s*\(\s*1\s*\)|\b(?:now|utcNow)\s*\.\s*AddHours\s*\(\s*1\s*\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = addHoursRe.exec(stripped)) !== null) {
+      const lineNum = getLineNumberAtOffset(stripped, match.index);
+      if (hasArchException(raw, lineNum, lineNum)) continue;
+
+      let stmtStart = lineNum - 1;
+      for (let i = lineNum - 2; i >= Math.max(0, lineNum - 8); i--) {
+        const prev = strippedLines[i]?.trim() ?? "";
+        if (prev.includes(";") || prev === "}" || prev.startsWith("public ") || prev.startsWith("private ") || prev.startsWith("internal ") || prev.startsWith("protected ")) {
+          break;
+        }
+        stmtStart = i;
+      }
+      let stmtEnd = lineNum;
+      for (let i = lineNum; i < Math.min(strippedLines.length, lineNum + 5); i++) {
+        const next = strippedLines[i]?.trim() ?? "";
+        stmtEnd = i + 1;
+        if (next.includes(";") || next === "}") {
+          break;
+        }
+      }
+      const contextSlice = strippedLines.slice(stmtStart, stmtEnd).join("\n");
+      const isSessionLifetimeContext =
+        /\b(?:ExpiresAt|ExpiresAtUtc|TokenResponse|AdminTokenData|RefreshToken|JwtSecurityToken|SecurityTokenDescriptor)\b/.test(
+          contextSlice
+        ) || /\bexpires\s*:/.test(contextSlice);
+
+      if (isSessionLifetimeContext) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-038: Hardcoded Session Lifetime Prohibited",
+          message: `${basename(file)} (line ${lineNum}) hardcodes a 1-hour JWT/session lifetime via AddHours(1) instead of resolving IJwtService/ISessionIssuerService policy expiration`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] || match[0]).trim(),
+          expected: "IJwtService.GetAccessTokenExpiresAtUtc(...) or ISessionIssuerService policy-derived ExpiresAt",
+          fix: "Route token/session expiration through ISessionIssuerService / IJwtService using JwtOptions and ISecurityPolicyService",
+        });
+      }
+    }
+  }
+
+  // ── BE-039: Pre-Auth Query Filter Bypass ──
+  const reposDir = join(infrastructure, "Persistence", "Repositories");
+  const tenantFilteredEntities = collectTenantFilteredIdentityEntities(entitiesDir);
+  if (existsSync(reposDir) && tenantFilteredEntities.size > 0) {
+    const repoFiles = findFiles(reposDir, ".cs").filter((f) => !shouldSkipCSharpScanFile(f));
+    for (const file of repoFiles) {
+      const raw = readFileSync(file, "utf-8");
+      if (hasArchException(raw)) continue;
+      const stripped = stripCSharpCommentsAndStrings(raw);
+      const rawLines = raw.split(/\r?\n/);
+
+      const baseEntityMatch = stripped.match(/\bRepository\s*<\s*(\w+)\s*,/);
+      const defaultRepoEntity = baseEntityMatch ? baseEntityMatch[1] : null;
+
+      const methodRe =
+        /\bpublic\s+(?:(?:override|virtual|new|sealed|static|async)\s+)*Task(?:<[^>]+>)?\s+(\w+)\s*\([^)]*\)/g;
+      let m: RegExpExecArray | null;
+      while ((m = methodRe.exec(stripped)) !== null) {
+        const methodName = m[1];
+        if (!PRE_AUTH_REPO_METHOD_NAME_RE.test(methodName)) continue;
+
+        const body = extractCSharpMethodBody(stripped, m.index + m[0].length);
+        if (!body) continue;
+
+        const executesEfQuery =
+          /\b(?:AsQueryable|AsNoTracking|DbSet|FirstOrDefaultAsync|SingleOrDefaultAsync|ToListAsync|AnyAsync|CountAsync|ExecuteUpdateAsync)\b/.test(
+            body
+          ) || /_(?:context|db)\.\w+/.test(body);
+        if (!executesEfQuery) continue;
+
+        let targetsTenantFilteredEntity = false;
+        for (const setMatch of body.matchAll(/\.Set<\s*(\w+)\s*>\s*\(/g)) {
+          if (tenantFilteredEntities.has(setMatch[1])) {
+            targetsTenantFilteredEntity = true;
+            break;
+          }
+        }
+        if (!targetsTenantFilteredEntity) {
+          for (const propMatch of body.matchAll(/(?:_(?:context|db)|Context)\.(\w+)/g)) {
+            if (resolveRepositoryEntityFromDbSetProp(propMatch[1], tenantFilteredEntities)) {
+              targetsTenantFilteredEntity = true;
+              break;
+            }
+          }
+        }
+        if (
+          !targetsTenantFilteredEntity &&
+          defaultRepoEntity &&
+          tenantFilteredEntities.has(defaultRepoEntity) &&
+          /\b(?:AsQueryable|AsNoTracking|DbSet)\b/.test(body)
+        ) {
+          targetsTenantFilteredEntity = true;
+        }
+        if (!targetsTenantFilteredEntity) continue;
+
+        const bypassesFilter =
+          /\.(?:IgnoreQueryFilters|AsQueryableIgnoreFilters|AsNoTrackingIgnoreFilters|Unfiltered)\s*\(/.test(
+            body
+          ) ||
+          /\b(?:AsQueryableIgnoreFilters|AsNoTrackingIgnoreFilters|Unfiltered)\s*\(/.test(body);
+        if (bypassesFilter) continue;
+
+        const lineNum = getLineNumberAtOffset(stripped, m.index);
+        const rawBlock = rawLines
+          .slice(Math.max(0, lineNum - 6), Math.min(rawLines.length, lineNum + body.split("\n").length))
+          .join("\n");
+        const hasDocumentedPreAuthScope =
+          /\/\/\s*(?:ARCH-EXCEPTION|Pre-auth\s+(?:tenant-scoped|lookup))/i.test(rawBlock);
+        if (hasDocumentedPreAuthScope) continue;
+
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-039: Pre-Auth Query Filter Bypass",
+          message: `Pre-auth repository query '${methodName}' in ${basename(file)} queries a tenant-filtered entity without IgnoreQueryFilters()`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] || m[0]).trim(),
+          expected: ".IgnoreQueryFilters() / AsQueryableIgnoreFilters() / AsNoTrackingIgnoreFilters() with explicit !IsDeleted and tenant/status predicates",
+          fix: "Add .IgnoreQueryFilters() (or AsNoTrackingIgnoreFilters()/AsQueryableIgnoreFilters()) and enforce explicit !IsDeleted and tenant/active predicates",
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
 
 // ── Mobile Scanner (SCRIPE-Coach-App) ─────────────────────────────
 
@@ -2077,6 +3443,331 @@ export function scanMobileApp(mobileRoot: string): Violation[] {
           }
         }
       }
+    }
+  }
+
+  return violations;
+}
+
+// ── Domain-First Naming Governance (BE-036 / FE-034) ─────────────
+
+const EPHEMERAL_PASCAL_TOKEN_RE =
+  /(?:Wave\d+|Phase[A-D](?=\b|[A-Z0-9._-])|Phase\d+|Task\d+|Sprint\d+|Ticket\d+|Milestone\d+)/;
+const EPHEMERAL_DELIMITED_TOKEN_RE =
+  /(?:^|[-_.])(?:wave[-_]?\d+|phase[-_]?\d+|phase[-_][a-d]|phase[a-c]|task[-_]?\d+|sprint[-_]?\d+|ticket[-_]?\d+|milestone[-_]?\d+)(?=$|[-_.])/;
+
+const FRONTEND_CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
+const FRONTEND_SKIP_DIRS = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git"]);
+const BACKEND_SKIP_DIRS = new Set(["bin", "obj", "Migrations", ".git", "node_modules"]);
+
+/**
+ * Returns the matched ephemeral delivery-artifact token if `identifierOrFilename`
+ * violates Domain-First Naming Governance (BE-036 / FE-034), or null when compliant.
+ *
+ * Preserves safe domain vocabulary: `GradientWaveLayout`, `*Ticket` auth tokens without
+ * trailing delivery indices, WorkManagement `Task` domain nouns, and UI wizard `Step\d+`.
+ */
+export function findEphemeralNamingToken(identifierOrFilename: string): string | null {
+  const stem = identifierOrFilename
+    .replace(/(?:\.(?:test|spec))?\.(?:cs|tsx?|jsx?|mjs|cjs)$/i, "");
+  const pascalMatch = stem.match(EPHEMERAL_PASCAL_TOKEN_RE);
+  if (pascalMatch) return pascalMatch[0];
+  const lowerStem = stem.toLowerCase();
+  const delimMatch = lowerStem.match(EPHEMERAL_DELIMITED_TOKEN_RE);
+  if (delimMatch) {
+    return delimMatch[0].replace(/^[-_.]+/, "");
+  }
+  return null;
+}
+
+function shouldSkipCSharpScanFile(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, "/");
+  return (
+    normalized.includes("/Migrations/") ||
+    normalized.includes("/obj/") ||
+    normalized.includes("/bin/") ||
+    normalized.endsWith(".g.cs")
+  );
+}
+
+/**
+ * Strips C# comments and string/char literal contents while preserving line breaks
+ * so 1-indexed declaration line numbers stay exact.
+ */
+function stripCSharpCommentsAndStrings(source: string): string {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : "";
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < len) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    if ((ch === "@" && next === '"') || (ch === "$" && next === "@") || ch === '"') {
+      const isVerbatim = (ch === "@" && next === '"') || (ch === "$" && next === "@");
+      if (ch === "$" && next === "@" && i + 2 < len && source[i + 2] === '"') {
+        out += '  "';
+        i += 3;
+      } else if (ch === "@" && next === '"') {
+        out += ' "';
+        i += 2;
+      } else {
+        out += '"';
+        i++;
+      }
+      while (i < len) {
+        if (isVerbatim) {
+          if (source[i] === '"' && i + 1 < len && source[i + 1] === '"') {
+            out += "  ";
+            i += 2;
+            continue;
+          }
+          if (source[i] === '"') {
+            out += '"';
+            i++;
+            break;
+          }
+          out += source[i] === "\n" ? "\n" : " ";
+          i++;
+        } else {
+          if (source[i] === "\\" && i + 1 < len) {
+            out += source[i + 1] === "\n" ? " \n" : "  ";
+            i += 2;
+            continue;
+          }
+          if (source[i] === '"' || source[i] === "\n") {
+            out += source[i];
+            i++;
+            break;
+          }
+          out += " ";
+          i++;
+        }
+      }
+      continue;
+    }
+    if (ch === "'") {
+      out += "'";
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out += "  ";
+          i += 2;
+          continue;
+        }
+        if (source[i] === "'" || source[i] === "\n") {
+          out += source[i];
+          i++;
+          break;
+        }
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function findFilesFiltered(dir: string, exts: string[], skipDirs: Set<string>): string[] {
+  const results: string[] = [];
+  if (!existsSync(dir)) return results;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (skipDirs.has(entry.name)) continue;
+      results.push(...findFilesFiltered(join(dir, entry.name), exts, skipDirs));
+    } else if (exts.some(ext => entry.name.endsWith(ext))) {
+      results.push(join(dir, entry.name));
+    }
+  }
+  return results;
+}
+
+function findPathEphemeralHit(filePath: string, rootDir: string): { segment: string; token: string } | null {
+  const normFile = resolve(filePath).replace(/\\/g, "/");
+  const normRoot = resolve(rootDir).replace(/\\/g, "/").replace(/\/$/, "");
+  const rel = normFile.startsWith(`${normRoot}/`) ? normFile.slice(normRoot.length + 1) : basename(filePath);
+  for (const seg of rel.split("/").filter(Boolean)) {
+    const token = findEphemeralNamingToken(seg);
+    if (token) return { segment: seg, token };
+  }
+  return null;
+}
+
+function scanCSharpNamingFile(
+  filePath: string,
+  rootDir: string,
+  moduleName: string,
+  vid: () => string
+): Violation[] {
+  const violations: Violation[] = [];
+  const pathHit = findPathEphemeralHit(filePath, rootDir);
+  if (pathHit) {
+    violations.push({
+      id: vid(),
+      severity: "critical",
+      module: moduleName,
+      rule: "BE-036: Domain-First Naming",
+      message: `Backend path segment '${pathHit.segment}' contains ephemeral delivery token '${pathHit.token}'`,
+      file: filePath,
+      actual: pathHit.segment,
+      expected: "Domain-first capability name ({Subject}{Capability}Tests.cs or domain noun)",
+      fix: "Rename file/directory after its bounded domain, capability, and invariant (never Wave/Phase/Task/Sprint/Ticket/Milestone)",
+    });
+  }
+
+  const raw = readFileSync(filePath, "utf-8");
+  const stripped = stripCSharpCommentsAndStrings(raw);
+  const rawLines = raw.split(/\r?\n/);
+  const declRegex =
+    /^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|internal|private|protected|file|sealed|abstract|static|partial|readonly|new|unsafe)\s+)*(?:class|interface|record(?:\s+(?:class|struct))?|enum|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm;
+  let m: RegExpExecArray | null;
+  while ((m = declRegex.exec(stripped)) !== null) {
+    const typeName = m[1];
+    const token = findEphemeralNamingToken(typeName);
+    if (token) {
+      const lineNum = getLineNumberAtOffset(stripped, m.index);
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        rule: "BE-036: Domain-First Naming",
+        message: `C# type declaration '${typeName}' in ${basename(filePath)} contains ephemeral delivery token '${token}'`,
+        file: filePath,
+        line: lineNum,
+        actual: (rawLines[lineNum - 1] || typeName).trim(),
+        expected: "Domain-first type identifier describing subject and capability",
+        fix: `Rename '${typeName}' to describe its domain responsibility without '${token}'`,
+      });
+    }
+  }
+  return violations;
+}
+
+function scanFrontendNamingFile(
+  filePath: string,
+  rootDir: string,
+  moduleName: string,
+  vid: () => string,
+  featureName?: string
+): Violation[] {
+  const pathHit = findPathEphemeralHit(filePath, rootDir);
+  if (!pathHit) return [];
+  return [{
+    id: vid(),
+    severity: "critical",
+    module: moduleName,
+    ...(featureName ? { feature: featureName } : {}),
+    rule: "FE-034: Domain-First Naming",
+    message: `Frontend path segment '${pathHit.segment}' contains ephemeral delivery token '${pathHit.token}'`,
+    file: filePath,
+    actual: pathHit.segment,
+    expected: "Domain-first filename ({subject}.{behavior}.test.ts(x) or {domain-feature}.spec.ts)",
+    fix: "Rename file/directory after its domain capability and behavior (never Wave/Phase/Task/Sprint/Ticket/Milestone)",
+  }];
+}
+
+/**
+ * Scans Backend `src/` and `tests/` for BE-036 Domain-First Naming violations
+ * across file/directory names and C# type declarations.
+ */
+export function scanBackendNamingGovernance(
+  backendRoot: string,
+  opts?: { includeModules?: boolean; modules?: string[]; exclude?: string[] }
+): Violation[] {
+  const violations: Violation[] = [];
+  let idCounter = 0;
+  const vid = () => `BE-N${String(++idCounter).padStart(3, "0")}`;
+  const includeModules = opts?.includeModules ?? true;
+
+  const srcDir = join(backendRoot, "src");
+  if (existsSync(srcDir)) {
+    const modulesRoot = resolve(srcDir, "Modules").replace(/\\/g, "/");
+    for (const file of findFilesFiltered(srcDir, [".cs"], BACKEND_SKIP_DIRS)) {
+      if (shouldSkipCSharpScanFile(file)) continue;
+      const norm = resolve(file).replace(/\\/g, "/");
+      if (!includeModules && norm.startsWith(`${modulesRoot}/`)) continue;
+      const rel = norm.slice(resolve(srcDir).replace(/\\/g, "/").length + 1);
+      const area = rel.split("/")[0] || "Backend";
+      violations.push(...scanCSharpNamingFile(file, srcDir, area, vid));
+    }
+  }
+
+  const testsDir = join(backendRoot, "tests");
+  if (existsSync(testsDir)) {
+    for (const entry of readdirSync(testsDir, { withFileTypes: true })) {
+      const entryPath = join(testsDir, entry.name);
+      if (entry.isDirectory()) {
+        if (BACKEND_SKIP_DIRS.has(entry.name)) continue;
+        if (opts?.modules?.length && !opts.modules.some(m => entry.name.toLowerCase().includes(m.toLowerCase()))) continue;
+        if (opts?.exclude?.some(e => entry.name.toLowerCase().includes(e.toLowerCase()))) continue;
+        for (const file of findFilesFiltered(entryPath, [".cs"], BACKEND_SKIP_DIRS)) {
+          if (shouldSkipCSharpScanFile(file)) continue;
+          violations.push(...scanCSharpNamingFile(file, testsDir, entry.name, vid));
+        }
+      } else if (entry.name.endsWith(".cs") && !opts?.modules?.length) {
+        violations.push(...scanCSharpNamingFile(entryPath, testsDir, "Backend.Tests", vid));
+      }
+    }
+  }
+
+  return violations;
+}
+
+/**
+ * Scans Frontend `src/` and `e2e/` for FE-034 Domain-First Naming violations
+ * across file and directory names.
+ */
+export function scanFrontendNamingGovernance(
+  frontendRoot: string,
+  opts?: { includeModuleSrc?: boolean; modules?: string[]; exclude?: string[] }
+): Violation[] {
+  const violations: Violation[] = [];
+  let idCounter = 0;
+  const vid = () => `FE-N${String(++idCounter).padStart(3, "0")}`;
+  const includeModuleSrc = opts?.includeModuleSrc ?? true;
+
+  const srcDir = join(frontendRoot, "src");
+  if (existsSync(srcDir)) {
+    const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
+    for (const file of findFilesFiltered(srcDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
+      const norm = resolve(file).replace(/\\/g, "/");
+      if (!includeModuleSrc && norm.startsWith(`${modulesDirNorm}/`) && /\/src\//.test(norm.slice(modulesDirNorm.length))) {
+        continue;
+      }
+      const rel = norm.slice(resolve(srcDir).replace(/\\/g, "/").length + 1);
+      const topSegment = rel.split("/")[0] || "frontend";
+      if (opts?.modules?.length && !opts.modules.some(m => rel.toLowerCase().includes(m.toLowerCase()))) continue;
+      if (opts?.exclude?.some(e => topSegment.toLowerCase().includes(e.toLowerCase()))) continue;
+      const area = topSegment === "core" ? "core" : topSegment === "app" ? "app" : topSegment;
+      violations.push(...scanFrontendNamingFile(file, srcDir, area, vid));
+    }
+  }
+
+  const e2eDir = join(frontendRoot, "e2e");
+  if (existsSync(e2eDir) && !opts?.modules?.length && !opts?.exclude?.some(e => e.toLowerCase() === "e2e")) {
+    for (const file of findFilesFiltered(e2eDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
+      violations.push(...scanFrontendNamingFile(file, e2eDir, "e2e", vid));
     }
   }
 

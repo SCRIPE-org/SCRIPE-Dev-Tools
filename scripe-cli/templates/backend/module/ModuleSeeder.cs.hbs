@@ -26,18 +26,15 @@ public class {{module.name}}ModuleSeeder : IModuleSeeder
         using var scope = serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<{{module.name}}DbContext>();
 
-        logger.LogInformation("Applying pending {{module.name}} migrations...");
-        await context.Database.MigrateAsync(ct);
+        if (context.Database.IsRelational())
+        {
+            logger.LogInformation("Applying pending {{module.name}} migrations...");
+            await context.Database.MigrateAsync(ct);
+        }
 
         // Add custom seeding logic here:
         // await MyEntitySeeder.SeedIfEmptyAsync(context, logger, ct);
 
         logger.LogInformation("{{module.name}} seeding complete ✅");
-    }
-
-    public Task SeedDevAsync(IServiceProvider serviceProvider, CancellationToken ct = default)
-    {
-        // Override this to add dev/test data seeding
-        return SeedAsync(serviceProvider, ct);
     }
 }

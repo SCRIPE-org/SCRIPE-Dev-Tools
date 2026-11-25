@@ -62,11 +62,19 @@ export class ActionsController implements IController {
 
     // Database seed
     action("seed", (b) => {
+      if (b.reset) {
+        const a = ["db", "reseed"];
+        if (b.module) a.push("-m", sanitizeArg(String(b.module), "module"));
+        else a.push("--all");
+        if (b.dev) a.push("--dev");
+        if (b.confirm) a.push("--confirm");
+        if (b.env) a.push("-e", validateTarget(String(b.env), ["production", "development", "local", "uat"], "env"));
+        return a;
+      }
       const a = ["db", "seed"];
       if (b.dev) a.push("--dev");
       if (b.module) a.push("-m", sanitizeArg(String(b.module), "module"));
-      if (b.reset) a.push("--reset");
-      if (b.env) a.push("-e", validateTarget(String(b.env), ["production", "development", "local"], "env"));
+      if (b.env) a.push("-e", validateTarget(String(b.env), ["production", "development", "local", "uat"], "env"));
       return a;
     });
 

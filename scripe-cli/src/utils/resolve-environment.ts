@@ -18,20 +18,20 @@ export interface EnvironmentInfo {
 export function resolveEnvironment(envFlag?: string): EnvironmentInfo {
   if (envFlag) {
     const normalized = envFlag.toLowerCase();
-    if (normalized === "production") {
+    if (normalized === "production" || normalized === "prod") {
       return {
         aspnetEnv: "Production",
         appsettingsFile: "appsettings.json",
         overlayFile: "appsettings.Production.json",
-        envVars: { ASPNETCORE_ENVIRONMENT: "Production" },
+        envVars: { ASPNETCORE_ENVIRONMENT: "Production", DOTNET_ENVIRONMENT: "Production" },
         label: "Production",
       };
-    } else if (normalized === "development") {
+    } else if (normalized === "development" || normalized === "dev") {
       return {
         aspnetEnv: "Development",
         appsettingsFile: "appsettings.json",
         overlayFile: "appsettings.Development.json",
-        envVars: { ASPNETCORE_ENVIRONMENT: "Development" },
+        envVars: { ASPNETCORE_ENVIRONMENT: "Development", DOTNET_ENVIRONMENT: "Development" },
         label: "Development",
       };
     } else if (normalized === "local") {
@@ -39,11 +39,19 @@ export function resolveEnvironment(envFlag?: string): EnvironmentInfo {
         aspnetEnv: "Development", // Run standard dev stuff in dotnet, but use local config overrides
         appsettingsFile: "appsettings.json",
         overlayFile: "appsettings.local.json",
-        envVars: { ASPNETCORE_ENVIRONMENT: "Development" },
+        envVars: { ASPNETCORE_ENVIRONMENT: "Development", DOTNET_ENVIRONMENT: "Development" },
         label: "Local",
       };
+    } else if (normalized === "uat") {
+      return {
+        aspnetEnv: "UAT",
+        appsettingsFile: "appsettings.json",
+        overlayFile: "appsettings.UAT.json",
+        envVars: { ASPNETCORE_ENVIRONMENT: "UAT", DOTNET_ENVIRONMENT: "UAT" },
+        label: "UAT",
+      };
     } else {
-      throw new Error(`Invalid environment: "${envFlag}". Allowed values: production, development, local`);
+      throw new Error(`Invalid environment: "${envFlag}". Allowed values: production, development, local, uat`);
     }
   }
 
@@ -66,7 +74,7 @@ export function resolveEnvironment(envFlag?: string): EnvironmentInfo {
     aspnetEnv: currentEnv,
     appsettingsFile: "appsettings.json",
     overlayFile: overlayFile,
-    envVars: { ASPNETCORE_ENVIRONMENT: currentEnv },
+    envVars: { ASPNETCORE_ENVIRONMENT: currentEnv, DOTNET_ENVIRONMENT: currentEnv },
     label: `${currentEnv} (default)`,
   };
 }
@@ -129,7 +137,7 @@ export function readMergedConfig(hostDir: string, envFlag?: string): any {
       } catch (err) {
         throw new Error(`Failed to parse overlay configuration file ${envInfo.overlayFile}: ${(err as Error).message}`);
       }
-    } else if (envFlag) {
+    } else if (envFlag && envInfo.aspnetEnv !== "UAT") {
       // If environment was explicitly requested via flag, but the overlay file is missing, throw an error
       throw new Error(`Requested environment configuration file not found: ${overlayPath}`);
     }

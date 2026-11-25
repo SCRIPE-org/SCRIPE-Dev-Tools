@@ -418,8 +418,8 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
   });
 });
 
-it("refuses durable idempotency until a module-owned receipt contract exists", () => {
-  expect(() => renderModule({
+it("emits IIdempotentCommand and ambient key resolution when durable idempotency is requested", () => {
+  const out = renderModule({
     version: 1,
     module: { name: "Bookings" },
     entities: [{
@@ -427,7 +427,10 @@ it("refuses durable idempotency until a module-owned receipt contract exists", (
       properties: [{ name: "Name", type: "string", required: true }],
       security: { idempotent: true },
     }],
-  })).toThrow(/no module-owned receipt\/fingerprint contract/);
+  });
+  const cmds = findContent(out.files, "BookingCommands.cs");
+  expect(cmds).toContain("IIdempotentCommand");
+  expect(cmds).toContain("IdempotencyContext.ResolveAmbientKey");
 });
 
 describe("renderArtifact comprehensive generator coverage", () => {

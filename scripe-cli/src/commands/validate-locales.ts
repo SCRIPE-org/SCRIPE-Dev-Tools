@@ -96,16 +96,19 @@ export async function validateLocalesCommand(opts?: {
 
   // ── 5. Docs locales (optional) ──
   if (opts?.docs) {
-    const docsLocalesDir = join(modulesDir, "docs", "src", "locales");
+    const docsRoot = config.paths.docs?.root ?? join(config.rootDir, "SCRIPE-Docs-Portal");
+    const docsLocalesDir = join(docsRoot, "src", "locales");
     if (existsSync(docsLocalesDir)) {
       const docsDiffs = validateDocsLocales(docsLocalesDir);
       for (const diff of docsDiffs) {
-        results.push({
-          name: diff.module,
-          missingInAr: diff.missingKeys,
-          extraInAr: [],
-          usage: { undefinedKeys: [], crossModuleRefs: [], deadKeys: [] },
-        });
+        if (diff.lang === "ar") {
+          results.push({
+            name: diff.module,
+            missingInAr: diff.missingKeys,
+            extraInAr: [],
+            usage: { undefinedKeys: [], crossModuleRefs: [], deadKeys: [] },
+          });
+        }
       }
     }
   }

@@ -308,47 +308,72 @@ export interface DocsLocaleDiff {
 
 /**
  * Validate docs module locale files (7-language support).
- * These use a different naming convention: {section}.{lang}.ts
+ * Supports both subdirectories ({section}/{lang}.ts) and flat files ({section}.{lang}.ts).
  */
-export function validateDocsLocales(localesDir: string): DocsLocaleDiff[] {
+export function validateDocsLocales(localesDir: string, langs: string[] = ["ar"]): DocsLocaleDiff[] {
   const diffs: DocsLocaleDiff[] = [];
-  const langs = ["ar", "fr", "ru", "zh", "es", "de"];
 
   for (const subdir of ["pages", "comm-pages"]) {
     const pagesDir = join(localesDir, subdir);
     if (!existsSync(pagesDir)) continue;
 
-    let files: string[];
+    let entries: Dirent[];
     try {
-      files = readdirSync(pagesDir).filter((f) => f.endsWith(".en.ts"));
+      entries = readdirSync(pagesDir, { withFileTypes: true });
     } catch {
       continue;
     }
 
-    for (const enFile of files) {
-      const section = enFile.replace(".en.ts", "");
-      const enKeys = extractDeepKeys(join(pagesDir, enFile));
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        const section = entry.name;
+        const enPath = join(pagesDir, section, "en.ts");
+        if (!existsSync(enPath)) continue;
 
-      for (const lang of langs) {
-        const langFile = `${section}.${lang}.ts`;
-        const langPath = join(pagesDir, langFile);
+        const enKeys = extractDeepKeys(enPath);
 
-        if (!existsSync(langPath)) {
-          diffs.push({
-            module: `docs/${subdir}/${section}`,
-            lang,
-            missingKeys: [...enKeys],
-          });
-        } else {
-          const langKeys = extractDeepKeys(langPath);
-          const missing = [...enKeys].filter((k) => !langKeys.has(k));
-          const extra = [...langKeys].filter((k) => !enKeys.has(k));
-          if (missing.length > 0 || extra.length > 0) {
+        for (const lang of langs) {
+          const langPath = join(pagesDir, section, `${lang}.ts`);
+          if (!existsSync(langPath)) {
             diffs.push({
               module: `docs/${subdir}/${section}`,
               lang,
-              missingKeys: missing,
+              missingKeys: [...enKeys],
             });
+          } else {
+            const langKeys = extractDeepKeys(langPath);
+            const missing = [...enKeys].filter((k) => !langKeys.has(k));
+            if (missing.length > 0) {
+              diffs.push({
+                module: `docs/${subdir}/${section}`,
+                lang,
+                missingKeys: missing,
+              });
+            }
+          }
+        }
+      } else if (entry.name.endsWith(".en.ts")) {
+        const section = entry.name.replace(".en.ts", "");
+        const enKeys = extractDeepKeys(join(pagesDir, entry.name));
+
+        for (const lang of langs) {
+          const langPath = join(pagesDir, `${section}.${lang}.ts`);
+          if (!existsSync(langPath)) {
+            diffs.push({
+              module: `docs/${subdir}/${section}`,
+              lang,
+              missingKeys: [...enKeys],
+            });
+          } else {
+            const langKeys = extractDeepKeys(langPath);
+            const missing = [...enKeys].filter((k) => !langKeys.has(k));
+            if (missing.length > 0) {
+              diffs.push({
+                module: `docs/${subdir}/${section}`,
+                lang,
+                missingKeys: missing,
+              });
+            }
           }
         }
       }

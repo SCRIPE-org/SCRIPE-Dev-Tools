@@ -13,17 +13,24 @@ import { resolveFrontendSubmoduleTarget } from "../utils/scanner.js";
 
 // ── Event Generator ──
 
+export interface EventGenerationResult {
+      eventFile: string;
+      handlerFile: string;
+      eventContent: string;
+      handlerContent: string;
+}
+
 export async function newEventCommand(
       module: string, eventName: string,
-      opts: { properties?: string; dryRun?: boolean }
-): Promise<void> {
+      opts: { properties?: string; dryRun?: boolean } = {}
+): Promise<EventGenerationResult> {
       const config = loadConfig();
       const props = parseProperties(opts.properties);
 
       const eventFile = join(config.paths.backend.modulesDir, module, `${module}.Domain`, "Events", `${eventName}Event.cs`);
       const handlerFile = join(config.paths.backend.modulesDir, module, `${module}.Application`, "EventHandlers", `${eventName}EventHandler.cs`);
 
-      const eventContent = `using AstraFlow.Mediator;
+      const eventContent = `using AstraFlow.Contracts;
 
 namespace ${module}.Domain.Events;
 
@@ -58,7 +65,7 @@ public class ${eventName}EventHandler : INotificationHandler<${eventName}Event>
             print.dryRunBanner();
             print.fileAction("CREATE", eventFile);
             print.fileAction("CREATE", handlerFile);
-            return;
+            return { eventFile, handlerFile, eventContent, handlerContent };
       }
 
       ensureDir(eventFile);
@@ -69,6 +76,8 @@ public class ${eventName}EventHandler : INotificationHandler<${eventName}Event>
       print.done(`Created ${eventName} event + handler`);
       print.fileAction("CREATE", eventFile);
       print.fileAction("CREATE", handlerFile);
+
+      return { eventFile, handlerFile, eventContent, handlerContent };
 }
 
 // ── Specification Generator ──

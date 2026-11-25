@@ -21,6 +21,7 @@ export interface EntityOptions {
       auditTrail?: boolean;
       softDelete?: boolean;
       outbox?: boolean;
+      dataExchange?: boolean;
 }
 
 export interface EntityBlueprint {
@@ -48,7 +49,7 @@ export interface ModuleBlueprint {
 
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 const IDENT = /^[A-Za-z][A-Za-z0-9]*$/;
-const OPTION_KEYS = ["webhooks", "cache", "customFields", "multiTenant", "auditTrail", "softDelete", "outbox"] as const;
+const OPTION_KEYS = ["webhooks", "cache", "customFields", "multiTenant", "auditTrail", "softDelete", "outbox", "dataExchange"] as const;
 
 function validateStateMachineShape(name: string, raw: unknown): StateMachine {
       const sm = raw as Record<string, unknown>;
@@ -127,6 +128,7 @@ export function entityToFeatureOptions(entity: EntityBlueprint): {
       noCache?: boolean;
       noCustomFields?: boolean;
       requiresTenantContext?: boolean;
+      importExport?: boolean;
       paradigm?: string;
       stateMachine?: string;
 } {
@@ -136,6 +138,7 @@ export function entityToFeatureOptions(entity: EntityBlueprint): {
             noCache: o.cache === false ? true : undefined,
             noCustomFields: o.customFields === false ? true : undefined,
             requiresTenantContext: o.multiTenant === true ? true : undefined,
+            importExport: o.dataExchange === true ? true : undefined,
             paradigm: entity.paradigm,
             stateMachine: entity.stateMachine ? formatStateMachine(entity.stateMachine) : undefined,
       };

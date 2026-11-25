@@ -112,6 +112,15 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     evidence: "Core.Domain/Abstractions/IConcurrencyAwareEntity.cs and BaseDbContext.cs",
     description: "Automatic RowVersion concurrency token generation and HTTP 409 Conflict checking."
   },
+  "enterprise.dataExchange": {
+    id: "enterprise.dataExchange",
+    name: "Data Exchange Studio (Import / Export / Templates)",
+    category: "enterprise",
+    supported: true,
+    status: "supported",
+    evidence: "Core.Application/DataExchange/DataExchangeContracts.cs and Core/crud/GenericCrudView.tsx",
+    description: "Generates tenant-scoped IEntityDataExchangeProvider and wires GenericCrudView Excel/CSV Import, Export, and Smart Template actions."
+  },
   "enterprise.gdprRetention": {
     id: "enterprise.gdprRetention",
     name: "Declarative GDPR Retention",
@@ -193,10 +202,10 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     id: "concurrency.idempotentCommand",
     name: "Idempotent Commands",
     category: "concurrency",
-    supported: false,
-    status: "unsupported",
-    evidence: "Core.Infrastructure/Security/IdempotentEndpointAttribute.cs is cache-backed and has no durable module receipt/fingerprint contract.",
-    description: "Blueprint selection is refused until operation identity, canonical fingerprint/version, receipt transaction/retention and replay policy are module-owned."
+    supported: true,
+    status: "supported",
+    evidence: "Core.Application/Idempotency/IIdempotentCommand.cs and Core.Infrastructure/Database/ModuleReceiptContextExtensions.cs (services.AddModuleReceiptContext<TContext>(moduleName))",
+    description: "Emits IIdempotentCommand with ambient key resolution, RowVersion concurrency tokens, and durable receipt context registration."
   },
   "security.rowFilter.tenantOnly": {
     id: "security.rowFilter.tenantOnly",

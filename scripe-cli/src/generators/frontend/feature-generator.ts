@@ -16,7 +16,8 @@ import type { ResolvedConfig } from "../../config/scripe-config.js";
 import type { ParsedProperty } from "../../parsers/property-parser.js";
 import { wireDIContainer, wireEntityPermissions } from "./module-wirers.js";
 import { resolveFrontendModulePath } from "../../utils/scanner.js";
-import type { EntitySpec } from "@scripe/codegen";
+import { isDataExchangeForbiddenTarget, type EntitySpec } from "@scripe/codegen";
+import { blueprintEnablesDataExchange } from "../../utils/shared-foundations-capabilities.js";
 
 export interface FrontendFeatureResult {
       filesCreated: string[];
@@ -28,6 +29,8 @@ export interface FrontendFeatureOptions {
       withCustomFields?: boolean;
       /** Optional BlueprintV1 EntitySpec when invoked via --from-blueprint */
       blueprintEntity?: EntitySpec;
+      /** Wire GenericCrudView dataExchange toolbar config */
+      dataExchange?: boolean;
 }
 
 /**
@@ -111,6 +114,14 @@ export async function generateFrontendFeature(
       const firstDisplayProperty = firstDisplay ? toCamelCase(firstDisplay.name) : "id";
 
       const uiSpec = bpEntity?.ui;
+      const hasDataExchange =
+            !isDataExchangeForbiddenTarget(moduleNaming.name, entityNaming.name) &&
+            (featureOptions.dataExchange === true ||
+                  (featureOptions.dataExchange !== false &&
+                        blueprintEnablesDataExchange(bpEntity?.enterprise?.dataExchange)));
+      const dataExchangeEntityKey = hasDataExchange
+            ? `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}`
+            : undefined;
 
       const context = {
             module: moduleNaming,
@@ -133,6 +144,7 @@ export async function generateFrontendFeature(
             ...(withCustomFields
                   ? { entityTypeKey: `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}` }
                   : {}),
+            ...(dataExchangeEntityKey ? { dataExchangeEntityKey } : {}),
       };
 
       log.header(`Frontend Feature: ${entityNaming.name} ${moduleNaming.kebabName}/${entityNaming.kebabName}`);

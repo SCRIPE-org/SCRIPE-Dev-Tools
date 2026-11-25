@@ -19,6 +19,10 @@ using {{module.name}}.Infrastructure.Persistence;
 {{#unless withNoEntity}}
 using {{module.name}}.Infrastructure.Persistence.Repositories;
 {{/unless}}
+{{#if hasDataExchangeEntities}}
+using Core.Application.DataExchange;
+using {{module.name}}.Infrastructure.DataExchange;
+{{/if}}
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -58,6 +62,9 @@ public static class DependencyInjection
         // Register {{module.name}} context in the outbox processing registry
         services.AddOutboxProcessing<{{module.name}}DbContext>();
 
+        // Register {{module.name}} context for durable idempotency receipt management
+        services.AddModuleReceiptContext<{{module.name}}DbContext>("{{module.name}}");
+
         // Register UnitOfWork for {{module.name}} context
         services.AddScoped<I{{module.name}}UnitOfWork, {{module.name}}UnitOfWork>();
 
@@ -67,6 +74,9 @@ public static class DependencyInjection
         {{#if lookupProvider}}
         services.AddScoped<Core.Application.Abstractions.IEntityLookupProvider, {{entity.name}}EntityLookupProvider>();
         {{/if}}
+        {{#each dataExchangeEntities}}
+        services.AddScoped<IEntityDataExchangeProvider, {{this}}DataExchangeProvider>();
+        {{/each}}
         {{/unless}}
 
         // Register soft-delete cleanup background job (IAutoRegisteredJob — auto-discovered by all providers)

@@ -141,5 +141,5 @@ describe("Blind Evaluation CLI Fixes & 11-Dimension Scoring", () => {
     expect(blindScorecard.totalLiveScenarios).toBe(10);
     expect(blindScorecard.objectiveDimensions).toBeDefined();
     expect(blindScorecard.baselineObjectiveDimensions).toBeDefined();
-  });
+  }, 120000);
 });

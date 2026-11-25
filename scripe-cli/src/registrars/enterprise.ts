@@ -3,6 +3,7 @@
 //   validate-locales, secrets, audit, license, secret-scan, cors, permissions
 
 import type { Command } from "commander";
+import { mergeCommandOptions } from "../utils/command-options.js";
 import { validateLocalesCommand } from "../commands/validate-locales.js";
 import { localeAddCommand, localeSyncCommand } from "../commands/advanced.js";
 import { localeStatsCommand, localeFixUndefinedCommand, localeExportCommand } from "../commands/locale-commands.js";
@@ -56,7 +57,7 @@ export function registerEnterpriseCommands(program: Command): void {
   env.command("init").description("Copy .env.example to .env")
     .option("--force", "Overwrite existing .env")
     .option("--dry-run", "Preview only")
-    .action((opts) => envInitCommand(opts));
+    .action((opts, command: Command) => envInitCommand(mergeCommandOptions(opts, command)));
   env.command("validate").description("Validate .env and appsettings.json required variables")
     .option("--backend", "Only check backend appsettings.json")
     .option("--json", "JSON output")
@@ -89,7 +90,7 @@ export function registerEnterpriseCommands(program: Command): void {
     .option("--audit", "Audit secrets configuration across all files")
     .option("--force", "Overwrite existing active secrets without confirmation prompt")
     .option("--dry-run", "Preview only")
-    .action((opts) => secretsGenerateCommand(opts));
+    .action((opts, command: Command) => secretsGenerateCommand(mergeCommandOptions(opts, command)));
 
   program.command("audit").description("Security vulnerability scan (pnpm audit + dotnet --vulnerable)")
     .argument("[target]", "frontend | backend (default: all)")

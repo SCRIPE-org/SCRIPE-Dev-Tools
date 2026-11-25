@@ -25,6 +25,9 @@ export const {{entity.name}}ListView = React.memo(function {{entity.name}}ListVi
 {{#if entityTypeKey}}
     entityTypeKey: "{{entityTypeKey}}",
 {{/if}}
+{{#if dataExchangeEntityKey}}
+    dataExchange: { entityKey: "{{dataExchangeEntityKey}}" },
+{{/if}}
     columns: [
       {
         key: "name",

@@ -8,6 +8,7 @@ export type WiringIntent =
   | { kind: "db-context-dbset"; module: string; entity: string; pluralName: string }
   | { kind: "infra-di-repo"; module: string; entity: string; cached?: boolean }
   | { kind: "infra-di-lookup"; module: string; entity: string }
+  | { kind: "infra-di-data-exchange"; module: string; entity: string }
   | { kind: "infra-di-job"; module: string; jobClass: string }
   | { kind: "app-di-mapper"; module: string; entity: string }
   | { kind: "app-di-service"; module: string; name: string; lifetime: "Scoped" | "Transient" | "Singleton" }
@@ -91,6 +92,24 @@ export function applyWiringIntentToContent(intent: WiringIntent, content: string
         return res.replace(returnServices, `${lookupLine}\n        ${returnServices}`);
       }
       return res;
+    }
+
+    case "infra-di-data-exchange": {
+      const providerName = `${intent.entity}DataExchangeProvider`;
+      if (content.includes(providerName)) return content;
+
+      let updated = content;
+      const coreDxUsing = "using Core.Application.DataExchange;";
+      const modDxUsing = `using ${intent.module}.Infrastructure.DataExchange;`;
+      if (!updated.includes(coreDxUsing)) updated = `${coreDxUsing}\n${updated}`;
+      if (!updated.includes(modDxUsing)) updated = `${modDxUsing}\n${updated}`;
+
+      const line = `        services.AddScoped<IEntityDataExchangeProvider, ${providerName}>();`;
+      const returnServices = "return services;";
+      if (updated.includes(returnServices)) {
+        return updated.replace(returnServices, `${line}\n        ${returnServices}`);
+      }
+      return updated;
     }
 
     case "infra-di-job": {
@@ -205,6 +224,7 @@ export function getWiringIntentPath(intent: WiringIntent, layout: RepoLayout = D
       return `${layout.backendModulePath(intent.module)}/${intent.module}.Infrastructure/Persistence/${intent.module}DbContext.cs`;
     case "infra-di-repo":
     case "infra-di-lookup":
+    case "infra-di-data-exchange":
     case "infra-di-job":
       return `${layout.backendModulePath(intent.module)}/${intent.module}.Infrastructure/DependencyInjection.cs`;
     case "app-di-mapper":

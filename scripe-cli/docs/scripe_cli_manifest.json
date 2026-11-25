@@ -1,18 +1,18 @@
 {
-  "version": "5.0.0",
+  "version": "5.1.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-10-31T00:31:52.462Z",
-  "totalNamespaces": 105,
-  "totalLeafCommands": 176,
+  "generatedAt": "2026-11-19T12:28:58.291Z",
+  "totalNamespaces": 106,
+  "totalLeafCommands": 193,
   "tierCounts": {
-    "READ_ONLY": 104,
+    "READ_ONLY": 114,
     "GENERATIVE_MUTATING": 34,
-    "OPERATIONAL_MUTATING": 30,
+    "OPERATIONAL_MUTATING": 37,
     "DESTRUCTIVE": 8
   },
   "statusCounts": {
     "REGISTERED": 71,
-    "TESTED": 32,
+    "TESTED": 49,
     "VERIFIED": 22,
     "DOCUMENTED": 47,
     "KNOWN_STUB": 2,
@@ -22,9 +22,9 @@
     "Diagnostics & Introspection": 49,
     "Code Generation": 29,
     "Quality & Verification": 8,
+    "Infrastructure & Operations": 29,
     "Enterprise & Environment": 16,
     "Build & Dev": 14,
-    "Infrastructure & Operations": 12,
     "Cryptographic Lifecycle": 6,
     "Database": 21,
     "Documentation": 13,
@@ -258,6 +258,694 @@
       "registrarCategory": "Quality & Verification"
     },
     {
+      "id": "scripe_astraflow_baseline",
+      "name": "baseline",
+      "fullName": "scripe astraflow baseline",
+      "namespace": "astraflow",
+      "description": "Save a JSON report as a named baseline (.scripe/astraflow/baselines)",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "description": "Baseline name (default: baseline)",
+          "required": false,
+          "variadic": false
+        },
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_baselines",
+      "name": "baselines",
+      "fullName": "scripe astraflow baselines",
+      "namespace": "astraflow",
+      "description": "List saved baselines",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_compare",
+      "name": "compare",
+      "fullName": "scripe astraflow compare",
+      "namespace": "astraflow",
+      "description": "Report now and diff against a saved baseline",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "description": "Baseline name (default: baseline)",
+          "required": false,
+          "variadic": false
+        },
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | text (default: summary)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--fail-on-change",
+          "long": "--fail-on-change",
+          "description": "Exit 1 when anything was added or removed (CI gate)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_diff",
+      "name": "diff",
+      "fullName": "scripe astraflow diff",
+      "namespace": "astraflow",
+      "description": "Diff two AstraFlow JSON reports",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "before",
+          "description": "Earlier report (json)",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "after",
+          "description": "Later report (json)",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_doctor",
+      "name": "doctor",
+      "fullName": "scripe astraflow doctor",
+      "namespace": "astraflow",
+      "description": "Check the CLI, package family lockstep, central package management and generator isolation",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_export",
+      "name": "export",
+      "fullName": "scripe astraflow export",
+      "namespace": "astraflow",
+      "description": "Write every report format, both graph formats, scan and validate to a folder",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "options": [
+        {
+          "flags": "--out <dir>",
+          "long": "--out",
+          "description": "Output folder (default: reports/astraflow/<timestamp>)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_graph",
+      "name": "graph",
+      "fullName": "scripe astraflow graph",
+      "namespace": "astraflow",
+      "description": "Export the handler/mapping graph",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "-f, --format <format>",
+          "short": "-f",
+          "long": "--format",
+          "description": "Graph output format (mermaid, dot, canvas-json)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--style <style>",
+          "long": "--style",
+          "description": "Graph layout style (relational, pipeline, events)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--group-by <groupBy>",
+          "long": "--group-by",
+          "description": "Cluster grouping (module, feature)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "-o, --output-file <file>",
+          "short": "-o",
+          "long": "--output-file",
+          "description": "Save graph output to file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--direction <dir>",
+          "long": "--direction",
+          "description": "TB | LR",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--cluster",
+          "long": "--cluster",
+          "description": "Cluster nodes by module",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_inspect",
+      "name": "inspect",
+      "fullName": "scripe astraflow inspect",
+      "namespace": "astraflow",
+      "description": "Inspect handlers, notifications, mappings or projections",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "target",
+          "description": "handlers|notifications|mappings|projections and/or a path (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "--detail",
+          "long": "--detail",
+          "description": "Include detailed rows",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | sarif | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_install",
+      "name": "install",
+      "fullName": "scripe astraflow install",
+      "namespace": "astraflow",
+      "description": "Install AstraFlow.Cli (version pinned in Directory.Packages.props by default)",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--tool-version <v>",
+          "long": "--tool-version",
+          "description": "Install a specific version instead of the pinned one",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_report",
+      "name": "report",
+      "fullName": "scripe astraflow report",
+      "namespace": "astraflow",
+      "description": "Generate a full AstraFlow report",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | sarif | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_run",
+      "name": "run",
+      "fullName": "scripe astraflow run",
+      "namespace": "astraflow",
+      "description": "Run any raw AstraFlow CLI command: scripe astraflow run -- <args>",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "args",
+          "description": "Raw arguments forwarded to astraflow",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_scan",
+      "name": "scan",
+      "fullName": "scripe astraflow scan",
+      "namespace": "astraflow",
+      "description": "Scan for MediatR / AutoMapper usage that can migrate to AstraFlow",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_status",
+      "name": "status",
+      "fullName": "scripe astraflow status",
+      "namespace": "astraflow",
+      "description": "Show installed vs pinned AstraFlow CLI version",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_uninstall",
+      "name": "uninstall",
+      "fullName": "scripe astraflow uninstall",
+      "namespace": "astraflow",
+      "description": "Uninstall AstraFlow.Cli",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_update",
+      "name": "update",
+      "fullName": "scripe astraflow update",
+      "namespace": "astraflow",
+      "description": "Update AstraFlow.Cli to the pinned (or given) version",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--tool-version <v>",
+          "long": "--tool-version",
+          "description": "Target version",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_validate",
+      "name": "validate",
+      "fullName": "scripe astraflow validate",
+      "namespace": "astraflow",
+      "description": "Validate AstraFlow registrations and mapping plans",
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "description": "Path to analyze (default: SCRIPE-Backend)",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flags": "-o, --output <fmt>",
+          "short": "-o",
+          "long": "--output",
+          "description": "json | markdown | sarif | text",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Show command only",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--out <file>",
+          "long": "--out",
+          "description": "Save the output to a file",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
+      "id": "scripe_astraflow_versions",
+      "name": "versions",
+      "fullName": "scripe astraflow versions",
+      "namespace": "astraflow",
+      "description": "List the pinned AstraFlow package family versions",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Infrastructure & Operations"
+    },
+    {
       "id": "scripe_audit",
       "name": "audit",
       "fullName": "scripe audit",
@@ -460,10 +1148,43 @@
       "name": "cli",
       "fullName": "scripe build cli",
       "namespace": "build",
-      "description": "Rebuild CLI from source",
+      "description": "Rebuild CLI from source (or self-update dependencies and link)",
       "aliases": [],
       "arguments": [],
-      "options": [],
+      "options": [
+        {
+          "flags": "--update",
+          "long": "--update",
+          "description": "Perform full self-update (bundle templates, sanitize deps, build, link, and verify)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--clean",
+          "long": "--clean",
+          "description": "Perform clean reinstall by purging existing node_modules",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--pull",
+          "long": "--pull",
+          "description": "Pull latest git changes before updating",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--studio",
+          "long": "--studio",
+          "description": "Also install dependencies and build SCRIPE Studio",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
       "safetyTier": "OPERATIONAL_MUTATING",
       "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
@@ -1011,6 +1732,15 @@
           "bool": false
         },
         {
+          "flags": "-k, --key-version <version>",
+          "short": "-k",
+          "long": "--key-version",
+          "description": "Key version number to revoke (alias for -v)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
           "flags": "-e, --env <env>",
           "short": "-e",
           "long": "--env",
@@ -1515,7 +2245,7 @@
       "name": "generate-seed",
       "fullName": "scripe db generate-seed",
       "namespace": "db",
-      "description": "Scaffold an empty seeder class template (does not read current DB rows)",
+      "description": "Scaffold a registered IModuleDevDataSeeder class template (does not read current DB rows)",
       "aliases": [],
       "arguments": [
         {
@@ -1643,7 +2373,7 @@
       "name": "purge",
       "fullName": "scripe db outbox purge",
       "namespace": "db outbox",
-      "description": "Purge processed outbox and inbox records older than retention threshold",
+      "description": "Purge processed outbox and inbox records older than retention threshold (destructive)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -1673,6 +2403,14 @@
           "bool": false
         },
         {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive purge",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview records that would be purged",
@@ -1693,7 +2431,7 @@
       "safetyTier": "DESTRUCTIVE",
       "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Database"
     },
     {
@@ -1925,7 +2663,7 @@
       "name": "reseed",
       "fullName": "scripe db reseed",
       "namespace": "db",
-      "description": "Reseed database (truncate tables first, then seed)",
+      "description": "Roll back module migrations, reapply schema, and reseed (destructive; non-production only)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -1933,15 +2671,31 @@
           "flags": "-m, --module <name>",
           "short": "-m",
           "long": "--module",
-          "description": "Module-specific seeders only",
-          "required": true,
+          "description": "Single module",
+          "required": false,
           "optional": false,
           "bool": false
         },
         {
+          "flags": "--all",
+          "long": "--all",
+          "description": "All modules",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dev",
           "long": "--dev",
-          "description": "Include DevSeeder (fake test data)",
+          "description": "Include development/UAT seeders (non-production only)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive schema reset and reseed",
           "required": false,
           "optional": false,
           "bool": true
@@ -1949,7 +2703,7 @@
         {
           "flags": "--dry-run",
           "long": "--dry-run",
-          "description": "Preview which seeders would run",
+          "description": "Preview steps",
           "required": false,
           "optional": false,
           "bool": true
@@ -1958,16 +2712,16 @@
           "flags": "-e, --env <environment>",
           "short": "-e",
           "long": "--env",
-          "description": "Target environment (production, development, local)",
-          "required": true,
+          "description": "Target environment (development, local, uat)",
+          "required": false,
           "optional": false,
           "bool": false
         }
       ],
-      "safetyTier": "READ_ONLY",
-      "implementationStatus": "REGISTERED",
+      "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Database"
     },
     {
@@ -2100,22 +2854,14 @@
           "short": "-m",
           "long": "--module",
           "description": "Module-specific seeders only",
-          "required": true,
+          "required": false,
           "optional": false,
           "bool": false
         },
         {
           "flags": "--dev",
           "long": "--dev",
-          "description": "Include DevSeeder (fake test data)",
-          "required": false,
-          "optional": false,
-          "bool": true
-        },
-        {
-          "flags": "--reset",
-          "long": "--reset",
-          "description": "Truncate tables first, then seed",
+          "description": "Include development/UAT seeders (non-production only)",
           "required": false,
           "optional": false,
           "bool": true
@@ -2132,8 +2878,8 @@
           "flags": "-e, --env <environment>",
           "short": "-e",
           "long": "--env",
-          "description": "Target environment (production, development, local)",
-          "required": true,
+          "description": "Target environment (production, development, local, uat)",
+          "required": false,
           "optional": false,
           "bool": false
         }
@@ -2433,6 +3179,14 @@
       "aliases": [],
       "arguments": [],
       "options": [
+        {
+          "flags": "--no-browser",
+          "long": "--no-browser",
+          "description": "Don't auto-open browser",
+          "required": false,
+          "optional": false,
+          "bool": false
+        },
         {
           "flags": "-p, --port <port>",
           "short": "-p",
@@ -3817,6 +4571,14 @@
           "required": false,
           "optional": false,
           "bool": true
+        },
+        {
+          "flags": "--project <browser>",
+          "long": "--project",
+          "description": "Playwright browser project (e.g. chromium)",
+          "required": true,
+          "optional": false,
+          "bool": false
         }
       ],
       "safetyTier": "READ_ONLY",
@@ -4016,7 +4778,7 @@
         {
           "flags": "--mode <mode>",
           "long": "--mode",
-          "description": "Evaluation mode: synthetic, transcript, live, or all",
+          "description": "Evaluation mode: synthetic, transcript, sandbox, blind, live, or all",
           "required": true,
           "optional": false,
           "bool": false,
@@ -4106,6 +4868,14 @@
           "required": true,
           "optional": false,
           "bool": false
+        },
+        {
+          "flags": "--migrate",
+          "long": "--migrate",
+          "description": "Prepare migration command hint after evolving entity",
+          "required": false,
+          "optional": false,
+          "bool": true
         },
         {
           "flags": "--dry-run",
@@ -4342,7 +5112,7 @@
       "arguments": [
         {
           "name": "url",
-          "description": "Base URL (default: http://localhost:5000)",
+          "description": "Base URL (default: http://localhost:5035)",
           "required": false,
           "variadic": false
         }
@@ -4845,14 +5615,14 @@
       "arguments": [
         {
           "name": "feature",
-          "description": "Target feature domain",
+          "description": "Target feature domain (or BLoC name if single argument)",
           "required": true,
           "variadic": false
         },
         {
           "name": "blocName",
-          "description": "Name of the BLoC",
-          "required": true,
+          "description": "Name of the BLoC (inferred from <feature> if omitted)",
+          "required": false,
           "variadic": false
         }
       ],
@@ -4932,12 +5702,21 @@
         },
         {
           "name": "name",
-          "description": "Contract name (e.g., Customer)",
+          "description": "Contract name (e.g., Customer or ICustomerContract)",
           "required": true,
           "variadic": false
         }
       ],
       "options": [
+        {
+          "flags": "-p, --properties <props>",
+          "short": "-p",
+          "long": "--properties",
+          "description": "Optional summary record properties",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
         {
           "flags": "--dry-run",
           "long": "--dry-run",
@@ -5062,6 +5841,30 @@
           "required": false,
           "optional": false,
           "bool": true
+        },
+        {
+          "flags": "--idempotent",
+          "long": "--idempotent",
+          "description": "Implement IIdempotentCommand with ambient key resolution",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--naturally-idempotent <reason>",
+          "long": "--naturally-idempotent",
+          "description": "Annotate command with [NaturallyIdempotent(reason)]",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--exempt <reason>",
+          "long": "--exempt",
+          "description": "Annotate command with [IdempotencyExempt(reason)]",
+          "required": true,
+          "optional": false,
+          "bool": false
         },
         {
           "flags": "--dry-run",
@@ -5381,6 +6184,14 @@
           "bool": false
         },
         {
+          "flags": "--import-export",
+          "long": "--import-export",
+          "description": "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--requires-tenant-context",
           "long": "--requires-tenant-context",
           "description": "Restrict menu item to tenant context",
@@ -5583,7 +6394,7 @@
       "id": "scripe_new-mapper",
       "name": "new-mapper",
       "fullName": "scripe new-mapper",
-      "description": "Generate explicit mapper rule for an entity",
+      "description": "Generate mapping strategy for an entity (Roslyn [AstraGenerateMapping] or ConventionMappingProfile)",
       "aliases": [],
       "arguments": [
         {
@@ -5600,6 +6411,22 @@
         }
       ],
       "options": [
+        {
+          "flags": "--generated",
+          "long": "--generated",
+          "description": "Generate compile-time static partial mapper with [AstraGenerateMapping] (default)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--convention",
+          "long": "--convention",
+          "description": "Generate AstraFlow ConventionMappingProfile subclass",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
         {
           "flags": "--dry-run",
           "long": "--dry-run",
@@ -5760,6 +6587,14 @@
           "flags": "--lookup-provider",
           "long": "--lookup-provider",
           "description": "Generate a tenant-scoped Name picker for a small reference catalog (substring search can scan authorized rows)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--import-export",
+          "long": "--import-export",
+          "description": "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions",
           "required": false,
           "optional": false,
           "bool": true
@@ -5926,18 +6761,34 @@
       "arguments": [
         {
           "name": "feature",
-          "description": "Target feature domain (e.g., Tactical, Trials, Attendance)",
+          "description": "Target feature domain (e.g., Tactical, Trials, Attendance) or screen name",
           "required": true,
           "variadic": false
         },
         {
           "name": "screenName",
-          "description": "Name of the screen (e.g., PitchEditor, SessionDetail)",
-          "required": true,
+          "description": "Name of the screen (e.g., PitchEditor, SessionDetail; inferred if omitted)",
+          "required": false,
           "variadic": false
         }
       ],
       "options": [
+        {
+          "flags": "--with-bloc",
+          "long": "--with-bloc",
+          "description": "Also generate a companion BLoC triad for this screen",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--with-repository",
+          "long": "--with-repository",
+          "description": "Also generate a companion repository for this screen",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
         {
           "flags": "--dry-run",
           "long": "--dry-run",
@@ -6356,7 +7207,7 @@
       "name": "purge",
       "fullName": "scripe outbox purge",
       "namespace": "outbox",
-      "description": "Purge processed outbox and inbox records older than retention threshold",
+      "description": "Purge processed outbox and inbox records older than retention threshold (destructive)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -6386,6 +7237,14 @@
           "bool": false
         },
         {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive purge",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview records that would be purged",
@@ -6406,7 +7265,7 @@
       "safetyTier": "READ_ONLY",
       "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Diagnostics & Introspection"
     },
     {

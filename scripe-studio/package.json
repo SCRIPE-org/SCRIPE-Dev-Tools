@@ -1,13 +1,13 @@
 {
   "name": "scripe-studio",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "private": true,
   "description": "SCRIPE Studio — Visual developer dashboard for CLI management & monitoring",
   "scripts": {
     "dev": "concurrently -n engine,ui -c cyan,magenta \"pnpm --filter @scripe/studio-engine dev\" \"pnpm --filter ui dev\"",
     "dev:engine": "pnpm --filter @scripe/studio-engine dev",
     "dev:ui": "pnpm --filter ui dev",
-    "build": "pnpm --filter @scripe/codegen build && pnpm --filter @scripe/studio-engine build && pnpm --filter ui build",
+    "build": "pnpm --filter @scripe/studio-engine build && pnpm --filter ui build",
     "build:engine": "pnpm --filter @scripe/studio-engine build",
     "build:ui": "pnpm --filter ui build",
     "test": "pnpm --filter @scripe/studio-engine test && pnpm --filter ui test",
@@ -19,6 +19,6 @@
     "build:codegen": "pnpm --filter @scripe/codegen build"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^10.0.6"
   }
 }

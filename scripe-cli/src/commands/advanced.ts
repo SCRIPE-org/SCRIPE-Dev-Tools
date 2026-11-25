@@ -7,7 +7,8 @@ import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "fs";
 import { join } from "path";
-import { run, tryRun } from "../utils/runner.js";
+import { run, tryRun, runFile, tryRunFile, validatePortNumber } from "../utils/runner.js";
+import { assertSafeName } from "../utils/naming.js";
 import * as print from "../utils/printer.js";
 import { executeWithTelemetry } from "../ui/index.js";
 import { resolveDiagnosticFlags } from "../config/scripe-config.js";
@@ -28,19 +29,43 @@ export async function storybookCommand(opts?: { build?: boolean; port?: string }
             });
             if (!res.ok) process.exit(res.exitCode || 1);
       } else {
-            const port = opts?.port ?? "6006";
+            const port = validatePortNumber(opts?.port ?? "6006", "--port");
             print.header("Starting Storybook", "");
             run(`pnpm storybook --port ${port}`, { cwd: config.paths.frontend.root, stdio: "inherit" });
       }
 }
 
+const SAFE_E2E_SUITE_PATTERN = /^[A-Za-z0-9._/@:-]+$/;
+
+function assertSafeE2eSuite(suite: string): string {
+      if (!suite || suite.includes("..") || !SAFE_E2E_SUITE_PATTERN.test(suite)) {
+            throw new Error(
+                  `Invalid E2E suite "${suite}": only letters, digits, ".", "_", "-", "/", "@", and ":" are allowed (no ".." or shell metacharacters).`
+            );
+      }
+      return suite;
+}
+
 // ── E2E Tests ──
 
-export async function e2eCommand(suite?: string, opts?: { headed?: boolean; ui?: boolean; debug?: boolean; updateSnapshots?: boolean; showErrors?: boolean; showWarnings?: boolean; showSummary?: boolean }): Promise<void> {
+export async function e2eCommand(
+      suite?: string,
+      opts?: {
+            headed?: boolean;
+            ui?: boolean;
+            debug?: boolean;
+            updateSnapshots?: boolean;
+            project?: string;
+            showErrors?: boolean;
+            showWarnings?: boolean;
+            showSummary?: boolean;
+      }
+): Promise<void> {
       const config = loadConfig();
 
       const args: string[] = ["exec", "playwright", "test"];
-      if (suite) args.push(suite);
+      if (suite) args.push(assertSafeE2eSuite(suite));
+      if (opts?.project) args.push("--project", assertSafeName(opts.project, "Playwright project"));
       if (opts?.headed) args.push("--headed");
       if (opts?.ui) args.push("--ui");
       if (opts?.debug) args.push("--debug");
@@ -108,7 +133,7 @@ export async function restoreCommand(target?: "frontend" | "backend" | "docs", o
       }
 
       if (!target || target === "docs") {
-            const pnpmArgs = ["install"];
+            const pnpmArgs = ["install", "--ignore-workspace"];
             if (opts?.frozen) pnpmArgs.push("--frozen-lockfile");
 
             const res = await executeWithTelemetry({
@@ -149,10 +174,13 @@ export async function depsCommand(target?: "frontend" | "backend" | "docs", opts
 
       if (!target || target === "backend") {
             console.log(chalk.green("  [Backend]"));
-            const moduleFlag = opts?.module
-                  ? ` "${join(config.paths.backend.modulesDir, opts.module, `${opts.module}.Application`, `${opts.module}.Application.csproj`)}"`
-                  : ` "${config.paths.backend.solutionFile}"`;
-            const result = tryRun(`dotnet list${moduleFlag} package`, { cwd: config.paths.backend.root });
+            const targetPath = opts?.module
+                  ? (() => {
+                        const mod = assertSafeName(opts.module!, "module name");
+                        return join(config.paths.backend.modulesDir, mod, `${mod}.Application`, `${mod}.Application.csproj`);
+                  })()
+                  : config.paths.backend.solutionFile;
+            const result = tryRunFile("dotnet", ["list", targetPath, "package"], { cwd: config.paths.backend.root });
             console.log(result.output);
       }
 }
@@ -264,7 +292,7 @@ export async function releaseCommand(type: "patch" | "minor" | "major", opts?: {
 // ── Health ──
 
 export async function healthCommand(url?: string, opts?: { ready?: boolean; watch?: boolean; json?: boolean }): Promise<void> {
-      const baseUrl = url ?? "http://localhost:5000";
+      const baseUrl = url ?? "http://localhost:5035";
       const endpoint = opts?.ready ? "/health/ready" : "/health";
       const fullUrl = `${baseUrl}${endpoint}`;
 
@@ -310,9 +338,17 @@ export async function logsCommand(source: "backend" | "docker", service?: string
       const config = loadConfig();
 
       if (source === "docker") {
-            const svc = service ? ` ${service}` : "";
-            const sinceFlag = opts?.since ? ` --since ${opts.since}` : "";
-            run(`docker compose logs -f${sinceFlag}${svc}`, { cwd: config.rootDir, stdio: "inherit" });
+            const dockerArgs = ["compose", "logs", "-f"];
+            if (opts?.since) {
+                  if (!/^[A-Za-z0-9.:+-]+$/.test(opts.since)) {
+                        throw new Error(`Invalid --since value "${opts.since}": contains disallowed characters.`);
+                  }
+                  dockerArgs.push("--since", opts.since);
+            }
+            if (service) {
+                  dockerArgs.push(assertSafeName(service, "docker service"));
+            }
+            runFile("docker", dockerArgs, { cwd: config.rootDir, stdio: "inherit" });
       } else {
             // Backend Serilog file log
             const logDir = join(config.paths.backend.hostDir, "logs");

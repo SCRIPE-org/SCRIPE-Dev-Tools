@@ -23,11 +23,17 @@ import { renderScorecard } from "../ui/engine/scorecard.js";
 import {
   type Violation,
   type ArchReport,
+  type FrontendScanContext,
+  buildFrontendRouteOwnershipMap,
   calculateScore,
-  discoverFrontendModules, scanFrontendFeature,
-  discoverBackendModules,  scanBackendModule,
+  discoverFrontendModules, scanFrontendFeature, scanFrontendNamingGovernance,
+  discoverBackendModules,  scanBackendModule, scanBackendNamingGovernance,
   scanMobileApp,
 } from "./arch-check-scanner.js";
+import {
+  scanBackendSecurityGates,
+  scanFrontendSecurityGates,
+} from "./arch-check-security-rules.js";
 
 interface ArchCheckCliOpts {
   target?: string;
@@ -246,10 +252,49 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
   const allViolations: Violation[] = [];
   const moduleScores: ArchReport["modules"] = [];
 
+  const seenViolationKeys = new Set<string>();
+  const pushDeduped = (bucket: Violation[], items: Violation[]) => {
+    for (const v of items) {
+      const normFile = v.file ? resolve(v.file).replace(/\\/g, "/").toLowerCase() : "";
+      const key = `${v.rule}|${normFile}|${v.line ?? 0}|${v.actual ?? ""}`;
+      if (seenViolationKeys.has(key)) continue;
+      seenViolationKeys.add(key);
+      bucket.push(v);
+    }
+  };
+  const appendExtraScores = (extra: Violation[], targetType: "frontend" | "backend") => {
+    if (extra.length === 0) return;
+    const grouped = new Map<string, Violation[]>();
+    for (const v of extra) {
+      const list = grouped.get(v.module) ?? [];
+      list.push(v);
+      grouped.set(v.module, list);
+    }
+    for (const [modKey, items] of grouped.entries()) {
+      const s = calculateScore(items);
+      const c = items.filter(v => v.severity === "critical").length;
+      const w = items.filter(v => v.severity === "warning").length;
+      const i = items.filter(v => v.severity === "info").length;
+      moduleScores.push({
+        module: modKey,
+        target: targetType,
+        score: s,
+        criticalCount: c,
+        warningCount: w,
+        infoCount: i,
+        featureScores: [{ feature: modKey, score: s, criticalCount: c, warningCount: w, infoCount: i }],
+      });
+    }
+  };
+  const rulesFilter = opts.rules?.length ? opts.rules.flatMap(r => r.split(",")) : null;
+
   try {
     // ── Frontend Scan ──
     if (target === "all" || target === "frontend") {
       const frontendModules = discoverFrontendModules(config.paths.frontend.root);
+      const frontendContext: FrontendScanContext = {
+        routeOwnershipMap: buildFrontendRouteOwnershipMap(config.paths.frontend.root, frontendModules),
+      };
       for (const mod of frontendModules) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => mod.module.toLowerCase().includes(e.toLowerCase()))) continue;
@@ -258,12 +303,11 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         const featureScores: ArchReport["modules"][0]["featureScores"] = [];
 
         for (const feat of mod.features) {
-          let fv = scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth, feat.moduleRoot);
-          if (opts.rules?.length) {
-            const rulesFilter = opts.rules.flatMap(r => r.split(","));
+          let fv = scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth, feat.moduleRoot, frontendContext);
+          if (rulesFilter) {
             fv = fv.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
           }
-          modViolations.push(...fv);
+          pushDeduped(modViolations, fv);
           featureScores.push({
             feature: feat.name,
             score: calculateScore(fv),
@@ -283,6 +327,26 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
           featureScores,
         });
       }
+
+      let feNaming = scanFrontendNamingGovernance(config.paths.frontend.root, {
+        includeModuleSrc: false,
+        modules: opts.module,
+        exclude: opts.exclude,
+      });
+      if (rulesFilter) {
+        feNaming = feNaming.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+      }
+      const feExtra: Violation[] = [];
+      pushDeduped(feExtra, feNaming);
+      if (!opts.module?.length && depth !== "quick") {
+        let feSec = scanFrontendSecurityGates(config.paths.frontend.root);
+        if (rulesFilter) {
+          feSec = feSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
+        pushDeduped(feExtra, feSec);
+      }
+      allViolations.push(...feExtra);
+      appendExtraScores(feExtra, "frontend");
     }
 
     // ── Backend Scan ──
@@ -294,18 +358,43 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         if (opts.module?.length  && !opts.module.some(m => modName.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => modName.toLowerCase().includes(e.toLowerCase()))) continue;
 
-        const mv = scanBackendModule(modulesDir, modName, depth, scripeRoot);
-        allViolations.push(...mv);
-        const s = calculateScore(mv);
-        const c = mv.filter(v => v.severity === "critical").length;
-        const w = mv.filter(v => v.severity === "warning").length;
-        const i = mv.filter(v => v.severity === "info").length;
+        let mv = scanBackendModule(modulesDir, modName, depth, scripeRoot);
+        if (rulesFilter) {
+          mv = mv.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
+        const dedupedMv: Violation[] = [];
+        pushDeduped(dedupedMv, mv);
+        allViolations.push(...dedupedMv);
+        const s = calculateScore(dedupedMv);
+        const c = dedupedMv.filter(v => v.severity === "critical").length;
+        const w = dedupedMv.filter(v => v.severity === "warning").length;
+        const i = dedupedMv.filter(v => v.severity === "info").length;
         moduleScores.push({
           module: modName, target: "backend", score: s,
           criticalCount: c, warningCount: w, infoCount: i,
           featureScores: [{ feature: modName, score: s, criticalCount: c, warningCount: w, infoCount: i }],
         });
       }
+
+      let beNaming = scanBackendNamingGovernance(config.paths.backend.root, {
+        includeModules: false,
+        modules: opts.module,
+        exclude: opts.exclude,
+      });
+      if (rulesFilter) {
+        beNaming = beNaming.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+      }
+      const beExtra: Violation[] = [];
+      pushDeduped(beExtra, beNaming);
+      if (!opts.module?.length && depth !== "quick") {
+        let beSec = scanBackendSecurityGates(config.paths.backend.root);
+        if (rulesFilter) {
+          beSec = beSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
+        pushDeduped(beExtra, beSec);
+      }
+      allViolations.push(...beExtra);
+      appendExtraScores(beExtra, "backend");
     }
 
     // ── Mobile Scan (SCRIPE-Coach-App) ──

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * SCRIPE CLI v5.0 — Enterprise Platform Management
+ * SCRIPE CLI v5.1 — Enterprise Platform Management
  *
  * 176 commands across 11 categories.
  * Architecture: Each category has its own registrar in src/registrars/.
@@ -28,6 +28,7 @@ import { undoCommand } from "../src/commands/undo.js";
 import { skillFindCommand, skillListCommand } from "../src/commands/skill.js";
 import { findProjectRoot } from "../src/config/scripe-config.js";
 import { isJournaledCommand, startJournal } from "../src/utils/journal.js";
+import { applyGlobalProgramOptions, mergeCommandOptions } from "../src/utils/command-options.js";
 
 import {
   getActiveTheme,
@@ -64,18 +65,12 @@ const program = new Command();
 program
   .name("scripe")
   .description(
-    chalk.bold("🚀 SCRIPE CLI v5.0") +
+    chalk.bold("🚀 SCRIPE CLI v5.1") +
     ` — Enterprise platform management (${totalCommands} commands)`
   )
-  .version("5.0.0")
-  .option("--show-errors", "Display detailed diagnostic boxes and exception traces on failure")
-  .option("--no-warnings", "Suppress warning diagnostic callout boxes")
-  .option("--no-errors", "Suppress error diagnostic callout boxes")
-  .option("--no-summary", "Suppress executive audit scorecard")
-  .option("-q, --quiet", "Quiet mode (suppress warnings and summaries)")
-  .option("-v, --verbose", "Enable verbose telemetry and output streams")
-  .option("-y, --confirm", "Bypass interactive confirmation prompts")
-  .option("--force", "Force execution without interactive confirmation prompts");
+  .version("5.1.0");
+
+applyGlobalProgramOptions(program);
 
 // ── Universal Pre-Action Hook: Centered Hero Banner & Execution Context Card ──
 program.hook("preAction", (_thisCommand, actionCommand) => {
@@ -148,7 +143,7 @@ program.command("undo").description("Revert the most recent generator/scaffold r
   .option("--id <id>", "Undo a specific journal entry")
   .option("--dry-run", "Show what would be reverted")
   .option("--force", "Also revert files that were edited after generation")
-  .action((opts) => undoCommand(opts));
+  .action((opts, command: Command) => undoCommand(mergeCommandOptions(opts, command)));
 
 const skillCmd = program.command("skill").description("SCRIPE Skills & Capabilities discovery engine");
 skillCmd.command("find <query>")

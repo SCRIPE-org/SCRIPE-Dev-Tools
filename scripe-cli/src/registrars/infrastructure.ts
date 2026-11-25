@@ -9,6 +9,14 @@ import { benchmarkCommand, changelogCommand, publishCommand, initContributorComm
 import { graphCommand, statsCommand, diffCommand, inspectCommand, unusedCommand, complexityCommand, coverageMergeCommand, searchCommand, openCommand } from "../commands/architecture.js";
 import { configShowCommand, configGetCommand, configSetCommand, configResetCommand } from "../commands/config.js";
 import { archCheckCommand } from "../commands/arch-check.js";
+import {
+  astraflowInstallCommand, astraflowUpdateCommand, astraflowUninstallCommand, astraflowStatusCommand,
+  astraflowVersionsCommand, astraflowPassthroughCommand, astraflowRawCommand,
+} from "../commands/astraflow.js";
+import {
+  astraflowBaselineCommand, astraflowBaselinesCommand, astraflowCompareCommand,
+  astraflowExportCommand, astraflowDoctorCommand,
+} from "../commands/astraflow-workflows.js";
 
 export function registerInfraCommands(program: Command): void {
   // ── Docker ──
@@ -43,6 +51,97 @@ export function registerInfraCommands(program: Command): void {
     .option("--json", "JSON output")
     .action((opts) => dockerStatusCommand(opts));
 
+  // ── AstraFlow (manages and calls the AstraFlow.Cli dotnet tool) ──
+  const astraflow = program.command("astraflow").description("Install, manage and call the AstraFlow CLI (inspect, validate, report, diff, graph, scan)");
+  astraflow.command("install").description("Install AstraFlow.Cli (version pinned in Directory.Packages.props by default)")
+    .option("--tool-version <v>", "Install a specific version instead of the pinned one")
+    .option("--dry-run", "Show command only")
+    .action((opts) => astraflowInstallCommand(opts));
+  astraflow.command("update").description("Update AstraFlow.Cli to the pinned (or given) version")
+    .option("--tool-version <v>", "Target version")
+    .option("--dry-run", "Show command only")
+    .action((opts) => astraflowUpdateCommand(opts));
+  astraflow.command("uninstall").description("Uninstall AstraFlow.Cli")
+    .option("--dry-run", "Show command only")
+    .action((opts) => astraflowUninstallCommand(opts));
+  astraflow.command("status").description("Show installed vs pinned AstraFlow CLI version")
+    .option("--json", "JSON output")
+    .action((opts) => astraflowStatusCommand(opts));
+  astraflow.command("versions").description("List the pinned AstraFlow package family versions")
+    .option("--json", "JSON output")
+    .action((opts) => astraflowVersionsCommand(opts));
+  astraflow.command("inspect").description("Inspect handlers, notifications, mappings or projections")
+    .argument("[target...]", "handlers|notifications|mappings|projections and/or a path (default: SCRIPE-Backend)")
+    .option("--detail", "Include detailed rows")
+    .option("-o, --output <fmt>", "json | markdown | sarif | text")
+    .option("--dry-run", "Show command only")
+    .option("--out <file>", "Save the output to a file")
+    .action((target, opts) => astraflowPassthroughCommand("inspect", target ?? [], opts));
+  astraflow.command("validate").description("Validate AstraFlow registrations and mapping plans")
+    .argument("[path...]", "Path to analyze (default: SCRIPE-Backend)")
+    .option("-o, --output <fmt>", "json | markdown | sarif | text")
+    .option("--dry-run", "Show command only")
+    .option("--out <file>", "Save the output to a file")
+    .action((path, opts) => astraflowPassthroughCommand("validate", path ?? [], opts));
+  astraflow.command("report").description("Generate a full AstraFlow report")
+    .argument("[path...]", "Path to analyze (default: SCRIPE-Backend)")
+    .option("-o, --output <fmt>", "json | markdown | sarif | text")
+    .option("--dry-run", "Show command only")
+    .option("--out <file>", "Save the output to a file")
+    .action((path, opts) => astraflowPassthroughCommand("report", path ?? [], opts));
+  astraflow.command("diff").description("Diff two AstraFlow JSON reports")
+    .argument("<before>", "Earlier report (json)")
+    .argument("<after>", "Later report (json)")
+    .option("-o, --output <fmt>", "json | markdown | text")
+    .option("--dry-run", "Show command only")
+    .option("--out <file>", "Save the output to a file")
+    .action((before, after, opts) => astraflowPassthroughCommand("diff", [before, after], opts));
+  astraflow.command("graph").description("Export the handler/mapping graph")
+    .argument("[path...]", "Path to analyze (default: SCRIPE-Backend)")
+    .option("-f, --format <format>", "Graph output format (mermaid, dot, canvas-json)")
+    .option("--style <style>", "Graph layout style (relational, pipeline, events)")
+    .option("--group-by <groupBy>", "Cluster grouping (module, feature)")
+    .option("-o, --output-file <file>", "Save graph output to file")
+    .option("--direction <dir>", "TB | LR")
+    .option("--cluster", "Cluster nodes by module")
+    .option("--dry-run", "Show command only")
+    .option("--out <file>", "Save the output to a file")
+    .action((path, opts) => astraflowPassthroughCommand("graph", path ?? [], opts));
+  astraflow.command("scan").description("Scan for MediatR / AutoMapper usage that can migrate to AstraFlow")
+    .argument("[path...]", "Path to analyze (default: SCRIPE-Backend)")
+    .option("-o, --output <fmt>", "json | markdown | text")
+    .option("--dry-run", "Show command only")
+    .option("--out <file>", "Save the output to a file")
+    .action((path, opts) => astraflowPassthroughCommand("scan", path ?? [], opts));
+  astraflow.command("baseline").description("Save a JSON report as a named baseline (.scripe/astraflow/baselines)")
+    .argument("[name]", "Baseline name (default: baseline)")
+    .argument("[path]", "Path to analyze (default: SCRIPE-Backend)")
+    .option("--json", "JSON output")
+    .action((name, path, opts) => astraflowBaselineCommand(name, path, opts));
+  astraflow.command("baselines").description("List saved baselines")
+    .option("--json", "JSON output")
+    .action((opts) => astraflowBaselinesCommand(opts));
+  astraflow.command("compare").description("Report now and diff against a saved baseline")
+    .argument("[name]", "Baseline name (default: baseline)")
+    .argument("[path]", "Path to analyze (default: SCRIPE-Backend)")
+    .option("-o, --output <fmt>", "json | markdown | text (default: summary)")
+    .option("--fail-on-change", "Exit 1 when anything was added or removed (CI gate)")
+    .option("--json", "JSON output")
+    .action((name, path, opts) => astraflowCompareCommand(name, path, opts));
+  astraflow.command("export").description("Write every report format, both graph formats, scan and validate to a folder")
+    .argument("[path]", "Path to analyze (default: SCRIPE-Backend)")
+    .option("--out <dir>", "Output folder (default: reports/astraflow/<timestamp>)")
+    .option("--json", "JSON output")
+    .action((path, opts) => astraflowExportCommand(path, opts));
+  astraflow.command("doctor").description("Check the CLI, package family lockstep, central package management and generator isolation")
+    .option("--json", "JSON output")
+    .action((opts) => astraflowDoctorCommand(opts));
+  astraflow.command("run").description("Run any raw AstraFlow CLI command: scripe astraflow run -- <args>")
+    .argument("<args...>", "Raw arguments forwarded to astraflow")
+    .allowUnknownOption()
+    .option("--dry-run", "Show command only")
+    .action((args, opts) => astraflowRawCommand(args, opts));
+
   // ── Release ──
   program.command("release").description("Version bump + changelog + git tag")
     .argument("<type>", "patch | minor | major")
@@ -53,7 +152,7 @@ export function registerInfraCommands(program: Command): void {
 
   // ── Monitoring ──
   program.command("health").description("Check application health endpoints")
-    .argument("[url]", "Base URL (default: http://localhost:5000)")
+    .argument("[url]", "Base URL (default: http://localhost:5035)")
     .option("--ready", "Check /health/ready (readiness probe)")
     .option("--watch", "Poll every 5s with live status")
     .option("--json", "JSON output")

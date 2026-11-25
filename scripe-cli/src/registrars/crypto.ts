@@ -6,6 +6,7 @@
  */
 
 import type { Command } from "commander";
+import { mergeCommandOptions } from "../utils/command-options.js";
 import {
   cryptoStatusCommand,
   cryptoRotateCommand,
@@ -61,10 +62,24 @@ export function registerCryptoCommands(program: Command): void {
     .command("revoke")
     .description("Emergency revocation of a compromised tenant key version")
     .requiredOption("-t, --tenant <tenantCode>", "Tenant unique code")
-    .requiredOption("-v, --version <version>", "Key version number to revoke", (val) => parseInt(val, 10))
+    .option("-v, --version <version>", "Key version number to revoke", (val) => parseInt(val, 10))
+    .option("-k, --key-version <version>", "Key version number to revoke (alias for -v)", (val) => parseInt(val, 10))
     .option("-e, --env <env>", "Target environment")
     .option("--confirm", "Confirm irreversible key revocation")
-    .action((opts) => cryptoRevokeCommand(opts));
+    .action((rawOpts, command: Command) => {
+      const opts = mergeCommandOptions(rawOpts, command) as {
+        tenant: string;
+        version?: number;
+        keyVersion?: number;
+        env?: string;
+        confirm?: boolean;
+      };
+      return cryptoRevokeCommand({
+        tenant: opts.tenant,
+        version: (opts.keyVersion ?? opts.version) as number,
+        confirm: opts.confirm,
+      });
+    });
 
   crypto
     .command("all")

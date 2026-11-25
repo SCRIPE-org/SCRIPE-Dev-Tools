@@ -71,6 +71,28 @@ public sealed class {{module.name}}PermissionProvider : IModulePermissionProvide
                 Category: "{{module.name}} Management",
                 RequiredModule: "{{module.name}}"
             ),
+            {{#if dataExchange}}
+            new(
+                Resource: "{{entity.kebabNamePlural}}",
+                Action: "import",
+                DescriptionEn: "Import {{entity.camelNamePlural}} from Excel or CSV via Data Exchange.",
+                DescriptionAr: "استيراد {{entity.namePlural}} من ملف إكسل أو CSV عبر تبادل البيانات.",
+                NameEn: "Import {{entity.namePlural}}",
+                NameAr: "استيراد {{entity.namePlural}}",
+                Category: "{{module.name}} Management",
+                RequiredModule: "{{module.name}}"
+            ),
+            new(
+                Resource: "{{entity.kebabNamePlural}}",
+                Action: "export",
+                DescriptionEn: "Export {{entity.camelNamePlural}} to Excel or CSV via Data Exchange.",
+                DescriptionAr: "تصدير {{entity.namePlural}} إلى ملف إكسل أو CSV عبر تبادل البيانات.",
+                NameEn: "Export {{entity.namePlural}}",
+                NameAr: "تصدير {{entity.namePlural}}",
+                Category: "{{module.name}} Management",
+                RequiredModule: "{{module.name}}"
+            ),
+            {{/if}}
             {{/if}}
         }.AsReadOnly();
 }

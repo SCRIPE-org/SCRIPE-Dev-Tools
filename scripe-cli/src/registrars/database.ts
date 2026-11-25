@@ -4,8 +4,9 @@
 //            db history, db generate-seed, db anonymize, db export, db import
 
 import type { Command } from "commander";
+import { mergeCommandOptions } from "../utils/command-options.js";
 import { dbAddMigrationCommand, dbUpdateCommand, dbRemoveMigrationCommand, dbUpdateAllCommand, dbDiffCommand } from "../commands/db.js";
-import { dbSeedCommand, dbResetCommand, dbStatusCommand } from "../commands/db-lifecycle.js";
+import { dbSeedCommand, dbReseedCommand, dbResetCommand, dbStatusCommand } from "../commands/db-lifecycle.js";
 import { dbBackupCommand, dbRestoreCommand } from "../commands/db-backup-restore.js";
 import { dbListBackupsCommand, dbPruneBackupsCommand } from "../commands/db-backup-manage.js";
 import { dbCompareCommand, dbSnapshotCommand, dbHistoryCommand, dbGenerateSeedCommand, dbAnonymizeCommand, dbExportCommand, dbImportCommand } from "../commands/db-extended.js";
@@ -38,7 +39,8 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .option("--force", "Force removal; may roll back an applied migration in the configured database (destructive)")
     .option("--no-build", "Use existing build outputs and skip EF's project build")
-    .action(async (opts: Record<string, unknown>) => {
+    .action(async (rawOpts: Record<string, unknown>, command: Command) => {
+      const opts = mergeCommandOptions(rawOpts, command);
       await dbRemoveMigrationCommand(opts.module as string, opts.provider as string | undefined, opts.env as string | undefined, opts.force as boolean | undefined, opts.noBuild === true || opts.build === false);
     });
 
@@ -53,7 +55,8 @@ export function registerDatabaseCommands(program: Command): void {
     .option("--show-errors", "Display detailed diagnostic cards and stack traces for failed modules")
     .option("-v, --verbose", "Enable verbose error logs and telemetry")
     .argument("[migration]", "Target migration name (optional)")
-    .action(async (migration: string | undefined, opts: Record<string, unknown>) => {
+    .action(async (migration: string | undefined, rawOpts: Record<string, unknown>, command: Command) => {
+      const opts = mergeCommandOptions(rawOpts, command);
       if (!opts.module && !opts.all) { console.error("Error: Either -m/--module or --all must be specified."); process.exit(1); }
       if (opts.module && opts.all) { console.error("Error: Cannot use both -m/--module and --all."); process.exit(1); }
       if (opts.all) {
@@ -80,18 +83,19 @@ export function registerDatabaseCommands(program: Command): void {
 
   db.command("seed").description("Run database seeders")
     .option("-m, --module <name>", "Module-specific seeders only")
-    .option("--dev", "Include DevSeeder (fake test data)")
-    .option("--reset", "Truncate tables first, then seed")
+    .option("--dev", "Include development/UAT seeders (non-production only)")
     .option("--dry-run", "Preview which seeders would run")
-    .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action((opts) => dbSeedCommand(opts));
+    .option("-e, --env <environment>", "Target environment (production, development, local, uat)")
+    .action((opts, command: Command) => dbSeedCommand(mergeCommandOptions(opts, command)));
 
-  db.command("reseed").description("Reseed database (truncate tables first, then seed)")
-    .option("-m, --module <name>", "Module-specific seeders only")
-    .option("--dev", "Include DevSeeder (fake test data)")
-    .option("--dry-run", "Preview which seeders would run")
-    .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action((opts) => dbSeedCommand({ ...opts, reset: true }));
+  db.command("reseed").description("Roll back module migrations, reapply schema, and reseed (destructive; non-production only)")
+    .option("-m, --module <name>", "Single module")
+    .option("--all", "All modules")
+    .option("--dev", "Include development/UAT seeders (non-production only)")
+    .option("--confirm", "Confirm destructive schema reset and reseed")
+    .option("--dry-run", "Preview steps")
+    .option("-e, --env <environment>", "Target environment (development, local, uat)")
+    .action((opts, command: Command) => dbReseedCommand(mergeCommandOptions(opts, command)));
 
   db.command("reset").description("Reset selected module migrations and seed data (destructive)")
     .option("-m, --module <name>", "Single module")
@@ -99,7 +103,7 @@ export function registerDatabaseCommands(program: Command): void {
     .option("--confirm", "Skip confirmation prompt")
     .option("--dry-run", "Preview steps")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action((opts) => dbResetCommand(opts));
+    .action((opts, command: Command) => dbResetCommand(mergeCommandOptions(opts, command)));
 
   db.command("status").description("Show migration status per module")
     .option("-m, --module <name>", "Single module")
@@ -130,13 +134,14 @@ export function registerDatabaseCommands(program: Command): void {
     .option("--dry-run", "Preview affected messages")
     .option("-e, --env <environment>", "Target environment")
     .action((opts) => outboxReplayCommand(opts));
-  outbox.command("purge").description("Purge processed outbox and inbox records older than retention threshold")
+  outbox.command("purge").description("Purge processed outbox and inbox records older than retention threshold (destructive)")
     .option("-m, --module <name>", "Specific module")
     .option("--all", "Purge across all modules")
     .option("--older-than <days>", "Retention days threshold (default: 7)", (v) => parseInt(v, 10))
+    .option("--confirm", "Confirm destructive purge")
     .option("--dry-run", "Preview records that would be purged")
     .option("-e, --env <environment>", "Target environment")
-    .action((opts) => outboxPurgeCommand(opts));
+    .action((opts, command: Command) => outboxPurgeCommand(mergeCommandOptions(opts, command)));
 
   db.command("backup").description("Backup database (real physical dump via pg_dump / sqlcmd)")
     .option("-m, --module <name>", "Single module")
@@ -154,7 +159,7 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .option("--confirm", "Skip safety prompt (required for Production)")
     .option("--dry-run", "Preview restore command")
-    .action((file, opts) => dbRestoreCommand(file, opts));
+    .action((file, opts, command: Command) => dbRestoreCommand(file, mergeCommandOptions(opts, command)));
 
   db.command("list-backups").description("List all available database backups and disk usage")
     .option("-o, --output <dir>", "Backups directory")
@@ -167,7 +172,7 @@ export function registerDatabaseCommands(program: Command): void {
     .option("--keep <count>", "Keep latest N backups and delete older ones")
     .option("--confirm", "Confirm deletion")
     .option("--dry-run", "Preview files to be deleted")
-    .action((opts) => dbPruneBackupsCommand(opts));
+    .action((opts, command: Command) => dbPruneBackupsCommand(mergeCommandOptions(opts, command)));
 
   db.command("snapshot").description("Point-in-time database backup snapshot")
     .option("-m, --module <name>", "Specific module")
@@ -178,7 +183,7 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-m, --module <name>", "Specific module")
     .action((opts) => dbHistoryCommand(opts));
 
-  db.command("generate-seed").description("Scaffold an empty seeder class template (does not read current DB rows)")
+  db.command("generate-seed").description("Scaffold a registered IModuleDevDataSeeder class template (does not read current DB rows)")
     .argument("<module>", "Module name")
     .argument("<entity>", "Entity name")
     .option("--dry-run", "Preview files")
@@ -216,11 +221,12 @@ export function registerDatabaseCommands(program: Command): void {
     .option("--dry-run", "Preview affected messages")
     .option("-e, --env <environment>", "Target environment")
     .action((opts) => outboxReplayCommand(opts));
-  topOutbox.command("purge").description("Purge processed outbox and inbox records older than retention threshold")
+  topOutbox.command("purge").description("Purge processed outbox and inbox records older than retention threshold (destructive)")
     .option("-m, --module <name>", "Specific module")
     .option("--all", "Purge across all modules")
     .option("--older-than <days>", "Retention days threshold (default: 7)", (v) => parseInt(v, 10))
+    .option("--confirm", "Confirm destructive purge")
     .option("--dry-run", "Preview records that would be purged")
     .option("-e, --env <environment>", "Target environment")
-    .action((opts) => outboxPurgeCommand(opts));
+    .action((opts, command: Command) => outboxPurgeCommand(mergeCommandOptions(opts, command)));
 }

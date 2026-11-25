@@ -114,10 +114,10 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
     id: "scripe-codegen",
     name: "SCRIPE Tactical DDD Codegen",
     domain: "Architecture & Tactical DDD",
-    description: "Generates tactical DDD primitives: domain events, AstraFlow CQRS handlers, Ardalis specs, FluentValidators, DTOs, and state machines.",
+    description: "Generates tactical DDD primitives: domain events, AstraFlow CQRS handlers, compile-time mappers, Ardalis specs, FluentValidators, DTOs, and state machines.",
     path: ".agents/skills/scripe-codegen/SKILL.md",
-    triggers: ["cqrs", "astraflow", "command", "query", "domain_event", "specification", "validator", "dto", "state_machine"],
-    keyCommands: ["scripe new-cqrs", "scripe new-event", "scripe new-spec", "scripe new-validator"],
+    triggers: ["cqrs", "astraflow", "command", "query", "domain_event", "specification", "validator", "dto", "state_machine", "mapper", "mapping"],
+    keyCommands: ["scripe new-cqrs", "scripe new-event", "scripe new-spec", "scripe new-validator", "scripe new-mapper"],
   },
   {
     id: "scripe-contracts-integration",
@@ -511,7 +511,21 @@ const INTENT_BOOST_RULES: IntentBoostRule[] = [
       "api-conventions": 45,
     },
   },
-  // 3. Clean Architecture boundary verification / arch-check
+  // 3. AstraFlow compile-time mapper generation
+  {
+    matches: (q, t) => t.has("mapper") || t.has("mapping") || q.includes("new-mapper"),
+    skillBoosts: {
+      "scripe-codegen": 180,
+      "scripe-backend": 60,
+    },
+    commandBoosts: {
+      "scripe new-mapper": 200,
+    },
+    ruleBoosts: {
+      "backend-architecture": 50,
+    },
+  },
+  // 4. Clean Architecture boundary verification / arch-check
   {
     matches: (q, t) =>
       q.includes("clean architecture") ||

@@ -77,3 +77,15 @@ test("Studio UI dev and production servers bind only to IPv4 loopback", () => {
   assert.match(uiPackage.scripts.dev, /--hostname\s+127\.0\.0\.1(?:\s|$)/);
   assert.match(uiPackage.scripts.start, /--hostname\s+127\.0\.0\.1(?:\s|$)/);
 });
+
+test("engine authentication middleware is mounted before the Studio API routes", () => {
+  const serverSource = readFileSync(new URL("../src/server.ts", import.meta.url), "utf-8");
+  const authenticationMount = serverSource.indexOf(
+    'app.use("/api", createEngineAuthenticationMiddleware(ENGINE_TOKEN));',
+  );
+  const apiRouteMount = serverSource.indexOf('app.use("/api", createRoutes(io, SCRIPE_ROOT));');
+
+  assert.notEqual(authenticationMount, -1, "the engine auth middleware must be mounted");
+  assert.notEqual(apiRouteMount, -1, "the Studio API routes must be mounted");
+  assert.ok(authenticationMount < apiRouteMount, "authentication must run before every API route");
+});

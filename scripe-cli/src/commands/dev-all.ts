@@ -9,12 +9,39 @@ import * as print from "../utils/printer.js";
 
 export interface DevAllOptions {
       docker?: boolean;
+      browser?: boolean;
       noBrowser?: boolean;
       env?: string;
       port?: string;
       backendPort?: string;
       frontendPort?: string;
       docsPort?: string;
+}
+
+export function buildDevAllLaunchSpecs(opts: DevAllOptions): {
+      beArgs: string[];
+      bePort?: string;
+      suppressBrowser: boolean;
+      feArgs: string[];
+      fePort: string;
+      docsArgs: string[];
+      docsPort: string;
+} {
+      const suppressBrowser = opts.browser === false || opts.noBrowser === true;
+      const bePort = opts.backendPort ? validatePortNumber(opts.backendPort, "--backend-port") : undefined;
+      const beArgs = ["watch", "run"];
+      if (bePort) {
+            beArgs.push("--urls", `http://localhost:${bePort}`);
+      }
+
+      const rawFePort = opts.frontendPort || opts.port;
+      const fePort = rawFePort ? validatePortNumber(rawFePort, "-p/--port/--frontend-port") : "3000";
+      const feArgs = rawFePort ? ["run", "dev", "--", "-p", fePort] : ["run", "dev"];
+
+      const docsPort = opts.docsPort ? validatePortNumber(opts.docsPort, "--docs-port") : "3002";
+      const docsArgs = opts.docsPort ? ["exec", "next", "dev", "-p", docsPort] : ["run", "dev"];
+
+      return { beArgs, bePort, suppressBrowser, feArgs, fePort, docsArgs, docsPort };
 }
 
 export async function devAllCommand(opts: DevAllOptions): Promise<void> {
@@ -26,6 +53,7 @@ export async function devAllCommand(opts: DevAllOptions): Promise<void> {
       print.header("Starting Development Servers", `[${resolved.label}]`);
 
       const children: ReturnType<typeof spawnPrefixed>[] = [];
+      const specs = buildDevAllLaunchSpecs(opts);
 
       // Optionally start Docker services first
       if (opts.docker) {
@@ -39,50 +67,35 @@ export async function devAllCommand(opts: DevAllOptions): Promise<void> {
       }
 
       // Start backend
-      const bePort = opts.backendPort ? validatePortNumber(opts.backendPort, "--backend-port") : undefined;
-      const beArgs = ["watch", "run"];
       const beEnv: Record<string, string> = { ...resolved.envVars };
-      if (bePort) {
-            beEnv.ASPNETCORE_URLS = `http://localhost:${bePort}`;
-            beEnv.ASPNETCORE_HTTP_PORTS = bePort;
-            beArgs.push("--urls", `http://localhost:${bePort}`);
+      if (specs.suppressBrowser) {
+            beEnv.DOTNET_WATCH_SUPPRESS_LAUNCH_BROWSER = "1";
       }
-      console.log(chalk.green(`  [BE] `) + chalk.dim(`dotnet watch run ${config.paths.backend.hostDir} [${resolved.label}]${bePort ? ` (Port ${bePort})` : ""}`));
+      if (specs.bePort) {
+            beEnv.ASPNETCORE_URLS = `http://localhost:${specs.bePort}`;
+            beEnv.ASPNETCORE_HTTP_PORTS = specs.bePort;
+      }
+      console.log(chalk.green(`  [BE] `) + chalk.dim(`dotnet watch run ${config.paths.backend.hostDir} [${resolved.label}]${specs.bePort ? ` (Port ${specs.bePort})` : ""}`));
       const backend = spawnPrefixed(
-            "dotnet", beArgs,
+            "dotnet", specs.beArgs,
             { cwd: config.paths.backend.hostDir, prefix: "BE", color: chalk.green, env: beEnv }
       );
       children.push(backend);
 
       // Start frontend
-      const rawFePort = opts.frontendPort || opts.port;
-      const fePort = rawFePort ? validatePortNumber(rawFePort, "-p/--port/--frontend-port") : "3000";
-      const feArgs = ["run", "dev"];
-      if (opts.noBrowser) feArgs.push("--", "--no-open");
-      if (rawFePort) {
-            if (!feArgs.includes("--")) feArgs.push("--");
-            feArgs.push("-p", fePort);
-      }
       const fePkgManager = "pnpm";
-      console.log(chalk.blue(`  [FE] `) + chalk.dim(`${fePkgManager} dev ${config.paths.frontend.root} (Port ${fePort})`));
+      console.log(chalk.blue(`  [FE] `) + chalk.dim(`${fePkgManager} dev ${config.paths.frontend.root} (Port ${specs.fePort})`));
       const frontend = spawnPrefixed(
-            fePkgManager, feArgs,
-            { cwd: config.paths.frontend.root, prefix: "FE", color: chalk.blue, env: { ...process.env, PORT: fePort } as Record<string, string> }
+            fePkgManager, specs.feArgs,
+            { cwd: config.paths.frontend.root, prefix: "FE", color: chalk.blue, env: { ...process.env, PORT: specs.fePort } as Record<string, string> }
       );
       children.push(frontend);
 
       // Start docs portal
-      const docsPort = opts.docsPort ? validatePortNumber(opts.docsPort, "--docs-port") : "3002";
-      const docsArgs = ["run", "dev"];
-      if (opts.noBrowser) docsArgs.push("--", "--no-open");
-      if (opts.docsPort) {
-            if (!docsArgs.includes("--")) docsArgs.push("--");
-            docsArgs.push("-p", docsPort);
-      }
-      console.log(chalk.cyan(`  [DOCS] `) + chalk.dim(`pnpm dev ${config.paths.docs.root} (Port ${docsPort})`));
+      console.log(chalk.cyan(`  [DOCS] `) + chalk.dim(`pnpm dev ${config.paths.docs.root} (Port ${specs.docsPort})`));
       const docs = spawnPrefixed(
-            "pnpm", docsArgs,
-            { cwd: config.paths.docs.root, prefix: "DOCS", color: chalk.cyan, env: { ...process.env, PORT: docsPort } as Record<string, string> }
+            "pnpm", specs.docsArgs,
+            { cwd: config.paths.docs.root, prefix: "DOCS", color: chalk.cyan, env: { ...process.env, PORT: specs.docsPort } as Record<string, string> }
       );
       children.push(docs);
 

@@ -74,5 +74,75 @@ describe("scripe new-cqrs: AstraFlow & Result Pattern Generator", () => {
     expect(result.handlerContent).toContain("/// <summary>");
     expect(result.validatorContent).toContain("/// <summary>");
   });
+
+  it("emits IIdempotentCommand and IdempotencyContext.ResolveAmbientKey by default for mutating commands", async () => {
+    const result = await newCqrsCommand("Venue", "CreateCourt", {
+      type: "command",
+      properties: "Name:string",
+      returns: "Guid",
+      dryRun: true,
+    });
+
+    expect(result.requestContent).toContain("IIdempotentCommand");
+    expect(result.requestContent).toContain("public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);");
+    expect(result.validatorContent).toContain("RuleFor(x => x.IdempotencyKey)");
+    expect(result.validatorContent).toContain("MaximumLength(IdempotencyConstants.MaxKeyLength)");
+  });
+
+  it("supports --naturally-idempotent with valid reason and rejects reason under 10 chars", async () => {
+    const valid = await newCqrsCommand("Venue", "ArchiveCourt", {
+      type: "command",
+      properties: "CourtId:Guid",
+      returns: "void",
+      naturallyIdempotent: "Natural idempotency: archive operation is idempotent state transition",
+      dryRun: true,
+    });
+
+    expect(valid.requestContent).toContain('[NaturallyIdempotent("Natural idempotency: archive operation is idempotent state transition")]');
+    expect(valid.requestContent).not.toContain("IIdempotentCommand");
+
+    await expect(
+      newCqrsCommand("Venue", "ArchiveCourt", {
+        type: "command",
+        properties: "CourtId:Guid",
+        returns: "void",
+        naturallyIdempotent: "short",
+        dryRun: true,
+      })
+    ).rejects.toThrow("at least 10 characters");
+
+    await expect(
+      newCqrsCommand("Venue", "ArchiveCourt", {
+        type: "command",
+        properties: "CourtId:Guid",
+        returns: "void",
+        naturallyIdempotent: "",
+        dryRun: true,
+      })
+    ).rejects.toThrow("at least 10 characters");
+  });
+
+  it("supports --exempt with valid reason and rejects reason under 10 chars", async () => {
+    const valid = await newCqrsCommand("Venue", "EmitTelemetry", {
+      type: "command",
+      properties: "MetricName:string",
+      returns: "void",
+      exempt: "High-throughput append-only telemetry metric",
+      dryRun: true,
+    });
+
+    expect(valid.requestContent).toContain('[IdempotencyExempt("High-throughput append-only telemetry metric")]');
+    expect(valid.requestContent).not.toContain("IIdempotentCommand");
+
+    await expect(
+      newCqrsCommand("Venue", "EmitTelemetry", {
+        type: "command",
+        properties: "MetricName:string",
+        returns: "void",
+        exempt: "too brief",
+        dryRun: true,
+      })
+    ).rejects.toThrow("at least 10 characters");
+  });
 });
 

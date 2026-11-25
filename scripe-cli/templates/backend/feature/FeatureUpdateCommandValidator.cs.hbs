@@ -1,3 +1,4 @@
+using Core.Application.Idempotency;
 using FluentValidation;
 
 namespace {{module.name}}.Application.Commands;
@@ -103,5 +104,10 @@ public sealed class Update{{entity.name}}CommandValidator : AbstractValidator<Up
 {{/unless}}
 {{/each}}
 {{/if}}
+        When(v => !string.IsNullOrEmpty(v.IdempotencyKey), () =>
+        {
+            RuleFor(v => v.IdempotencyKey)
+                .MaximumLength(IdempotencyConstants.MaxKeyLength);
+        });
     }
 }
