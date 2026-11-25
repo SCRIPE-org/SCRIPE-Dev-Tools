@@ -21,7 +21,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "handlebars": "^4.7.8",
+    "handlebars": "^4.7.10",
     "pluralize": "^8.0.0",
     "zod": "^3.24.2"
   },
