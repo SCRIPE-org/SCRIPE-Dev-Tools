@@ -89,6 +89,7 @@ export interface EnterpriseToggles {
   optimisticConcurrency?: boolean;
   distributedLock?: boolean;
   idempotencyKey?: boolean;
+  dataExchange?: boolean;
 }
 
 export interface StateTransition {
@@ -184,6 +185,7 @@ export const DEFAULT_ENTERPRISE: EnterpriseToggles = {
   // Idempotency is command-specific and requires module-owned receipt and
   // fingerprint policy; never opt every generated entity in by default.
   idempotencyKey: false,
+  dataExchange: false,
 };
 
 export const DEFAULT_SECURITY_POLICY: SecurityGovernanceDef = {
@@ -742,6 +744,12 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
           multiTenant: e.enterprise.multiTenant !== false,
           outbox: e.enterprise.outbox !== false,
           optimisticConcurrency: Boolean(e.enterprise.optimisticConcurrency),
+          dataExchange:
+            !/^(tenant|tenants)$/i.test(e.name) &&
+            !/^tenants$/i.test(m.module) &&
+            e.enterprise.multiTenant !== false
+              ? Boolean(e.enterprise.dataExchange)
+              : false,
           gdprRetention: e.securityPolicy?.retentionDays
             ? {
                 days: e.securityPolicy.retentionDays,
@@ -920,6 +928,11 @@ export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
         optimisticConcurrency: Boolean(e.enterprise?.optimisticConcurrency),
         distributedLock: Boolean(e.security?.distributedLock),
         idempotencyKey: Boolean(e.security?.idempotent),
+        dataExchange:
+          e.enterprise?.dataExchange === true ||
+          (typeof e.enterprise?.dataExchange === "object" &&
+            e.enterprise.dataExchange !== null &&
+            (e.enterprise.dataExchange as { enabled?: boolean }).enabled !== false),
       },
       stateMachine: e.stateMachine,
       compositeIndexes: (e.indexes || []).map((ix, idx) => ({

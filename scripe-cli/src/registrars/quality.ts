@@ -2,6 +2,7 @@
 // Registers: test, lint, format, check, analyze, e2e, storybook, packages, deps
 
 import type { Command } from "commander";
+import { mergeCommandOptions } from "../utils/command-options.js";
 import { lintCommand, formatCommand } from "../commands/code-quality.js";
 import { checkCommand } from "../commands/check.js";
 import { runTestsCommand } from "../commands/run-tests.js";
@@ -26,7 +27,10 @@ export function registerQualityCommands(program: Command): void {
     .option("--coverage", "With coverage report")
     .option("--watch", "Watch mode")
     .option("--verbose", "Verbose output")
-    .action((target, opts) => runTestsCommand(opts.all ? "all" : target, opts));
+    .action((target, rawOpts, command: Command) => {
+      const opts = mergeCommandOptions(rawOpts, command);
+      return runTestsCommand(opts.all ? "all" : target, opts);
+    });
 
   program.command("lint").description("Lint code (oxlint for TypeScript, Roslynator for C#)")
     .argument("[target]", "frontend | backend | docs (default: all)")
@@ -66,7 +70,8 @@ export function registerQualityCommands(program: Command): void {
     .option("--ui", "Playwright UI mode")
     .option("--debug", "Step-by-step debug")
     .option("--update-snapshots", "Update visual baselines")
-    .action((suite, opts) => e2eCommand(suite, opts));
+    .option("--project <browser>", "Playwright browser project (e.g. chromium)")
+    .action((suite, rawOpts, command: Command) => e2eCommand(suite, mergeCommandOptions(rawOpts, command)));
 
   // ── Packages ──
   program.command("add").alias("add-pkg").description("Add packages to frontend, backend, or CLI")

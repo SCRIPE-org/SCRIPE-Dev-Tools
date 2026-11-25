@@ -11,9 +11,20 @@
 import chalk from "chalk";
 import { findProjectRoot } from "../config/scripe-config.js";
 import { log } from "../utils/logger.js";
-import { applyUndo, listJournals, planUndo } from "../utils/journal.js";
+import { applyUndo, assertSafeJournalId, listJournals, planUndo } from "../utils/journal.js";
 
 export async function undoCommand(opts: { list?: boolean; id?: string; dryRun?: boolean; force?: boolean }): Promise<void> {
+      if (opts.id !== undefined) {
+            try {
+                  assertSafeJournalId(opts.id);
+            } catch (err: any) {
+                  log.error(err?.message ?? `Invalid journal id '${opts.id}'.`);
+                  process.exitCode = 1;
+                  process.exit(1);
+                  return;
+            }
+      }
+
       const { rootDir } = findProjectRoot();
       const journals = listJournals(rootDir);
 

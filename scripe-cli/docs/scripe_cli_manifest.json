@@ -1,7 +1,7 @@
 {
   "version": "5.1.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-11-09T14:01:51.739Z",
+  "generatedAt": "2026-11-19T12:28:58.291Z",
   "totalNamespaces": 106,
   "totalLeafCommands": 193,
   "tierCounts": {
@@ -506,9 +506,35 @@
       ],
       "options": [
         {
-          "flags": "--format <fmt>",
+          "flags": "-f, --format <format>",
+          "short": "-f",
           "long": "--format",
-          "description": "mermaid | dot",
+          "description": "Graph output format (mermaid, dot, canvas-json)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--style <style>",
+          "long": "--style",
+          "description": "Graph layout style (relational, pipeline, events)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--group-by <groupBy>",
+          "long": "--group-by",
+          "description": "Cluster grouping (module, feature)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "-o, --output-file <file>",
+          "short": "-o",
+          "long": "--output-file",
+          "description": "Save graph output to file",
           "required": true,
           "optional": false,
           "bool": false
@@ -1122,10 +1148,43 @@
       "name": "cli",
       "fullName": "scripe build cli",
       "namespace": "build",
-      "description": "Rebuild CLI from source",
+      "description": "Rebuild CLI from source (or self-update dependencies and link)",
       "aliases": [],
       "arguments": [],
-      "options": [],
+      "options": [
+        {
+          "flags": "--update",
+          "long": "--update",
+          "description": "Perform full self-update (bundle templates, sanitize deps, build, link, and verify)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--clean",
+          "long": "--clean",
+          "description": "Perform clean reinstall by purging existing node_modules",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--pull",
+          "long": "--pull",
+          "description": "Pull latest git changes before updating",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--studio",
+          "long": "--studio",
+          "description": "Also install dependencies and build SCRIPE Studio",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
       "safetyTier": "OPERATIONAL_MUTATING",
       "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
@@ -1673,6 +1732,15 @@
           "bool": false
         },
         {
+          "flags": "-k, --key-version <version>",
+          "short": "-k",
+          "long": "--key-version",
+          "description": "Key version number to revoke (alias for -v)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
           "flags": "-e, --env <env>",
           "short": "-e",
           "long": "--env",
@@ -2177,7 +2245,7 @@
       "name": "generate-seed",
       "fullName": "scripe db generate-seed",
       "namespace": "db",
-      "description": "Scaffold an empty seeder class template (does not read current DB rows)",
+      "description": "Scaffold a registered IModuleDevDataSeeder class template (does not read current DB rows)",
       "aliases": [],
       "arguments": [
         {
@@ -2305,7 +2373,7 @@
       "name": "purge",
       "fullName": "scripe db outbox purge",
       "namespace": "db outbox",
-      "description": "Purge processed outbox and inbox records older than retention threshold",
+      "description": "Purge processed outbox and inbox records older than retention threshold (destructive)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -2335,6 +2403,14 @@
           "bool": false
         },
         {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive purge",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview records that would be purged",
@@ -2355,7 +2431,7 @@
       "safetyTier": "DESTRUCTIVE",
       "implementationStatus": "DOCUMENTED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Database"
     },
     {
@@ -2587,7 +2663,7 @@
       "name": "reseed",
       "fullName": "scripe db reseed",
       "namespace": "db",
-      "description": "Reseed database (truncate tables first, then seed)",
+      "description": "Roll back module migrations, reapply schema, and reseed (destructive; non-production only)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -2595,15 +2671,31 @@
           "flags": "-m, --module <name>",
           "short": "-m",
           "long": "--module",
-          "description": "Module-specific seeders only",
-          "required": true,
+          "description": "Single module",
+          "required": false,
           "optional": false,
           "bool": false
         },
         {
+          "flags": "--all",
+          "long": "--all",
+          "description": "All modules",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dev",
           "long": "--dev",
-          "description": "Include DevSeeder (fake test data)",
+          "description": "Include development/UAT seeders (non-production only)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive schema reset and reseed",
           "required": false,
           "optional": false,
           "bool": true
@@ -2611,7 +2703,7 @@
         {
           "flags": "--dry-run",
           "long": "--dry-run",
-          "description": "Preview which seeders would run",
+          "description": "Preview steps",
           "required": false,
           "optional": false,
           "bool": true
@@ -2620,16 +2712,16 @@
           "flags": "-e, --env <environment>",
           "short": "-e",
           "long": "--env",
-          "description": "Target environment (production, development, local)",
-          "required": true,
+          "description": "Target environment (development, local, uat)",
+          "required": false,
           "optional": false,
           "bool": false
         }
       ],
-      "safetyTier": "READ_ONLY",
-      "implementationStatus": "REGISTERED",
+      "safetyTier": "DESTRUCTIVE",
+      "implementationStatus": "TESTED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Database"
     },
     {
@@ -2762,22 +2854,14 @@
           "short": "-m",
           "long": "--module",
           "description": "Module-specific seeders only",
-          "required": true,
+          "required": false,
           "optional": false,
           "bool": false
         },
         {
           "flags": "--dev",
           "long": "--dev",
-          "description": "Include DevSeeder (fake test data)",
-          "required": false,
-          "optional": false,
-          "bool": true
-        },
-        {
-          "flags": "--reset",
-          "long": "--reset",
-          "description": "Truncate tables first, then seed",
+          "description": "Include development/UAT seeders (non-production only)",
           "required": false,
           "optional": false,
           "bool": true
@@ -2794,8 +2878,8 @@
           "flags": "-e, --env <environment>",
           "short": "-e",
           "long": "--env",
-          "description": "Target environment (production, development, local)",
-          "required": true,
+          "description": "Target environment (production, development, local, uat)",
+          "required": false,
           "optional": false,
           "bool": false
         }
@@ -3095,6 +3179,14 @@
       "aliases": [],
       "arguments": [],
       "options": [
+        {
+          "flags": "--no-browser",
+          "long": "--no-browser",
+          "description": "Don't auto-open browser",
+          "required": false,
+          "optional": false,
+          "bool": false
+        },
         {
           "flags": "-p, --port <port>",
           "short": "-p",
@@ -4479,6 +4571,14 @@
           "required": false,
           "optional": false,
           "bool": true
+        },
+        {
+          "flags": "--project <browser>",
+          "long": "--project",
+          "description": "Playwright browser project (e.g. chromium)",
+          "required": true,
+          "optional": false,
+          "bool": false
         }
       ],
       "safetyTier": "READ_ONLY",
@@ -5012,7 +5112,7 @@
       "arguments": [
         {
           "name": "url",
-          "description": "Base URL (default: http://localhost:5000)",
+          "description": "Base URL (default: http://localhost:5035)",
           "required": false,
           "variadic": false
         }
@@ -6084,6 +6184,14 @@
           "bool": false
         },
         {
+          "flags": "--import-export",
+          "long": "--import-export",
+          "description": "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--requires-tenant-context",
           "long": "--requires-tenant-context",
           "description": "Restrict menu item to tenant context",
@@ -6479,6 +6587,14 @@
           "flags": "--lookup-provider",
           "long": "--lookup-provider",
           "description": "Generate a tenant-scoped Name picker for a small reference catalog (substring search can scan authorized rows)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--import-export",
+          "long": "--import-export",
+          "description": "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions",
           "required": false,
           "optional": false,
           "bool": true
@@ -7091,7 +7207,7 @@
       "name": "purge",
       "fullName": "scripe outbox purge",
       "namespace": "outbox",
-      "description": "Purge processed outbox and inbox records older than retention threshold",
+      "description": "Purge processed outbox and inbox records older than retention threshold (destructive)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -7121,6 +7237,14 @@
           "bool": false
         },
         {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Confirm destructive purge",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview records that would be purged",
@@ -7141,7 +7265,7 @@
       "safetyTier": "READ_ONLY",
       "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
-      "supportsConfirm": false,
+      "supportsConfirm": true,
       "registrarCategory": "Diagnostics & Introspection"
     },
     {

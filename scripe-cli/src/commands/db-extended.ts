@@ -11,7 +11,7 @@ import { execSync, execFileSync } from "child_process";
 import * as print from "../utils/printer.js";
 import { resolveEnvironment, ensureRestore } from "../utils/resolve-environment.js";
 import { cleanEnv } from "../utils/runner.js";
-import { assertSafeName } from "../utils/naming.js";
+import { assertSafeName, toPascalCase } from "../utils/naming.js";
 
 // ── DB Compare ──
 
@@ -136,68 +136,120 @@ export async function dbGenerateSeedCommand(
   module: string, entity: string,
   opts: { dryRun?: boolean }
 ): Promise<void> {
+  assertSafeName(module, "module name");
+  assertSafeName(entity, "entity name");
+
   const config = loadConfig();
-  const seederFile = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`, "Persistence", "Seeders", `${entity}DataSeeder.cs`);
+  const modulesDir = config.paths.backend.modulesDir;
+  let moduleName = toPascalCase(module);
+  if (existsSync(modulesDir)) {
+    const matched = readdirSync(modulesDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .find((d) => d.toLowerCase() === module.toLowerCase());
+    if (matched) moduleName = matched;
+  }
 
- console.log(chalk.bold(`\n Generating Seeder for ${module}.${entity}\n`));
+  const entityName = toPascalCase(entity);
+  const infraDir = join(modulesDir, moduleName, `${moduleName}.Infrastructure`);
+  if (!existsSync(infraDir)) {
+    print.error(`Module infrastructure directory not found: ${infraDir}`);
+    process.exitCode = 1;
+    return;
+  }
 
-  const content = `using Microsoft.EntityFrameworkCore;
+  const seederClass = `${entityName}DevDataSeeder`;
+  const seederFile = join(infraDir, "Persistence", "Seeding", `${seederClass}.cs`);
+  const infraDiFile = join(infraDir, "DependencyInjection.cs");
+
+  console.log(chalk.bold(`\n Generating Seeder for ${moduleName}.${entityName}\n`));
+
+  const content = `using Core.Infrastructure.Architecture;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using ${module}.Domain.Entities;
-using ${module}.Infrastructure.Persistence;
+using ${moduleName}.Domain.Entities;
+using ${moduleName}.Infrastructure.Persistence;
 
-namespace ${module}.Infrastructure.Persistence.Seeders;
+namespace ${moduleName}.Infrastructure.Persistence.Seeding;
 
 /// <summary>
-// ── / Auto-generated seeder for ${entity}  customize with real data ──
+/// Development/UAT data seeder for ${entityName} — auto-discovered by DevDataSeederRunner.
 /// </summary>
-public class ${entity}DataSeeder
+public class ${seederClass} : IModuleDevDataSeeder
 {
-    private readonly ${module}DbContext _context;
-    private readonly ILogger<${entity}DataSeeder> _logger;
+    public string ModuleName => "${moduleName}";
+    public int Order => 100;
 
-    public ${entity}DataSeeder(${module}DbContext context, ILogger<${entity}DataSeeder> logger)
+    public async Task SeedDevAsync(IServiceProvider serviceProvider, CancellationToken ct = default)
     {
-        _context = context;
-        _logger = logger;
-    }
+        var logger = serviceProvider
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger<${seederClass}>();
 
-    public async Task SeedAsync()
-    {
-        if (await _context.Set<${entity}>().AnyAsync())
+        using var scope = serviceProvider.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<${moduleName}DbContext>();
+
+        if (await context.Set<${entityName}>().IgnoreQueryFilters().AnyAsync(ct))
         {
-            _logger.LogInformation("${entity} data already exists, skipping seed");
+            logger.LogInformation("${entityName} dev data already exists, skipping seed.");
             return;
         }
 
-        _logger.LogInformation("Seeding ${entity} data...");
+        logger.LogInformation("Seeding ${entityName} dev data...");
 
         var items = GetSeedData();
         if (items.Count > 0)
         {
-            _context.Set<${entity}>().AddRange(items);
-            await _context.SaveChangesAsync();
+            await context.Set<${entityName}>().AddRangeAsync(items, ct);
+            await context.SaveChangesAsync(ct);
         }
 
-        _logger.LogInformation("Seeded {Count} ${entity} records", items.Count);
+        logger.LogInformation("Seeded {Count} ${entityName} dev record(s).", items.Count);
     }
 
-    /// <summary>Rows to seed (e.g. exported from a reference database). Override to supply data.</summary>
-    protected virtual IReadOnlyList<${entity}> GetSeedData() => Array.Empty<${entity}>();
+    /// <summary>Rows to seed in non-production environments. Override to supply dev/UAT data.</summary>
+    protected virtual IReadOnlyList<${entityName}> GetSeedData() => Array.Empty<${entityName}>();
 }
 `;
 
   if (opts.dryRun) {
     print.dryRunBanner();
     print.fileAction("CREATE", seederFile);
+    if (existsSync(infraDiFile)) {
+      print.fileAction("MODIFY", infraDiFile, `register IModuleDevDataSeeder -> ${seederClass}`);
+    }
     return;
   }
 
   const dir = join(seederFile, "..");
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   writeFileSync(seederFile, content, "utf-8");
-  print.done(`Created ${entity}DataSeeder`);
+  print.done(`Created ${seederClass}`);
   print.fileAction("CREATE", seederFile);
+
+  if (existsSync(infraDiFile)) {
+    let diContent = readFileSync(infraDiFile, "utf-8");
+    if (!diContent.includes(seederClass)) {
+      const returnServicesRegex = /(\r?\n\s*return\s+services\s*;)/;
+      if (returnServicesRegex.test(diContent)) {
+        const nl = diContent.includes("\r\n") ? "\r\n" : "\n";
+        const diLine = `${nl}        // Dev Data Seeder: ${entityName}${nl}        services.AddScoped<IModuleDevDataSeeder, ${seederClass}>();${nl}`;
+        diContent = diContent.replace(returnServicesRegex, `${diLine}$1`);
+        if (!diContent.includes("using Core.Infrastructure.Architecture;")) {
+          diContent = `using Core.Infrastructure.Architecture;${nl}` + diContent;
+        }
+        if (!diContent.includes(`using ${moduleName}.Infrastructure.Persistence.Seeding;`)) {
+          diContent = `using ${moduleName}.Infrastructure.Persistence.Seeding;${nl}` + diContent;
+        }
+        writeFileSync(infraDiFile, diContent, "utf-8");
+        print.fileAction("MODIFY", infraDiFile, `auto-wired ${seederClass} as IModuleDevDataSeeder`);
+      }
+    }
+  } else {
+    print.warn(`Register in ${moduleName}.Infrastructure/DependencyInjection.cs:`);
+    print.warn(`  services.AddScoped<IModuleDevDataSeeder, ${seederClass}>();`);
+  }
 }
 
 // ── DB Anonymize ──

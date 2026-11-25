@@ -8,7 +8,8 @@ import type { ResolvedConfig } from "../../config/scripe-config.js";
 import type { ParsedProperty } from "../../parsers/property-parser.js";
 import { renderStateMachineCsharp, validateStateMachine, type StateMachine } from "../../utils/state-machine.js";
 import { wireApplicationMappingRule, wireDbContext, wireDI, wirePermissionSeeder, wireWebhookEvents, wireWebhookRegistry, wireMenuProviderItem, wireEntityTypeCatalogEntry, wireEntityExistenceCheckerEntry } from "./feature-wirers.js";
-import type { EntitySpec } from "@scripe/codegen";
+import { buildDataExchangeTemplateMetadata, isDataExchangeForbiddenTarget, type EntitySpec } from "@scripe/codegen";
+import { blueprintEnablesDataExchange } from "../../utils/shared-foundations-capabilities.js";
 
 export interface BackendFeatureResult {
       filesCreated: string[];
@@ -36,6 +37,8 @@ export interface BackendFeatureOptions {
       stateMachine?: StateMachine;
       /** Optional BlueprintV1 EntitySpec when invoked via --from-blueprint */
       blueprintEntity?: EntitySpec;
+      /** Generate IEntityDataExchangeProvider (Excel/CSV Import, Export, Smart Template) */
+      dataExchange?: boolean;
 }
 
 /**
@@ -157,6 +160,15 @@ export async function generateBackendFeature(
       const withWebhooks = bpEntity?.enterprise?.webhooks !== undefined ? bpEntity.enterprise.webhooks : featureOptions.withWebhooks === true;
       const withCustomFields = bpEntity?.enterprise?.customFields !== undefined ? bpEntity.enterprise.customFields : featureOptions.withCustomFields !== false;
       const lookupProvider = featureOptions.lookupProvider === true;
+      const dataExchange =
+            featureOptions.dataExchange === true ||
+            (featureOptions.dataExchange !== false && blueprintEnablesDataExchange(bpEntity?.enterprise?.dataExchange));
+      if (dataExchange && isDataExchangeForbiddenTarget(moduleNaming.name, entityNaming.name)) {
+            throw new Error(`Data Exchange scaffolding is forbidden on entity '${entityNaming.name}' in module '${moduleNaming.name}'.`);
+      }
+      if (dataExchange && featureOptions.requiresPlatformContext === true) {
+            throw new Error(`Data Exchange scaffolding on entity '${entityNaming.name}' requires tenant scope and cannot run with PlatformOnly context.`);
+      }
       const isDdd = featureOptions.isDdd !== false; // default true
       if (lookupProvider && !withCustomFields) {
             throw new Error("--lookup-provider requires an entity-type catalog. Enable custom fields or add an explicit catalog registration first.");
@@ -426,7 +438,9 @@ export async function generateBackendFeature(
       });
 
       const optimisticConcurrency = bpEntity?.enterprise?.optimisticConcurrency === true;
-      const multiTenant = bpEntity ? bpEntity.enterprise?.multiTenant !== false : Boolean(featureOptions.requiresTenantContext);
+      const multiTenant = bpEntity
+            ? bpEntity.enterprise?.multiTenant !== false
+            : Boolean(featureOptions.requiresTenantContext ?? dataExchange);
       const rawGdpr = bpEntity?.enterprise?.gdprRetention;
       const gdprRetention = rawGdpr
             ? typeof rawGdpr === "object"
@@ -437,8 +451,24 @@ export async function generateBackendFeature(
       const hasTenantIdProperty = enrichedProperties.some((p) => p.name.toLowerCase() === "tenantid");
       const hasTenantId = multiTenant && !hasTenantIdProperty;
       const hasTenantScope = multiTenant || hasTenantIdProperty || ["TenantOnly", "TenantAndOwner"].includes(rowFilter);
+      if (dataExchange && !hasTenantScope) {
+            throw new Error(`Data Exchange scaffolding on entity '${entityNaming.name}' requires tenant-scoped multi-tenancy.`);
+      }
       const generateTenantIdProperty = (multiTenant || ["TenantOnly", "TenantAndOwner"].includes(rowFilter)) && !hasTenantIdProperty;
       const distributedLock = bpEntity?.security?.distributedLock === true;
+      const dxConfig = typeof bpEntity?.enterprise?.dataExchange === "object" && bpEntity.enterprise.dataExchange !== null
+            ? bpEntity.enterprise.dataExchange
+            : undefined;
+      const dxMeta = dataExchange
+            ? buildDataExchangeTemplateMetadata(writeProperties, {
+                    enFields: bpEntity?.locales?.en?.fields,
+                    arFields: bpEntity?.locales?.ar?.fields,
+                    quotaFeatureKey: dxConfig?.quotaFeatureKey,
+              })
+            : undefined;
+      const dataExchangeEntityKey = dataExchange
+            ? `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}`
+            : undefined;
 
       const context = {
             module: moduleNaming,
@@ -486,6 +516,9 @@ export async function generateBackendFeature(
                   hasIdParam: Boolean(ep.route && ep.route.includes("{id}")),
                   rateLimit: ep.rateLimit,
             })),
+            dataExchange,
+            ...(dataExchangeEntityKey ? { dataExchangeEntityKey } : {}),
+            ...(dxMeta ?? {}),
       };
 
  log.header(`Feature: ${entityNaming.name} ${moduleNaming.name}`);
@@ -616,6 +649,15 @@ export async function generateBackendFeature(
             context, templatesDir, result, dryRun
       );
 
+      if (dataExchange) {
+            await createFeatureFile(
+                  join(infraDir, "DataExchange"),
+                  `${entityNaming.name}DataExchangeProvider.cs`,
+                  "backend/feature/FeatureEntityDataExchangeProvider.cs.hbs",
+                  context, templatesDir, result, dryRun
+            );
+      }
+
       // ── Controller ──
       const controllersDir = join(config.paths.backend.hostDir, "Controllers", moduleNaming.name);
       await createFeatureFile(
@@ -682,8 +724,8 @@ export async function generateBackendFeature(
 
             // ── 2. Wire DI  add repository registration ──
             try {
-                  wireDI(infraDir, moduleNaming, entityNaming, lookupProvider);
-                  log.modified(`DependencyInjection.cs (added I${entityNaming.name}Repository)`);
+                  wireDI(infraDir, moduleNaming, entityNaming, lookupProvider, dataExchange);
+                  log.modified(`DependencyInjection.cs (added I${entityNaming.name}Repository${dataExchange ? ` + ${entityNaming.name}DataExchangeProvider` : ""})`);
                   result.filesModified.push(join(infraDir, "DependencyInjection.cs"));
             } catch (e) {
                   log.warn(`Could not modify DI: ${(e as Error).message}`);
@@ -705,7 +747,7 @@ export async function generateBackendFeature(
                         "Identity", "Identity.Infrastructure", "Persistence", "Seeding", "PermissionSeeder.cs"
                   );
                   if (existsSync(seederPath)) {
-                        wirePermissionSeeder(seederPath, entityNaming, moduleNaming.name);
+                        wirePermissionSeeder(seederPath, entityNaming, moduleNaming.name, dataExchange);
                         log.modified("PermissionSeeder.cs (added entity permissions)");
                         result.filesModified.push(seederPath);
                   } else {

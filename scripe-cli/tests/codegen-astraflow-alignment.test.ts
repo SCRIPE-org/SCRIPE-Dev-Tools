@@ -9,7 +9,7 @@ import { newMapperCommand, wireAstraFlowGeneratorsToCsproj } from "../src/comman
 import { registerCodegenCommands } from "../src/registrars/codegen.js";
 import { generateManifest } from "../scripts/export-manifest.js";
 
-describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-mapper)", () => {
+describe("AstraFlow 2.4.7 Generator Alignment (new-event & new-mapper)", () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -104,7 +104,7 @@ describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-ma
       ).rejects.toThrow("Cannot specify both --generated and --convention. Choose one mapping paradigm.");
     });
 
-    it("wires AstraFlow.Generators with OutputItemType='Analyzer', ReferenceOutputAssembly='false', and PrivateAssets='all' into Application.csproj", () => {
+    it("wires isolated AstraFlow.Generators and removes AstraFlow package versions from CPM projects", () => {
       const appDir = join(tempDir, "Venue.Application");
       mkdirSync(appDir, { recursive: true });
       const csprojPath = join(appDir, "Venue.Application.csproj");
@@ -114,8 +114,8 @@ describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-ma
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="AstraFlow.Mediator" Version="1.12.0" />
-    <PackageReference Include="AstraFlow.Mapper" Version="1.12.0" />
+    <PackageReference Include="AstraFlow.Mediator" Version="2.4.7" />
+    <PackageReference Include="AstraFlow.Mapper" Version="2.4.7" />
   </ItemGroup>
 </Project>`;
       writeFileSync(csprojPath, initialCsproj, "utf-8");
@@ -128,6 +128,7 @@ describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-ma
       expect(updatedContent).toContain('OutputItemType="Analyzer"');
       expect(updatedContent).toContain('ReferenceOutputAssembly="false"');
       expect(updatedContent).toContain('PrivateAssets="all"');
+      expect(updatedContent).not.toContain('Version="2.4.7"');
 
       // Subsequent call is idempotent and does not duplicate
       const secondPass = wireAstraFlowGeneratorsToCsproj(csprojPath);
@@ -145,7 +146,7 @@ describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-ma
 
       const initialCsproj = `<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="AstraFlow.Generators" Version="2.2.0" />
+    <PackageReference Include="AstraFlow.Generators" Version="2.4.7" />
   </ItemGroup>
 </Project>`;
       writeFileSync(csprojPath, initialCsproj, "utf-8");
@@ -157,6 +158,7 @@ describe("Milestone 2A: AstraFlow v2.2.0 Generator Alignment (new-event & new-ma
       expect(updatedContent).toContain('OutputItemType="Analyzer"');
       expect(updatedContent).toContain('ReferenceOutputAssembly="false"');
       expect(updatedContent).toContain('PrivateAssets="all"');
+      expect(updatedContent).not.toContain('Version="2.4.7"');
     });
   });
 

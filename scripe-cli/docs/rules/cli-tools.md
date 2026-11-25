@@ -28,7 +28,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `--backend-only` | Restrict scaffolding or codegen to .NET backend |
 | `--frontend-only` | Restrict scaffolding or codegen to Next.js frontend |
 | `-q, --quiet` | Suppress non-essential warnings, decorative banners, and scorecard summaries |
-| `-v, --verbose` | Enable verbose diagnostic logging and telemetry streams |
+| `--verbose` | Enable verbose diagnostic logging and telemetry streams |
 
 ### Safety Classification Tiers
 1. **`READ_ONLY`** (e.g. `list`, `info`, `doctor`, `db status`, `arch-check`, `test`, `audit`): Safe to run unconditionally.
@@ -59,7 +59,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `new-validator` | `scripe new-validator <Mod> <Cmd> -p "<rules>"` | FluentValidation rules class with safe naming |
 | `new-enum` | `scripe new-enum <Mod> <Name> "<Val1,Val2>"` | Domain enum with explicit integer indices |
 | `new-dto` | `scripe new-dto <Mod> <Name> -p "<props>"` | Application request/response DTOs |
-| `new-mapper` | `scripe new-mapper <Mod> <Entity>` | AutoMapper / manual static mapping profile |
+| `new-mapper` | `scripe new-mapper <Mod> <Entity> [--generated|--convention]` | AstraFlow compile-time mapper by default; opt into convention mapping when needed |
 | `new-state-machine`| `scripe new-state-machine <Mod> <Entity> -p "<states>"` | Stateless workflow engine for lifecycle stages |
 | `new-contract` | `scripe new-contract <Mod> <Interface>` | Inter-module synchronous contract interface |
 | `new-job` | `scripe new-job <Mod> <Name> [--cron "<cron>"]` | `IAutoRegisteredJob` worker with DI auto-wiring |
@@ -88,7 +88,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `db prune-backups`| `scripe db prune-backups [--keep <N>]` | DESTRUCTIVE | Prune old backup files |
 | `db outbox status`| `scripe db outbox status [-m <Mod>]` | READ_ONLY | Inspect unprocessed Outbox/Inbox events |
 | `db outbox replay`| `scripe db outbox replay [-m <Mod>]` | OPERATIONAL | Replay failed or poisoned outbox messages |
-| `db outbox purge` | `scripe db outbox purge [-m <Mod>]` | DESTRUCTIVE | Purge processed outbox messages past retention |
+| `db outbox purge` | `scripe db outbox purge [-m <Mod>] --confirm` | DESTRUCTIVE | **Explicit auth required:** Purge processed outbox messages past retention |
 
 ### 2.4 Cryptographic Lifecycle & Key Management (6 commands)
 | Command | Syntax | Safety Tier | Description |
@@ -97,7 +97,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `crypto rotate` | `scripe crypto rotate [--key-type <type>]` | OPERATIONAL | Generate next-generation encryption keys |
 | `crypto rewrap` | `scripe crypto rewrap -m <Mod> <Entity>` | OPERATIONAL | Re-encrypt existing database records under new key |
 | `crypto verify` | `scripe crypto verify` | READ_ONLY | Test encryption/decryption roundtrip and HMAC integrity |
-| `crypto revoke` | `scripe crypto revoke <KeyId> --confirm` | DESTRUCTIVE | **Explicit auth required:** Revoke compromised key |
+| `crypto revoke` | `scripe crypto revoke -t <Tenant> -v <Version>\|--key-version <Version> --confirm` | DESTRUCTIVE | **Explicit auth required:** Revoke compromised key |
 | `crypto all` | `scripe crypto all` | OPERATIONAL | Run full cryptographic audit and validation |
 
 ### 2.5 Build, Dev & Run Execution (13 commands)
@@ -118,7 +118,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `lint` | `scripe lint [frontend\|backend] [--fix]` | READ_ONLY | Static code analysis and linting |
 | `format` | `scripe format [--check]` | OPERATIONAL | Code formatting via Prettier / dotnet-format |
 | `arch-check` | `scripe arch-check [--target frontend\|backend] [--json]` | READ_ONLY | Validate Clean Architecture rules and boundaries |
-| `e2e` | `scripe e2e [--headed\|--ui] [suite]` | READ_ONLY | Run Playwright end-to-end browser tests |
+| `e2e` | `scripe e2e [--headed\|--ui\|--project <browser>] [suite]` | READ_ONLY | Run Playwright end-to-end browser tests |
 | `analyze` | `scripe analyze frontend` | READ_ONLY | Webpack/Turbopack bundle visualizer |
 | `storybook` | `scripe storybook [--build]` | READ_ONLY | Launch or compile Storybook component catalog |
 
@@ -149,7 +149,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `docker logs` | `scripe docker logs <service>` | Stream container logs |
 | `docker status` | `scripe docker status` | Check container health and runtime status |
 | `release` | `scripe release <patch\|minor\|major>` | Monorepo version bump and changelog generation |
-| `health` | `scripe health [--ready]` | Probe `/health` (liveness) or `/health/ready` (readiness) |
+| `health` | `scripe health [url] [--ready\|--watch\|--json]` | Probe `/health` (liveness) or `/health/ready` (readiness) (default: `http://localhost:5035`) |
 | `logs` | `scripe logs <backend\|frontend>` | Stream unified application logs |
 | `config` | `scripe config [get\|set\|list\|reset]` | Manage CLI settings and diagnostic flags |
 

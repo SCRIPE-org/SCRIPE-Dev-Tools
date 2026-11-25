@@ -158,7 +158,7 @@ ${rows}
 export function renderStateMachineTests(module: string, entity: string, sm: StateMachine): string {
       const enumType = `${entity}${sm.field}`;
       const first = sm.transitions[0];
-      return `using AwesomeAssertions;
+      return `using AstraFlow.Assertions;
 using Xunit;
 using ${module}.Domain.Enums;
 using ${module}.Domain.StateMachines;
@@ -536,7 +536,7 @@ export const GENERATOR_CATALOG: CatalogEntry[] = [
       { id: "zod-schema", command: "new-zod-schema", title: "Zod schema", description: "Create/update Zod schemas from the property DSL", group: "Frontend", fields: [mod, ent, props(true)], preview: "files" },
       { id: "zustand-store", command: "new-zustand-store", title: "Zustand store", description: "Selection/search/filter UI store with optional persistence", group: "Frontend", fields: [mod, { name: "name", label: "Name", kind: "identifier", required: true, placeholder: "Invoice" }, { name: "persist", label: "Persist to localStorage", kind: "boolean" }], preview: "files" },
       { id: "storybook", command: "new-storybook", title: "Storybook story", description: "CSF3 stories (Default, Loading, Empty, Error, RTL Arabic)", group: "Quality", fields: [mod, { name: "component", label: "Component", kind: "identifier", required: true, placeholder: "InvoiceTable" }, { name: "includeRtlStory", label: "Include Arabic RTL Story", kind: "boolean" }], preview: "files" },
-      { id: "test", command: "new-test", title: "Unit test", description: "xUnit + Moq + AwesomeAssertions repository/handler tests", group: "Quality", fields: [mod, ent, { name: "type", label: "Type", kind: "select", options: ["unit", "integration"] }], preview: "files" },
+      { id: "test", command: "new-test", title: "Unit test", description: "xUnit + NSubstitute + AstraFlow.Assertions repository/handler tests", group: "Quality", fields: [mod, ent, { name: "type", label: "Type", kind: "select", options: ["unit", "integration"] }], preview: "files" },
       { id: "integration-test", command: "new-integration-test", title: "Integration test project", description: "WebApplicationFactory + in-memory DB + auth token", group: "Quality", fields: [mod], preview: "files" },
       { id: "e2e-spec", command: "new-e2e-spec", title: "E2E spec", description: "Playwright CRUD spec for an entity page", group: "Quality", fields: [mod, ent, { name: "route", label: "Custom Route Override", kind: "text", placeholder: "billing/invoices" }], preview: "files" },
 ];

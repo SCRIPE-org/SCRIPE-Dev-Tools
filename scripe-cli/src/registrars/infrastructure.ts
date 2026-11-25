@@ -98,7 +98,10 @@ export function registerInfraCommands(program: Command): void {
     .action((before, after, opts) => astraflowPassthroughCommand("diff", [before, after], opts));
   astraflow.command("graph").description("Export the handler/mapping graph")
     .argument("[path...]", "Path to analyze (default: SCRIPE-Backend)")
-    .option("--format <fmt>", "mermaid | dot")
+    .option("-f, --format <format>", "Graph output format (mermaid, dot, canvas-json)")
+    .option("--style <style>", "Graph layout style (relational, pipeline, events)")
+    .option("--group-by <groupBy>", "Cluster grouping (module, feature)")
+    .option("-o, --output-file <file>", "Save graph output to file")
     .option("--direction <dir>", "TB | LR")
     .option("--cluster", "Cluster nodes by module")
     .option("--dry-run", "Show command only")
@@ -149,7 +152,7 @@ export function registerInfraCommands(program: Command): void {
 
   // ── Monitoring ──
   program.command("health").description("Check application health endpoints")
-    .argument("[url]", "Base URL (default: http://localhost:5000)")
+    .argument("[url]", "Base URL (default: http://localhost:5035)")
     .option("--ready", "Check /health/ready (readiness probe)")
     .option("--watch", "Poll every 5s with live status")
     .option("--json", "JSON output")

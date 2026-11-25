@@ -11,6 +11,11 @@ import { propertySpecToParsedProperty, type ParsedProperty } from "../utils/prop
 import { renderStateMachineCsharp } from "../utils/state-machine.js";
 import { renderBundledTemplate } from "../template-engine.js";
 
+import {
+  buildDataExchangeTemplateMetadata,
+  isDataExchangeForbiddenTarget,
+} from "../utils/data-exchange.js";
+
 const supportedEnterpriseOptions = new Set([
   "multiTenant",
   "softDelete",
@@ -22,6 +27,7 @@ const supportedEnterpriseOptions = new Set([
   "optimisticConcurrency",
   "gdprRetention",
   "lookupProvider",
+  "dataExchange",
 ]);
 
 const supportedSecurityOptions = new Set([
@@ -292,6 +298,30 @@ export function renderFeature(
     : [];
   const entityTypeModulePrefix = (lookupConfig?.modulePrefix || moduleNaming.kebabName).toLowerCase();
 
+  const rawDataExchange = entitySpec.enterprise?.dataExchange;
+  const hasDataExchange =
+    rawDataExchange === true ||
+    (typeof rawDataExchange === "object" && rawDataExchange !== null && rawDataExchange.enabled !== false);
+  if (hasDataExchange) {
+    if (isDataExchangeForbiddenTarget(moduleNaming.name, entityNaming.name)) {
+      throw new Error(`Enterprise Data Exchange is forbidden on entity '${entityNaming.name}' in module '${moduleNaming.name}'.`);
+    }
+    if (!hasTenantScope) {
+      throw new Error(`Enterprise Data Exchange on entity '${entityNaming.name}' requires tenant-scoped multi-tenancy.`);
+    }
+  }
+  const dxConfig = typeof rawDataExchange === "object" && rawDataExchange !== null ? rawDataExchange : undefined;
+  const dxMeta = hasDataExchange
+    ? buildDataExchangeTemplateMetadata(writeProperties, {
+        enFields: entitySpec.locales?.en?.fields,
+        arFields: entitySpec.locales?.ar?.fields,
+        quotaFeatureKey: dxConfig?.quotaFeatureKey,
+      })
+    : undefined;
+  const dataExchangeEntityKey = hasDataExchange
+    ? `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}`
+    : undefined;
+
   const templateContext: Record<string, unknown> = {
     module: moduleNaming,
     entity: entityNaming,
@@ -345,6 +375,9 @@ export function renderFeature(
     ...(withCustomFields
       ? { entityTypeKey: `${moduleNaming.name.toLowerCase()}.${entityNaming.kebabName}` }
       : {}),
+    dataExchange: hasDataExchange,
+    ...(dataExchangeEntityKey ? { dataExchangeEntityKey } : {}),
+    ...(dxMeta ?? {}),
   };
 
   const backendModule = layout.backendModulePath(moduleNaming.name);
@@ -505,6 +538,13 @@ export function renderFeature(
       content: renderBundledTemplate("backend/feature/FeatureRepository.cs.hbs", templateContext),
       status: "NEW",
     });
+    if (hasDataExchange) {
+      files.push({
+        path: `${backendModule}/${moduleNaming.name}.Infrastructure/DataExchange/${entityNaming.name}DataExchangeProvider.cs`,
+        content: renderBundledTemplate("backend/feature/FeatureEntityDataExchangeProvider.cs.hbs", templateContext),
+        status: "NEW",
+      });
+    }
 
     // 11. Controller
     files.push({
@@ -563,6 +603,13 @@ export function renderFeature(
     if (hasLookupProvider) {
       wiring.push({
         kind: "infra-di-lookup",
+        module: moduleNaming.name,
+        entity: entityNaming.name,
+      });
+    }
+    if (hasDataExchange) {
+      wiring.push({
+        kind: "infra-di-data-exchange",
         module: moduleNaming.name,
         entity: entityNaming.name,
       });

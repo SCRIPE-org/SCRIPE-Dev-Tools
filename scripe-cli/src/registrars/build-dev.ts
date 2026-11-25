@@ -2,6 +2,7 @@
 // Registers: build, dev, start, install, clean, restore
 
 import type { Command } from "commander";
+import { mergeCommandOptions } from "../utils/command-options.js";
 import { devAllCommand } from "../commands/dev-all.js";
 import { cleanCommand } from "../commands/clean.js";
 import { startCommand } from "../commands/start.js";
@@ -93,11 +94,30 @@ export function registerBuildDevCommands(program: Command): void {
       if (!docsRes.ok) process.exit(docsRes.exitCode);
     });
 
-  build.command("cli").description("Rebuild CLI from source")
-    .action(async () => {
-      const { executeWithTelemetry } = await import("../ui/index.js");
+  build.command("cli").description("Rebuild CLI from source (or self-update dependencies and link)")
+    .option("--update", "Perform full self-update (bundle templates, sanitize deps, build, link, and verify)")
+    .option("--clean", "Perform clean reinstall by purging existing node_modules")
+    .option("--pull", "Pull latest git changes before updating")
+    .option("--studio", "Also install dependencies and build SCRIPE Studio")
+    .action(async (opts: { update?: boolean; clean?: boolean; pull?: boolean; studio?: boolean }) => {
       const { resolveDevToolDir } = await import("../config/scripe-config.js");
-      const cliDir = resolveDevToolDir(loadConfig().rootDir, "scripe-cli");
+      const rootDir = loadConfig().rootDir;
+      const cliDir = resolveDevToolDir(rootDir, "scripe-cli");
+
+      if (opts.update || opts.clean || opts.pull || opts.studio) {
+        const { spawnSync } = await import("child_process");
+        const path = await import("path");
+        const setupScript = path.resolve(cliDir, "..", "setup.js");
+        const args = [setupScript];
+        if (opts.clean) args.push("--clean");
+        if (opts.pull) args.push("--pull");
+        if (opts.studio) args.push("--studio");
+        const res = spawnSync(process.execPath, args, { stdio: "inherit", cwd: path.dirname(setupScript) });
+        if (res.status !== 0) process.exit(res.status || 1);
+        return;
+      }
+
+      const { executeWithTelemetry } = await import("../ui/index.js");
       const res = await executeWithTelemetry({
         title: "SCRIPE CLI TypeScript Compilation",
         command: "npm",
@@ -113,8 +133,8 @@ export function registerBuildDevCommands(program: Command): void {
     .description("Install all dependencies with active theme telemetry")
     .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--frozen", "Frozen lockfile mode for CI (pnpm)")
-    .action(async (target, opts) => {
-      await restoreCommand(target as any, opts);
+    .action(async (target, rawOpts, command: Command) => {
+      await restoreCommand(target as any, mergeCommandOptions(rawOpts, command));
     });
 
   // ── Dev servers ──
@@ -150,9 +170,10 @@ export function registerBuildDevCommands(program: Command): void {
     });
 
   dev.command("backend").description(".NET dev server")
+    .option("--no-browser", "Don't auto-open browser")
     .option("-p, --port <port>", "Port to listen on (default: 5000)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action(async (opts: { env?: string; port?: string }) => {
+    .action(async (opts: { browser?: boolean; env?: string; port?: string }) => {
       const { execSync } = await import("child_process");
       const { resolveEnvironment, ensureRestore } = await import("../utils/resolve-environment.js");
       const { cleanEnv } = await import("../utils/runner.js");
@@ -160,6 +181,9 @@ export function registerBuildDevCommands(program: Command): void {
       const resolved = resolveEnvironment(opts.env);
       const env: NodeJS.ProcessEnv = { ...cleanEnv(), ...resolved.envVars };
       let runCmd = "dotnet watch run";
+      if (opts.browser === false) {
+        env.DOTNET_WATCH_SUPPRESS_LAUNCH_BROWSER = "1";
+      }
       if (opts.port) {
         const port = validatePortNumber(opts.port, "-p/--port");
         env.ASPNETCORE_URLS = `http://localhost:${port}`;
@@ -203,5 +227,5 @@ export function registerBuildDevCommands(program: Command): void {
   program.command("restore").description("Restore all dependencies (dotnet restore + pnpm install + dotnet tool restore)")
     .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--frozen", "Frozen lockfile mode for CI (pnpm)")
-    .action((target, opts) => restoreCommand(target, opts));
+    .action((target, rawOpts, command: Command) => restoreCommand(target, mergeCommandOptions(rawOpts, command)));
 }

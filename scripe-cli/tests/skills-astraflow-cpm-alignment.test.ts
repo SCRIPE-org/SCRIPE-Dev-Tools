@@ -2,11 +2,11 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-describe("Regression Eval: Skills AstraFlow 2.2.0, CPM & Compile-Time Mapping Invariants", () => {
+describe("Regression Eval: Skills AstraFlow 2.4.7, CPM & Compile-Time Mapping Invariants", () => {
   const rootDir = resolve(__dirname, "../../..");
   const skillsDir = join(rootDir, ".agents", "skills");
 
-  it("verifies scripe-backend/SKILL.md contains AstraFlow 2.2.0, CPM, Roslyn hygiene, and AFC004 defense", () => {
+  it("verifies scripe-backend/SKILL.md contains AstraFlow 2.4.7, CPM, Roslyn hygiene, and AFC004 defense", () => {
     const filePath = join(skillsDir, "scripe-backend", "SKILL.md");
     expect(existsSync(filePath), "scripe-backend/SKILL.md must exist").toBe(true);
 
@@ -14,7 +14,7 @@ describe("Regression Eval: Skills AstraFlow 2.2.0, CPM & Compile-Time Mapping In
 
     // Frontmatter check
     expect(content).toMatch(/name:\s*scripe-backend/);
-    expect(content).toContain("AstraFlow 2.2.0 CQRS");
+    expect(content).toContain("AstraFlow 2.4.7");
 
     // CPM Invariant
     expect(content).toContain("Central Package Management (CPM) Invariant");
@@ -28,21 +28,23 @@ describe("Regression Eval: Skills AstraFlow 2.2.0, CPM & Compile-Time Mapping In
 
     // AFC004 Defense
     expect(content).toContain("AFC004");
-    expect(content).toContain("RequireExplicitSensitiveMemberAllow = false");
+    expect(content).toContain("RequireExplicitSensitiveMemberAllow = true");
+    expect(content).not.toContain("RequireExplicitSensitiveMemberAllow = false");
 
     // Domain Event Layer Purity
-    expect(content).toContain("using AstraFlow.Contracts;");
-    expect(content).toContain("using AstraFlow.Mediator;");
+    expect(content).toContain("AstraFlow.Contracts");
+    expect(content).toContain("AstraFlow.Mediator");
 
     // Compile-Time Source Generated Mappings
     expect(content).toContain("[AstraGenerateMapping]");
-    expect(content).toContain("IDeclaredObjectMappingRule");
+    expect(content).toContain("Runtime reflection mapping");
+    expect(content).toContain("GetConstructors()");
 
     // Concurrency Safety
     expect(content).toContain("NotificationPublishStrategy.Sequential");
   });
 
-  it("verifies scripe-codegen/SKILL.md contains AstraFlow 2.2.0, new-mapper flags, and zero reflection", () => {
+  it("verifies scripe-codegen/SKILL.md contains AstraFlow 2.4.7, new-mapper flags, and zero reflection", () => {
     const filePath = join(skillsDir, "scripe-codegen", "SKILL.md");
     expect(existsSync(filePath), "scripe-codegen/SKILL.md must exist").toBe(true);
 

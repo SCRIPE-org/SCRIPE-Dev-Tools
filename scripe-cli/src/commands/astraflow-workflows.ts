@@ -7,7 +7,7 @@
  *   export [path] --out dir  every output format + both graph formats + scan, in one go
  *   doctor                   verify tool, package family and project wiring
  *
- * Notes from the AstraFlow CLI source (2.2.0):
+ * Notes validated against the AstraFlow CLI 2.4.7 package:
  *  - report/inspect/scan/validate default to JSON; the default path is the current directory.
  *  - diff compares `<section>:<id>` sets, and item ids embed line numbers (`File.cs:42:request-handler`),
  *    so inserting a line above a handler shows up as removed+added. Treat large diffs accordingly.
@@ -260,6 +260,7 @@ export async function astraflowExportCommand(
     { file: "report.txt", args: ["report", target, "-o", "text"] },
     { file: "graph.mmd", args: ["graph", target, "--format", "mermaid", "--direction", "TB", "--cluster"] },
     { file: "graph.dot", args: ["graph", target, "--format", "dot", "--cluster"] },
+    { file: "graph.canvas.json", args: ["graph", target, "--format", "canvas-json"] },
     { file: "scan.json", args: ["scan", target, "-o", "json"] },
     { file: "validate.json", args: ["validate", target, "-o", "json"] },
   ];

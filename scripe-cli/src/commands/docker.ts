@@ -7,7 +7,8 @@ import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync } from "fs";
 import { join } from "path";
-import { run, tryRun } from "../utils/runner.js";
+import { runFile, tryRunFile } from "../utils/runner.js";
+import { assertSafeName } from "../utils/naming.js";
 import * as print from "../utils/printer.js";
 
 type ComposeProfile = "default" | "monolith" | "observability" | "monitoring";
@@ -35,8 +36,16 @@ function getComposeFiles(rootDir: string, opts: { monolith?: boolean; observabil
       return [resolveComposeFile(rootDir, "default")];
 }
 
-function composeCmd(files: string[]): string {
-      return `docker compose ${files.map((f) => `-f "${f}"`).join(" ")}`;
+function composeBaseArgs(files: string[]): string[] {
+      const args = ["compose"];
+      for (const f of files) {
+            args.push("-f", f);
+      }
+      return args;
+}
+
+function formatDockerCmd(args: string[]): string {
+      return `docker ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}`;
 }
 
 export async function dockerUpCommand(
@@ -45,18 +54,20 @@ export async function dockerUpCommand(
 ): Promise<void> {
       const config = loadConfig();
       const files = getComposeFiles(config.rootDir, opts);
-      const detach = opts.detach !== false ? " -d" : "";
-      const svcArgs = services.length > 0 ? ` ${services.join(" ")}` : "";
-      const cmd = `${composeCmd(files)} up${detach}${svcArgs}`;
+      const args = [...composeBaseArgs(files), "up"];
+      if (opts.detach !== false) args.push("-d");
+      for (const svc of services) {
+            args.push(assertSafeName(svc, "docker service"));
+      }
 
       if (opts.dryRun) {
             print.dryRunBanner();
-            console.log(`  Would run: ${chalk.dim(cmd)}`);
+            console.log(`  Would run: ${chalk.dim(formatDockerCmd(args))}`);
             return;
       }
 
       print.header("Docker Up", "");
-      run(cmd, { cwd: config.rootDir, stdio: "inherit", label: "Docker" });
+      runFile("docker", args, { cwd: config.rootDir, stdio: "inherit", label: "Docker" });
       print.done("Docker services started");
 }
 
@@ -65,17 +76,17 @@ export async function dockerDownCommand(
 ): Promise<void> {
       const config = loadConfig();
       const files = getComposeFiles(config.rootDir, opts);
-      const volFlag = opts.volumes ? " -v" : "";
-      const cmd = `${composeCmd(files)} down${volFlag}`;
+      const args = [...composeBaseArgs(files), "down"];
+      if (opts.volumes) args.push("-v");
 
       if (opts.dryRun) {
             print.dryRunBanner();
-            console.log(`  Would run: ${chalk.dim(cmd)}`);
+            console.log(`  Would run: ${chalk.dim(formatDockerCmd(args))}`);
             return;
       }
 
       print.header("Docker Down", "");
-      run(cmd, { cwd: config.rootDir, stdio: "inherit", label: "Docker" });
+      runFile("docker", args, { cwd: config.rootDir, stdio: "inherit", label: "Docker" });
       print.done("Docker services stopped");
 }
 
@@ -85,18 +96,18 @@ export async function dockerBuildCommand(
 ): Promise<void> {
       const config = loadConfig();
       const file = resolveComposeFile(config.rootDir, "default");
-      const cacheFlag = opts?.noCache ? " --no-cache" : "";
-      const svc = service ? ` ${service}` : "";
-      const cmd = `docker compose -f "${file}" build${cacheFlag}${svc}`;
+      const args = [...composeBaseArgs([file]), "build"];
+      if (opts?.noCache) args.push("--no-cache");
+      if (service) args.push(assertSafeName(service, "docker service"));
 
       if (opts?.dryRun) {
             print.dryRunBanner();
-            console.log(`  Would run: ${chalk.dim(cmd)}`);
+            console.log(`  Would run: ${chalk.dim(formatDockerCmd(args))}`);
             return;
       }
 
       print.header("Docker Build", "");
-      run(cmd, { cwd: config.rootDir, stdio: "inherit", label: "Docker" });
+      runFile("docker", args, { cwd: config.rootDir, stdio: "inherit", label: "Docker" });
       print.done("Docker images built");
 }
 
@@ -106,11 +117,17 @@ export async function dockerLogsCommand(
 ): Promise<void> {
       const config = loadConfig();
       const file = resolveComposeFile(config.rootDir, "default");
-      const follow = opts?.follow ? " -f" : "";
-      const tail = opts?.tail ? ` --tail ${opts.tail}` : "";
-      const svc = service ? ` ${service}` : "";
+      const args = [...composeBaseArgs([file]), "logs"];
+      if (opts?.follow) args.push("-f");
+      if (opts?.tail) {
+            if (!/^(?:all|\d+)$/i.test(opts.tail)) {
+                  throw new Error(`Invalid --tail value "${opts.tail}": must be a positive integer or "all".`);
+            }
+            args.push("--tail", opts.tail);
+      }
+      if (service) args.push(assertSafeName(service, "docker service"));
 
-      run(`docker compose -f "${file}" logs${follow}${tail}${svc}`, {
+      runFile("docker", args, {
             cwd: config.rootDir,
             stdio: "inherit",
             label: "Docker",
@@ -120,7 +137,7 @@ export async function dockerLogsCommand(
 export async function dockerStatusCommand(opts?: { json?: boolean }): Promise<void> {
       const config = loadConfig();
 
-      const result = tryRun("docker compose ps --format json", { cwd: config.rootDir });
+      const result = tryRunFile("docker", ["compose", "ps", "--format", "json"], { cwd: config.rootDir });
 
       if (opts?.json) {
             console.log(result.output);
@@ -157,7 +174,7 @@ export async function dockerStatusCommand(opts?: { json?: boolean }): Promise<vo
             );
       } catch {
             // Fallback to plain text
-            const plainResult = tryRun("docker compose ps", { cwd: config.rootDir });
+            const plainResult = tryRunFile("docker", ["compose", "ps"], { cwd: config.rootDir });
             console.log(plainResult.output);
       }
 }

@@ -266,7 +266,19 @@ export function scanSeeders(modulesDir: string, hostDir: string): { location: st
       if (existsSync(modulesDir)) {
             for (const dir of readdirSync(modulesDir, { withFileTypes: true })) {
                   if (!dir.isDirectory()) continue;
-                  const seedDir = join(modulesDir, dir.name, `${dir.name}.Infrastructure`, "Persistence", "Seeding");
+                  const infraDir = join(modulesDir, dir.name, `${dir.name}.Infrastructure`);
+                  if (existsSync(infraDir)) {
+                        for (const f of readdirSync(infraDir).filter((f) => f.endsWith("Seeder.cs"))) {
+                              seeders.push({ location: dir.name, name: f.replace(".cs", "") });
+                        }
+                  }
+                  const persistenceDir = join(infraDir, "Persistence");
+                  if (existsSync(persistenceDir)) {
+                        for (const f of readdirSync(persistenceDir).filter((f) => f.endsWith("Seeder.cs"))) {
+                              seeders.push({ location: dir.name, name: f.replace(".cs", "") });
+                        }
+                  }
+                  const seedDir = join(persistenceDir, "Seeding");
                   if (existsSync(seedDir)) {
                         for (const f of readdirSync(seedDir).filter((f) => f.endsWith("Seeder.cs"))) {
                               seeders.push({ location: dir.name, name: f.replace(".cs", "") });

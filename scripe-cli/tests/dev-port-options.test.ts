@@ -33,7 +33,7 @@ describe("Port Option Configuration & Validation Suite", () => {
   });
 
   describe("registerBuildDevCommands options", () => {
-    it("registers -p/--port option on dev backend", () => {
+    it("registers -p/--port and --no-browser options on dev backend", () => {
       const program = new Command();
       registerBuildDevCommands(program);
 
@@ -47,6 +47,9 @@ describe("Port Option Configuration & Validation Suite", () => {
       expect(portOpt).toBeDefined();
       expect(portOpt?.long).toBe("--port");
       expect(portOpt?.short).toBe("-p");
+
+      const noBrowserOpt = backendCmd?.options.find((o) => o.long === "--no-browser");
+      expect(noBrowserOpt).toBeDefined();
     });
 
     it("registers -p/--port option on dev frontend and dev docs", () => {

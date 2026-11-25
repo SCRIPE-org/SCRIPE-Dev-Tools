@@ -1,7 +1,7 @@
 // Run with: npx tsx --test src/components/astraflow/af-types.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filterGraph, listGraphSections, moduleOf, nodeLabel, parseReport, shortPath, toCsv } from "./af-types";
+import { deriveFeature, extractArchitectureFlow, extractPipelineFlow, filterGraph, generateSmartMermaidGraph, listGraphSections, moduleOf, nodeLabel, parseReport, parseSarif, shortPath, toCsv } from "./af-types";
 
 // Format copied from real `astraflow graph` output (AstraFlow.Cli 2.2.0), without --cluster.
 const GRAPH = [
@@ -56,10 +56,10 @@ test("caps items per section and reports what was hidden", () => {
   assert.doesNotMatch(r.text, /ActivatePipeline/);
 });
 
-test("drops subgraph blocks of unselected sections when clustered", () => {
+test("drops subgraph blocks of unselected sections and eliminates cycles via cluster_ prefix", () => {
   const r = filterGraph(CLUSTERED, new Set(["mappings"]), 100);
-  assert.doesNotMatch(r.text, /subgraph handlers/);
-  assert.match(r.text, /subgraph mappings\[mappings\]/);
+  assert.doesNotMatch(r.text, /subgraph.*handlers/);
+  assert.match(r.text, /subgraph cluster_mappings\["mappings"\]/);
   assert.equal((r.text.match(/^\s*end\s*$/gm) ?? []).length, 1);
 });
 
@@ -86,4 +86,92 @@ test("derives module and short path", () => {
 test("escapes CSV fields", () => {
   const csv = toCsv([{ id: "a,b", type: "t", source: "s", detail: 'say "hi"' }]);
   assert.equal(csv.split("\n")[1], '"a,b","t","s","say ""hi"""');
+});
+
+test("decodes unicode escapes in report JSON strings", () => {
+  const raw = JSON.stringify({
+    command: "report",
+    timestamp: "2026-11-09T14:21:34Z",
+    path: "F:\\Projects\\SCRIPE\\SCRIPE-Backend",
+    status: "ok",
+    sections: [
+      {
+        name: "handlers",
+        items: [
+          {
+            id: "AbandonSignupSessionCommandHandler.cs:22:request-handler",
+            type: "request-handler",
+            source: "F:\\Projects\\SCRIPE\\SCRIPE-Backend\\src\\Modules\\Identity\\AbandonSignupSessionCommandHandler.cs",
+            detail: ": IRequestHandler\\u003CAbandonSignupSessionCommand, Result\\u003E",
+          },
+        ],
+      },
+    ],
+    findings: [],
+  });
+
+  const parsed = parseReport(raw);
+  assert.ok(parsed);
+  assert.equal(parsed.sections[0].items[0].detail, ": IRequestHandler<AbandonSignupSessionCommand, Result>");
+});
+test("parses SARIF 2.1.0 output cleanly", () => {
+  const sarifRaw = JSON.stringify({
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "AstraFlow.Cli",
+            version: "2.2.0",
+          },
+        },
+        results: [
+          {
+            ruleId: "AFC001",
+            level: "warning",
+            message: { text: "Unreferenced mapping profile" },
+            locations: [
+              {
+                physicalLocation: {
+                  artifactLocation: { uri: "F:\\Projects\\SCRIPE\\SCRIPE-Backend\\src\\Modules\\Venue\\CourtMaps.cs" },
+                  region: { startLine: 12, startColumn: 5 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  const parsed = parseSarif(sarifRaw);
+  assert.ok(parsed);
+  assert.equal(parsed.version, "2.1.0");
+  assert.equal(parsed.toolName, "AstraFlow.Cli");
+  assert.equal(parsed.results.length, 1);
+  assert.equal(parsed.results[0].ruleId, "AFC001");
+  assert.equal(parsed.results[0].location?.line, 12);
+});
+
+test("extracts structured CQRS pipeline flow from graph", () => {
+  const pipeline = extractPipelineFlow(GRAPH);
+  assert.equal(pipeline.behaviors.length, 3);
+  assert.ok(pipeline.inbound.length >= 3);
+  assert.ok(pipeline.core.length >= 3);
+  assert.equal(pipeline.events.length, 1);
+  assert.equal(pipeline.events[0].name, "OnUserCreated");
+});
+
+test("generates relationship-aware 2D Bento Mermaid graph", () => {
+  const smart = generateSmartMermaidGraph(GRAPH);
+  assert.ok(smart.shown >= 3);
+  assert.match(smart.text, /subgraph cluster_/);
+  assert.match(smart.text, /-->.*-->/); // Proves 3-node chain: Req --> Handler --> Res!
+  assert.doesNotMatch(smart.text, /handlers -->/); // Proves flat star graph is eliminated!
+});
+
+test("derives feature correctly from class name", () => {
+  assert.equal(deriveFeature("ConfirmReservationCommandHandler"), "Reservation");
+  assert.equal(deriveFeature("SearchAvailabilityQueryHandler"), "Availability");
+  assert.equal(deriveFeature("CreateCourtCommandHandler"), "Court");
 });

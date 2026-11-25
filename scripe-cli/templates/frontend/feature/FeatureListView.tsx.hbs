@@ -25,6 +25,9 @@ const config: CrudConfig<{{entity.name}}> = {
 {{#if entityTypeKey}}
       entityTypeKey: "{{entityTypeKey}}",
 {{/if}}
+{{#if dataExchangeEntityKey}}
+      dataExchange: { entityKey: "{{dataExchangeEntityKey}}" },
+{{/if}}
       columns: [
       {{#each listProperties}}
       {

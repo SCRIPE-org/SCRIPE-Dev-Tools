@@ -193,6 +193,11 @@ export interface LookupSpec {
   modulePrefix?: string;
 }
 
+export interface DataExchangeSpec {
+  enabled?: boolean;
+  quotaFeatureKey?: string;
+}
+
 export interface EnterpriseSpec {
   multiTenant?: boolean;
   softDelete?: boolean;
@@ -204,6 +209,7 @@ export interface EnterpriseSpec {
   optimisticConcurrency?: boolean;
   gdprRetention?: boolean | GdprRetentionSpec;
   lookupProvider?: boolean | LookupSpec;
+  dataExchange?: boolean | DataExchangeSpec;
 }
 
 export interface UiSpec {

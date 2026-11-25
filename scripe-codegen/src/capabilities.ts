@@ -112,6 +112,15 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     evidence: "Core.Domain/Abstractions/IConcurrencyAwareEntity.cs and BaseDbContext.cs",
     description: "Automatic RowVersion concurrency token generation and HTTP 409 Conflict checking."
   },
+  "enterprise.dataExchange": {
+    id: "enterprise.dataExchange",
+    name: "Data Exchange Studio (Import / Export / Templates)",
+    category: "enterprise",
+    supported: true,
+    status: "supported",
+    evidence: "Core.Application/DataExchange/DataExchangeContracts.cs and Core/crud/GenericCrudView.tsx",
+    description: "Generates tenant-scoped IEntityDataExchangeProvider and wires GenericCrudView Excel/CSV Import, Export, and Smart Template actions."
+  },
   "enterprise.gdprRetention": {
     id: "enterprise.gdprRetention",
     name: "Declarative GDPR Retention",

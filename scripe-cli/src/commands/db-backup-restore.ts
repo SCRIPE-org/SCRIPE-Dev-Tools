@@ -20,6 +20,14 @@ import {
   formatBytes,
 } from "./db-backup-helpers.js";
 
+export function escapeTSqlStringLiteral(value: string): string {
+  return value.replace(/'/g, "''");
+}
+
+function escapeTSqlIdentifier(value: string): string {
+  return value.replace(/\]/g, "]]");
+}
+
 export async function dbBackupCommand(opts: {
   module?: string;
   all?: boolean;
@@ -68,10 +76,16 @@ export async function dbBackupCommand(opts: {
       const sqlcmd = findSqlcmd();
       if (!sqlcmd) throw new Error("sqlcmd not found. Ensure Microsoft SQL Server CLI is installed.");
 
-      const sql = `BACKUP DATABASE [${target.database}] TO DISK='${backupFile}' WITH INIT, STATS = 10;`;
+      const safeDb = escapeTSqlIdentifier(target.database);
+      const safeBackupFile = escapeTSqlStringLiteral(backupFile);
+      const sql = `BACKUP DATABASE [${safeDb}] TO DISK='${safeBackupFile}' WITH INIT, STATS = 10;`;
       const args = ["-S", `${target.host},${target.port}`, "-d", target.database, "-Q", sql];
-      if (target.user && target.password) args.push("-U", target.user, "-P", target.password);
-      execFileSync(sqlcmd, args, { stdio: "pipe" });
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      if (target.user) {
+        args.push("-U", target.user);
+        if (target.password) env.SQLCMDPASSWORD = target.password;
+      }
+      execFileSync(sqlcmd, args, { env, stdio: "pipe" });
     } else {
       throw new Error(`Backup not implemented for provider: ${target.provider}`);
     }
@@ -138,10 +152,16 @@ export async function dbRestoreCommand(
     } else if (target.provider === "sqlserver") {
       const sqlcmd = findSqlcmd();
       if (!sqlcmd) throw new Error("sqlcmd not found.");
-      const sql = `ALTER DATABASE [${target.database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; RESTORE DATABASE [${target.database}] FROM DISK='${filePath}' WITH REPLACE; ALTER DATABASE [${target.database}] SET MULTI_USER;`;
+      const safeDb = escapeTSqlIdentifier(target.database);
+      const safeFilePath = escapeTSqlStringLiteral(filePath);
+      const sql = `ALTER DATABASE [${safeDb}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; RESTORE DATABASE [${safeDb}] FROM DISK='${safeFilePath}' WITH REPLACE; ALTER DATABASE [${safeDb}] SET MULTI_USER;`;
       const args = ["-S", `${target.host},${target.port}`, "-Q", sql];
-      if (target.user && target.password) args.push("-U", target.user, "-P", target.password);
-      execFileSync(sqlcmd, args, { stdio: "pipe" });
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      if (target.user) {
+        args.push("-U", target.user);
+        if (target.password) env.SQLCMDPASSWORD = target.password;
+      }
+      execFileSync(sqlcmd, args, { env, stdio: "pipe" });
     } else {
       throw new Error(`Restore not implemented for provider: ${target.provider}`);
     }

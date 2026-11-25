@@ -100,7 +100,9 @@ describe("scripe db reset failure propagation", () => {
     expect(execute).toHaveBeenCalledTimes(3);
     expect(execute.mock.calls[0][0].args).toEqual(expect.arrayContaining(["ef", "database", "update", "0"]));
     expect(execute.mock.calls[1][0].args).toEqual(expect.arrayContaining(["ef", "database", "update"]));
-    expect(execute.mock.calls[2][0].args).toContain("--seed-reset");
+    expect(execute.mock.calls[2][0].args).toContain("--seed");
+    expect(execute.mock.calls[2][0].args).toContain("--seed-module=Venue");
+    expect(execute.mock.calls[2][0].args).not.toContain("--seed-reset");
     expect(execute.mock.calls.flatMap(([options]) => options.args)).not.toContain("drop");
   });
 
@@ -126,6 +128,7 @@ describe("scripe db reset failure propagation", () => {
     expect(rollbacks.length).toBeGreaterThan(1);
     expect(migrations).toHaveLength(rollbacks.length);
     expect(calls.flat()).not.toContain("drop");
-    expect(calls.at(-1)).toContain("--seed-reset");
+    expect(calls.at(-1)).toContain("--seed");
+    expect(calls.at(-1)).not.toContain("--seed-reset");
   });
 });

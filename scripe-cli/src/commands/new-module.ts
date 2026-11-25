@@ -19,7 +19,10 @@ import { loadBlueprint, entityToFeatureOptions } from "../utils/blueprint.js";
 import { newFeatureCommand } from "./new-feature.js";
 import { selectPrompt, textPrompt } from "../utils/prompts.js";
 import {
+      blueprintEnablesDataExchange,
       blueprintEnablesLookupProvider,
+      rejectDataExchangeOnFrontendOnly,
+      rejectForbiddenDataExchangeTarget,
       rejectUnsupportedBlueprintOptions,
       rejectLookupProviderOnFrontendOnly,
       rejectUnsupportedDurableIdempotency,
@@ -39,6 +42,7 @@ interface NewModuleOptions {
       withWebhooks?: boolean;
       idempotent?: boolean;
       lookupProvider?: boolean;
+      importExport?: boolean;
       workspaceType?: string;
       contextScope?: string;
       featureFlag?: string;
@@ -56,9 +60,14 @@ export async function newModuleCommand(
 ): Promise<void> {
       rejectUnsupportedDurableIdempotency(options.idempotent);
       rejectLookupProviderOnFrontendOnly(options.lookupProvider, options.frontendOnly);
+      rejectDataExchangeOnFrontendOnly(options.importExport, options.frontendOnly);
       if (options.frontendOnly && options.blueprint?.entities.some((entity) =>
             blueprintEnablesLookupProvider(entity.enterprise?.lookupProvider))) {
             rejectLookupProviderOnFrontendOnly(true, true);
+      }
+      if (options.frontendOnly && options.blueprint?.entities.some((entity) =>
+            blueprintEnablesDataExchange(entity.enterprise?.dataExchange))) {
+            rejectDataExchangeOnFrontendOnly(true, true);
       }
       if (options.blueprint?.entities.some((entity) => entity.security?.idempotent === true)) {
             throw new Error(
@@ -82,6 +91,21 @@ export async function newModuleCommand(
                   if (options.frontendOnly && bp.entities.some((entity) =>
                         blueprintEnablesLookupProvider(entity.enterprise?.lookupProvider))) {
                         rejectLookupProviderOnFrontendOnly(true, true);
+                  }
+                  if (options.frontendOnly && bp.entities.some((entity) =>
+                        blueprintEnablesDataExchange(entity.enterprise?.dataExchange))) {
+                        rejectDataExchangeOnFrontendOnly(true, true);
+                  }
+                  const bpContextScope = options.contextScope ?? (bp.module as any).contextScope ?? "TenantOnly";
+                  for (const entity of bp.entities) {
+                        const entityDx = options.importExport === true || blueprintEnablesDataExchange(entity.enterprise?.dataExchange);
+                        rejectForbiddenDataExchangeTarget(
+                              entityDx,
+                              bp.module.name || name,
+                              entity.name,
+                              bpContextScope === "PlatformOnly",
+                              bpContextScope,
+                        );
                   }
                   if (bp.entities.some((entity) => entity.security?.idempotent === true)) {
                         throw new Error(
@@ -122,6 +146,7 @@ export async function newModuleCommand(
                               noCustomFields: options.noCustomFields,
                               withWebhooks: options.withWebhooks,
                               lookupProvider: options.lookupProvider,
+                              importExport: options.importExport ?? (blueprintEnablesDataExchange(entity.enterprise?.dataExchange) || undefined),
                               paradigm: entity.paradigm === "anemic" ? "standard" : "ddd",
                               stateMachine: entity.stateMachine ? `${entity.stateMachine.field}:${entity.stateMachine.transitions.map((t: any) => `${t.action}=${t.from.join("|")}~${t.to}`).join("/")}` : undefined,
                               dryRun: options.dryRun,
@@ -214,6 +239,17 @@ export async function newModuleCommand(
             log.error("--lookup-provider requires an entity-type catalog. Remove --no-custom-fields or add an explicit catalog registration.");
             process.exit(1);
       }
+      if (options.importExport && options.withNoEntity) {
+            log.error("--import-export requires an initial entity. Omit --with-no-entity or add Data Exchange on a feature later.");
+            process.exit(1);
+      }
+      rejectForbiddenDataExchangeTarget(
+            options.importExport,
+            moduleName,
+            options.entity || moduleName,
+            contextScope === "PlatformOnly",
+            contextScope,
+      );
 
       // ── Backend ──
       if (!options.frontendOnly) {
@@ -228,6 +264,7 @@ export async function newModuleCommand(
                         withWebhooks: options.withWebhooks,
                         withCustomFields,
                         lookupProvider: options.lookupProvider,
+                        importExport: options.importExport,
                         workspaceType,
                         contextScope,
                         featureFlag,
@@ -256,6 +293,7 @@ export async function newModuleCommand(
                         withCustomFields,
                         entityName: options.entity,
                         withNoEntity: options.withNoEntity,
+                        importExport: options.importExport,
                         blueprint: options.blueprint,
                   });
                   frontendCount = result.filesCreated.length;
@@ -327,6 +365,7 @@ export async function newModuleCommand(
                                                       customFields: withCustomFields,
                                                       webhooks: !!options.withWebhooks,
                                                       cache: !options.noCache,
+                                                      dataExchange: options.importExport ? true : undefined,
                                                       lookupProvider: options.lookupProvider ? { enabled: true, displayField: "Name", searchFields: ["Name"] } : undefined,
                                                 },
                                           },

@@ -17,3 +17,4 @@ export * from "./utils/naming.js";
 export * from "./utils/property-parser.js";
 export * from "./utils/state-machine.js";
 export * from "./utils/guid.js";
+export * from "./utils/data-exchange.js";
