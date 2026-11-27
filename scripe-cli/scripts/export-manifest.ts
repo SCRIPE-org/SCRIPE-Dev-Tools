@@ -428,7 +428,7 @@ export function generateManifest(): ManifestOutput {
   }
 
   return {
-    version: "5.1.0",
+    version: "5.1.1",
     schemaVersion: "6.0.0",
     generatedAt: new Date().toISOString(),
     totalNamespaces: topLevelNamespaces.size,

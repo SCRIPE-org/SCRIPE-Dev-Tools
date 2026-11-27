@@ -1,7 +1,7 @@
 {
-  "version": "5.1.0",
+  "version": "5.1.1",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-11-19T12:28:58.291Z",
+  "generatedAt": "2026-11-26T22:26:46.843Z",
   "totalNamespaces": 106,
   "totalLeafCommands": 193,
   "tierCounts": {
@@ -2672,7 +2672,7 @@
           "short": "-m",
           "long": "--module",
           "description": "Single module",
-          "required": false,
+          "required": true,
           "optional": false,
           "bool": false
         },
@@ -2713,13 +2713,13 @@
           "short": "-e",
           "long": "--env",
           "description": "Target environment (development, local, uat)",
-          "required": false,
+          "required": true,
           "optional": false,
           "bool": false
         }
       ],
-      "safetyTier": "DESTRUCTIVE",
-      "implementationStatus": "TESTED",
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
       "supportsDryRun": true,
       "supportsConfirm": true,
       "registrarCategory": "Database"
@@ -2854,7 +2854,7 @@
           "short": "-m",
           "long": "--module",
           "description": "Module-specific seeders only",
-          "required": false,
+          "required": true,
           "optional": false,
           "bool": false
         },
@@ -2879,7 +2879,7 @@
           "short": "-e",
           "long": "--env",
           "description": "Target environment (production, development, local, uat)",
-          "required": false,
+          "required": true,
           "optional": false,
           "bool": false
         }
@@ -7964,7 +7964,7 @@
       "name": "generate",
       "fullName": "scripe secrets generate",
       "namespace": "secrets",
-      "description": "Generate deployment secrets (JWT, AES)",
+      "description": "Generate deployment secrets, HMAC keys, and X.509 PFX certificates",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -7979,7 +7979,7 @@
         {
           "flags": "--aes",
           "long": "--aes",
-          "description": "AES key only",
+          "description": "AES encryption keys only (IdEncryption, CustomFields, DataProtection)",
           "required": false,
           "optional": false,
           "bool": true
@@ -7987,10 +7987,35 @@
         {
           "flags": "--csrf",
           "long": "--csrf",
-          "description": "CSRF secret only",
+          "description": "CSRF HMAC secret only",
           "required": false,
           "optional": false,
           "bool": true
+        },
+        {
+          "flags": "--relay",
+          "long": "--relay",
+          "description": "Central Federation SessionRelayHmacSecret (+ SCRIPE_SESSION_RELAY_HMAC_SECRET)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--certs",
+          "long": "--certs",
+          "description": "OpenIddict & SAML X.509 PFX certificates + passwords",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "-k, --key <pattern>",
+          "short": "-k",
+          "long": "--key",
+          "description": "Filter generatable secrets by key name substring",
+          "required": true,
+          "optional": false,
+          "bool": false
         },
         {
           "flags": "--all",
@@ -8020,7 +8045,15 @@
         {
           "flags": "--env",
           "long": "--env",
-          "description": "Write to .env",
+          "description": "Write to backend/frontend .env files",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--dotenv",
+          "long": "--dotenv",
+          "description": "Output in Railway / Vercel KEY=VALUE dotenv format",
           "required": false,
           "optional": false,
           "bool": true
@@ -8172,6 +8205,14 @@
           "flags": "--backend-port <port>",
           "long": "--backend-port",
           "description": "Custom backend port (for start all)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--docs-port <port>",
+          "long": "--docs-port",
+          "description": "Custom docs portal port (for start all)",
           "required": true,
           "optional": false,
           "bool": false

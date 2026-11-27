@@ -17,9 +17,15 @@ describe("looksSecret", () => {
       "Jwt.RefreshSecret",
       "Database.ConnectionString",
       "IdEncryption.Key",
+      "DataProtection.EncryptionKey",
+      "Security.SigningCertificatePfxBase64",
+      "Security.SigningCertificatePassword",
+      "Security.EncryptionCertificatePfxBase64",
       "Stripe.WebhookSecret",
       "PayPal.ClientSecret",
       "SmsProvider.Twilio.AuthToken",
+      "Security.SigningCertificatePfxBase64",
+      "Security.EncryptionCertificatePfxBase64",
     ]) {
       expect(looksSecret(key), key).toBe(true);
     }

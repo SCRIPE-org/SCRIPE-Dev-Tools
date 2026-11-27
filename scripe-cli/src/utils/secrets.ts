@@ -21,7 +21,7 @@
  */
 const SECRET_MARKERS = [
       "secret", "password", "passwd", "pwd", "token", "apikey", "connectionstring",
-      "privatekey", "clientsecret", "webhooksecret", "credential", "authtoken", "hmac", "key",
+      "privatekey", "clientsecret", "webhooksecret", "credential", "authtoken", "hmac", "pfx", "key",
 ];
 
 function normalizeKey(key: string): string {

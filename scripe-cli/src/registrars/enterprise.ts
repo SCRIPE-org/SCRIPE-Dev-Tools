@@ -79,14 +79,19 @@ export function registerEnterpriseCommands(program: Command): void {
 
   // ── Security ──
   const secrets = program.command("secrets").description("Cryptographic secret management");
-  secrets.command("generate").description("Generate deployment secrets (JWT, AES)")
+  secrets.command("generate").description("Generate deployment secrets, HMAC keys, and X.509 PFX certificates")
     .option("--jwt", "JWT secret only")
-    .option("--aes", "AES key only")
-    .option("--csrf", "CSRF secret only")
+    .option("--aes", "AES encryption keys only (IdEncryption, CustomFields, DataProtection)")
+    .option("--csrf", "CSRF HMAC secret only")
+    .option("--relay", "Central Federation SessionRelayHmacSecret (+ SCRIPE_SESSION_RELAY_HMAC_SECRET)")
+    .option("--certs", "OpenIddict & SAML X.509 PFX certificates + passwords")
+    .option("-k, --key <pattern>", "Filter generatable secrets by key name substring")
     .option("--all", "All generatable secrets")
     .option("-t, --target <env>", "Target environment (production, development, local, example)")
     .option("--apply", "Write to appsettings.json")
-    .option("--env", "Write to .env")
+    .option("--env", "Write to backend/frontend .env files")
+    .option("--dotenv", "Output in Railway / Vercel KEY=VALUE dotenv format")
+    .option("--json", "Emit machine-readable JSON output")
     .option("--audit", "Audit secrets configuration across all files")
     .option("--force", "Overwrite existing active secrets without confirmation prompt")
     .option("--dry-run", "Preview only")

@@ -14,6 +14,7 @@ import { tryRun } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
 import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
 import { buildFramedCardString } from "../ui/engine/cards.js";
+import { generateSelfSignedPfxBase64, upsertJsonValue } from "../utils/secret-config-helpers.js";
 
 // ── Secret Registry Definition ──
 
@@ -21,14 +22,18 @@ export interface SecretDefinition {
       key: string;
       label: string;
       category: string;
-      bytes?: number;      // default: 32
+      bytes?: number;          // default: 32
       format?: "base64" | "hex"; // default: base64
-      generatable: boolean; // true for crypto keys, false for API keys/tokens
+      generatable: boolean;    // true for crypto keys/certs, false for external API keys/tokens
       frontendEnvKey?: string; // optional companion env key for shared S2S secrets (e.g., Next.js BFF relay)
+      optional?: boolean;      // optional or fallback-derived in backend config (audit won't fail if absent)
+      kind?: "random" | "pfx"; // default: random
+      pfxSubject?: string;     // X.509 CN when kind === "pfx"
+      pfxPasswordKey?: string; // paired password key when kind === "pfx"
 }
 
 export const SECRET_REGISTRY: SecretDefinition[] = [
-      // Generatable secrets
+      // Generatable secrets (1st-party platform cryptography)
       {
             key: "Jwt.Secret",
             label: "JWT Signing Secret",
@@ -39,11 +44,12 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
       },
       {
             key: "Jwt.RefreshSecret",
-            label: "Refresh Token Secret",
+            label: "Legacy Refresh Token Secret",
             category: "Authentication",
             bytes: 32,
             format: "base64",
-            generatable: true
+            generatable: true,
+            optional: true
       },
       {
             key: "IdEncryption.Key",
@@ -52,6 +58,15 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
             bytes: 32,
             format: "base64",
             generatable: true
+      },
+      {
+            key: "DataProtection.EncryptionKey",
+            label: "Data Protection AES-256-GCM Key",
+            category: "Encryption",
+            bytes: 32,
+            format: "base64",
+            generatable: true,
+            optional: true
       },
       {
             key: "Csrf.Secret",
@@ -109,6 +124,40 @@ export const SECRET_REGISTRY: SecretDefinition[] = [
             bytes: 32,
             format: "hex",
             generatable: true
+      },
+      {
+            key: "Security.SigningCertificatePassword",
+            label: "OpenIddict/SAML Signing PFX Password",
+            category: "Certificates",
+            bytes: 24,
+            format: "hex",
+            generatable: true
+      },
+      {
+            key: "Security.SigningCertificatePfxBase64",
+            label: "OpenIddict/SAML Signing Certificate (PFX Base64)",
+            category: "Certificates",
+            generatable: true,
+            kind: "pfx",
+            pfxSubject: "SCRIPE Production Signing",
+            pfxPasswordKey: "Security.SigningCertificatePassword"
+      },
+      {
+            key: "Security.EncryptionCertificatePassword",
+            label: "OpenIddict Encryption PFX Password",
+            category: "Certificates",
+            bytes: 24,
+            format: "hex",
+            generatable: true
+      },
+      {
+            key: "Security.EncryptionCertificatePfxBase64",
+            label: "OpenIddict Encryption Certificate (PFX Base64)",
+            category: "Certificates",
+            generatable: true,
+            kind: "pfx",
+            pfxSubject: "SCRIPE Production Encryption",
+            pfxPasswordKey: "Security.EncryptionCertificatePassword"
       },
       // User-provided secrets
       {
@@ -218,6 +267,10 @@ function cleanJson(jsonStr: string): string {
       return clean;
 }
 
+function toEnvKey(keyPath: string): string {
+      return keyPath.split(".").join("__");
+}
+
 function getValueFromJson(jsonStr: string, keyPath: string): any {
       try {
             const clean = cleanJson(jsonStr);
@@ -233,43 +286,8 @@ function getValueFromJson(jsonStr: string, keyPath: string): any {
             }
             return current;
       } catch {
-            // Fallback: regex search
-            const parts = keyPath.split(".");
-            if (parts.length === 2) {
-                  const regex = new RegExp(`"${parts[1]}"\\s*:\\s*"([^"]*)"`);
-                  const match = jsonStr.match(regex);
-                  if (match) return match[1];
-            }
             return undefined;
       }
-}
-
-function replaceJsonValue(content: string, keyPath: string, newValue: string): string {
-      const parts = keyPath.split(".");
-      if (parts.length === 1) {
-            const regex = new RegExp(`("${parts[0]}"\\s*:\\s*)"[^"]*"`, "g");
-            return content.replace(regex, `$1"${newValue}"`);
-      }
-      if (parts.length === 2) {
-            const parent = parts[0];
-            const child = parts[1];
-            const regex = new RegExp(`("${parent}"\\s*:\\s*\\{[^{}]*?"${child}"\\s*:\\s*)"[^"]*"`, "gi");
-            if (regex.test(content)) {
-                  return content.replace(regex, `$1"${newValue}"`);
-            }
-      }
-      if (parts.length === 3) {
-            const grandParent = parts[0];
-            const parent = parts[1];
-            const child = parts[2];
-            const regex = new RegExp(`("${grandParent}"\\s*:\\s*\\{[^{}]*?"${parent}"\\s*:\\s*\\{[^{}]*?"${child}"\\s*:\\s*)"[^"]*"`, "gi");
-            if (regex.test(content)) {
-                  return content.replace(regex, `$1"${newValue}"`);
-            }
-      }
-      const lastPart = parts[parts.length - 1];
-      const fallbackRegex = new RegExp(`("${lastPart}"\\s*:\\s*)"[^"]*"`, "g");
-      return content.replace(fallbackRegex, `$1"${newValue}"`);
 }
 
 function parseEnvFile(filePath: string): Record<string, string> {
@@ -410,11 +428,60 @@ async function confirmOverwrites(keys: string[], force?: boolean): Promise<boole
 
 // ── Secrets Generate Command ──
 
+function selectGeneratableSecrets(opts: {
+      jwt?: boolean;
+      aes?: boolean;
+      csrf?: boolean;
+      relay?: boolean;
+      certs?: boolean;
+      key?: string;
+      all?: boolean;
+}): SecretDefinition[] {
+      const keyFilter = opts.key?.trim().toLowerCase();
+      const hasFilter = Boolean(opts.jwt || opts.aes || opts.csrf || opts.relay || opts.certs || keyFilter);
+      const filterAll = Boolean(opts.all) || !hasFilter;
+
+      const selectedKeys = new Set<string>();
+      for (const s of SECRET_REGISTRY) {
+            if (!s.generatable) continue;
+            const matches =
+                  filterAll ||
+                  (opts.jwt && s.key.startsWith("Jwt.")) ||
+                  (opts.aes && (
+                        s.key === "IdEncryption.Key" ||
+                        s.key === "CustomFields.EncryptionKey" ||
+                        s.key === "DataProtection.EncryptionKey"
+                  )) ||
+                  (opts.csrf && s.key === "Csrf.Secret") ||
+                  (opts.relay && s.key === "Authentication.CentralFederation.SessionRelayHmacSecret") ||
+                  (opts.certs && s.category === "Certificates") ||
+                  (Boolean(keyFilter) && (
+                        s.key.toLowerCase().includes(keyFilter!) ||
+                        toEnvKey(s.key).toLowerCase().includes(keyFilter!) ||
+                        (s.frontendEnvKey?.toLowerCase().includes(keyFilter!) ?? false) ||
+                        s.label.toLowerCase().includes(keyFilter!)
+                  ));
+            if (matches) {
+                  selectedKeys.add(s.key);
+                  if (s.pfxPasswordKey) {
+                        selectedKeys.add(s.pfxPasswordKey);
+                  }
+            }
+      }
+
+      return SECRET_REGISTRY.filter((s) => s.generatable && selectedKeys.has(s.key));
+}
+
 export async function secretsGenerateCommand(opts: {
       jwt?: boolean;
       aes?: boolean;
       csrf?: boolean;
+      relay?: boolean;
+      certs?: boolean;
+      key?: string;
       all?: boolean;
+      dotenv?: boolean;
+      json?: boolean;
       apply?: boolean;
       env?: boolean;
       target?: string;
@@ -423,7 +490,7 @@ export async function secretsGenerateCommand(opts: {
       force?: boolean;
 }): Promise<void> {
       const config = loadConfig();
-      
+
       if (opts.audit) {
             runSecretsAudit(config);
             return;
@@ -432,7 +499,7 @@ export async function secretsGenerateCommand(opts: {
       // Determine target filenames
       let fileName = "appsettings.json";
       let envFileName = ".env";
-      
+
       if (opts.target) {
             const tgt = opts.target.toLowerCase();
             if (tgt === "production") {
@@ -461,18 +528,13 @@ export async function secretsGenerateCommand(opts: {
 
       const hostDir = config.paths.backend.hostDir;
       const frontendDir = config.paths.frontend.root;
-      
+
       const appSettingsPath = join(hostDir, fileName);
-      const envPath = join(frontendDir, envFileName);
+      const backendEnvPath = join(hostDir, envFileName);
+      const frontendEnvPath = join(frontendDir, envFileName);
 
       // Filter secrets to generate
-      const filterAll = opts.all || (!opts.jwt && !opts.aes && !opts.csrf);
-      const toGenerate = SECRET_REGISTRY.filter(s => s.generatable && (
-            filterAll ||
-            (opts.jwt && s.key.startsWith("Jwt.")) ||
-            (opts.aes && s.key === "IdEncryption.Key") ||
-            (opts.csrf && s.key === "Csrf.Secret")
-      ));
+      const toGenerate = selectGeneratableSecrets(opts);
 
       if (toGenerate.length === 0) {
             print.warn("No generatable secrets selected.");
@@ -482,7 +544,8 @@ export async function secretsGenerateCommand(opts: {
       // Overwrite protection & checks
       const overwrittenKeys: string[] = [];
       let appsettingsContent = "";
-      let envContent = "";
+      let backendEnvContent = "";
+      let frontendEnvContent = "";
 
       if (opts.apply && existsSync(appSettingsPath)) {
             appsettingsContent = readFileSync(appSettingsPath, "utf-8");
@@ -494,13 +557,25 @@ export async function secretsGenerateCommand(opts: {
             }
       }
 
-      if (opts.env && existsSync(envPath)) {
-            envContent = readFileSync(envPath, "utf-8");
-            const envVars = parseEnvFile(envPath);
-            for (const s of toGenerate) {
-                  const match = getEnvValue(envVars, s.key, s.frontendEnvKey ? [s.frontendEnvKey] : []);
-                  if (match && !isPlaceholder(match.value)) {
-                        overwrittenKeys.push(`${envFileName} → ${match.envKey}`);
+      if (opts.env) {
+            if (existsSync(backendEnvPath)) {
+                  backendEnvContent = readFileSync(backendEnvPath, "utf-8");
+                  const envVars = parseEnvFile(backendEnvPath);
+                  for (const s of toGenerate) {
+                        const match = getEnvValue(envVars, s.key);
+                        if (match && !isPlaceholder(match.value)) {
+                              overwrittenKeys.push(`Backend ${envFileName} → ${match.envKey}`);
+                        }
+                  }
+            }
+            if (existsSync(frontendEnvPath)) {
+                  frontendEnvContent = readFileSync(frontendEnvPath, "utf-8");
+                  const feEnvVars = parseEnvFile(frontendEnvPath);
+                  for (const s of toGenerate) {
+                        const match = getEnvValue(feEnvVars, s.key, s.frontendEnvKey ? [s.frontendEnvKey] : []);
+                        if (match && !isPlaceholder(match.value)) {
+                              overwrittenKeys.push(`Frontend ${envFileName} → ${match.envKey}`);
+                        }
                   }
             }
       }
@@ -510,11 +585,20 @@ export async function secretsGenerateCommand(opts: {
             print.dryRunBanner();
             for (const s of toGenerate) {
                   console.log(`  Would generate: ${chalk.bold(s.label)}`);
-                  console.log(`    Key: ${s.key}`);
-                  console.log(`    Value: [random ${s.bytes ?? 32} bytes ${s.format ?? "base64"}]`);
+                  console.log(`    Key:     ${s.key}`);
+                  console.log(`    Env Key: ${toEnvKey(s.key)}${s.frontendEnvKey ? `, ${s.frontendEnvKey}` : ""}`);
+                  const desc = s.kind === "pfx"
+                        ? "[RSA-2048 X.509 PKCS#12 Base64 PFX]"
+                        : `[random ${s.bytes ?? 32} bytes ${s.format ?? "base64"}]`;
+                  console.log(`    Value:   ${desc}`);
             }
-            if (opts.apply) console.log(chalk.yellow(`\n  Would apply to: ${fileName}`));
-            if (opts.env) console.log(chalk.yellow(`  Would apply to: ${envFileName}`));
+            if (opts.apply) console.log(chalk.yellow(`\n  Would upsert into: ${appSettingsPath}`));
+            if (opts.env) {
+                  console.log(chalk.yellow(`  Would update Backend env:  ${backendEnvPath}`));
+                  if (toGenerate.some((s) => s.frontendEnvKey)) {
+                        console.log(chalk.yellow(`  Would update Frontend env: ${frontendEnvPath}`));
+                  }
+            }
             return;
       }
 
@@ -527,32 +611,80 @@ export async function secretsGenerateCommand(opts: {
             }
       }
 
-      // Generate values
-      const secrets = toGenerate.map(s => {
-            const val = generateRandomSecret(s.bytes, s.format);
-            return { ...s, value: val };
+      // Generate values (PFX entries pair with their password entries generated earlier in order)
+      const generatedByKey = new Map<string, string>();
+      const secrets = toGenerate.map((s) => {
+            let val: string;
+            if (s.kind === "pfx") {
+                  const pfxPass = s.pfxPasswordKey
+                        ? generatedByKey.get(s.pfxPasswordKey) ?? generateRandomSecret(24, "hex")
+                        : generateRandomSecret(24, "hex");
+                  val = generateSelfSignedPfxBase64(s.pfxSubject ?? "SCRIPE Certificate", pfxPass);
+            } else {
+                  val = generateRandomSecret(s.bytes, s.format);
+            }
+            generatedByKey.set(s.key, val);
+            return { ...s, envKey: toEnvKey(s.key), value: val };
       });
 
-      print.header("Secret Generation", "🔑");
-
-      console.log(chalk.blue("  ── Generatable Secrets ──"));
       const redactStdout = Boolean(opts.apply || opts.env);
-      for (const s of secrets) {
-            console.log(`\n  ✓ ${chalk.bold(s.label)}`);
-            console.log(`    ${chalk.dim("Key:")} ${s.key}`);
-            const renderedValue = redactStdout
-                  ? "[REDACTED — written directly to target configuration]"
-                  : s.value;
-            console.log(`    ${chalk.green("Value:")} ${renderedValue}`);
+
+      if (opts.json) {
+            console.log(
+                  JSON.stringify(
+                        {
+                              target: fileName,
+                              redacted: redactStdout,
+                              secrets: secrets.map((s) => ({
+                                    key: s.key,
+                                    envKey: s.envKey,
+                                    ...(s.frontendEnvKey ? { frontendEnvKey: s.frontendEnvKey } : {}),
+                                    category: s.category,
+                                    value: redactStdout ? "[REDACTED]" : s.value,
+                              })),
+                        },
+                        null,
+                        2
+                  )
+            );
+      } else if (opts.dotenv) {
+            if (redactStdout) {
+                  print.warn("Stdout suppressed because --apply/--env wrote secrets directly to disk.");
+            } else {
+                  console.log("# ── Backend (Railway / Host API) ──");
+                  for (const s of secrets) {
+                        console.log(`${s.envKey}=${s.value}`);
+                  }
+                  const feSecrets = secrets.filter((s) => s.frontendEnvKey);
+                  if (feSecrets.length > 0) {
+                        console.log("\n# ── Frontend (Vercel / Next.js) ──");
+                        for (const s of feSecrets) {
+                              console.log(`${s.frontendEnvKey}=${s.value}`);
+                        }
+                  }
+            }
+      } else {
+            print.header("Secret Generation", "🔑");
+
+            console.log(chalk.blue("  ── Generatable Platform Secrets ──"));
+            for (const s of secrets) {
+                  console.log(`\n  ✓ ${chalk.bold(s.label)}`);
+                  console.log(`    ${chalk.dim("Key:")}     ${s.key}`);
+                  console.log(`    ${chalk.dim("Env Key:")} ${s.envKey}${s.frontendEnvKey ? `  |  Frontend: ${s.frontendEnvKey}` : ""}`);
+                  const renderedValue = redactStdout
+                        ? "[REDACTED — written directly to target configuration]"
+                        : s.value;
+                  console.log(`    ${chalk.green("Value:")}   ${renderedValue}`);
+            }
+
+            console.log(chalk.blue("\n  ── User-Provided Secrets (Third-Party / Infra — not auto-generated) ──"));
+            const userProvided = SECRET_REGISTRY.filter((s) => !s.generatable);
+            for (const s of userProvided) {
+                  console.log(`  ○ ${s.label.padEnd(32)} → ${chalk.dim(s.key)}`);
+            }
       }
 
-      console.log(chalk.blue("\n  ── User-Provided Secrets (not auto-generated) ──"));
-      const userProvided = SECRET_REGISTRY.filter(s => !s.generatable);
-      for (const s of userProvided) {
-            console.log(`  ○ ${s.label.padEnd(28)} → ${chalk.dim(s.key)}`);
-      }
-
-      // Apply to JSON config
+      // Apply to JSON config (upsert preserves comments & inserts missing nested keys cleanly)
       if (opts.apply) {
             try {
                   if (!existsSync(appSettingsPath)) {
@@ -560,7 +692,7 @@ export async function secretsGenerateCommand(opts: {
                   } else {
                         let updated = appsettingsContent || readFileSync(appSettingsPath, "utf-8");
                         for (const s of secrets) {
-                              updated = replaceJsonValue(updated, s.key, s.value);
+                              updated = upsertJsonValue(updated, s.key, s.value);
                         }
                         writeFileSync(appSettingsPath, updated, "utf-8");
                         print.success(`Secrets successfully written to ${fileName}`);
@@ -570,32 +702,64 @@ export async function secretsGenerateCommand(opts: {
             }
       }
 
-      // Apply to env file
+      // Apply to backend + frontend env files
       if (opts.env) {
             try {
-                  if (!existsSync(envPath)) {
-                        let content = `# Env file targeted: ${envFileName}\n`;
-                        for (const s of secrets) {
-                              content = updateEnvContent(content, s.key, s.value, s.frontendEnvKey ? [s.frontendEnvKey] : []);
+                  const hadBackendEnv = existsSync(backendEnvPath);
+                  let nextBackendEnv = backendEnvContent || (hadBackendEnv ? readFileSync(backendEnvPath, "utf-8") : `# Backend env target: ${envFileName}\n`);
+                  for (const s of secrets) {
+                        nextBackendEnv = updateEnvContent(nextBackendEnv, s.key, s.value);
+                  }
+                  writeFileSync(backendEnvPath, nextBackendEnv, "utf-8");
+                  print.success(
+                        hadBackendEnv
+                              ? `Backend secrets successfully written to ${envFileName}`
+                              : `Backend secrets successfully written to new file ${envFileName}`
+                  );
+
+                  const feSharedSecrets = secrets.filter((s) => Boolean(s.frontendEnvKey));
+                  const hadFrontendEnv = existsSync(frontendEnvPath);
+                  const existingFeVars = hadFrontendEnv ? parseEnvFile(frontendEnvPath) : {};
+                  const keysAlreadyInFe = secrets.filter((s) => Boolean(getEnvValue(existingFeVars, s.key)));
+
+                  if (feSharedSecrets.length > 0 || keysAlreadyInFe.length > 0) {
+                        let nextFrontendEnv = frontendEnvContent || (hadFrontendEnv ? readFileSync(frontendEnvPath, "utf-8") : `# Frontend env target: ${envFileName}\n`);
+                        for (const s of feSharedSecrets) {
+                              const extraKey = s.frontendEnvKey!;
+                              const alreadyHasBackendKey = Boolean(getEnvValue(existingFeVars, s.key));
+                              if (alreadyHasBackendKey) {
+                                    nextFrontendEnv = updateEnvContent(nextFrontendEnv, s.key, s.value, [extraKey]);
+                              } else {
+                                    const regex = new RegExp(`^${extraKey}=.*`, "m");
+                                    if (regex.test(nextFrontendEnv)) {
+                                          nextFrontendEnv = nextFrontendEnv.replace(regex, `${extraKey}=${s.value}`);
+                                    } else {
+                                          nextFrontendEnv = nextFrontendEnv.endsWith("\n")
+                                                ? `${nextFrontendEnv}${extraKey}=${s.value}\n`
+                                                : `${nextFrontendEnv}\n${extraKey}=${s.value}\n`;
+                                    }
+                              }
                         }
-                        writeFileSync(envPath, content, "utf-8");
-                        print.success(`Secrets successfully written to new file ${envFileName}`);
-                  } else {
-                        let updated = envContent || readFileSync(envPath, "utf-8");
-                        for (const s of secrets) {
-                              updated = updateEnvContent(updated, s.key, s.value, s.frontendEnvKey ? [s.frontendEnvKey] : []);
+                        for (const s of keysAlreadyInFe) {
+                              if (s.frontendEnvKey) continue; // handled above
+                              nextFrontendEnv = updateEnvContent(nextFrontendEnv, s.key, s.value);
                         }
-                        writeFileSync(envPath, updated, "utf-8");
-                        print.success(`Secrets successfully written to ${envFileName}`);
+                        writeFileSync(frontendEnvPath, nextFrontendEnv, "utf-8");
+                        print.success(
+                              hadFrontendEnv
+                                    ? `Frontend shared secrets successfully written to ${envFileName}`
+                                    : `Frontend shared secrets successfully written to new file ${envFileName}`
+                        );
                   }
             } catch (err: any) {
                   print.error(`Failed to update ${envFileName}: ${err.message}`);
             }
       }
 
-      if (!opts.apply && !opts.env) {
-            console.log(chalk.dim(`\n  Use --apply to write to appsettings.json, --env for .env`));
-            console.log(chalk.dim(`  Use --target <env> to specify target (e.g. production, example)`));
+      if (!opts.apply && !opts.env && !opts.json && !opts.dotenv) {
+            console.log(chalk.dim(`\n  Use --dotenv to print Railway/Vercel KEY=VALUE format`));
+            console.log(chalk.dim(`  Use --apply to upsert into appsettings.json, --env for Host/API/.env + Frontend/.env`));
+            console.log(chalk.dim(`  Use --relay or --certs to generate targeted secrets, -t <env> for environment`));
       }
 }
 
@@ -603,10 +767,10 @@ export async function secretsGenerateCommand(opts: {
 
 function runSecretsAudit(config: any): void {
       print.header("Secrets Configuration Audit", "🔒");
-      
+
       const hostDir = config.paths.backend.hostDir;
       const frontendDir = config.paths.frontend.root;
-      
+
       const filesToAudit = [
             { name: "appsettings.json", path: join(hostDir, "appsettings.json"), type: "json" },
             { name: "appsettings.Production.json", path: join(hostDir, "appsettings.Production.json"), type: "json" },
@@ -615,7 +779,7 @@ function runSecretsAudit(config: any): void {
             { name: "appsettings.example.json", path: join(hostDir, "appsettings.example.json"), type: "json" },
             { name: "appsettings.Oracle.example.json", path: join(hostDir, "appsettings.Oracle.example.json"), type: "json" },
             { name: "appsettings.PostgreSQL.example.json", path: join(hostDir, "appsettings.PostgreSQL.example.json"), type: "json" },
-            
+
             { name: ".env", path: join(hostDir, ".env"), type: "env", side: "Backend" },
             { name: ".env.production", path: join(hostDir, ".env.production"), type: "env", side: "Backend" },
             { name: ".env.development", path: join(hostDir, ".env.development"), type: "env", side: "Backend" },
@@ -627,19 +791,19 @@ function runSecretsAudit(config: any): void {
             { name: ".env.local", path: join(frontendDir, ".env.local"), type: "env", side: "Frontend" },
             { name: ".env.example", path: join(frontendDir, ".env.example"), type: "env", side: "Frontend" }
       ];
-      
+
       let totalIssues = 0;
-      
+
       for (const file of filesToAudit) {
             if (!existsSync(file.path)) {
                   continue;
             }
-            
+
             const fileLabel = file.side ? `[${file.side}] ${file.name}` : file.name;
             print.section(fileLabel);
-            
+
             const isExampleFile = file.name.toLowerCase().includes("example");
-            
+
             if (file.type === "json") {
                   try {
                         const content = readFileSync(file.path, "utf-8");
@@ -648,6 +812,8 @@ function runSecretsAudit(config: any): void {
                               if (val === undefined) {
                                     if (isExampleFile) {
                                           print.statusLine(true, s.label, "[MISSING]", "expected in example file");
+                                    } else if (s.optional) {
+                                          print.statusLine(true, s.label, "[OPTIONAL]", "optional or fallback-derived");
                                     } else {
                                           print.statusLine(false, s.label, "[MISSING]", `key path '${s.key}' not found`);
                                           totalIssues++;
@@ -671,15 +837,18 @@ function runSecretsAudit(config: any): void {
                   try {
                         const envVars = parseEnvFile(file.path);
                         for (const s of SECRET_REGISTRY) {
+                              if (file.side === "Frontend" && !s.frontendEnvKey && !s.key.startsWith("ServiceDiscovery")) {
+                                    continue;
+                              }
                               const match = getEnvValue(envVars, s.key, s.frontendEnvKey ? [s.frontendEnvKey] : []);
                               if (!match) {
                                     if (isExampleFile) {
                                           print.statusLine(true, s.label, "[MISSING]", "expected in example file");
+                                    } else if (s.optional) {
+                                          print.statusLine(true, s.label, "[OPTIONAL]", "optional or fallback-derived");
                                     } else {
-                                          if (file.side === "Frontend" && !s.key.startsWith("ServiceDiscovery") && s.category !== "Authentication") {
-                                                continue;
-                                          }
-                                          print.statusLine(false, s.label, "[MISSING]", `env key matching '${s.key}' not found`);
+                                          const targetHint = file.side === "Frontend" && s.frontendEnvKey ? s.frontendEnvKey : s.key;
+                                          print.statusLine(false, s.label, "[MISSING]", `env key matching '${targetHint}' not found`);
                                           totalIssues++;
                                     }
                               } else if (isPlaceholder(match.value)) {
@@ -700,7 +869,7 @@ function runSecretsAudit(config: any): void {
             }
             console.log();
       }
-      
+
       if (totalIssues > 0) {
             print.warn(`Audit finished: ${totalIssues} potential configuration issues/placeholders detected.`);
       } else {
