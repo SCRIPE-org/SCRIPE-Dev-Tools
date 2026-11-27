@@ -131,7 +131,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `validate-locales`| `scripe validate-locales [--docs] [--fix]` | Verify EN/AR key parity across modules and docs |
 | `env init` | `scripe env init` | Initialize `.env` and `appsettings.json` from templates |
 | `env validate` | `scripe env validate` | Verify required environment variables and secrets |
-| `secrets generate`| `scripe secrets generate` | Generate cryptographically secure 256-bit keys |
+| `secrets generate`| `scripe secrets generate [--relay\|--certs\|--dotenv\|--apply\|--env]` | Generate all 1st-party cryptographic keys, HMAC secrets, and X.509 PFX certificates |
 | `tenants list` | `scripe tenants list` | List provisioned database tenants |
 | `cache stats` | `scripe cache stats` | Inspect Redis cache metrics and hit rates |
 | `cache clear` | `scripe cache clear` | Flush cache partitions |

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * SCRIPE CLI v5.1 — Enterprise Platform Management
+ * SCRIPE CLI v5.1.1 — Enterprise Platform Management
  *
  * 176 commands across 11 categories.
  * Architecture: Each category has its own registrar in src/registrars/.
@@ -68,7 +68,7 @@ program
     chalk.bold("🚀 SCRIPE CLI v5.1") +
     ` — Enterprise platform management (${totalCommands} commands)`
   )
-  .version("5.1.0");
+  .version("5.1.1");
 
 applyGlobalProgramOptions(program);
 
