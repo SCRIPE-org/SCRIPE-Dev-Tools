@@ -53,9 +53,12 @@ export function registerQualityCommands(program: Command): void {
     .option("--deps", "Dependency count breakdown per module")
     .action((target, opts) => analyzeCommand(target, opts));
 
-  program.command("check").description("Pre-push quality gate (oxlint/Roslynator + CSharpier + build + test + locales)")
-    .option("--quick", "Skip tests (lint + build only)")
+  program.command("check").description("Pre-push quality gate (oxlint/Roslynator + CSharpier + build + test + locales + EF diff)")
+    .option("--quick", "Skip tests and dynamic DB gates (lint + build + locales only)")
     .option("--fix", "Auto-fix lint + format issues, then build")
+    .option("--verify-seed", "Run 2x consecutive idempotent database seed verification (non-production)")
+    .option("--skip-db-diff", "Skip dynamic EF Core has-pending-model-changes check")
+    .option("-e, --env <environment>", "Target environment for --verify-seed (development, local, uat)")
     .option("--json", "JSON results for CI")
     .action((opts) => checkCommand(opts));
 

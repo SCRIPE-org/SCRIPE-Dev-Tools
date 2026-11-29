@@ -1,4 +1,7 @@
+using API.Extensions;
+using API.Filters;
 using Asp.Versioning;
+using Core.Application.Abstractions;
 using Core.Application.Common;
 using Core.Application.Authorization;
 using AstraFlow.Mediator;
@@ -22,6 +25,7 @@ namespace API.Controllers;
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/[controller]")]
 [BelongsToModule("{{module.name}}")]
+[Resource("{{entity.kebabNamePlural}}")]
 [Authorize]
 [EnableRateLimiting("{{#if rateLimitPolicy}}{{rateLimitPolicy}}{{else}}per-user{{/if}}")]
 {{#if adminOnly}}
@@ -30,10 +34,12 @@ namespace API.Controllers;
 public class {{entity.namePlural}}Controller : ControllerBase
 {
     private readonly ISender _mediator;
+    private readonly IIdEncryptionService _idEncryption;
 
-    public {{entity.namePlural}}Controller(ISender mediator)
+    public {{entity.namePlural}}Controller(ISender mediator, IIdEncryptionService idEncryption)
     {
         _mediator = mediator;
+        _idEncryption = idEncryption;
     }
 
     /// <summary>
@@ -63,9 +69,11 @@ public class {{entity.namePlural}}Controller : ControllerBase
     /// </summary>
     [HttpGet("{id}")]
     [PermissionRequired("{{entity.kebabNamePlural}}.view")]
-    public async Task<IActionResult> GetById(string id, CancellationToken ct = default)
+    public async Task<IActionResult> GetById(
+        [ModelBinder(BinderType = typeof(EncryptedGuidModelBinder))] Guid id,
+        CancellationToken ct = default)
     {
-        var query = new Get{{entity.name}}ByIdQuery(id);
+        var query = new Get{{entity.name}}ByIdQuery(_idEncryption.Encrypt(id));
         var result = await _mediator.Send(query, ct);
 
         return result.IsSuccess
@@ -113,12 +121,12 @@ public class {{entity.namePlural}}Controller : ControllerBase
     [HttpPut("{id}")]
     [PermissionRequired("{{entity.kebabNamePlural}}.update")]
     public async Task<IActionResult> Update(
-        string id,
+        [ModelBinder(BinderType = typeof(EncryptedGuidModelBinder))] Guid id,
         [FromBody] Update{{entity.name}}Request request,
         CancellationToken ct = default)
     {
         var command = new Update{{entity.name}}Command(
-            id,
+            _idEncryption.Encrypt(id),
             {{#if writeProperties}}
             {{#each writeProperties}}
             request.{{name}}{{#unless @last}},{{/unless}}
@@ -150,9 +158,11 @@ public class {{entity.namePlural}}Controller : ControllerBase
     /// </summary>
     [HttpDelete("{id}")]
     [PermissionRequired("{{entity.kebabNamePlural}}.delete")]
-    public async Task<IActionResult> Delete(string id, CancellationToken ct = default)
+    public async Task<IActionResult> Delete(
+        [ModelBinder(BinderType = typeof(EncryptedGuidModelBinder))] Guid id,
+        CancellationToken ct = default)
     {
-        var command = new Delete{{entity.name}}Command(id);
+        var command = new Delete{{entity.name}}Command(_idEncryption.Encrypt(id));
         var result = await _mediator.Send(command, ct);
 
         return result.IsSuccess
@@ -169,9 +179,9 @@ public class {{entity.namePlural}}Controller : ControllerBase
     [EnableRateLimiting("{{rateLimit}}")]
     {{/if}}
     [PermissionRequired("{{#if permission}}{{permission}}{{else}}{{../entity.kebabNamePlural}}.{{#if (eq method "GET")}}view{{else}}update{{/if}}{{/if}}")]
-    public Task<IActionResult> {{name}}({{#if hasIdParam}}string id, {{/if}}CancellationToken ct = default)
+    public Task<IActionResult> {{name}}({{#if hasIdParam}}[ModelBinder(BinderType = typeof(EncryptedGuidModelBinder))] Guid id, {{/if}}CancellationToken ct = default)
     {
-        return Task.FromResult<IActionResult>(Ok(new { action = "{{name}}"{{#if hasIdParam}}, id{{/if}} }));
+        return Task.FromResult<IActionResult>(Ok(new { action = "{{name}}"{{#if hasIdParam}}, id = _idEncryption.Encrypt(id){{/if}} }));
     }
     {{/each}}
 }

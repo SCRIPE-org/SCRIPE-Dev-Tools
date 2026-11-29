@@ -13,6 +13,8 @@ import { join } from "path";
 import { existsSync, rmSync } from "fs";
 import { isDockerRunning, checkBackendCoverage } from "../utils/coverage-checker.js";
 import { describeStep, gatePlan, type ToolStep } from "../utils/quality-plan.js";
+import { checkPendingModelChanges } from "./db.js";
+import { runDbSeed } from "./db-lifecycle.js";
 
 interface StepResult {
   name: string;
@@ -21,12 +23,22 @@ interface StepResult {
   error?: string;
 }
 
-export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json?: boolean }): Promise<void> {
+export interface CheckCommandOptions {
+  quick?: boolean;
+  fix?: boolean;
+  json?: boolean;
+  verifySeed?: boolean;
+  skipDbDiff?: boolean;
+  env?: string;
+}
+
+export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
   const config = loadConfig();
   const theme = getActiveTheme();
   const start = Date.now();
   const results: StepResult[] = [];
   const stepTree = createStepTree("Universal Monorepo Quality Gate");
+  let backendBuildOk = false;
 
   // Step 1: Lint — oxlint (frontend + docs) and Roslynator (backend)
   {
@@ -62,6 +74,7 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
     const docs = tryRun("pnpm run build", { cwd: config.paths.docs.root });
 
     const ok = be.ok && fe.ok && docs.ok;
+    backendBuildOk = be.ok;
     const dur = Date.now() - s;
     results.push({ name: "Build", ok, duration: dur, error: !ok ? "Backend, frontend, or docs compilation failure" : undefined });
     stepTree.addStep("Clean Solution Build (Backend + Frontend + Docs)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
@@ -129,6 +142,51 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
       results.push({ name: "Locales", ok: false, duration: dur, error: "Locale validation threw" });
       stepTree.addStep("Bilingual Locale Parity (EN/AR)", "error", `${(dur / 1000).toFixed(1)}s`);
     }
+  }
+
+  // Step 6: Dynamic EF Core pending model changes check across all 3 providers (Core + Modules)
+  if (!opts?.quick && !opts?.skipDbDiff && backendBuildOk) {
+    const s = Date.now();
+    const diffSummary = await checkPendingModelChanges({
+      modulesDir: config.paths.backend.modulesDir,
+      coreInfraDir: join(config.paths.backend.coreDir, "Core.Infrastructure"),
+      apiProjectDir: config.paths.backend.hostDir,
+      providers: ["SqlServer", "PostgreSql", "Oracle"],
+      noBuild: true,
+    });
+    const dur = Date.now() - s;
+    const errorDetail = diffSummary.ok
+      ? undefined
+      : `Pending EF Core model changes detected: ${diffSummary.failures.map((f) => `${f.module} (${f.provider})`).join(", ")}`;
+    results.push({ name: "Migrations", ok: diffSummary.ok, duration: dur, error: errorDetail });
+    stepTree.addStep(
+      `EF Core Pending Model Changes (${diffSummary.checkedCount} DbContexts)`,
+      diffSummary.ok ? "success" : "error",
+      `${(dur / 1000).toFixed(1)}s`
+    );
+  } else {
+    const reason = opts?.quick ? "Skipped via --quick" : opts?.skipDbDiff ? "Skipped via --skip-db-diff" : "Skipped (backend build failed)";
+    results.push({ name: "Migrations", ok: true, duration: 0 });
+    stepTree.addStep(`EF Core Pending Model Changes (${reason})`, "info", "0.0s");
+  }
+
+  // Step 7: Dynamic 2x Idempotent Clean-Seed Gate (opt-in via --verify-seed, non-production only)
+  if (!opts?.quick && opts?.verifySeed) {
+    const s = Date.now();
+    const seedRes = await runDbSeed({ dev: true, verifyIdempotent: true, env: opts.env });
+    const seedOk = seedRes.ok;
+    const dur = Date.now() - s;
+    results.push({
+      name: "SeedIdempotency",
+      ok: seedOk,
+      duration: dur,
+      error: seedOk ? undefined : "2x consecutive clean-seed verification failed",
+    });
+    stepTree.addStep("2x Consecutive Idempotent Clean-Seed Gate", seedOk ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+  } else {
+    const reason = opts?.quick ? "Skipped via --quick" : "Skipped (pass --verify-seed)";
+    results.push({ name: "SeedIdempotency", ok: true, duration: 0 });
+    stepTree.addStep(`2x Idempotent Clean-Seed Gate (${reason})`, "info", "0.0s");
   }
 
   // Render step tree

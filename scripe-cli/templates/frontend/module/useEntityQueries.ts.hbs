@@ -9,30 +9,37 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEnhancedToast } from "@core/hooks/use-enhanced-toast";
+import { useCurrentTenantId } from "@core/providers/tenant-context-provider";
 import { get{{module.name}}Container } from "../../../../di";
 import type { {{entity.name}}ListParams } from "../../domain/interfaces/I{{entity.name}}Repository";
 import type { Create{{entity.name}}Input, Update{{entity.name}}Input } from "../schemas/{{entity.name}}Schema";
 
 export const {{entity.camelName}}Keys = {
   all: ["{{module.kebabName}}", "{{entity.kebabName}}"] as const,
-  lists: () => [...{{entity.camelName}}Keys.all, "list"] as const,
-  list: (params?: {{entity.name}}ListParams) => [...{{entity.camelName}}Keys.lists(), params] as const,
-  details: () => [...{{entity.camelName}}Keys.all, "detail"] as const,
-  detail: (id: string) => [...{{entity.camelName}}Keys.details(), id] as const,
+  scoped: (tenantId: string | null) => [...{{entity.camelName}}Keys.all, tenantId] as const,
+  lists: (tenantId: string | null) => [...{{entity.camelName}}Keys.scoped(tenantId), "list"] as const,
+  list: (params?: {{entity.name}}ListParams, tenantId: string | null = null) =>
+    [...{{entity.camelName}}Keys.lists(tenantId), params] as const,
+  details: (tenantId: string | null) => [...{{entity.camelName}}Keys.scoped(tenantId), "detail"] as const,
+  detail: (id: string, tenantId: string | null = null) =>
+    [...{{entity.camelName}}Keys.details(tenantId), id] as const,
 };
 
 export function use{{entity.name}}ListQuery(params?: {{entity.name}}ListParams) {
   const { {{entity.camelName}}Repository } = get{{module.name}}Container();
+  const tenantId = useCurrentTenantId();
   return useQuery({
-    queryKey: {{entity.camelName}}Keys.list(params),
+    queryKey: {{entity.camelName}}Keys.list(params, tenantId),
     queryFn: () => {{entity.camelName}}Repository.getAll(params || { page: 1, pageSize: 20 }),
   });
 }
 
 export function use{{entity.name}}DetailQuery(id: string) {
   const { {{entity.camelName}}Repository } = get{{module.name}}Container();
+  const tenantId = useCurrentTenantId();
   return useQuery({
-    queryKey: {{entity.camelName}}Keys.detail(id),
+    queryKey: {{entity.camelName}}Keys.detail(id, tenantId),
     queryFn: () => {{entity.camelName}}Repository.getById(id),
     enabled: Boolean(id),
   });
@@ -40,39 +47,57 @@ export function use{{entity.name}}DetailQuery(id: string) {
 
 export function useCreate{{entity.name}}Mutation() {
   const queryClient = useQueryClient();
+  const tenantId = useCurrentTenantId();
+  const { operationSuccess, operationError } = useEnhancedToast();
   const { {{entity.camelName}}Repository } = get{{module.name}}Container();
 
   return useMutation({
     mutationFn: (data: Create{{entity.name}}Input | Record<string, unknown>) =>
       {{entity.camelName}}Repository.create(data as Record<string, unknown>),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: {{entity.camelName}}Keys.all });
+      queryClient.invalidateQueries({ queryKey: {{entity.camelName}}Keys.scoped(tenantId) });
+      operationSuccess("Create", "{{entity.name}} created successfully");
+    },
+    onError: (err: Error) => {
+      operationError("Create", undefined, err.message);
     },
   });
 }
 
 export function useUpdate{{entity.name}}Mutation() {
   const queryClient = useQueryClient();
+  const tenantId = useCurrentTenantId();
+  const { operationSuccess, operationError } = useEnhancedToast();
   const { {{entity.camelName}}Repository } = get{{module.name}}Container();
 
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: Update{{entity.name}}Input | Record<string, unknown> }) =>
       {{entity.camelName}}Repository.update(id, data as Record<string, unknown>),
     onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: {{entity.camelName}}Keys.all });
-      queryClient.invalidateQueries({ queryKey: {{entity.camelName}}Keys.detail(variables.id) });
+      queryClient.invalidateQueries({ queryKey: {{entity.camelName}}Keys.scoped(tenantId) });
+      queryClient.invalidateQueries({ queryKey: {{entity.camelName}}Keys.detail(variables.id, tenantId) });
+      operationSuccess("Update", "{{entity.name}} updated successfully");
+    },
+    onError: (err: Error) => {
+      operationError("Update", undefined, err.message);
     },
   });
 }
 
 export function useDelete{{entity.name}}Mutation() {
   const queryClient = useQueryClient();
+  const tenantId = useCurrentTenantId();
+  const { operationSuccess, operationError } = useEnhancedToast();
   const { {{entity.camelName}}Repository } = get{{module.name}}Container();
 
   return useMutation({
     mutationFn: (id: string) => {{entity.camelName}}Repository.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: {{entity.camelName}}Keys.all });
+      queryClient.invalidateQueries({ queryKey: {{entity.camelName}}Keys.scoped(tenantId) });
+      operationSuccess("Delete", "{{entity.name}} deleted successfully");
+    },
+    onError: (err: Error) => {
+      operationError("Delete", undefined, err.message);
     },
   });
 }

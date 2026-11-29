@@ -20,6 +20,8 @@ export interface NewCqrsOptions {
   idempotent?: boolean;       // Implement IIdempotentCommand with ambient key resolution
   naturallyIdempotent?: string; // Reason argument for [NaturallyIdempotent("reason")]
   exempt?: string;            // Reason argument for [IdempotencyExempt("reason")]
+  featureFlag?: string;       // IRequireFeature gate key (defaults to "<Module>.Enabled")
+  noFeatureGate?: boolean;    // Skip IRequireFeature (e.g. Core/public pre-auth ops)
   dryRun?: boolean;
   configOverride?: ResolvedConfig;
 }
@@ -60,7 +62,17 @@ export async function newCqrsCommand(
   // Idempotency Policy classification
   const isExempt = opts.exempt !== undefined;
   const isNatural = opts.naturallyIdempotent !== undefined;
+  if (opts.idempotent && (isExempt || isNatural)) {
+    throw new Error("Cannot combine --idempotent with --naturally-idempotent or --exempt.");
+  }
   const isIdempotent = !isQuery && !isExempt && !isNatural;
+  const enforceFeatureGate = opts.noFeatureGate !== true;
+  const resolvedFeatureFlag = (opts.featureFlag ?? `${module}.Enabled`).trim();
+  if (enforceFeatureGate && !/^[A-Za-z0-9._-]+$/.test(resolvedFeatureFlag)) {
+    throw new Error(
+      `Invalid --feature-flag '${resolvedFeatureFlag}'. Feature gate names may only contain letters, digits, '.', '_', and '-'.`
+    );
+  }
 
   if (isIdempotent && !props.some((p) => p.name.toLowerCase() === "idempotencykey")) {
     props.push({ name: "IdempotencyKey", type: "string?", required: false });
@@ -101,6 +113,12 @@ export async function newCqrsCommand(
   // 1. Command / Query Definition
   let requestContent = "";
   if (isQuery) {
+    const queryInterfaces = enforceFeatureGate
+      ? `IQuery<Result<${returnType}>>, IRequireFeature`
+      : `IQuery<Result<${returnType}>>`;
+    const queryBody = enforceFeatureGate
+      ? `\n{\n    public string RequiredFeatureName => "${resolvedFeatureFlag}";\n}\n`
+      : ";\n";
     requestContent = `using System;
 using System.Collections.Generic;
 using AstraFlow.Mediator;
@@ -112,8 +130,7 @@ namespace ${ns};
 /// <summary>
 /// ${cleanName} query.
 /// </summary>
-public sealed record ${cleanName}(${paramList}) : IQuery<Result<${returnType}>>;
-`;
+public sealed record ${cleanName}(${paramList}) : ${queryInterfaces}${queryBody}`;
   } else {
     let attribute = "";
     if (opts.exempt !== undefined) {
@@ -132,12 +149,16 @@ public sealed record ${cleanName}(${paramList}) : IQuery<Result<${returnType}>>;
 
     const baseInterface = isVoidResult ? "ICommand" : `ICommand<${returnType}>`;
     let interfaces = baseInterface;
+    if (enforceFeatureGate) interfaces += ", IRequireFeature";
     if (needsCacheInvalidation) interfaces += ", IInvalidatesCache";
     if (isIdempotent) interfaces += ", IIdempotentCommand";
 
     const bodyMembers: string[] = [];
     if (isIdempotent) {
       bodyMembers.push("    public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);");
+    }
+    if (enforceFeatureGate) {
+      bodyMembers.push(`    public string RequiredFeatureName => "${resolvedFeatureFlag}";`);
     }
     if (needsCacheInvalidation) {
       bodyMembers.push(`    /// <summary>\n    /// Cache key prefixes invalidated when <see cref="${cleanName}"/> succeeds.\n    /// </summary>\n    public string[] CachePrefixesToInvalidate => ["${module.toLowerCase()}:"];`);
