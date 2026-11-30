@@ -1,7 +1,7 @@
 {
   "version": "5.1.1",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-11-26T22:26:46.843Z",
+  "generatedAt": "2026-11-30T07:30:33.019Z",
   "totalNamespaces": 106,
   "totalLeafCommands": 193,
   "tierCounts": {
@@ -1385,14 +1385,14 @@
       "id": "scripe_check",
       "name": "check",
       "fullName": "scripe check",
-      "description": "Pre-push quality gate (oxlint/Roslynator + CSharpier + build + test + locales)",
+      "description": "Pre-push quality gate (oxlint/Roslynator + CSharpier + build + test + locales + EF diff)",
       "aliases": [],
       "arguments": [],
       "options": [
         {
           "flags": "--quick",
           "long": "--quick",
-          "description": "Skip tests (lint + build only)",
+          "description": "Skip tests and dynamic DB gates (lint + build + locales only)",
           "required": false,
           "optional": false,
           "bool": true
@@ -1404,6 +1404,47 @@
           "required": false,
           "optional": false,
           "bool": true
+        },
+        {
+          "flags": "--changed",
+          "long": "--changed",
+          "description": "Scope format/oxlint checks to files changed vs base git ref (plus working tree)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--base <ref>",
+          "long": "--base",
+          "description": "Git base ref for --changed diff (implies --changed; default: auto-detect origin/development)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--verify-seed",
+          "long": "--verify-seed",
+          "description": "Run 2x consecutive idempotent database seed verification (non-production)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--skip-db-diff",
+          "long": "--skip-db-diff",
+          "description": "Skip dynamic EF Core has-pending-model-changes check",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "-e, --env <environment>",
+          "short": "-e",
+          "long": "--env",
+          "description": "Target environment for --verify-seed (development, local, uat)",
+          "required": true,
+          "optional": false,
+          "bool": false
         },
         {
           "flags": "--json",
@@ -2172,6 +2213,14 @@
           "bool": false
         },
         {
+          "flags": "--all-providers",
+          "long": "--all-providers",
+          "description": "Audit all 3 providers (SqlServer, PostgreSql, Oracle)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
           "flags": "-e, --env <environment>",
           "short": "-e",
           "long": "--env",
@@ -2862,6 +2911,14 @@
           "flags": "--dev",
           "long": "--dev",
           "description": "Include development/UAT seeders (non-production only)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--verify-idempotent",
+          "long": "--verify-idempotent",
+          "description": "Execute seeding twice consecutively to verify idempotency (non-production only)",
           "required": false,
           "optional": false,
           "bool": true
@@ -5011,6 +5068,22 @@
           "bool": true
         },
         {
+          "flags": "--changed",
+          "long": "--changed",
+          "description": "Only format/verify files changed vs base git ref (plus working tree)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--base <ref>",
+          "long": "--base",
+          "description": "Git base ref for --changed diff (implies --changed; default: auto-detect origin/development)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
           "flags": "--csharpier",
           "long": "--csharpier",
           "description": "(deprecated no-op) CSharpier is always used for C#",
@@ -5863,6 +5936,22 @@
           "long": "--exempt",
           "description": "Annotate command with [IdempotencyExempt(reason)]",
           "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--feature-flag <flag>",
+          "long": "--feature-flag",
+          "description": "IRequireFeature gate key (defaults to <Module>.Enabled)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--no-feature-gate",
+          "long": "--no-feature-gate",
+          "description": "Skip IRequireFeature gate generation",
+          "required": false,
           "optional": false,
           "bool": false
         },
@@ -8054,6 +8143,14 @@
           "flags": "--dotenv",
           "long": "--dotenv",
           "description": "Output in Railway / Vercel KEY=VALUE dotenv format",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "Emit machine-readable JSON output",
           "required": false,
           "optional": false,
           "bool": true

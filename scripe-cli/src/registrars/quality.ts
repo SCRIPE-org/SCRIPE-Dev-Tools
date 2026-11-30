@@ -44,6 +44,8 @@ export function registerQualityCommands(program: Command): void {
     .argument("[target]", "frontend | backend | docs (default: all)")
     .option("--check", "Verify-only mode (CI)")
     .option("--dry-run", "Same as --check with diff output")
+    .option("--changed", "Only format/verify files changed vs base git ref (plus working tree)")
+    .option("--base <ref>", "Git base ref for --changed diff (implies --changed; default: auto-detect origin/development)")
     .option("--csharpier", "(deprecated no-op) CSharpier is always used for C#")
     .action((target, opts) => formatCommand(target, opts));
 
@@ -56,6 +58,8 @@ export function registerQualityCommands(program: Command): void {
   program.command("check").description("Pre-push quality gate (oxlint/Roslynator + CSharpier + build + test + locales + EF diff)")
     .option("--quick", "Skip tests and dynamic DB gates (lint + build + locales only)")
     .option("--fix", "Auto-fix lint + format issues, then build")
+    .option("--changed", "Scope format/oxlint checks to files changed vs base git ref (plus working tree)")
+    .option("--base <ref>", "Git base ref for --changed diff (implies --changed; default: auto-detect origin/development)")
     .option("--verify-seed", "Run 2x consecutive idempotent database seed verification (non-production)")
     .option("--skip-db-diff", "Skip dynamic EF Core has-pending-model-changes check")
     .option("-e, --env <environment>", "Target environment for --verify-seed (development, local, uat)")
