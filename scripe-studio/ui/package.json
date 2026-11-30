@@ -18,7 +18,7 @@
     "@radix-ui/react-tabs": "^1.1.13",
     "@radix-ui/react-tooltip": "^1.2.8",
     "@scripe/codegen": "workspace:*",
-    "@tailwindcss/typography": "^0.5.19",
+    "@tailwindcss/typography": "^0.5.20",
     "@tanstack/react-query": "^5.96.2",
     "@xyflow/react": "^12.4.4",
     "clsx": "^2.1.1",
