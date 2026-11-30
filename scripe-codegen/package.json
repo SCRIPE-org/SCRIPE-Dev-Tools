@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@types/pluralize": "^0.0.33",
-    "tsx": "^4.19.3",
+    "tsx": "^4.23.15",
     "typescript": "^5.7.3",
     "vitest": "^3.0.5"
   }
