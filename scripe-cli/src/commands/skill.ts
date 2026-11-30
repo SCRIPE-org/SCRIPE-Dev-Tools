@@ -85,10 +85,19 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
     id: "scripe-orchestrator",
     name: "SCRIPE Multi-Agent Orchestrator",
     domain: "Core Orchestration & Discovery",
-    description: "Phased multi-agent pipeline for large features: Blueprint -> Backend -> Frontend -> Mobile -> Verification.",
+    description: "Phased multi-agent pipeline for focused features: Blueprint -> Backend -> Frontend -> Mobile -> Verification.",
     path: ".agents/skills/scripe-orchestrator/SKILL.md",
     triggers: ["large_feature", "multi_agent", "phased_pipeline", "end_to_end"],
     keyCommands: ["scripe new-feature", "scripe arch-check"],
+  },
+  {
+    id: "scripe-swarm",
+    name: "SCRIPE Enterprise Multi-Agent Swarm Organization",
+    domain: "Core Orchestration & Discovery",
+    description: "Hierarchical, dependency-aware multi-agent engineering organization (11 departments, dynamic 25-40 specialist hive, Gemini-first model allocation, Jira-style execution board, independent review/security/UX/QA gates, and evidence-based DoD).",
+    path: ".agents/skills/scripe-swarm/SKILL.md",
+    triggers: ["swarm", "super_agents", "multi_agent", "hive", "enterprise", "organization", "departments", "parallel_execution", "independent_review"],
+    keyCommands: ["scripe arch-check", "scripe check", "scripe test --all"],
   },
 
   // Domain 2: Architecture & Tactical DDD
@@ -461,6 +470,12 @@ const SYNONYM_MAP: Record<string, string[]> = {
   outbox: ["event", "inbox", "integration", "contract", "new-contract", "replay"],
   contract: ["new-contract", "cross_module", "inter_module", "outbox"],
   docs: ["documentation", "portal", "docs-sync"],
+  swarm: ["hive", "multi_agent", "super_agents", "enterprise", "organization", "departments"],
+  hive: ["swarm", "multi_agent", "organization"],
+  super: ["swarm", "multi_agent", "hive"],
+  enterprise: ["swarm", "organization", "multi_agent"],
+  organization: ["swarm", "departments", "hive"],
+  multi: ["multi_agent", "swarm"],
 };
 
 interface IntentBoostRule {
@@ -736,6 +751,24 @@ const INTENT_BOOST_RULES: IntentBoostRule[] = [
     },
     commandBoosts: {
       "scripe db reset": 175,
+    },
+  },
+  // 15. Enterprise Multi-Agent Swarm & Super-Agent Hive
+  {
+    matches: (q, t) =>
+      t.has("swarm") ||
+      t.has("hive") ||
+      q.includes("super multi") ||
+      q.includes("multi-agent") ||
+      q.includes("multi agent") ||
+      q.includes("engineering organization"),
+    skillBoosts: {
+      "scripe-swarm": 280,
+      "scripe-orchestrator": 120,
+    },
+    commandBoosts: {
+      "scripe arch-check": 90,
+      "scripe check": 85,
     },
   },
 ];
@@ -1088,7 +1121,7 @@ export async function skillListCommand(opts?: { domain?: string; json?: boolean 
     return;
   }
 
-  print.header("SCRIPE Skills Catalog (18 Skills)", "🧠");
+  print.header(`SCRIPE Skills Catalog (${SCRIPE_SKILLS_CATALOG.length} Skills)`, "🧠");
 
   // Group by Domain
   const grouped = new Map<string, SkillEntry[]>();
