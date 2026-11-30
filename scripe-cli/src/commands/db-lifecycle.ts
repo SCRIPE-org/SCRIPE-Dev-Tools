@@ -69,37 +69,46 @@ function resolveCanonicalModuleName(config: any, requestedModule: string): strin
 
 // ── DB Seed ──
 
-export async function dbSeedCommand(opts: {
+export interface DbSeedOptions {
       module?: string;
       dev?: boolean;
       reset?: boolean;
+      verifyIdempotent?: boolean;
       dryRun?: boolean;
       env?: string;
       showErrors?: boolean;
       showWarnings?: boolean;
       showSummary?: boolean;
       verbose?: boolean;
-}): Promise<void> {
+}
+
+/**
+ * Executes database seeding (single pass or 2x idempotency check) and returns
+ * `{ ok, exitCode }` cleanly without mutating `process.exit`, so orchestrators
+ * like `scripe check` can compose it safely.
+ */
+export async function runDbSeed(opts: DbSeedOptions): Promise<{ ok: boolean; exitCode: number }> {
       const config = loadConfig();
       const resolved = resolveEnvironment(opts.env);
 
       if (isProductionTarget(opts.env, resolved)) {
             if (opts.reset) {
                   print.error("Database reset/reseed is permanently disabled for production environments.");
-                  process.exitCode = 1;
-                  return;
+                  return { ok: false, exitCode: 1 };
             }
             if (opts.dev) {
                   print.error("Development data seeding (--dev) is permanently disabled for production environments.");
-                  process.exitCode = 1;
-                  return;
+                  return { ok: false, exitCode: 1 };
+            }
+            if (opts.verifyIdempotent) {
+                  print.error("Idempotent seed verification (--verify-idempotent) is permanently disabled for production environments.");
+                  return { ok: false, exitCode: 1 };
             }
       }
 
       if (opts.reset) {
             print.error("The '--reset' flag on 'scripe db seed' has been removed because in-place truncation is unsafe. Use 'scripe db reset -m <module> --confirm' or 'scripe db reseed -m <module> --confirm'.");
-            process.exitCode = 1;
-            return;
+            return { ok: false, exitCode: 1 };
       }
 
       let targetModule: string | undefined;
@@ -108,8 +117,7 @@ export async function dbSeedCommand(opts: {
                   targetModule = resolveCanonicalModuleName(config, opts.module);
             } catch (err: any) {
                   print.error(err.message);
-                  process.exitCode = 1;
-                  return;
+                  return { ok: false, exitCode: 1 };
             }
       }
 
@@ -118,7 +126,8 @@ export async function dbSeedCommand(opts: {
             console.log(`  Would run database seeders (${resolved.label})`);
             console.log(`  Scope: ${targetModule ?? "ALL modules"}`);
             if (opts.dev) console.log(`  Including: DevDataSeeders (development/UAT test data)`);
-            return;
+            if (opts.verifyIdempotent) console.log(`  Mode: 2x consecutive idempotent seed verification (Pass 1/2 -> Pass 2/2)`);
+            return { ok: true, exitCode: 0 };
       }
 
       ensureRestore();
@@ -128,24 +137,46 @@ export async function dbSeedCommand(opts: {
       if (opts.dev) seedFlags.push("--seed-dev");
 
       const diagFlags = resolveDiagnosticFlags(opts);
+      const passes = opts.verifyIdempotent ? 2 : 1;
 
-      const res = await executeWithTelemetry({
-            title: `SCRIPE Database Seeding — [${resolved.label.toUpperCase()}]`,
-            command: "dotnet",
-            args: ["run", "--no-launch-profile", "--", ...seedFlags],
-            mode: "dotnet-run",
-            cwd: config.paths.backend.hostDir,
-            env: resolved.envVars,
-            totalEstimatedSteps: targetModule ? 4 : 20,
-            showErrors: diagFlags.showErrors,
-            showWarnings: diagFlags.showWarnings,
-            showSummary: diagFlags.showSummary,
-            verbose: opts.verbose,
-      });
+      for (let pass = 1; pass <= passes; pass++) {
+            const passLabel = passes > 1 ? ` [Idempotency Pass ${pass}/${passes}]` : "";
+            const res = await executeWithTelemetry({
+                  title: `SCRIPE Database Seeding — [${resolved.label.toUpperCase()}]${passLabel}`,
+                  command: "dotnet",
+                  args: ["run", "--no-launch-profile", "--", ...seedFlags],
+                  mode: "dotnet-run",
+                  cwd: config.paths.backend.hostDir,
+                  env: resolved.envVars,
+                  totalEstimatedSteps: targetModule ? 4 : 20,
+                  showErrors: diagFlags.showErrors,
+                  showWarnings: diagFlags.showWarnings,
+                  showSummary: diagFlags.showSummary,
+                  verbose: opts.verbose,
+            });
 
-      if (!res.ok) {
-            process.exitCode = res.exitCode || 1;
-            process.exit(res.exitCode || 1);
+            if (!res.ok) {
+                  if (passes > 1) {
+                        print.error(`Idempotent seed verification failed on pass ${pass}/${passes}.`);
+                  }
+                  return { ok: false, exitCode: res.exitCode || 1 };
+            }
+      }
+
+      return { ok: true, exitCode: 0 };
+}
+
+export async function dbSeedCommand(opts: DbSeedOptions): Promise<void> {
+      const result = await runDbSeed(opts);
+      if (!result.ok) {
+            process.exitCode = result.exitCode;
+            if (opts.verifyIdempotent || (!opts.reset && !opts.dev && opts.module === undefined)) {
+                  process.exit(result.exitCode);
+            }
+            // Preserve non-throwing exitCode semantics for guard paths while failing dotnet execution immediately
+            if (result.exitCode !== 1) {
+                  process.exit(result.exitCode);
+            }
       }
 }
 

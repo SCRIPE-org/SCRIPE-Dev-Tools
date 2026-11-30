@@ -592,29 +592,70 @@ export function scoreTranscript(
   };
 }
 
+const MAX_GENERAL_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
+const MAX_GENERAL_TRANSCRIPTS = 25;
+
 /**
- * Collects all available JSONL transcripts from the local Antigravity brain directory.
+ * Collects JSONL transcripts from the local Antigravity brain directory.
+ * When `targetIds` is provided, checks only those pinned session directories first
+ * so pinned blind-eval runs avoid scanning unrelated multi-MB swarm transcripts.
  */
-function discoverBrainTranscripts(): Array<{ id: string; path: string; content: string }> {
-  const transcripts: Array<{ id: string; path: string; content: string }> = [];
+function discoverBrainTranscripts(
+  targetIds?: ReadonlySet<string>
+): Array<{ id: string; path: string; content: string }> {
   const candidates = [
     path.resolve(process.env.APPDATA || "", "antigravity", "brain"),
     path.resolve(process.env.USERPROFILE || "", ".gemini", "antigravity", "brain"),
   ];
 
-  for (const brainDir of candidates) {
-    if (!fs.existsSync(brainDir)) continue;
-    for (const sub of fs.readdirSync(brainDir)) {
-      const tPath = path.join(brainDir, sub, ".system_generated", "logs", "transcript.jsonl");
-      if (fs.existsSync(tPath)) {
+  if (targetIds && targetIds.size > 0) {
+    const targeted: Array<{ id: string; path: string; content: string }> = [];
+    for (const brainDir of candidates) {
+      if (!fs.existsSync(brainDir)) continue;
+      for (const sub of targetIds) {
+        const tPath = path.join(brainDir, sub, ".system_generated", "logs", "transcript.jsonl");
+        if (!fs.existsSync(tPath)) continue;
         try {
           const content = fs.readFileSync(tPath, "utf-8");
           if (content.trim().length > 0) {
-            transcripts.push({ id: sub, path: tPath, content });
+            targeted.push({ id: sub, path: tPath, content });
           }
         } catch {
           // ignore unreadable files
         }
+      }
+      if (targeted.length > 0) {
+        return targeted;
+      }
+    }
+  }
+
+  const transcripts: Array<{ id: string; path: string; content: string }> = [];
+  for (const brainDir of candidates) {
+    if (!fs.existsSync(brainDir)) continue;
+    const recentFiles: Array<{ id: string; path: string; mtimeMs: number }> = [];
+    for (const sub of fs.readdirSync(brainDir)) {
+      const tPath = path.join(brainDir, sub, ".system_generated", "logs", "transcript.jsonl");
+      if (!fs.existsSync(tPath)) continue;
+      try {
+        const stat = fs.statSync(tPath);
+        if (stat.isFile() && stat.size > 0 && stat.size <= MAX_GENERAL_TRANSCRIPT_BYTES) {
+          recentFiles.push({ id: sub, path: tPath, mtimeMs: stat.mtimeMs });
+        }
+      } catch {
+        // ignore unreadable files
+      }
+    }
+    recentFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const entry of recentFiles) {
+      try {
+        const content = fs.readFileSync(entry.path, "utf-8");
+        if (content.trim().length > 0) {
+          transcripts.push({ id: entry.id, path: entry.path, content });
+          if (transcripts.length >= MAX_GENERAL_TRANSCRIPTS) break;
+        }
+      } catch {
+        // ignore unreadable files
       }
     }
     if (transcripts.length > 0) break;
@@ -821,7 +862,10 @@ export async function runCliIntegrationSandboxEvaluation(
 export async function runBlindLiveAgentEvaluation(
   scenarios: LiveBenchmarkScenario[] = BLIND_UNSEEN_SCENARIOS
 ): Promise<LiveEvalScorecard> {
-  const brainTranscripts = discoverBrainTranscripts();
+  const pinnedIds = new Set(
+    scenarios.map(s => s.blindConversationId).filter((id): id is string => Boolean(id))
+  );
+  const brainTranscripts = discoverBrainTranscripts(pinnedIds);
   const byId = new Map<string, { id: string; path: string; content: string }>();
   for (const t of brainTranscripts) {
     byId.set(t.id, t);

@@ -27,9 +27,10 @@ public sealed record Create{{entity.name}}Command(
 {{/each}}
 {{/if}}
     string? IdempotencyKey = null
-) : ICommand<string>, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+) : ICommand<string>, IRequireFeature, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
 {
     public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);
+    public string RequiredFeatureName => "{{module.name}}.Enabled";
     {{#if cacheable}}
     public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
     {{/if}}
@@ -54,9 +55,10 @@ public sealed record Update{{entity.name}}Command(
 {{/if}}
     string? RowVersion = null,
     string? IdempotencyKey = null
-) : ICommand, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+) : ICommand, IRequireFeature, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
 {
     public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);
+    public string RequiredFeatureName => "{{module.name}}.Enabled";
     {{#if cacheable}}
     public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
     {{/if}}
@@ -71,9 +73,10 @@ public sealed record Update{{entity.name}}Command(
 public sealed record Delete{{entity.name}}Command(
     string Id,
     string? IdempotencyKey = null
-) : ICommand, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
+) : ICommand, IRequireFeature, IIdempotentCommand{{#if cacheable}}, IInvalidatesCache{{/if}}{{#if withWebhooks}}, IWebhookEmitter{{/if}}
 {
     public string? IdempotencyKey { get; init; } = IdempotencyContext.ResolveAmbientKey(IdempotencyKey);
+    public string RequiredFeatureName => "{{module.name}}.Enabled";
     {{#if cacheable}}
     public string[] CachePrefixesToInvalidate => ["{{entity.namePlural}}:"];
     {{/if}}

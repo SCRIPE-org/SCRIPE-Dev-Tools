@@ -590,7 +590,8 @@ export async function executeWithTelemetry(
     let child: ChildProcess;
     try {
       if (needsShell && options.args && options.args.length > 0) {
-        child = spawn(`${options.command} ${options.args.join(" ")}`, [], {
+        const quotedArgs = options.args.map((a) => (/\s/.test(a) && !a.startsWith('"') ? `"${a}"` : a));
+        child = spawn(`${options.command} ${quotedArgs.join(" ")}`, [], {
           cwd: options.cwd || process.cwd(),
           env: { ...cleanEnv(), ...options.env },
           stdio: ["ignore", "pipe", "pipe"],

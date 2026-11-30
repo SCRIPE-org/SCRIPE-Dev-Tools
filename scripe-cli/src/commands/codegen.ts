@@ -331,19 +331,24 @@ export async function newHookCommand(
       const content = `"use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEnhancedToast } from "@core/hooks/use-enhanced-toast";
+import { useCurrentTenantId } from "@core/providers/tenant-context-provider";
 
-const QUERY_KEY = ["${hookName.replace(/^use/i, "").toLowerCase()}"];
+const BASE_QUERY_KEY = "${hookName.replace(/^use/i, "").toLowerCase()}";
 
 export function ${hookName}<T = unknown>(fetcher: () => Promise<T[]>) {
   const queryClient = useQueryClient();
+  const tenantId = useCurrentTenantId();
+  const { operationSuccess, operationError } = useEnhancedToast();
+  const queryKey = [BASE_QUERY_KEY, tenantId] as const;
 
   const query = useQuery({
-    queryKey: QUERY_KEY,
+    queryKey,
     queryFn: fetcher,
   });
 
   const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey });
   };
 
   return {
@@ -352,6 +357,8 @@ export function ${hookName}<T = unknown>(fetcher: () => Promise<T[]>) {
     error: query.error,
     refetch: query.refetch,
     invalidate,
+    notifySuccess: operationSuccess,
+    notifyError: operationError,
   };
 }
 `;
@@ -398,7 +405,10 @@ function componentTemplate(type: ComponentType, componentName: string): string {
 
 import { useState, type FormEvent } from "react";
 import { Button } from "@core/ui/button";
+import { Card } from "@core/ui/card";
 import { Input } from "@core/ui/input";
+import { Label } from "@core/ui/label";
+import { useEnhancedToast } from "@core/hooks/use-enhanced-toast";
 
 type ${componentName}Values = Record<string, string>;
 
@@ -412,35 +422,46 @@ interface FieldDef {
 interface ${componentName}Props {
   fields: FieldDef[];
   initialValues?: ${componentName}Values;
-  onSubmit?: (values: ${componentName}Values) => void;
+  onSubmit?: (values: ${componentName}Values) => Promise<void> | void;
 }
 
 export function ${componentName}({ fields, initialValues = {}, onSubmit }: ${componentName}Props) {
   const [values, setValues] = useState<${componentName}Values>(initialValues);
+  const { operationSuccess, operationError } = useEnhancedToast();
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    onSubmit?.(values);
+    try {
+      await onSubmit?.(values);
+      operationSuccess("Save", "${componentName} saved");
+    } catch (err) {
+      operationError("Save", undefined, err instanceof Error ? err.message : undefined);
+    }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 bg-[var(--nx-surface)] border border-nx-line p-4 rounded-lg">
-      {fields.map((field) => (
-        <label key={field.name} className="block text-xs text-[var(--nx-ink-2)]">
-          {field.label}
-          <Input
-            type={field.type ?? "text"}
-            required={field.required}
-            value={values[field.name] ?? ""}
-            onChange={(e) => setValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
-            className="mt-1 w-full"
-          />
-        </label>
-      ))}
-      <Button type="submit" variant="primary">
-        Submit
-      </Button>
-    </form>
+    <Card className="border-nx-line bg-nx-surface p-4 text-nx-ink rounded-nx-md">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {fields.map((field) => (
+          <div key={field.name} className="space-y-1.5">
+            <Label htmlFor={field.name} className="text-xs text-nx-ink-2">
+              {field.label}
+            </Label>
+            <Input
+              id={field.name}
+              type={field.type ?? "text"}
+              required={field.required}
+              value={values[field.name] ?? ""}
+              onChange={(e) => setValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
+              className="w-full"
+            />
+          </div>
+        ))}
+        <Button type="submit" variant="default">
+          Submit
+        </Button>
+      </form>
+    </Card>
   );
 }
 `;
@@ -457,9 +478,9 @@ interface ${componentName}Props {
 
 export function ${componentName}({ title = "${componentName}", children }: ${componentName}Props) {
   return (
-    <Card className="bg-[var(--nx-surface)] border border-nx-line hover:border-nx-line-hi p-4">
-      <h3 className="text-sm font-semibold text-[var(--nx-ink)]">{title}</h3>
-      <div className="mt-2 text-sm text-[var(--nx-ink-2)]">{children}</div>
+    <Card className="border-nx-line bg-nx-surface hover:border-nx-line-hi p-4 text-nx-ink rounded-nx-md">
+      <h3 className="text-sm font-semibold text-nx-ink">{title}</h3>
+      <div className="mt-2 text-sm text-nx-ink-2">{children}</div>
     </Card>
   );
 }
@@ -478,13 +499,13 @@ interface ${componentName}Props<T> {
 
 export function ${componentName}<T>({ items, renderItem, emptyText = "No items" }: ${componentName}Props<T>) {
   if (items.length === 0) {
-    return <p className="text-xs text-[var(--nx-ink-3)]">{emptyText}</p>;
+    return <p className="text-xs text-nx-ink-3">{emptyText}</p>;
   }
 
   return (
     <div className="space-y-2">
       {items.map((item, i) => (
-        <Card key={i} className="bg-[var(--nx-surface)] border border-nx-line hover:border-nx-line-hi p-3">
+        <Card key={i} className="border-nx-line bg-nx-surface hover:border-nx-line-hi p-3 text-nx-ink rounded-nx-md">
           {renderItem(item, i)}
         </Card>
       ))}
@@ -511,9 +532,9 @@ export function ${componentName}({ open, onClose, title, children }: ${component
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
-      <div className="bg-[var(--nx-surface)] border border-nx-line p-6 max-w-md w-full rounded-lg">
-        {title && <h3 className="text-sm font-semibold text-[var(--nx-ink)] mb-2">{title}</h3>}
-        <div className="text-sm text-[var(--nx-ink-2)]">{children}</div>
+      <div className="border border-nx-line bg-nx-surface p-6 max-w-md w-full rounded-nx-lg text-nx-ink">
+        {title && <h3 className="text-sm font-semibold text-nx-ink mb-2">{title}</h3>}
+        <div className="text-sm text-nx-ink-2">{children}</div>
         <div className="mt-4 flex justify-end">
           <Button variant="secondary" onClick={onClose}>
             Close
@@ -539,9 +560,9 @@ interface ${componentName}Props {
 
 export function ${componentName}({ className, children }: ${componentName}Props) {
   return (
-    <Card className={className ?? "bg-[var(--nx-surface)] border border-nx-line p-6"}>
-      <h2 className="text-base font-semibold text-[var(--nx-ink)]">${componentName}</h2>
-      <div className="mt-3 text-sm text-[var(--nx-ink-2)]">{children}</div>
+    <Card className={className ?? "border-nx-line bg-nx-surface p-6 text-nx-ink rounded-nx-md"}>
+      <h2 className="text-base font-semibold text-nx-ink">${componentName}</h2>
+      <div className="mt-3 text-sm text-nx-ink-2">{children}</div>
     </Card>
   );
 }
@@ -565,12 +586,18 @@ export async function newPageCommand(
             .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
             .join("") || "Page";
 
-      const content = `export default function ${componentName}Page() {
+      const content = `import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
+
+export default function ${componentName}Page() {
   return (
-    <div>
-      <h1>${componentName}</h1>
-      <p>Route <code>/${route}</code> is ready — render your view component here.</p>
-    </div>
+    <ModuleErrorBoundary moduleName="${componentName}">
+      <main className="min-h-screen bg-nx-ground p-6 text-nx-ink">
+        <h1 className="text-xl font-semibold text-nx-ink">${componentName}</h1>
+        <p className="mt-1 text-sm text-nx-ink-2">
+          Route <code>/${route}</code> is ready — render your view component here.
+        </p>
+      </main>
+    </ModuleErrorBoundary>
   );
 }
 `;

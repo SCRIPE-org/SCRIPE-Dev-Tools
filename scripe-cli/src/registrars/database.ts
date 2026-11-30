@@ -84,6 +84,7 @@ export function registerDatabaseCommands(program: Command): void {
   db.command("seed").description("Run database seeders")
     .option("-m, --module <name>", "Module-specific seeders only")
     .option("--dev", "Include development/UAT seeders (non-production only)")
+    .option("--verify-idempotent", "Execute seeding twice consecutively to verify idempotency (non-production only)")
     .option("--dry-run", "Preview which seeders would run")
     .option("-e, --env <environment>", "Target environment (production, development, local, uat)")
     .action((opts, command: Command) => dbSeedCommand(mergeCommandOptions(opts, command)));
@@ -115,9 +116,10 @@ export function registerDatabaseCommands(program: Command): void {
   db.command("diff").description("Inspect schema drift & pending model changes between EF Core model and migrations")
     .option("-m, --module <name>", "Target single module")
     .option("-p, --provider <provider>", "Specific provider (SqlServer, Oracle, PostgreSql)")
+    .option("--all-providers", "Audit all 3 providers (SqlServer, PostgreSql, Oracle)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .action(async (opts) => {
-      await dbDiffCommand(opts.module, opts.provider, opts.env);
+      await dbDiffCommand(opts.module, opts.provider, opts.env, opts.allProviders === true);
     });
 
   const outbox = db.command("outbox").description("Inspect and supervise per-module Outbox & Inbox event dispatch queues");

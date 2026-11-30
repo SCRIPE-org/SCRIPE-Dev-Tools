@@ -6,13 +6,22 @@
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { tryRun } from "../utils/runner.js";
+import { tryRun, tryRunFile } from "../utils/runner.js";
 import { log } from "../utils/logger.js";
 import { getActiveTheme, createStepTree } from "../ui/index.js";
 import { join } from "path";
 import { existsSync, rmSync } from "fs";
 import { isDockerRunning, checkBackendCoverage } from "../utils/coverage-checker.js";
-import { describeStep, gatePlan, type ToolStep } from "../utils/quality-plan.js";
+import {
+  ALL_TARGETS,
+  describeStep,
+  gatePlan,
+  type QualityRoot,
+  type ToolStep,
+} from "../utils/quality-plan.js";
+import { extensionsForRoot, resolveChangedFiles } from "../utils/git-changed-files.js";
+import { checkPendingModelChanges } from "./db.js";
+import { runDbSeed } from "./db-lifecycle.js";
 
 interface StepResult {
   name: string;
@@ -21,37 +30,118 @@ interface StepResult {
   error?: string;
 }
 
-export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json?: boolean }): Promise<void> {
+export interface CheckCommandOptions {
+  quick?: boolean;
+  fix?: boolean;
+  changed?: boolean;
+  base?: string;
+  json?: boolean;
+  verifySeed?: boolean;
+  skipDbDiff?: boolean;
+  env?: string;
+}
+
+function runToolStep(step: ToolStep, cwd: string): { ok: boolean; output: string } {
+  const isWindowsShellCmd = process.platform === "win32" && step.command === "pnpm";
+  if (isWindowsShellCmd) {
+    return tryRun(describeStep(step), { cwd });
+  }
+  return tryRunFile(step.command, step.args, { cwd });
+}
+
+export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
   const config = loadConfig();
   const theme = getActiveTheme();
   const start = Date.now();
   const results: StepResult[] = [];
   const stepTree = createStepTree("Universal Monorepo Quality Gate");
+  let backendBuildOk = false;
+
+  const isScoped = Boolean(opts?.changed || opts?.base);
+  let changedFiles: Partial<Record<QualityRoot, string[]>> | undefined;
+  const resolvedBases: Partial<Record<QualityRoot, string>> = {};
+
+  if (isScoped) {
+    changedFiles = {};
+    const rootMap: Record<QualityRoot, string> = {
+      frontend: config.paths.frontend.root,
+      docs: config.paths.docs.root,
+      backend: config.paths.backend.root,
+    };
+    for (const root of ALL_TARGETS) {
+      try {
+        const resolved = resolveChangedFiles({
+          cwd: rootMap[root],
+          base: opts?.base,
+          extensions: extensionsForRoot(root),
+        });
+        changedFiles[root] = resolved.files;
+        resolvedBases[root] = resolved.baseRef;
+      } catch (err: any) {
+        const message = err?.message || String(err);
+        if (opts?.json) {
+          console.log(
+            JSON.stringify({ passed: false, error: message, results: [], totalTimeMs: Date.now() - start }, null, 2)
+          );
+        } else {
+          log.diagnostic({
+            title: "Scoped Gate Resolution Failed",
+            offense: message,
+            suggestion: "Pass a valid git ref with --base <ref> (e.g. origin/development).",
+          });
+        }
+        process.exit(1);
+      }
+    }
+  }
+
+  const qualityPlan = gatePlan({
+    fix: opts?.fix,
+    solutionFile: config.paths.backend.solutionFile,
+    changedFiles,
+  });
 
   // Step 1: Lint — oxlint (frontend + docs) and Roslynator (backend)
   {
     const s = Date.now();
-    const plan = gatePlan({ fix: opts?.fix, solutionFile: config.paths.backend.solutionFile });
     const rootFor = (r: ToolStep["root"]) =>
       r === "frontend" ? config.paths.frontend.root : r === "docs" ? config.paths.docs.root : config.paths.backend.root;
-    const runs = plan.lint.map((step) => ({ step, res: tryRun(describeStep(step), { cwd: rootFor(step.root) }) }));
+    const runs = qualityPlan.lint.map((step) => ({ step, res: runToolStep(step, rootFor(step.root)) }));
     const failed = runs.filter((r) => !r.res.ok).map((r) => r.step.title);
 
     const ok = failed.length === 0;
     const dur = Date.now() - s;
     results.push({ name: "Lint", ok, duration: dur, error: !ok ? `oxlint/Roslynator reported violations in: ${failed.join(", ")}` : undefined });
-    stepTree.addStep("oxlint & Roslynator Code Analysis (Frontend + Docs + Backend)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    const lintScope = isScoped
+      ? `oxlint scoped vs ${resolvedBases.frontend || "base"} + Roslynator`
+      : "Frontend + Docs + Backend";
+    stepTree.addStep(`oxlint & Roslynator Code Analysis (${lintScope})`, ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
   }
 
   // Step 2: Format check — CSharpier (C#). TypeScript is covered by oxlint above.
   {
     const s = Date.now();
-    const plan = gatePlan({ fix: opts?.fix, solutionFile: config.paths.backend.solutionFile });
-    const runs = plan.format.map((step) => ({ step, res: tryRun(describeStep(step), { cwd: config.paths.backend.root }) }));
-    const ok = runs.every((r) => r.res.ok);
-    const dur = Date.now() - s;
-    results.push({ name: "Format", ok, duration: dur, error: !ok ? "CSharpier formatting deviations found in backend" : undefined });
-    stepTree.addStep("CSharpier Formatting Verification (Backend)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    const backendCount = changedFiles?.backend?.length ?? 0;
+    const backendBase = resolvedBases.backend || opts?.base || "base";
+
+    if (isScoped && qualityPlan.format.length === 0) {
+      const dur = Date.now() - s;
+      results.push({ name: "Format", ok: true, duration: dur });
+      stepTree.addStep(
+        `CSharpier Formatting Verification (Backend — 0 changed files vs ${backendBase})`,
+        "info",
+        `${(dur / 1000).toFixed(1)}s`
+      );
+    } else {
+      const runs = qualityPlan.format.map((step) => ({ step, res: runToolStep(step, config.paths.backend.root) }));
+      const ok = runs.every((r) => r.res.ok);
+      const dur = Date.now() - s;
+      results.push({ name: "Format", ok, duration: dur, error: !ok ? "CSharpier formatting deviations found in backend" : undefined });
+      const formatLabel = isScoped
+        ? `CSharpier Formatting Verification (Backend — ${backendCount} changed file${backendCount === 1 ? "" : "s"} vs ${backendBase}, ${qualityPlan.format.length} batch${qualityPlan.format.length === 1 ? "" : "es"})`
+        : "CSharpier Formatting Verification (Backend)";
+      stepTree.addStep(formatLabel, ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    }
   }
 
   // Step 3: Build
@@ -62,6 +152,7 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
     const docs = tryRun("pnpm run build", { cwd: config.paths.docs.root });
 
     const ok = be.ok && fe.ok && docs.ok;
+    backendBuildOk = be.ok;
     const dur = Date.now() - s;
     results.push({ name: "Build", ok, duration: dur, error: !ok ? "Backend, frontend, or docs compilation failure" : undefined });
     stepTree.addStep("Clean Solution Build (Backend + Frontend + Docs)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
@@ -131,6 +222,51 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
     }
   }
 
+  // Step 6: Dynamic EF Core pending model changes check across all 3 providers (Core + Modules)
+  if (!opts?.quick && !opts?.skipDbDiff && backendBuildOk) {
+    const s = Date.now();
+    const diffSummary = await checkPendingModelChanges({
+      modulesDir: config.paths.backend.modulesDir,
+      coreInfraDir: join(config.paths.backend.coreDir, "Core.Infrastructure"),
+      apiProjectDir: config.paths.backend.hostDir,
+      providers: ["SqlServer", "PostgreSql", "Oracle"],
+      noBuild: true,
+    });
+    const dur = Date.now() - s;
+    const errorDetail = diffSummary.ok
+      ? undefined
+      : `Pending EF Core model changes detected: ${diffSummary.failures.map((f) => `${f.module} (${f.provider})`).join(", ")}`;
+    results.push({ name: "Migrations", ok: diffSummary.ok, duration: dur, error: errorDetail });
+    stepTree.addStep(
+      `EF Core Pending Model Changes (${diffSummary.checkedCount} DbContexts)`,
+      diffSummary.ok ? "success" : "error",
+      `${(dur / 1000).toFixed(1)}s`
+    );
+  } else {
+    const reason = opts?.quick ? "Skipped via --quick" : opts?.skipDbDiff ? "Skipped via --skip-db-diff" : "Skipped (backend build failed)";
+    results.push({ name: "Migrations", ok: true, duration: 0 });
+    stepTree.addStep(`EF Core Pending Model Changes (${reason})`, "info", "0.0s");
+  }
+
+  // Step 7: Dynamic 2x Idempotent Clean-Seed Gate (opt-in via --verify-seed, non-production only)
+  if (!opts?.quick && opts?.verifySeed) {
+    const s = Date.now();
+    const seedRes = await runDbSeed({ dev: true, verifyIdempotent: true, env: opts.env });
+    const seedOk = seedRes.ok;
+    const dur = Date.now() - s;
+    results.push({
+      name: "SeedIdempotency",
+      ok: seedOk,
+      duration: dur,
+      error: seedOk ? undefined : "2x consecutive clean-seed verification failed",
+    });
+    stepTree.addStep("2x Consecutive Idempotent Clean-Seed Gate", seedOk ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+  } else {
+    const reason = opts?.quick ? "Skipped via --quick" : "Skipped (pass --verify-seed)";
+    results.push({ name: "SeedIdempotency", ok: true, duration: 0 });
+    stepTree.addStep(`2x Idempotent Clean-Seed Gate (${reason})`, "info", "0.0s");
+  }
+
   // Render step tree
   console.log();
   console.log(stepTree.render());
@@ -156,10 +292,14 @@ export async function checkCommand(opts?: { quick?: boolean; fix?: boolean; json
 
   if (!allPassed) {
     for (const f of failedSteps) {
+      const scopedFormatHint =
+        f.name === "Format" && isScoped
+          ? `Run 'scripe format backend --changed${opts?.base ? ` --base ${opts.base}` : ""}' to auto-format PR files.`
+          : `Run 'scripe ${f.name.toLowerCase()}' individually to inspect and resolve violations.`;
       log.diagnostic({
         title: `Gate Failure in [${f.name}]`,
         offense: f.error || "Stage returned non-zero exit code",
-        suggestion: `Run 'scripe ${f.name.toLowerCase()}' individually to inspect and resolve violations.`,
+        suggestion: scopedFormatHint,
       });
     }
     process.exit(1);

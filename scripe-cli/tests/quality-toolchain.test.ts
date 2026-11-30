@@ -1,5 +1,6 @@
 /** Phase 12 — the quality toolchain is oxlint + Roslynator + CSharpier only. */
 import { describe, it, expect } from "vitest";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,7 @@ import { describeStep, formatPlan, gatePlan, lintPlan } from "../src/utils/quali
 
 const SLN = "C:/My Repo/SCRIPE-Backend.slnx";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const distBin = join(root, "dist", "bin", "scripe.js");
 
 describe("quality plan", () => {
   it("lints TS with oxlint and C# with Roslynator", () => {
@@ -44,6 +46,120 @@ describe("quality plan", () => {
     expect(g.format).toHaveLength(1);
     expect(g.format[0].args[1]).toBe("check");
     expect(gatePlan({ solutionFile: SLN, fix: true }).format[0].args[1]).toBe("format");
+  });
+
+  it("emits 0 steps for changed targets with 0 files instead of falling back to '.'", () => {
+    const formatSteps = formatPlan(undefined, {
+      check: true,
+      changedFiles: { frontend: [], docs: [], backend: [] },
+    });
+    expect(formatSteps).toEqual([]);
+
+    const gate = gatePlan({
+      solutionFile: SLN,
+      changedFiles: { frontend: [], docs: [], backend: [] },
+    });
+    expect(gate.lint).toHaveLength(1); // Roslynator solution check only
+    expect(gate.lint[0].kind).toBe("roslynator");
+    expect(gate.format).toEqual([]);
+  });
+
+  it("scopes CSharpier and oxlint to explicit changed files and batches large PR diffs cleanly", () => {
+    const single = formatPlan("backend", {
+      check: true,
+      changedFiles: { backend: ["src/A.cs", "src/B.csproj"] },
+    });
+    expect(single).toHaveLength(1);
+    expect(describeStep(single[0])).toBe("dotnet csharpier check src/A.cs src/B.csproj");
+
+    const manyCsFiles = Array.from({ length: 130 }, (_, i) => `src/Modules/Academy/File${i}.cs`);
+    const batched = formatPlan("backend", {
+      check: false,
+      changedFiles: { backend: manyCsFiles },
+      maxFilesPerBatch: 50,
+    });
+    expect(batched).toHaveLength(3);
+    expect(batched.map((s) => s.id)).toEqual([
+      "backend-csharpier-1",
+      "backend-csharpier-2",
+      "backend-csharpier-3",
+    ]);
+    expect(batched.flatMap((s) => s.args.slice(2))).toEqual(manyCsFiles);
+
+    const scopedGate = gatePlan({
+      solutionFile: SLN,
+      changedFiles: {
+        frontend: ["src/app/page.tsx"],
+        docs: [],
+        backend: ["src/A.cs"],
+      },
+    });
+    expect(scopedGate.lint.map((s) => describeStep(s))).toEqual([
+      "pnpm exec oxlint --quiet src/app/page.tsx",
+      `dotnet roslynator analyze "${SLN}" --severity-level error`,
+    ]);
+    expect(describeStep(scopedGate.format[0])).toBe("dotnet csharpier check src/A.cs");
+  });
+});
+
+describe("compiled CLI --changed & --base behavior", () => {
+  function runCli(args: string[]): { status: number; stdout: string; stderr: string } {
+    try {
+      const stdout = execFileSync(process.execPath, [distBin, ...args], {
+        cwd: join(root, "..", ".."),
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return { status: 0, stdout, stderr: "" };
+    } catch (err: any) {
+      return {
+        status: err.status ?? 1,
+        stdout: err.stdout?.toString?.() ?? "",
+        stderr: err.stderr?.toString?.() ?? "",
+      };
+    }
+  }
+
+  it("previews PR-scoped backend CSharpier batches in --dry-run mode", () => {
+    const res = runCli([
+      "format",
+      "backend",
+      "--check",
+      "--changed",
+      "--base",
+      "HEAD",
+      "--dry-run",
+    ]);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("FORMAT CODE QUALITY DRY-RUN PREVIEW");
+    expect(res.stdout).toContain("backend (HEAD)");
+  });
+
+  it("rejects unsafe --base refs with non-zero exit code", () => {
+    const res = runCli([
+      "format",
+      "backend",
+      "--check",
+      "--changed",
+      "--base",
+      "--exec=evil",
+      "--dry-run",
+    ]);
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toContain("cannot start with '-'");
+
+    const checkRes = runCli([
+      "check",
+      "--quick",
+      "--changed",
+      "--base",
+      "nonexistent/branch-xyz",
+      "--json",
+    ]);
+    expect(checkRes.status).not.toBe(0);
+    const parsed = JSON.parse(checkRes.stdout);
+    expect(parsed.passed).toBe(false);
+    expect(parsed.error).toContain("was not found");
   });
 });
 

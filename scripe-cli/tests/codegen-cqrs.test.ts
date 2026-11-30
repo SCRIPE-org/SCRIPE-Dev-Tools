@@ -144,5 +144,53 @@ describe("scripe new-cqrs: AstraFlow & Result Pattern Generator", () => {
       })
     ).rejects.toThrow("at least 10 characters");
   });
+
+  it("emits IRequireFeature with default <Module>.Enabled gate and supports --feature-flag / --no-feature-gate", async () => {
+    const cmd = await newCqrsCommand("Academy", "ActivateEnrollment", {
+      type: "command",
+      properties: "EnrollmentId:Guid",
+      returns: "Guid",
+      idempotent: true,
+      dryRun: true,
+    });
+    expect(cmd.requestContent).toContain("IRequireFeature");
+    expect(cmd.requestContent).toContain("IIdempotentCommand");
+    expect(cmd.requestContent).toContain('public string RequiredFeatureName => "Academy.Enabled";');
+
+    const query = await newCqrsCommand("Academy", "GetAthleteCard", {
+      type: "query",
+      properties: "AthleteId:Guid",
+      returns: "AthleteCardDto",
+      featureFlag: "Academy.AthleteCards",
+      dryRun: true,
+    });
+    expect(query.requestContent).toContain("IQuery<Result<AthleteCardDto>>, IRequireFeature");
+    expect(query.requestContent).toContain('public string RequiredFeatureName => "Academy.AthleteCards";');
+
+    const ungated = await newCqrsCommand("Core", "GetPublicHealth", {
+      type: "query",
+      returns: "HealthDto",
+      noFeatureGate: true,
+      dryRun: true,
+    });
+    expect(ungated.requestContent).not.toContain("IRequireFeature");
+
+    await expect(
+      newCqrsCommand("Academy", "ConflictCommand", {
+        type: "command",
+        idempotent: true,
+        exempt: "Valid long exemption reason here",
+        dryRun: true,
+      })
+    ).rejects.toThrow("Cannot combine --idempotent");
+
+    await expect(
+      newCqrsCommand("Academy", "InjectedFlagQuery", {
+        type: "query",
+        featureFlag: 'Academy.Enabled"; /* injection */',
+        dryRun: true,
+      })
+    ).rejects.toThrow("Invalid --feature-flag");
+  });
 });
 
