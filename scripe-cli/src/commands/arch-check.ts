@@ -26,8 +26,8 @@ import {
   type FrontendScanContext,
   buildFrontendRouteOwnershipMap,
   calculateScore,
-  discoverFrontendModules, scanFrontendFeature, scanFrontendNamingGovernance,
-  discoverBackendModules,  scanBackendModule, scanBackendNamingGovernance,
+  discoverFrontendModules, scanFrontendFeature, scanFrontendNamingGovernance, scanFrontendTailwindContrast,
+  discoverBackendModules,  scanBackendModule, scanBackendNamingGovernance, scanBackendMigrationAndConfigParity,
   scanMobileApp,
 } from "./arch-check-scanner.js";
 import {
@@ -338,6 +338,17 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       }
       const feExtra: Violation[] = [];
       pushDeduped(feExtra, feNaming);
+      if (depth !== "quick") {
+        let feTailwind = scanFrontendTailwindContrast(config.paths.frontend.root, {
+          includeModuleSrc: false,
+          modules: opts.module,
+          exclude: opts.exclude,
+        });
+        if (rulesFilter) {
+          feTailwind = feTailwind.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
+        pushDeduped(feExtra, feTailwind);
+      }
       if (!opts.module?.length && depth !== "quick") {
         let feSec = scanFrontendSecurityGates(config.paths.frontend.root);
         if (rulesFilter) {
@@ -386,6 +397,17 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       }
       const beExtra: Violation[] = [];
       pushDeduped(beExtra, beNaming);
+      const coreInfraDir = join(config.paths.backend.coreDir, "Core.Infrastructure");
+      const includeCore =
+        (!opts.module?.length || opts.module.some(m => m.toLowerCase() === "core")) &&
+        !opts.exclude?.some(e => e.toLowerCase() === "core");
+      if (depth !== "quick" && includeCore && existsSync(coreInfraDir)) {
+        let coreBe043 = scanBackendMigrationAndConfigParity(coreInfraDir, "Core");
+        if (rulesFilter) {
+          coreBe043 = coreBe043.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
+        pushDeduped(beExtra, coreBe043);
+      }
       if (!opts.module?.length && depth !== "quick") {
         let beSec = scanBackendSecurityGates(config.paths.backend.root);
         if (rulesFilter) {

@@ -15,14 +15,14 @@ importers:
         specifier: ^8.0.0
         version: 8.0.0
       zod:
-        specifier: ^3.24.2
-        version: 3.25.76
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/pluralize':
         specifier: ^0.0.33
         version: 0.0.33
       tsx:
-        specifier: ^4.19.3
+        specifier: ^4.23.15
         version: 4.23.15
       typescript:
         specifier: ^5.7.3
@@ -627,8 +627,8 @@ packages:
   wordwrap@1.0.0:
     resolution: {integrity: sha512-gvVzJFlPycKc5dZN4yPkP8w7Dc37BtP1yczEneOb4uq34pXZcvrtRTmWV8W+Ume+XCxKgbjM+nevkyFPMybd4Q==}
 
-  zod@3.25.76:
-    resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
 
@@ -1099,4 +1099,4 @@ snapshots:
 
   wordwrap@1.0.0: {}
 
-  zod@3.25.76: {}
+  zod@4.6.7: {}

@@ -115,9 +115,9 @@ scripe <command> [subcommand] [arguments] [options]
 | Command | Syntax | Safety Tier | Description |
 |---|---|---|---|
 | `test` | `scripe test [backend\|frontend\|--all] [--watch]` | READ_ONLY | Run unit and integration test suites |
-| `check` | `scripe check [--quick\|--fix]` | READ_ONLY | **Universal Gate:** Lint + format + build + test + locales |
-| `lint` | `scripe lint [frontend\|backend] [--fix]` | READ_ONLY | Static code analysis and linting |
-| `format` | `scripe format [--check]` | OPERATIONAL | Code formatting via Prettier / dotnet-format |
+| `check` | `scripe check [--quick\|--fix] [--changed] [--base <ref>]` | READ_ONLY | **Universal Gate:** oxlint/Roslynator + CSharpier + build + test + locales + EF diff (`--changed` scopes to PR/branch diff) |
+| `lint` | `scripe lint [frontend\|backend\|docs] [--fix] [--dry-run]` | READ_ONLY | Static code analysis (`oxlint` for TS, `Roslynator` for C#) |
+| `format` | `scripe format [frontend\|backend\|docs] [--check] [--dry-run] [--changed] [--base <ref>]` | OPERATIONAL | Deterministic formatting via `CSharpier` (C#) and `oxlint --fix` (TS); use `--changed` for PR-scoped runs |
 | `arch-check` | `scripe arch-check [--target frontend\|backend] [--json]` | READ_ONLY | Validate Clean Architecture rules and boundaries |
 | `e2e` | `scripe e2e [--headed\|--ui\|--project <browser>] [suite]` | READ_ONLY | Run Playwright end-to-end browser tests |
 | `analyze` | `scripe analyze frontend` | READ_ONLY | Webpack/Turbopack bundle visualizer |
@@ -223,6 +223,8 @@ scripe build frontend
 # 3. Architectural Boundary Gate (must report 0 errors)
 scripe arch-check
 
-# 4. Universal Integrity Check
+# 4. Universal Integrity Check (full repo, or PR-scoped with --changed [--base <ref>])
 scripe check --quick
+# PR branch with untouched upstream baseline drift:
+# scripe check --quick --changed --base origin/development
 ```

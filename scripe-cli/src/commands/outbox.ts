@@ -13,6 +13,7 @@ import { loadConfig } from "../config/scripe-config.js";
 import { log } from "../utils/logger.js";
 import { resolveEnvironment, readMergedConfig, ensureRestore, detectDatabaseProviderForEnv } from "../utils/resolve-environment.js";
 import { resolveDbTarget } from "./db-backup-helpers.js";
+import { discoverEfTargets, getCoreInfraDir } from "./db.js";
 import {
   getActiveTheme,
   createStepTree,
@@ -32,18 +33,10 @@ export interface OutboxModuleStatus {
 }
 
 /**
- * Discover all valid backend modules with an Infrastructure project.
+ * Discover all EF Core persistence targets (Core + backend domain modules).
  */
-function discoverModules(modulesDir: string): string[] {
-  if (!existsSync(modulesDir)) return [];
-  return readdirSync(modulesDir)
-    .filter((name) => {
-      const fullPath = join(modulesDir, name);
-      if (!statSync(fullPath).isDirectory()) return false;
-      const infraDir = join(fullPath, `${name}.Infrastructure`);
-      return existsSync(infraDir) && statSync(infraDir).isDirectory();
-    })
-    .sort();
+function discoverOutboxTargets(config: ReturnType<typeof loadConfig>): string[] {
+  return discoverEfTargets(config.paths.backend.modulesDir, getCoreInfraDir(config)).map((t) => t.module);
 }
 
 /**
@@ -73,7 +66,7 @@ export async function outboxStatusCommand(opts: {
   const provider = detectDatabaseProviderForEnv(hostDir, opts.env);
   const dbTarget = resolveDbTarget(opts.module, opts.env);
 
-  const allModules = discoverModules(config.paths.backend.modulesDir);
+  const allModules = discoverOutboxTargets(config);
   const targetModules = opts.module
     ? allModules.filter((m) => m.toLowerCase() === opts.module!.toLowerCase())
     : allModules;
@@ -169,7 +162,7 @@ export async function outboxReplayCommand(opts: {
   const config = loadConfig();
   const theme = getActiveTheme();
   const resolved = resolveEnvironment(opts.env);
-  const allModules = discoverModules(config.paths.backend.modulesDir);
+  const allModules = discoverOutboxTargets(config);
   const targetModules = opts.module
     ? allModules.filter((m) => m.toLowerCase() === opts.module!.toLowerCase())
     : allModules;
@@ -231,10 +224,16 @@ export async function outboxPurgeCommand(opts: {
   const theme = getActiveTheme();
   const resolved = resolveEnvironment(opts.env);
   const retentionDays = opts.olderThan ?? 7;
-  const allModules = discoverModules(config.paths.backend.modulesDir);
+  const allModules = discoverOutboxTargets(config);
   const targetModules = opts.module
     ? allModules.filter((m) => m.toLowerCase() === opts.module!.toLowerCase())
     : allModules;
+
+  if (opts.module && allModules.length > 0 && targetModules.length === 0) {
+    log.error(`Module "${opts.module}" not found.`);
+    process.exitCode = 1;
+    return;
+  }
 
   log.header(`OUTBOX & INBOX PURGE SUPERVISOR (${resolved.label.toUpperCase()})`);
   log.info(`Retention Threshold: Older than ${chalk.bold(retentionDays)} days`);

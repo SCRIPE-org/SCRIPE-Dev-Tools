@@ -56,8 +56,8 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036",
-    "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042",
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037",
+    "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042", "BE-043",
     "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
@@ -1057,6 +1057,12 @@ export function scanFrontendFeature(
       actual: routeEntries.map(e => e.route).sort().join(", "),
       fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
     });
+  }
+
+  // ── FE-037: Tailwind v3 nx-<token>/<alpha> & Light-Mode Contrast Guard ──
+  for (const filePath of frontendFiles) {
+    if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next") || filePath.includes(".test.") || filePath.includes(".spec.") || filePath.endsWith(".d.ts")) continue;
+    violations.push(...scanFrontendTailwindContrastFile(filePath, moduleName, vid, featureName));
   }
 
   if (depth === "standard") return violations;
@@ -2807,6 +2813,9 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     }
   }
 
+  // BE-043: EF Core Migration Attribute, BuildTargetModel, Multi-DB Parity & Shared Config Guard
+  violations.push(...scanBackendMigrationAndConfigParity(infrastructure, moduleName, vid));
+
   if (depth === "standard") return violations;
 
   // ── Deep checks ──
@@ -3768,6 +3777,352 @@ export function scanFrontendNamingGovernance(
   if (existsSync(e2eDir) && !opts?.modules?.length && !opts?.exclude?.some(e => e.toLowerCase() === "e2e")) {
     for (const file of findFilesFiltered(e2eDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
       violations.push(...scanFrontendNamingFile(file, e2eDir, "e2e", vid));
+    }
+  }
+
+  return violations;
+}
+
+// ── FE-037: Tailwind v3 Token Opacity & Light-Mode Contrast Guard ─────────
+
+const FE037_NX_ALPHA_RE =
+  /\b(?:bg|text|border|ring|divide|outline|fill|stroke|from|via|to|decoration|placeholder|caret|shadow)-nx-[a-z0-9-]+\/(?:\d+|\[[^\]]+\])/;
+const FE037_V4_BLUR_RE = /\bbackdrop-blur-xs\b/;
+const FE037_V4_FRAC_SPACING_RE =
+  /\b(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|space-x|space-y|w|h|min-w|min-h|max-w|max-h|size)-(?:(?:[4-9]|\d{2,})\.5|\d+\.(?:[1-46-9]))\b/;
+const FE037_TEXT_WHITE_RE = /(?<![:\w-])text-white(?:\/(?:\d+|\[[^\]]+\]))?\b/;
+const FE037_LIGHT_OR_ADAPTIVE_SURFACE_RE =
+  /\b(?:bg-nx-(?:surface|ground|raised|raised-2|accent|accent-fill|accent-wash)|bg-white|bg-card|bg-background|bg-muted)\b/;
+const FE037_DARK_SURFACE_RE =
+  /\b(?:bg-nx-obsidian|bg-nx-scrim|bg-scrim|bg-black(?![/\w-])|bg-black\/(?:[6-9]\d|100)|bg-(?:slate|zinc|neutral|stone|gray)-(?:800|900|950)|bg-(?:emerald|green|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|red|orange|amber)-(?:600|700|800|900|950)|bg-destructive(?![/\w-])|bg-\[#(?:0|1|2)[0-9a-fA-F]{5}\])(?=\b|["'`\s])|data-theme=["']dark["']|dark-surface/;
+
+/**
+ * Scans a single frontend `.ts`/`.tsx` file for Tailwind v3 `nx-<token>/<alpha>` opacity modifiers,
+ * Tailwind v4-only utilities (`backdrop-blur-xs`, fractional non-`.5` spacing), and unbacked
+ * `text-white` light-mode contrast violations (with explicit dark-surface exclusions).
+ */
+export function scanFrontendTailwindContrastFile(
+  filePath: string,
+  moduleName: string,
+  vid: () => string,
+  featureName?: string
+): Violation[] {
+  const violations: Violation[] = [];
+  if (
+    filePath.includes("node_modules") ||
+    filePath.includes(".next") ||
+    filePath.includes("dist") ||
+    filePath.includes("coverage") ||
+    filePath.includes("__tests__") ||
+    /\.(?:test|spec)\.[jt]sx?$/.test(filePath) ||
+    filePath.endsWith(".d.ts")
+  ) {
+    return violations;
+  }
+
+  const raw = readFileSync(filePath, "utf-8");
+  if (hasArchException(raw)) return violations;
+  if (raw.includes("// UI-EXCEPTION: compact studio layout")) return violations;
+
+  const stripped = stripTsComments(raw);
+  const strippedLines = stripped.split(/\r?\n/);
+  const rawLines = raw.split(/\r?\n/);
+
+  for (let i = 0; i < strippedLines.length; i++) {
+    const line = strippedLines[i];
+    const lineNum = i + 1;
+    if (hasArchException(raw, lineNum, lineNum)) continue;
+
+    const alphaMatch = line.match(FE037_NX_ALPHA_RE);
+    if (alphaMatch) {
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        ...(featureName ? { feature: featureName } : {}),
+        rule: "FE-037: Tailwind v3 & Light-Mode Contrast",
+        message: `Tailwind v4 opacity modifier '${alphaMatch[0]}' on CSS-variable Nexus token is silently dropped in Tailwind 3.4.17`,
+        file: filePath,
+        line: lineNum,
+        actual: rawLines[i]?.trim() || alphaMatch[0],
+        expected: "Valid Tailwind 3.4.17 semantic token (e.g. bg-nx-accent-wash, bg-nx-raised, border-nx-line, bg-primary/10)",
+        fix: "Replace nx-*/<alpha> with a complete Nexus semantic token or HSL-backed Tailwind v3 color token.",
+      });
+    }
+
+    const v4Blur = line.match(FE037_V4_BLUR_RE);
+    const v4Frac = line.match(FE037_V4_FRAC_SPACING_RE);
+    const v4Util = v4Blur?.[0] ?? v4Frac?.[0];
+    if (v4Util) {
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        ...(featureName ? { feature: featureName } : {}),
+        rule: "FE-037: Tailwind v3 & Light-Mode Contrast",
+        message: `Tailwind v4 utility '${v4Util}' is unsupported in Tailwind 3.4.17`,
+        file: filePath,
+        line: lineNum,
+        actual: rawLines[i]?.trim() || v4Util,
+        expected: "Tailwind 3.4.17 utility (backdrop-blur-sm/md, 0.5-step spacing)",
+        fix: "Replace Tailwind v4-only utility with a supported Tailwind 3.4.17 utility class.",
+      });
+    }
+
+    if (FE037_TEXT_WHITE_RE.test(line)) {
+      const sameLineHasLightOrAdaptive = FE037_LIGHT_OR_ADAPTIVE_SURFACE_RE.test(line);
+      const localWindow = strippedLines
+        .slice(Math.max(0, i - 2), Math.min(strippedLines.length, i + 2))
+        .join(" ");
+      const hasExplicitDarkSurface = FE037_DARK_SURFACE_RE.test(localWindow);
+      if (sameLineHasLightOrAdaptive || !hasExplicitDarkSurface) {
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          ...(featureName ? { feature: featureName } : {}),
+          rule: "FE-037: Tailwind v3 & Light-Mode Contrast",
+          message: `Hardcoded 'text-white' in ${basename(filePath)} breaks Light-mode readability without an explicit dark-surface background`,
+          file: filePath,
+          line: lineNum,
+          actual: rawLines[i]?.trim() || "text-white",
+          expected: "Semantic Nexus ink token (text-nx-ink, text-nx-ink-2, text-nx-on-fill) or explicit dark-surface class (e.g. bg-nx-obsidian)",
+          fix: "Replace text-white with text-nx-ink / text-nx-on-fill, or use dark:text-white / an explicit dark surface.",
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+/**
+ * Scans `SCRIPE-Frontend/src` for FE-037 Tailwind v3 token & light-mode contrast violations.
+ */
+export function scanFrontendTailwindContrast(
+  frontendRoot: string,
+  opts?: { includeModuleSrc?: boolean; modules?: string[]; exclude?: string[] }
+): Violation[] {
+  const violations: Violation[] = [];
+  let idCounter = 0;
+  const vid = () => `FE-TW${String(++idCounter).padStart(3, "0")}`;
+  const includeModuleSrc = opts?.includeModuleSrc ?? true;
+
+  const srcDir = join(frontendRoot, "src");
+  if (!existsSync(srcDir)) return violations;
+
+  const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
+  const skipDirs = new Set([...FRONTEND_SKIP_DIRS, "__tests__"]);
+  for (const file of findFilesFiltered(srcDir, [".ts", ".tsx"], skipDirs)) {
+    const norm = resolve(file).replace(/\\/g, "/");
+    if (!includeModuleSrc && norm.startsWith(`${modulesDirNorm}/`) && /\/src\//.test(norm.slice(modulesDirNorm.length))) {
+      continue;
+    }
+    const rel = norm.slice(resolve(srcDir).replace(/\\/g, "/").length + 1);
+    const topSegment = rel.split("/")[0] || "frontend";
+    if (opts?.modules?.length && !opts.modules.some(m => rel.toLowerCase().includes(m.toLowerCase()))) continue;
+    if (opts?.exclude?.some(e => topSegment.toLowerCase().includes(e.toLowerCase()))) continue;
+    violations.push(...scanFrontendTailwindContrastFile(file, topSegment, vid));
+  }
+
+  return violations;
+}
+
+// ── BE-043: Multi-DB EF Core Migration & Shared Config Parity ────────────
+
+const BE043_PROVIDERS = ["SqlServer", "PostgreSql", "Oracle"] as const;
+const BE043_PROVIDER_COLUMN_TYPE_RE =
+  /\.HasColumnType\s*\(\s*"(?:jsonb|citext|uuid|uniqueidentifier|nvarchar\s*\(\s*max\s*\)|raw\s*\(\s*16\s*\)|number\s*\(\s*1\s*\))"\s*\)/i;
+const BE043_PROVIDER_GUARD_RE =
+  /\b(?:_?is(?:Npgsql|PostgreSql|SqlServer|Oracle)|Database\.Is(?:Npgsql|SqlServer|Oracle)|DatabaseProvider|_?provider(?:Name|Kind)?)\b/i;
+const BE043_HARDCODED_TOTABLE_SCHEMA_RE =
+  /\.ToTable\s*\(\s*"[^"]+"\s*,\s*"([^"]+)"/;
+
+/**
+ * Static BE-043 guard for a backend module's `{Module}.Infrastructure` directory:
+ * verifies `.Designer.cs` `[DbContext(typeof(<Provider><Module>DbContext))]`,
+ * non-empty `BuildTargetModel`, cross-provider migration parity across
+ * SqlServer/PostgreSql/Oracle, and prohibits raw provider-specific column types
+ * (`HasColumnType("jsonb")`) or hardcoded schema strings in shared entity configs.
+ */
+export function scanBackendMigrationAndConfigParity(
+  infrastructureDir: string,
+  moduleName: string,
+  vid: () => string = (() => {
+    let n = 0;
+    return () => `BE-MIG${String(++n).padStart(3, "0")}`;
+  })()
+): Violation[] {
+  const violations: Violation[] = [];
+  const migrationsDir = join(infrastructureDir, "Migrations");
+
+  if (existsSync(migrationsDir)) {
+    const providerCounts: Record<string, number> = {};
+    const missingProviders: string[] = [];
+
+    for (const provider of BE043_PROVIDERS) {
+      const providerDir = join(migrationsDir, provider);
+      if (!existsSync(providerDir)) {
+        missingProviders.push(provider);
+        continue;
+      }
+
+      const files = readdirSync(providerDir);
+      const designerFiles = files.filter(f => f.endsWith(".Designer.cs")).sort();
+      const migrationFiles = files.filter(
+        f => f.endsWith(".cs") && !f.endsWith(".Designer.cs") && !f.endsWith("ModelSnapshot.cs")
+      );
+      providerCounts[provider] = Math.max(designerFiles.length, migrationFiles.length);
+
+      const expectedDbContext = `${provider}${moduleName}DbContext`;
+      const expectedDbContextRe = new RegExp(
+        `\\[\\s*DbContext\\s*\\(\\s*typeof\\s*\\(\\s*(?:[\\w.]+\\.)?${expectedDbContext}\\s*\\)\\s*\\)\\s*\\]`
+      );
+      const migrationAttrRe = /\[\s*Migration\s*\(\s*"[^"]+"\s*\)\s*\]/;
+
+      for (const designerFile of designerFiles) {
+        const fullPath = join(providerDir, designerFile);
+        const raw = readFileSync(fullPath, "utf-8");
+        const stripped = stripCSharpComments(raw);
+
+        if (!expectedDbContextRe.test(stripped)) {
+          const actualMatch = raw.match(/\[DbContext\([^\]]+\)\]/);
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-043: Multi-DB Migration & Config Parity",
+            message: `Migration designer ${provider}/${designerFile} does not target [DbContext(typeof(${expectedDbContext}))]`,
+            file: fullPath,
+            actual: actualMatch?.[0] ?? "Missing [DbContext(typeof(...))] attribute",
+            expected: `[DbContext(typeof(${expectedDbContext}))]`,
+            fix: `Fix the [DbContext] attribute to typeof(${expectedDbContext}) or regenerate the migration with 'scripe db add-migration'.`,
+          });
+        }
+
+        if (!migrationAttrRe.test(stripped)) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-043: Multi-DB Migration & Config Parity",
+            message: `Migration designer ${provider}/${designerFile} is missing [Migration("<id>")] attribute`,
+            file: fullPath,
+            actual: "Missing [Migration(\"...\")] attribute",
+            expected: `[Migration("${designerFile.replace(/\.Designer\.cs$/, "")}")]`,
+            fix: `Add [Migration("...")] attribute or regenerate the migration with 'scripe db add-migration'.`,
+          });
+        }
+
+        const hasBuildTargetModel = /\bBuildTargetModel\s*\([^)]*\)/.test(stripped);
+        const hasEntityMapping = /\bmodelBuilder\s*\.\s*Entity\b/.test(stripped);
+        if (!hasBuildTargetModel || !hasEntityMapping) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-043: Multi-DB Migration & Config Parity",
+            message: `Migration designer ${provider}/${designerFile} has an empty or stubbed BuildTargetModel body`,
+            file: fullPath,
+            actual: hasBuildTargetModel ? "BuildTargetModel contains zero modelBuilder.Entity(...) calls" : "Missing BuildTargetModel",
+            expected: "Complete BuildTargetModel snapshot matching the provider model",
+            fix: `Regenerate ${provider} migration/designer via 'dotnet ef migrations add' / 'scripe db add-migration' so BuildTargetModel is populated.`,
+          });
+        }
+      }
+    }
+
+    if (missingProviders.length > 0 && Object.keys(providerCounts).length > 0) {
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        rule: "BE-043: Multi-DB Migration & Config Parity",
+        message: `Module ${moduleName} is missing provider migration folder(s): ${missingProviders.join(", ")}`,
+        file: migrationsDir,
+        actual: `Present: ${Object.keys(providerCounts).join(", ") || "none"}`,
+        expected: `All 3 providers present: ${BE043_PROVIDERS.join(", ")}`,
+        fix: `Generate matching migrations for ${missingProviders.join(", ")} using 'scripe db add-migration -m ${moduleName} -p <Provider>'.`,
+      });
+    } else {
+      const counts = Object.values(providerCounts);
+      if (counts.length === BE043_PROVIDERS.length && new Set(counts).size > 1) {
+        const summary = BE043_PROVIDERS.map(p => `${p}:${providerCounts[p]}`).join(", ");
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-043: Multi-DB Migration & Config Parity",
+          message: `Cross-provider migration count mismatch in ${moduleName} (${summary})`,
+          file: migrationsDir,
+          actual: summary,
+          expected: "Identical migration count across SqlServer, PostgreSql, and Oracle",
+          fix: `Add missing provider migrations via 'scripe db add-migration <Name> -m ${moduleName} -p <Provider>' to restore 3-DB parity.`,
+        });
+      }
+    }
+  }
+
+  const configDirs = [
+    join(infrastructureDir, "Persistence", "EntityConfigurations"),
+    join(infrastructureDir, "Persistence", "Configurations"),
+  ];
+  for (const confDir of configDirs) {
+    if (!existsSync(confDir)) continue;
+    for (const filePath of findFiles(confDir, ".cs")) {
+      const raw = readFileSync(filePath, "utf-8");
+      if (hasArchException(raw)) continue;
+      const stripped = stripCSharpComments(raw);
+      const rawLines = raw.split(/\r?\n/);
+      const strippedLines = stripped.split(/\r?\n/);
+
+      for (let i = 0; i < strippedLines.length; i++) {
+        const line = strippedLines[i];
+        const lineNum = i + 1;
+        if (hasArchException(raw, lineNum, lineNum)) continue;
+
+        const colTypeMatch = line.match(BE043_PROVIDER_COLUMN_TYPE_RE);
+        if (colTypeMatch) {
+          const contextWindow = strippedLines
+            .slice(Math.max(0, i - 6), Math.min(strippedLines.length, i + 2))
+            .join("\n");
+          if (!BE043_PROVIDER_GUARD_RE.test(contextWindow)) {
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-043: Multi-DB Migration & Config Parity",
+              message: `Shared EF configuration ${basename(filePath)} uses provider-specific '${colTypeMatch[0]}' without a provider guard`,
+              file: filePath,
+              line: lineNum,
+              actual: rawLines[i]?.trim() || colTypeMatch[0],
+              expected: "Provider-neutral EF mapping (or explicit provider-gated override)",
+              fix: "Remove provider-specific HasColumnType(...) from shared IEntityTypeConfiguration<T> or gate it per provider.",
+            });
+          }
+        }
+
+        const toTableMatch = line.match(BE043_HARDCODED_TOTABLE_SCHEMA_RE);
+        if (toTableMatch) {
+          const contextWindow = strippedLines
+            .slice(Math.max(0, i - 4), Math.min(strippedLines.length, i + 2))
+            .join("\n");
+          if (!BE043_PROVIDER_GUARD_RE.test(contextWindow)) {
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-043: Multi-DB Migration & Config Parity",
+              message: `Shared EF configuration ${basename(filePath)} hardcodes table schema '${toTableMatch[1]}' in ToTable(...)`,
+              file: filePath,
+              line: lineNum,
+              actual: rawLines[i]?.trim() || toTableMatch[0],
+              expected: 'builder.ToTable("TableName") without hardcoded schema string',
+              fix: "Remove the hardcoded schema argument from ToTable(...) so each provider DbContext applies its canonical schema casing.",
+            });
+          }
+        }
+      }
     }
   }
 

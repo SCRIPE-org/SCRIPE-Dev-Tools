@@ -7,13 +7,15 @@
 "use client";
 
 import { useCrudViewModel } from "@core/crud/hooks/useCrudViewModel";
+import { useCurrentTenantId } from "@core/providers/tenant-context-provider";
 import { get{{module.name}}Container } from "../../../../di";
 import type { {{entity.name}} } from "../../domain/entities/{{entity.name}}";
 
 export function use{{entity.name}}ViewModel() {
 const { {{entity.camelName}}Repository } = get{{module.name}}Container();
+const tenantId = useCurrentTenantId();
 
-const vm = useCrudViewModel(["{{entity.camelName}}"], {
+const vm = useCrudViewModel(["{{entity.camelName}}", tenantId], {
 getAll: async (params) => {
 const res = await {{entity.camelName}}Repository.getAll({
 page: params.page,

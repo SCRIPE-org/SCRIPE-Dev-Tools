@@ -133,7 +133,7 @@ const TYPE_MAP: Record<string, TypeMapping> = {
   json: {
     csharpType: "string",
     tsType: "Record<string, unknown>",
-    zodType: "z.record(z.unknown())",
+    zodType: "z.record(z.string(), z.unknown())",
     formInputType: "textarea",
   },
 };

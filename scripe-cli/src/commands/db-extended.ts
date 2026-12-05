@@ -5,13 +5,14 @@
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync } from "fs";
 import { join, relative } from "path";
 import { execSync, execFileSync } from "child_process";
 import * as print from "../utils/printer.js";
-import { resolveEnvironment, ensureRestore } from "../utils/resolve-environment.js";
+import { resolveEnvironment, ensureRestore, detectDatabaseProviderForEnv } from "../utils/resolve-environment.js";
 import { cleanEnv } from "../utils/runner.js";
 import { assertSafeName, toPascalCase } from "../utils/naming.js";
+import { discoverEfTargets, getCoreInfraDir, resolveEfModuleTarget } from "./db.js";
 
 // ── DB Compare ──
 
@@ -27,22 +28,19 @@ export async function dbCompareCommand(
 
   // Compare migration files to detect drift
   const config = loadConfig();
-  const modulesDir = config.paths.backend.modulesDir;
-  const modules = opts.module
-    ? [opts.module]
-    : readdirSync(modulesDir).filter(d => {
-        try { return require("fs").statSync(join(modulesDir, d)).isDirectory(); } catch { return false; }
-      });
+  const targets = opts.module
+    ? [resolveEfModuleTarget(config, opts.module)]
+    : discoverEfTargets(config.paths.backend.modulesDir, getCoreInfraDir(config));
 
-  for (const mod of modules) {
-    const migDir = join(modulesDir, mod, `${mod}.Infrastructure`, "Migrations");
+  for (const target of targets) {
+    const migDir = join(target.moduleDir, "Migrations");
     if (!existsSync(migDir)) continue;
-    const providers = readdirSync(migDir).filter(d => {
-      try { return require("fs").statSync(join(migDir, d)).isDirectory(); } catch { return false; }
+    const providers = readdirSync(migDir).filter((d) => {
+      try { return statSync(join(migDir, d)).isDirectory(); } catch { return false; }
     });
     for (const provider of providers) {
       const migs = readdirSync(join(migDir, provider)).filter(f => f.endsWith(".cs") && !f.includes("Snapshot"));
-      console.log(`  ${chalk.yellow(mod)}/${provider}: ${migs.length} migrations`);
+      console.log(`  ${chalk.yellow(target.module)}/${provider}: ${migs.length} migrations`);
     }
   }
   print.done("Compare analysis complete");
@@ -89,23 +87,20 @@ export async function dbHistoryCommand(
   const config = loadConfig();
  console.log(chalk.bold("\n Migration History\n"));
 
-  const modulesDir = config.paths.backend.modulesDir;
-  const modules = opts.module
-    ? [opts.module]
-    : readdirSync(modulesDir).filter(d => {
-        try { return require("fs").statSync(join(modulesDir, d)).isDirectory(); } catch { return false; }
-      });
+  const targets = opts.module
+    ? [resolveEfModuleTarget(config, opts.module)]
+    : discoverEfTargets(config.paths.backend.modulesDir, getCoreInfraDir(config));
 
-  for (const mod of modules) {
-    console.log(`  ${chalk.cyan.bold(mod)}`);
-    const migDir = join(modulesDir, mod, `${mod}.Infrastructure`, "Migrations");
+  for (const target of targets) {
+    console.log(`  ${chalk.cyan.bold(target.module)}`);
+    const migDir = join(target.moduleDir, "Migrations");
     if (!existsSync(migDir)) {
       console.log(chalk.dim("    No migrations directory"));
       continue;
     }
 
     const providers = readdirSync(migDir).filter(d => {
-      try { return require("fs").statSync(join(migDir, d)).isDirectory(); } catch { return false; }
+      try { return statSync(join(migDir, d)).isDirectory(); } catch { return false; }
     });
 
     for (const provider of providers) {
@@ -294,19 +289,20 @@ export async function dbExportCommand(
   }
 
   try {
-    const provider = (config as any).database?.provider || "SqlServer";
+    const provider = detectDatabaseProviderForEnv(config.paths.backend.hostDir, opts.env);
     // Use dotnet ef dbcontext script for SQL export
     if (format === "sql") {
-      const mod = opts.module || "Identity";
-      assertSafeName(mod, "module name");
-      const infraDir = join(config.paths.backend.modulesDir, mod, `${mod}.Infrastructure`);
+      const target = resolveEfModuleTarget(config, opts.module || "Identity");
+      const mod = target.module;
+      const infraDir = target.moduleDir;
+      const contextName = `${provider}${mod}DbContext`;
       const outFile = join(outputDir, `${mod}-schema.sql`);
-      console.log(`  Generating SQL schema for ${mod}...`);
+      console.log(`  Generating SQL schema for ${mod} (${provider})...`);
       // Argument-array invocation (no shell): `infraDir`/`outFile` can never be
       // interpreted as extra shell commands this way.
       execFileSync(
         "dotnet",
-        ["ef", "dbcontext", "script", "-p", infraDir, "-o", outFile],
+        ["ef", "dbcontext", "script", "--project", infraDir, "--startup-project", config.paths.backend.hostDir, "--context", contextName, "--output", outFile],
         {
           cwd: config.paths.backend.root,
           encoding: "utf-8",

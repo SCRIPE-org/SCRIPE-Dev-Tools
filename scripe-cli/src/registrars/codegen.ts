@@ -25,6 +25,8 @@ export function registerCodegenCommands(program: Command): void {
     .option("--idempotent", "Implement IIdempotentCommand with ambient key resolution")
     .option("--naturally-idempotent <reason>", "Annotate command with [NaturallyIdempotent(reason)]")
     .option("--exempt <reason>", "Annotate command with [IdempotencyExempt(reason)]")
+    .option("--feature-flag <flag>", "IRequireFeature gate key (defaults to <Module>.Enabled)")
+    .option("--no-feature-gate", "Skip IRequireFeature gate generation")
     .option("--dry-run", "Preview files without writing to disk")
     .action(async (m, n, o) => { await newCqrsCommand(m, n, o); });
   program.command("new-event").description("Generate an event contract + logging handler only. Producer transaction and consequential consumer Inbox dedup are module-owned; see docs/shared-foundations-generation.md.")

@@ -76,9 +76,16 @@ describe.skipIf(!hasFrontend)("discoverFrontendModules / scanFrontendFeature —
 
     const names = hrms!.features.map((f) => f.name).sort();
     expect(names).toEqual([
+      "attendance",
       "certification",
       "employment-record",
+      "jobs",
+      "leaves",
+      "overview",
+      "payroll",
       "qualification",
+      "recruitment",
+      "schedules",
       "staff-assignment",
       "staff-availability",
       "staff-competency",

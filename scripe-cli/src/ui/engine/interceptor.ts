@@ -21,7 +21,7 @@ import { buildFramedCardString } from "./cards.js";
 import { stripAnsi, getTerminalWidth } from "./terminal.js";
 import { cleanEnv } from "../../utils/runner.js";
 
-const WINDOWS_SHELL_COMMANDS = new Set(["pnpm", "npm", "npx", "yarn", "scripe"]);
+const WINDOWS_SHELL_COMMANDS = new Set(["pnpm", "npm", "npx", "yarn", "scripe", "dart", "flutter"]);
 
 export type TelemetryMode =
   | "dotnet-build"
@@ -31,6 +31,7 @@ export type TelemetryMode =
   | "pnpm-build"
   | "pnpm-next"
   | "package-manager"
+  | "quality"
   | "generic";
 
 export type TelemetryEvent =
@@ -339,6 +340,65 @@ export function parsePackageLine(rawLine: string): TelemetryEvent | null {
 }
 
 /**
+ * Parse quality toolchain output lines (oxlint, oxfmt, CSharpier, Roslynator, Dart)
+ */
+export function parseQualityLine(rawLine: string): TelemetryEvent | null {
+  const line = stripAnsi(rawLine).trim();
+  if (!line) return null;
+
+  // oxlint summary: `Found 813 warnings and 0 errors.`
+  const oxlintSummary = line.match(/^Found\s+(\d+)\s+warnings?\s+and\s+(\d+)\s+errors?\.?$/i);
+  if (oxlintSummary) {
+    const warns = parseInt(oxlintSummary[1], 10);
+    const errs = parseInt(oxlintSummary[2], 10);
+    if (errs > 0) {
+      return { type: "error", code: "OXLINT", message: line };
+    }
+    if (warns > 0) {
+      return { type: "warning", code: "OXLINT", message: line };
+    }
+    return { type: "phase", label: line };
+  }
+
+  // oxfmt check failure summary
+  if (/^Format issues found\b/i.test(line)) {
+    return { type: "error", code: "OXFMT", message: line };
+  }
+
+  // oxlint / oxfmt timing or status summary
+  if (
+    /^Finished in \d+/i.test(line) ||
+    /^All matched files use Prettier code style/i.test(line) ||
+    /^Checking formatting\.\.\./i.test(line) ||
+    /^(?:Checked|Formatted)\s+\d+\s+files?/i.test(line) ||
+    /^No issues found!?$/i.test(line) ||
+    /^\d+\s+diagnostics?\s+found/i.test(line) ||
+    /^Analyze\s+'/i.test(line) ||
+    /^Changed\s+/i.test(line)
+  ) {
+    return { type: "phase", label: line };
+  }
+
+  // oxlint individual diagnostic headers
+  const oxlintWarn = line.match(/^!\s+([a-z0-9_-]+\([^)]+\)):\s*(.+)$/i);
+  if (oxlintWarn) {
+    return { type: "warning", code: oxlintWarn[1], message: oxlintWarn[2] };
+  }
+  const oxlintErr = line.match(/^[×x]\s+([a-z0-9_-]+\([^)]+\)):\s*(.+)$/i);
+  if (oxlintErr) {
+    return { type: "error", code: oxlintErr[1], message: oxlintErr[2] };
+  }
+
+  // CSharpier unformatted / error diagnostic
+  if (/was not formatted/i.test(line) || /^Error\s+/i.test(line)) {
+    return { type: "error", code: "CSHARPIER", message: line };
+  }
+
+  // Roslynator / MSBuild diagnostic fallback
+  return parseDotnetBuildLine(rawLine);
+}
+
+/**
  * Filter and route telemetry line by mode
  */
 export function filterTelemetryLine(rawLine: string, mode: TelemetryMode): TelemetryEvent | null {
@@ -358,6 +418,8 @@ export function filterTelemetryLine(rawLine: string, mode: TelemetryMode): Telem
       return parseNextBuildLine(rawLine);
     case "package-manager":
       return parsePackageLine(rawLine) || { type: "generic", text: rawLine.trim() };
+    case "quality":
+      return parseQualityLine(rawLine);
     case "generic":
     default:
       return { type: "generic", text: rawLine.trim() };
@@ -411,6 +473,8 @@ export function getInitialTelemetryStatus(mode: TelemetryMode, title: string): s
       return "Executing runtime pipeline & database seeding";
     case "package-manager":
       return "Resolving dependencies & packages";
+    case "quality":
+      return title || "Running code quality checks";
     case "generic":
     default:
       return title || "Executing command...";
@@ -590,7 +654,8 @@ export async function executeWithTelemetry(
     let child: ChildProcess;
     try {
       if (needsShell && options.args && options.args.length > 0) {
-        child = spawn(`${options.command} ${options.args.join(" ")}`, [], {
+        const quotedArgs = options.args.map((a) => (/\s/.test(a) && !a.startsWith('"') ? `"${a}"` : a));
+        child = spawn(`${options.command} ${quotedArgs.join(" ")}`, [], {
           cwd: options.cwd || process.cwd(),
           env: { ...cleanEnv(), ...options.env },
           stdio: ["ignore", "pipe", "pipe"],

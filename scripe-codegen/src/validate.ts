@@ -100,8 +100,8 @@ export const CustomEndpointSpecSchema = z.object({
 });
 
 export const SecuritySpecSchema = z.object({
-  rbac: z.record(z.array(z.string())).optional(),
-  defaultRoleGrants: z.record(z.array(z.string())).optional(),
+  rbac: z.record(z.string(), z.array(z.string())).optional(),
+  defaultRoleGrants: z.record(z.string(), z.array(z.string())).optional(),
   rateLimitPolicy: z.enum([
     "per-user", "read-api", "mutation-api", "export-heavy", "PerIp", "Global", "Login", "webhook"
   ]).optional(),
@@ -184,12 +184,12 @@ export const EntitySpecSchema = z.object({
     en: z.object({
       singular: z.string().optional(),
       plural: z.string().optional(),
-      fields: z.record(z.string()).optional(),
+      fields: z.record(z.string(), z.string()).optional(),
     }).optional(),
     ar: z.object({
       singular: z.string().optional(),
       plural: z.string().optional(),
-      fields: z.record(z.string()).optional(),
+      fields: z.record(z.string(), z.string()).optional(),
     }).optional(),
   }).optional(),
   generation: z.object({

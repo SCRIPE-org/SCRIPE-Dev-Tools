@@ -64,8 +64,9 @@ describe("SCRIPE Skill Discovery Engine (scripe skill find)", () => {
     expect(cqrsCmd?.syntax).toContain("scripe new-cqrs");
   });
 
-  it("should list all 18 SCRIPE skills across 6 domains", () => {
-    expect(SCRIPE_SKILLS_CATALOG.length).toBe(18);
+  it("should list all 19 SCRIPE skills across 6 domains", () => {
+    expect(SCRIPE_SKILLS_CATALOG.length).toBe(19);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-swarm")).toBe(true);
     const domains = new Set(SCRIPE_SKILLS_CATALOG.map(s => s.domain));
     expect(domains.size).toBe(6);
     expect(domains.has("Core Orchestration & Discovery")).toBe(true);
@@ -74,6 +75,12 @@ describe("SCRIPE Skill Discovery Engine (scripe skill find)", () => {
     expect(domains.has("Frontend & Mobile Clients")).toBe(true);
     expect(domains.has("Quality, Reliability & Observability")).toBe(true);
     expect(domains.has("Continuous Evolution & Evaluation")).toBe(true);
+  });
+
+  it("should rank scripe-swarm #1 for super multi-agent and swarm setup queries", () => {
+    const result = findCapabilities("super multi agents swarm setup for enterprise full-stack task");
+    expect(result.recommendedSkills.length).toBeGreaterThan(0);
+    expect(result.recommendedSkills[0].id).toBe("scripe-swarm");
   });
 
   it("should index all 12 architecture rules from .agents/rules", () => {

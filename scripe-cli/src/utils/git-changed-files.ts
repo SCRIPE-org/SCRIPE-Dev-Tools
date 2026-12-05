@@ -1,0 +1,215 @@
+/**
+ * Git Changed-Files Resolver & Deterministic CLI Batching Utilities
+ *
+ * Powers `--changed` and `--base <ref>` flags on `scripe format` and `scripe check`
+ * so PR and branch quality gates operate on modified/untracked files without
+ * failing on unrelated untouched upstream files or overflowing Windows CLI limits.
+ */
+
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { extname, join } from "node:path";
+
+export const CSHARPIER_EXTENSIONS = [".cs", ".csx", ".csproj", ".props", ".targets"] as const;
+export const OXLINT_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"] as const;
+export const DART_EXTENSIONS = [".dart"] as const;
+export const DEFAULT_BASE_REF_CANDIDATES = [
+  "origin/development",
+  "development",
+  "origin/main",
+  "main",
+  "HEAD",
+] as const;
+
+export const DEFAULT_MAX_FILES_PER_BATCH = 60;
+export const DEFAULT_MAX_CHARS_PER_BATCH = 6000;
+
+const IGNORED_SEGMENT_RE = /(^|\/)(bin|obj|node_modules|\.next|dist|coverage)\//i;
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@~^{}-]+$/;
+
+export type ScopedQualityRoot = "frontend" | "docs" | "backend" | "mobile";
+
+/** Return the relevant formatter/linter file extensions for a monorepo root. */
+export function extensionsForRoot(root: ScopedQualityRoot): readonly string[] {
+  if (root === "backend") return CSHARPIER_EXTENSIONS;
+  if (root === "mobile") return DART_EXTENSIONS;
+  return OXLINT_EXTENSIONS;
+}
+
+/**
+ * Validate a user-supplied git ref to block option injection (leading `-`),
+ * traversal (`..`), whitespace, or shell metacharacters.
+ */
+export function assertSafeGitRef(ref: string): string {
+  const trimmed = ref.trim();
+  if (!trimmed) {
+    throw new Error("Invalid git base ref: value cannot be empty.");
+  }
+  if (trimmed.length > 128) {
+    throw new Error(`Invalid git base ref "${trimmed.slice(0, 32)}...": exceeds 128 characters.`);
+  }
+  if (trimmed.startsWith("-")) {
+    throw new Error(`Invalid git base ref "${trimmed}": cannot start with '-'.`);
+  }
+  if (trimmed.includes("..")) {
+    throw new Error(`Invalid git base ref "${trimmed}": '..' is not allowed.`);
+  }
+  if (/\s/.test(trimmed) || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new Error(`Invalid git base ref "${trimmed}": whitespace and control characters are not allowed.`);
+  }
+  if (!SAFE_GIT_REF_RE.test(trimmed)) {
+    throw new Error(`Invalid git base ref "${trimmed}": contains disallowed characters.`);
+  }
+  return trimmed;
+}
+
+/**
+ * Deterministically split file paths into chunks bounded by file count and
+ * total command-line character budget so Windows process invocation limits are never exceeded.
+ */
+export function chunkFileArgs(
+  files: string[],
+  opts?: { maxFiles?: number; maxChars?: number }
+): string[][] {
+  if (files.length === 0) return [];
+
+  const maxFiles = Math.max(1, opts?.maxFiles ?? DEFAULT_MAX_FILES_PER_BATCH);
+  const maxChars = Math.max(1, opts?.maxChars ?? DEFAULT_MAX_CHARS_PER_BATCH);
+
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let currentChars = 0;
+
+  for (const file of files) {
+    const cost = file.length + 3; // Reserve space for separator and optional quotes
+    if (current.length > 0 && (current.length >= maxFiles || currentChars + cost > maxChars)) {
+      chunks.push(current);
+      current = [file];
+      currentChars = cost;
+    } else {
+      current.push(file);
+      currentChars += cost;
+    }
+  }
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+
+  return chunks;
+}
+
+function runGit(cwd: string, args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf-8",
+    stdio: "pipe",
+    shell: false,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+}
+
+function tryRevParseVerify(cwd: string, ref: string): boolean {
+  try {
+    runGit(cwd, ["rev-parse", "--verify", "--quiet", ref]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verify that `cwd` is a git work tree and resolve either the validated
+ * `explicitBase` or the first available default base ref (`origin/development`, etc.).
+ */
+export function resolveBaseRef(cwd: string, explicitBase?: string): string {
+  try {
+    const inside = runGit(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
+    if (inside !== "true") {
+      throw new Error("not inside work tree");
+    }
+  } catch {
+    throw new Error(`Cannot resolve --changed files: "${cwd}" is not a git repository.`);
+  }
+
+  if (explicitBase !== undefined) {
+    const safeRef = assertSafeGitRef(explicitBase);
+    if (!tryRevParseVerify(cwd, safeRef)) {
+      throw new Error(
+        `Base ref "${safeRef}" was not found in "${cwd}". Fetch it or pass --base <valid-ref>.`
+      );
+    }
+    return safeRef;
+  }
+
+  for (const candidate of DEFAULT_BASE_REF_CANDIDATES) {
+    if (tryRevParseVerify(cwd, candidate)) {
+      return candidate;
+    }
+  }
+
+  return "UNBORN";
+}
+
+function collectGitLines(cwd: string, args: string[]): string[] {
+  try {
+    const raw = runGit(cwd, ["-c", "core.quotepath=false", ...args]);
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/\\/g, "/"))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resolve all added, copied, modified, renamed, or untracked files under `cwd`
+ * relative to `base` (auto-detected if omitted), filtered to existing source files.
+ */
+export function resolveChangedFiles(opts: {
+  cwd: string;
+  base?: string;
+  extensions?: readonly string[];
+}): { baseRef: string; files: string[] } {
+  const baseRef = resolveBaseRef(opts.cwd, opts.base);
+  const candidates = new Set<string>();
+
+  if (baseRef !== "HEAD" && baseRef !== "UNBORN") {
+    for (const f of collectGitLines(opts.cwd, ["diff", "--name-only", "--diff-filter=ACMR", `${baseRef}...HEAD`])) {
+      candidates.add(f);
+    }
+  }
+
+  if (baseRef !== "UNBORN") {
+    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--name-only", "--diff-filter=ACMR"])) {
+      candidates.add(f);
+    }
+    for (const f of collectGitLines(opts.cwd, ["diff", "--name-only", "--diff-filter=ACMR"])) {
+      candidates.add(f);
+    }
+  } else {
+    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--name-only", "--diff-filter=ACMR"])) {
+      candidates.add(f);
+    }
+  }
+
+  for (const f of collectGitLines(opts.cwd, ["ls-files", "--others", "--exclude-standard"])) {
+    candidates.add(f);
+  }
+
+  const extSet = opts.extensions
+    ? new Set(opts.extensions.map((ext) => ext.toLowerCase()))
+    : null;
+
+  const filtered: string[] = [];
+  for (const relPath of candidates) {
+    if (IGNORED_SEGMENT_RE.test(relPath)) continue;
+    if (extSet && !extSet.has(extname(relPath).toLowerCase())) continue;
+    if (!existsSync(join(opts.cwd, relPath))) continue;
+    filtered.push(relPath);
+  }
+
+  filtered.sort();
+  return { baseRef, files: filtered };
+}

@@ -117,7 +117,7 @@ export function cleanEnv(): NodeJS.ProcessEnv {
  * can only launch these through a shell (spawn without `shell` fails with
  * ENOENT/EINVAL). Real executables (dotnet, git, docker...) don't need it.
  */
-const WINDOWS_SHELL_COMMANDS = new Set(["pnpm", "npm", "npx", "yarn", "scripe"]);
+const WINDOWS_SHELL_COMMANDS = new Set(["pnpm", "npm", "npx", "yarn", "scripe", "dart", "flutter"]);
 
 export function spawnPrefixed(
       cmd: string,
