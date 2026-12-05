@@ -48,9 +48,11 @@ jobs:
           pnpm --dir ../scripe-codegen install --frozen-lockfile --ignore-scripts
           node ../scripe-codegen/scripts/bundle-templates.mjs
           pnpm exec tsc -p ../scripe-codegen/tsconfig.json
-          test -d ../scripe-codegen/dist
-          rm -rf node_modules/@scripe/codegen/dist
-          cp -r ../scripe-codegen/dist node_modules/@scripe/codegen/dist
+          if [ "$(realpath node_modules/@scripe/codegen)" != "$(realpath ../scripe-codegen)" ]; then
+            rm -rf node_modules/@scripe/codegen/dist
+            cp -r ../scripe-codegen/dist node_modules/@scripe/codegen/dist
+          fi
+          test -f node_modules/@scripe/codegen/dist/index.js
 
       - name: Compile CLI (TypeScript)
         run: pnpm run build
