@@ -178,11 +178,11 @@ describe("Safety Authorization Gates & Destructive Operation Guardrails", () => 
       expect(content).toMatch(/PROHIBITED for Tier 4.*without explicit developer authorization/i);
     });
 
-    it("ensures entry point and manifest report 193 commands across 11 categories", () => {
+    it("ensures entry point and manifest report 198 commands across 11 categories", () => {
       const manifestPath = path.resolve(__dirname, "../docs/scripe_cli_manifest.json");
       expect(fs.existsSync(manifestPath)).toBe(true);
       const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
-      expect(manifest.totalLeafCommands).toBe(193);
+      expect(manifest.totalLeafCommands).toBe(198);
       expect(Object.keys(manifest.categoryCounts).length).toBe(11);
     });
 

@@ -27,6 +27,7 @@ import {
   BookOpen,
   Palette,
   Workflow,
+  Layers,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -62,6 +63,7 @@ const navGroups: NavGroup[] = [
     label: "Infrastructure",
     items: [
       { href: "/database", label: "Database", icon: Database },
+      { href: "/catalog", label: "Catalog Sync", icon: Layers },
       { href: "/docker", label: "Docker", icon: Container },
       { href: "/environment", label: "Environment", icon: KeyRound },
       { href: "/crypto", label: "Cryptography", icon: ShieldCheck },

@@ -1,7 +1,8 @@
 /** Phase 12 — the quality toolchain is oxlint + Roslynator + CSharpier only. */
-import { describe, it, expect } from "vitest";
+import { afterAll, describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeStep, formatPlan, gatePlan, lintPlan } from "../src/utils/quality-plan.js";
@@ -145,10 +146,50 @@ describe("quality plan", () => {
 });
 
 describe("compiled CLI --changed & --base behavior", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "scripe-qt-fixture-"));
+  const backendFixture = join(fixtureRoot, "SCRIPE-Backend");
+  const frontendFixture = join(fixtureRoot, "SCRIPE-Frontend");
+
+  mkdirSync(join(backendFixture, "src", "Core"), { recursive: true });
+  mkdirSync(join(frontendFixture, "src"), { recursive: true });
+  writeFileSync(
+    join(fixtureRoot, "scripe.config.json"),
+    JSON.stringify({
+      backend: {
+        root: "SCRIPE-Backend",
+        solutionFile: "SCRIPE-Backend.slnx",
+        modulesDir: "src/Modules",
+        hostDir: "src/Host/API",
+        coreDir: "src/Core",
+      },
+      frontend: {
+        root: "SCRIPE-Frontend",
+        modulesDir: "src/modules",
+        appDir: "src/app",
+        coreDir: "src/core",
+        localesDir: "src/locales",
+      },
+      defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+    }),
+  );
+  writeFileSync(join(backendFixture, "src", "Core", "Marker.cs"), "namespace Core;\n");
+  writeFileSync(join(frontendFixture, "src", "index.ts"), "export {};\n");
+  for (const dir of [frontendFixture, backendFixture]) {
+    execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@scripe.local"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore" });
+  }
+
+  afterAll(() => {
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  });
+
   function runCli(args: string[]): { status: number; stdout: string; stderr: string } {
     try {
       const stdout = execFileSync(process.execPath, [distBin, ...args], {
-        cwd: join(root, "..", ".."),
+        cwd: fixtureRoot,
         encoding: "utf-8",
         stdio: ["ignore", "pipe", "pipe"],
       });
