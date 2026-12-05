@@ -12,6 +12,7 @@ import { extname, join } from "node:path";
 
 export const CSHARPIER_EXTENSIONS = [".cs", ".csx", ".csproj", ".props", ".targets"] as const;
 export const OXLINT_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"] as const;
+export const DART_EXTENSIONS = [".dart"] as const;
 export const DEFAULT_BASE_REF_CANDIDATES = [
   "origin/development",
   "development",
@@ -26,11 +27,13 @@ export const DEFAULT_MAX_CHARS_PER_BATCH = 6000;
 const IGNORED_SEGMENT_RE = /(^|\/)(bin|obj|node_modules|\.next|dist|coverage)\//i;
 const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@~^{}-]+$/;
 
-export type ScopedQualityRoot = "frontend" | "docs" | "backend";
+export type ScopedQualityRoot = "frontend" | "docs" | "backend" | "mobile";
 
 /** Return the relevant formatter/linter file extensions for a monorepo root. */
 export function extensionsForRoot(root: ScopedQualityRoot): readonly string[] {
-  return root === "backend" ? CSHARPIER_EXTENSIONS : OXLINT_EXTENSIONS;
+  if (root === "backend") return CSHARPIER_EXTENSIONS;
+  if (root === "mobile") return DART_EXTENSIONS;
+  return OXLINT_EXTENSIONS;
 }
 
 /**

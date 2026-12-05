@@ -32,18 +32,20 @@ export function registerQualityCommands(program: Command): void {
       return runTestsCommand(opts.all ? "all" : target, opts);
     });
 
-  program.command("lint").description("Lint code (oxlint for TypeScript, Roslynator for C#)")
-    .argument("[target]", "frontend | backend | docs (default: all)")
+  program.command("lint").description("Lint code (oxlint for TypeScript, Roslynator for C#, Dart analyze for mobile)")
+    .argument("[target]", "frontend | backend | docs | mobile | all (default: all TS + C#)")
     .option("--fix", "Auto-fix issues")
     .option("--dry-run", "Preview what --fix would change")
+    .option("--changed", "Only lint files changed vs base git ref (plus working tree)")
+    .option("--base <ref>", "Git base ref for --changed diff (implies --changed; default: auto-detect origin/development)")
     .option("--oxc", "(deprecated no-op) oxlint is always used for TypeScript")
     .option("--roslynator", "(deprecated no-op) Roslynator is always used for C#")
     .action((target, opts) => lintCommand(target, opts));
 
-  program.command("format").description("Format code (CSharpier for C#; oxlint auto-fix for TypeScript)")
-    .argument("[target]", "frontend | backend | docs (default: all)")
+  program.command("format").description("Format code (CSharpier for C#; oxfmt + oxlint for TypeScript; dart format for mobile)")
+    .argument("[target]", "frontend | backend | docs | mobile | all (default: all TS + C#)")
     .option("--check", "Verify-only mode (CI)")
-    .option("--dry-run", "Same as --check with diff output")
+    .option("--dry-run", "Preview formatting commands without executing them")
     .option("--changed", "Only format/verify files changed vs base git ref (plus working tree)")
     .option("--base <ref>", "Git base ref for --changed diff (implies --changed; default: auto-detect origin/development)")
     .option("--csharpier", "(deprecated no-op) CSharpier is always used for C#")

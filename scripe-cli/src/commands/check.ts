@@ -67,6 +67,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
       frontend: config.paths.frontend.root,
       docs: config.paths.docs.root,
       backend: config.paths.backend.root,
+      mobile: config.paths.mobile.root,
     };
     for (const root of ALL_TARGETS) {
       try {
@@ -95,30 +96,57 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     }
   }
 
+  const hasOxfmt = (rootDir: string): boolean => {
+    const binName = process.platform === "win32" ? "oxfmt.cmd" : "oxfmt";
+    return existsSync(join(rootDir, "node_modules", ".bin", binName)) || existsSync(join(config.rootDir, "node_modules", ".bin", binName));
+  };
   const qualityPlan = gatePlan({
     fix: opts?.fix,
     solutionFile: config.paths.backend.solutionFile,
     changedFiles,
+    oxfmtTargets: {
+      frontend: hasOxfmt(config.paths.frontend.root),
+      docs: hasOxfmt(config.paths.docs.root),
+    },
   });
+
+  const rootFor = (r: ToolStep["root"]) =>
+    r === "frontend"
+      ? config.paths.frontend.root
+      : r === "docs"
+        ? config.paths.docs.root
+        : r === "mobile"
+          ? config.paths.mobile.root
+          : config.paths.backend.root;
 
   // Step 1: Lint — oxlint (frontend + docs) and Roslynator (backend)
   {
     const s = Date.now();
-    const rootFor = (r: ToolStep["root"]) =>
-      r === "frontend" ? config.paths.frontend.root : r === "docs" ? config.paths.docs.root : config.paths.backend.root;
     const runs = qualityPlan.lint.map((step) => ({ step, res: runToolStep(step, rootFor(step.root)) }));
-    const failed = runs.filter((r) => !r.res.ok).map((r) => r.step.title);
+    const failedRuns = runs.filter((r) => !r.res.ok);
+    const failed = failedRuns.map((r) => r.step.title);
 
     const ok = failed.length === 0;
     const dur = Date.now() - s;
-    results.push({ name: "Lint", ok, duration: dur, error: !ok ? `oxlint/Roslynator reported violations in: ${failed.join(", ")}` : undefined });
+    const detailSnippet = failedRuns
+      .map((r) => r.res.output?.split(/\r?\n/).slice(0, 8).join("\n"))
+      .filter(Boolean)
+      .join("\n---\n");
+    results.push({
+      name: "Lint",
+      ok,
+      duration: dur,
+      error: !ok
+        ? `oxlint/Roslynator reported violations in: ${failed.join(", ")}${detailSnippet ? `\n${detailSnippet}` : ""}`
+        : undefined,
+    });
     const lintScope = isScoped
       ? `oxlint scoped vs ${resolvedBases.frontend || "base"} + Roslynator`
       : "Frontend + Docs + Backend";
     stepTree.addStep(`oxlint & Roslynator Code Analysis (${lintScope})`, ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
   }
 
-  // Step 2: Format check — CSharpier (C#). TypeScript is covered by oxlint above.
+  // Step 2: Format check — oxfmt (TypeScript, when installed) + CSharpier (C#).
   {
     const s = Date.now();
     const backendCount = changedFiles?.backend?.length ?? 0;
@@ -128,18 +156,30 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
       const dur = Date.now() - s;
       results.push({ name: "Format", ok: true, duration: dur });
       stepTree.addStep(
-        `CSharpier Formatting Verification (Backend — 0 changed files vs ${backendBase})`,
+        `Formatting Verification (0 changed files vs ${backendBase})`,
         "info",
         `${(dur / 1000).toFixed(1)}s`
       );
     } else {
-      const runs = qualityPlan.format.map((step) => ({ step, res: runToolStep(step, config.paths.backend.root) }));
-      const ok = runs.every((r) => r.res.ok);
+      const runs = qualityPlan.format.map((step) => ({ step, res: runToolStep(step, rootFor(step.root)) }));
+      const failedRuns = runs.filter((r) => !r.res.ok);
+      const ok = failedRuns.length === 0;
       const dur = Date.now() - s;
-      results.push({ name: "Format", ok, duration: dur, error: !ok ? "CSharpier formatting deviations found in backend" : undefined });
+      const detailSnippet = failedRuns
+        .map((r) => r.res.output?.split(/\r?\n/).slice(0, 8).join("\n"))
+        .filter(Boolean)
+        .join("\n---\n");
+      results.push({
+        name: "Format",
+        ok,
+        duration: dur,
+        error: !ok
+          ? `Formatting deviations found in: ${failedRuns.map((r) => r.step.title).join(", ")}${detailSnippet ? `\n${detailSnippet}` : ""}`
+          : undefined,
+      });
       const formatLabel = isScoped
-        ? `CSharpier Formatting Verification (Backend — ${backendCount} changed file${backendCount === 1 ? "" : "s"} vs ${backendBase}, ${qualityPlan.format.length} batch${qualityPlan.format.length === 1 ? "" : "es"})`
-        : "CSharpier Formatting Verification (Backend)";
+        ? `Formatting Verification (Backend ${backendCount} changed file${backendCount === 1 ? "" : "s"} vs ${backendBase}, ${qualityPlan.format.length} batch${qualityPlan.format.length === 1 ? "" : "es"})`
+        : "Formatting Verification (oxfmt + CSharpier)";
       stepTree.addStep(formatLabel, ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
     }
   }

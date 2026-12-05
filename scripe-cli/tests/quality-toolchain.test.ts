@@ -100,6 +100,48 @@ describe("quality plan", () => {
     ]);
     expect(describeStep(scopedGate.format[0])).toBe("dotnet csharpier check src/A.cs");
   });
+
+  it("treats 'all' as all targets and rejects invalid target names", () => {
+    const allLint = lintPlan("all", { solutionFile: SLN });
+    expect(allLint.map((s) => s.kind)).toEqual(["oxlint", "oxlint", "roslynator"]);
+
+    const allFmt = formatPlan("all", { check: true });
+    expect(allFmt.map((s) => s.kind)).toEqual(["oxlint", "oxlint", "csharpier"]);
+
+    expect(() => formatPlan("invalid-target" as any, {})).toThrow(/Invalid target/);
+    expect(() => lintPlan("invalid-target" as any, { solutionFile: SLN })).toThrow(/Invalid target/);
+  });
+
+  it("emits oxfmt steps when oxfmtTargets is enabled for frontend or docs", () => {
+    const checkSteps = formatPlan("frontend", {
+      check: true,
+      oxfmtTargets: { frontend: true },
+    });
+    expect(checkSteps.map((s) => describeStep(s))).toEqual(["pnpm exec oxfmt --check ."]);
+
+    const writeSteps = formatPlan("frontend", {
+      check: false,
+      oxfmtTargets: { frontend: true },
+      changedFiles: { frontend: ["src/app/page.tsx"] },
+    });
+    expect(writeSteps.map((s) => describeStep(s))).toEqual([
+      "pnpm exec oxfmt src/app/page.tsx",
+      "pnpm exec oxlint --fix --quiet src/app/page.tsx",
+    ]);
+
+    const gate = gatePlan({ solutionFile: SLN, oxfmtTargets: { frontend: true, docs: true } });
+    expect(gate.format.map((s) => describeStep(s))).toEqual([
+      "pnpm exec oxfmt --check .",
+      "pnpm exec oxfmt --check .",
+      "dotnet csharpier check .",
+    ]);
+  });
+
+  it("supports explicit mobile Dart formatting and analysis", () => {
+    expect(describeStep(formatPlan("mobile", {})[0])).toBe("dart format lib test");
+    expect(describeStep(formatPlan("mobile", { check: true })[0])).toBe("dart format --output=none --set-exit-if-changed lib test");
+    expect(describeStep(lintPlan("mobile", { solutionFile: SLN })[0])).toBe("dart analyze --no-fatal-warnings");
+  });
 });
 
 describe("compiled CLI --changed & --base behavior", () => {
