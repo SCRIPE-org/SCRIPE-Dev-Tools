@@ -17,8 +17,8 @@ describe("SCRIPE CLI Manifest & Commander Registry Parity", () => {
   it("generates a complete manifest from the live Commander registry without errors", () => {
     liveManifest = generateManifest();
     expect(liveManifest).toBeDefined();
-    expect(liveManifest.totalLeafCommands).toBe(193);
-    expect(liveManifest.commands.length).toBe(193);
+    expect(liveManifest.totalLeafCommands).toBe(198);
+    expect(liveManifest.commands.length).toBe(198);
   });
 
   it("verifies docs/scripe_cli_manifest.json exists and is in 100% parity with live Commander registry", () => {
@@ -26,8 +26,8 @@ describe("SCRIPE CLI Manifest & Commander Registry Parity", () => {
     const content = readFileSync(manifestPath, "utf-8");
     onDiskManifest = JSON.parse(content);
 
-    expect(onDiskManifest.totalLeafCommands).toBe(193);
-    expect(onDiskManifest.commands.length).toBe(193);
+    expect(onDiskManifest.totalLeafCommands).toBe(198);
+    expect(onDiskManifest.commands.length).toBe(198);
 
     const liveIds = new Set(liveManifest.commands.map((c) => c.id));
     const diskIds = new Set(onDiskManifest.commands.map((c) => c.id));
@@ -59,8 +59,8 @@ describe("SCRIPE CLI Manifest & Commander Registry Parity", () => {
       readFileSync(agentSkillManifestPath, "utf-8")
     );
 
-    expect(agentSkillManifest.totalLeafCommands).toBe(193);
-    expect(agentSkillManifest.commands.length).toBe(193);
+    expect(agentSkillManifest.totalLeafCommands).toBe(198);
+    expect(agentSkillManifest.commands.length).toBe(198);
 
     const diskIds = new Set(onDiskManifest.commands.map((c) => c.id));
     const agentIds = new Set(agentSkillManifest.commands.map((c) => c.id));

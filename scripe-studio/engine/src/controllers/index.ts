@@ -23,6 +23,7 @@ import { EnterpriseController } from "./enterprise.controller.js";
 import { LocaleController } from "./locale.controller.js";
 import { CodegenController } from "./codegen.controller.js";
 import { AstraFlowController } from "./astraflow.controller.js";
+import { CatalogController } from "./catalog.controller.js";
 
 /**
  * Creates all controllers and registers their routes onto a single router.
@@ -52,6 +53,7 @@ export function createRoutes(io: StudioIO, scripeRoot: string): Router {
     new LocaleController(),
     new CodegenController(),
     new AstraFlowController(),
+    new CatalogController(),
   ];
 
   // Register each controller's routes

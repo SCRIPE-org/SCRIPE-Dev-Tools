@@ -40,6 +40,7 @@ import { diagnosticsClient } from "./engine/diagnostics-client";
 import { enterpriseClient } from "./engine/enterprise-client";
 import { docsClient } from "./engine/docs-client";
 import { astraflowClient } from "./engine/astraflow-client";
+import { catalogClient } from "./engine/catalog-client";
 
 /**
  * Unified engine API — composed from 9 domain-specific clients.
@@ -56,4 +57,5 @@ export const engineApi = {
   ...enterpriseClient,
   ...docsClient,
   ...astraflowClient,
+  ...catalogClient,
 };

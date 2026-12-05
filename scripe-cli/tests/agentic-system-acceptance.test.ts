@@ -101,7 +101,7 @@ describe("SCRIPE Agentic Engineering System v6.0 Acceptance Scenarios", () => {
 
   it("Scenario 4: Validates multi-DB migration capability and provider isolation", () => {
     const manifest = generateManifest();
-    expect(manifest.totalLeafCommands).toBe(193);
+    expect(manifest.totalLeafCommands).toBe(198);
 
     const migrationCmd = manifest.commands.find(c => c.fullName === "scripe db add-migration");
     expect(migrationCmd).toBeDefined();

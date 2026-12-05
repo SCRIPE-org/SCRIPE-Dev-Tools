@@ -1,17 +1,17 @@
 {
-  "version": "5.1.2",
+  "version": "5.1.3",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-12-05T00:57:56.721Z",
-  "totalNamespaces": 106,
-  "totalLeafCommands": 193,
+  "generatedAt": "2026-12-05T01:54:05.950Z",
+  "totalNamespaces": 108,
+  "totalLeafCommands": 198,
   "tierCounts": {
-    "READ_ONLY": 114,
+    "READ_ONLY": 119,
     "GENERATIVE_MUTATING": 34,
     "OPERATIONAL_MUTATING": 37,
     "DESTRUCTIVE": 8
   },
   "statusCounts": {
-    "REGISTERED": 71,
+    "REGISTERED": 76,
     "TESTED": 49,
     "VERIFIED": 22,
     "DOCUMENTED": 47,
@@ -19,7 +19,7 @@
     "KNOWN_DEFECT": 2
   },
   "categoryCounts": {
-    "Diagnostics & Introspection": 49,
+    "Diagnostics & Introspection": 54,
     "Code Generation": 29,
     "Quality & Verification": 8,
     "Infrastructure & Operations": 29,
@@ -1347,6 +1347,128 @@
       "supportsDryRun": false,
       "supportsConfirm": false,
       "registrarCategory": "Enterprise & Environment"
+    },
+    {
+      "id": "scripe_catalog_diff",
+      "name": "diff",
+      "fullName": "scripe catalog diff",
+      "namespace": "catalog",
+      "description": "Compare code-defined essential catalogs against persisted database state (read-only)",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "-e, --env <environment>",
+          "short": "-e",
+          "long": "--env",
+          "description": "Target environment (production, development, local)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--fail-on-drift",
+          "long": "--fail-on-drift",
+          "description": "Exit non-zero if any catalog drift is detected",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--no-build",
+          "long": "--no-build",
+          "description": "Skip dotnet build before running diff",
+          "required": false,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Diagnostics & Introspection"
+    },
+    {
+      "id": "scripe_catalog_discover",
+      "name": "discover",
+      "fullName": "scripe catalog discover",
+      "namespace": "catalog",
+      "description": "Discover all code-defined permissions, features, editions, workspaces, menus, and internal tenant specs",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "--no-build",
+          "long": "--no-build",
+          "description": "Skip dotnet build before running backend catalog discovery",
+          "required": false,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Diagnostics & Introspection"
+    },
+    {
+      "id": "scripe_catalog_sync",
+      "name": "sync",
+      "fullName": "scripe catalog sync",
+      "namespace": "catalog",
+      "description": "Reconcile essential production baseline catalogs (permissions, roles, features, editions, workspaces, menus, SCRIPE internal)",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "-e, --env <environment>",
+          "short": "-e",
+          "long": "--env",
+          "description": "Target environment (production, development, local)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--prune-orphans",
+          "long": "--prune-orphans",
+          "description": "Soft-retire orphaned system permissions, features, workspaces, and menus absent from providers",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Preview changes without modifying the database",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Explicitly authorize --prune-orphans on Production",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--no-build",
+          "long": "--no-build",
+          "description": "Skip dotnet build before running sync",
+          "required": false,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": true,
+      "supportsConfirm": true,
+      "registrarCategory": "Diagnostics & Introspection"
     },
     {
       "id": "scripe_changelog",
@@ -7530,6 +7652,91 @@
           "bool": false
         }
       ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Diagnostics & Introspection"
+    },
+    {
+      "id": "scripe_pr_create",
+      "name": "create",
+      "fullName": "scripe pr create",
+      "namespace": "pr",
+      "description": "Create a Pull Request populated from the target repository pull_request_template.md",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "-r, --repo <target>",
+          "short": "-r",
+          "long": "--repo",
+          "description": "Target repo (root, backend, frontend, docs, dev-tools)",
+          "required": true,
+          "optional": false,
+          "bool": false,
+          "defaultValue": "root"
+        },
+        {
+          "flags": "-b, --base <branch>",
+          "short": "-b",
+          "long": "--base",
+          "description": "Target base branch",
+          "required": true,
+          "optional": false,
+          "bool": false,
+          "defaultValue": "main"
+        },
+        {
+          "flags": "-t, --title <title>",
+          "short": "-t",
+          "long": "--title",
+          "description": "Conventional Commits PR title",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "-s, --summary <text>",
+          "short": "-s",
+          "long": "--summary",
+          "description": "High-level summary injected into template",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--draft",
+          "long": "--draft",
+          "description": "Open PR as draft",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Preview template selection and metadata without creating a PR",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "REGISTERED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Diagnostics & Introspection"
+    },
+    {
+      "id": "scripe_pr_status",
+      "name": "status",
+      "fullName": "scripe pr status",
+      "namespace": "pr",
+      "description": "Display open Pull Requests and CI check-run readiness across all SCRIPE repositories",
+      "aliases": [],
+      "arguments": [],
+      "options": [],
       "safetyTier": "READ_ONLY",
       "implementationStatus": "REGISTERED",
       "supportsDryRun": false,
