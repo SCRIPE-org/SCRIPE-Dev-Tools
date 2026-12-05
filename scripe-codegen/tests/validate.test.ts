@@ -694,6 +694,53 @@ describe("validateBlueprint", () => {
     expect(scopeErrors.some((d) => d.code === "DATA_EXCHANGE_REQUIRES_TENANT_SCOPE")).toBe(true);
     expect(() => renderFeature(globalBp, "Country")).toThrow("requires tenant-scoped");
   });
+
+  it("validates security RBAC/defaultRoleGrants and locale field records under Zod v4", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "Billing" },
+      entities: [
+        {
+          name: "Invoice",
+          properties: [
+            { name: "Number", type: "string", required: true },
+            { name: "Metadata", type: "json", required: false },
+          ],
+          security: {
+            rbac: {
+              read: ["Billing.Invoices.View"],
+              write: ["Billing.Invoices.Create", "Billing.Invoices.Update"],
+            },
+            defaultRoleGrants: {
+              Admin: ["read", "write"],
+              Viewer: ["read"],
+            },
+          },
+          locales: {
+            en: {
+              singular: "Invoice",
+              plural: "Invoices",
+              fields: { Number: "Invoice Number", Metadata: "Metadata" },
+            },
+            ar: {
+              singular: "فاتورة",
+              plural: "فواتير",
+              fields: { Number: "رقم الفاتورة", Metadata: "البيانات الوصفية" },
+            },
+          },
+        },
+      ],
+    };
+
+    const errors = validateBlueprint(bp).filter((d) => d.severity === "error");
+    expect(errors).toEqual([]);
+
+    const output = renderFeature(bp, "Invoice");
+    const zodSchemaFile = output.files.find((f) => f.path.endsWith(".schema.ts"));
+    if (zodSchemaFile) {
+      expect(zodSchemaFile.content).not.toContain("z.record(z.unknown())");
+    }
+  });
 });
 
 
