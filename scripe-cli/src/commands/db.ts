@@ -24,6 +24,34 @@ function resolveProviders(providerOpt?: string): string[] {
       return [match];
 }
 
+export function getCoreInfraDir(config: ReturnType<typeof loadConfig>): string {
+      return join(config.paths.backend.coreDir, "Core.Infrastructure");
+}
+
+/**
+ * Resolves a backend module name (case-insensitively) or "Core" to its canonical
+ * EF Core persistence target and Infrastructure directory.
+ */
+export function resolveEfModuleTarget(
+      config: ReturnType<typeof loadConfig>,
+      moduleNameRaw: string,
+): EfCheckTarget {
+      assertSafeName(moduleNameRaw, "module name");
+      const coreInfraDir = getCoreInfraDir(config);
+      if (moduleNameRaw.toLowerCase() === "core") {
+            return { module: "Core", moduleDir: coreInfraDir };
+      }
+
+      const modulesDir = config.paths.backend.modulesDir;
+      const existing = discoverModules(modulesDir);
+      const matched = existing.find((m) => m.toLowerCase() === moduleNameRaw.toLowerCase());
+      const moduleName = matched ?? toPascalCase(moduleNameRaw);
+      return {
+            module: moduleName,
+            moduleDir: join(modulesDir, moduleName, `${moduleName}.Infrastructure`),
+      };
+}
+
 export async function dbAddMigrationCommand(
       name: string,
       moduleNameRaw: string,
@@ -32,17 +60,17 @@ export async function dbAddMigrationCommand(
       noBuild = false,
 ) {
       assertSafeName(name, "migration name");
-      assertSafeName(moduleNameRaw, "module name");
-      const moduleName = toPascalCase(moduleNameRaw);
       const config = loadConfig();
       ensureRestore();
 
+      const target = resolveEfModuleTarget(config, moduleNameRaw);
+      const moduleName = target.module;
+      const moduleDir = target.moduleDir;
       const providers = resolveProviders(providerOpt);
       const resolved = resolveEnvironment(envFlag);
 
- log.header(`SCRIPE CLI DB Add-Migration: ${name} for ${moduleName} (${resolved.label})`);
+      log.header(`SCRIPE CLI DB Add-Migration: ${name} for ${moduleName} (${resolved.label})`);
 
-      const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
       const apiProjectDir = config.paths.backend.hostDir;
 
       for (const provider of providers) {
@@ -71,13 +99,13 @@ export async function dbAddMigrationCommand(
 }
 
 export async function dbRemoveMigrationCommand(moduleNameRaw: string, providerOpt?: string, envFlag?: string, force = false, noBuild = false) {
-      assertSafeName(moduleNameRaw, "module name");
-      const moduleName = toPascalCase(moduleNameRaw);
       const config = loadConfig();
       ensureRestore();
 
+      const target = resolveEfModuleTarget(config, moduleNameRaw);
+      const moduleName = target.module;
       const apiProjectDir = config.paths.backend.hostDir;
-      const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
+      const moduleDir = target.moduleDir;
       const resolved = resolveEnvironment(envFlag);
 
  log.header(`SCRIPE CLI DB Remove-Migration for ${moduleName} (${resolved.label})`);
@@ -193,12 +221,12 @@ export async function dbUpdateCommand(
       verbose?: boolean,
       noBuild = false,
 ) {
-      assertSafeName(moduleNameRaw, "module name");
       if (migration) assertSafeName(migration, "migration name");
-      const moduleName = toPascalCase(moduleNameRaw);
       const config = loadConfig();
       ensureRestore();
 
+      const target = resolveEfModuleTarget(config, moduleNameRaw);
+      const moduleName = target.module;
       const apiProjectDir = config.paths.backend.hostDir;
       const provider = providerOpt || detectDatabaseProviderForEnv(apiProjectDir, envFlag);
       const resolved = resolveEnvironment(envFlag);
@@ -210,7 +238,7 @@ export async function dbUpdateCommand(
 
       log.header(`DATABASE SCHEMA UPDATE: ${moduleName.toUpperCase()} (${provider.toUpperCase()})`);
 
-      const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
+      const moduleDir = target.moduleDir;
       const contextName = `${provider}${moduleName}DbContext`;
 
       const args = buildDatabaseUpdateEfArgs({ migration, moduleDir, apiProjectDir, contextName, noBuild });
@@ -348,10 +376,10 @@ export async function dbUpdateAllCommand(
             process.exit(1);
       }
 
-      const modules = discoverModules(config.paths.backend.modulesDir);
+      const targets = discoverEfTargets(config.paths.backend.modulesDir, getCoreInfraDir(config));
 
-      if (modules.length === 0) {
-            log.error("No modules found in the backend Modules directory.");
+      if (targets.length === 0) {
+            log.error("No EF Core persistence modules discovered.");
             process.exit(1);
       }
 
@@ -361,7 +389,7 @@ export async function dbUpdateAllCommand(
       log.header(`DATABASE SCHEMA SYNCHRONIZATION — ALL MODULES (${provider.toUpperCase()})`);
 
       log.info(`Target Environment: ${resolved.label} • Active Provider: ${provider}`);
-      log.info(`Discovered ${modules.length} domain modules to synchronize`);
+      log.info(`Discovered ${targets.length} EF Core persistence target(s) to synchronize`);
       console.log();
 
       // Step 1: Build startup project with UTSI telemetry
@@ -394,9 +422,8 @@ export async function dbUpdateAllCommand(
       }[] = [];
       const isTTY = Boolean(process.stdout.isTTY);
 
-      for (let idx = 0; idx < modules.length; idx++) {
-            const moduleName = modules[idx];
-            const moduleDir = join(config.paths.backend.modulesDir, moduleName, `${moduleName}.Infrastructure`);
+      for (let idx = 0; idx < targets.length; idx++) {
+            const { module: moduleName, moduleDir } = targets[idx];
             const contextName = `${provider}${moduleName}DbContext`;
 
             const args = ["ef", "database", "update", "--no-build", "--project", moduleDir, "--startup-project", apiProjectDir, "--context", contextName];
@@ -430,11 +457,11 @@ export async function dbUpdateAllCommand(
                   });
             }
 
-            const pct = Math.round(((idx + 1) / modules.length) * 100);
+            const pct = Math.round(((idx + 1) / targets.length) * 100);
             if (isTTY) {
                   const bar = renderProgressBar(pct, {
                         width: 26,
-                        label: `Synchronizing: ${idx + 1}/${modules.length} • [${moduleName}]`,
+                        label: `Synchronizing: ${idx + 1}/${targets.length} • [${moduleName}]`,
                   });
                   process.stdout.write(`\r  ${bar}`);
             }
@@ -450,14 +477,15 @@ export async function dbUpdateAllCommand(
       const succeeded = results.filter((r) => r.success);
       const failed = results.filter((r) => !r.success);
 
-      if (failed.length > 0) {
+                  if (failed.length > 0) {
             console.log();
             if (flags.showErrors) {
                   for (const fail of failed) {
                         if (fail.diagnostic) {
+                              const failTarget = targets.find((t) => t.module === fail.module);
                               log.diagnostic({
                                     title: `Database Migration Failed: ${fail.module} (${provider})`,
-                                    location: fail.diagnostic.location || join(config.paths.backend.modulesDir, fail.module, `${fail.module}.Infrastructure`),
+                                    location: fail.diagnostic.location || failTarget?.moduleDir || join(config.paths.backend.modulesDir, fail.module, `${fail.module}.Infrastructure`),
                                     offense: fail.diagnostic.offense,
                                     suggestion: fail.diagnostic.suggestion,
                                     codeSnippet: fail.diagnostic.rawSnippet || fail.rawError,
@@ -693,7 +721,7 @@ export async function dbDiffCommand(
             const driftedModules = [...new Set(summary.failures.map(f => f.module))];
             log.diagnostic({
                   title: `Schema Drift Detected in ${driftedModules.length} Module(s)`,
-                  location: driftedModules.map(m => `src/Modules/${m}`).join(", "),
+                  location: driftedModules.map(m => m.toLowerCase() === "core" ? "src/Core/Core.Infrastructure" : `src/Modules/${m}`).join(", "),
                   offense: `Domain entity models have diverged from EF Core migration snapshots (${summary.failures.map(f => `${f.module}/${f.provider}`).join(", ")}).`,
                   suggestion: `Run 'scripe db add-migration <Name> -m <Module>' for each drifted module before committing.`,
             });

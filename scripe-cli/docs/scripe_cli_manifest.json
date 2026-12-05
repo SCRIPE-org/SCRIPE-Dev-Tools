@@ -1,7 +1,7 @@
 {
-  "version": "5.1.1",
+  "version": "5.1.2",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-11-30T07:30:33.019Z",
+  "generatedAt": "2026-12-05T00:57:56.721Z",
   "totalNamespaces": 106,
   "totalLeafCommands": 193,
   "tierCounts": {
@@ -5040,12 +5040,12 @@
       "id": "scripe_format",
       "name": "format",
       "fullName": "scripe format",
-      "description": "Format code (CSharpier for C#; oxlint auto-fix for TypeScript)",
+      "description": "Format code (CSharpier for C#; oxfmt + oxlint for TypeScript; dart format for mobile)",
       "aliases": [],
       "arguments": [
         {
           "name": "target",
-          "description": "frontend | backend | docs (default: all)",
+          "description": "frontend | backend | docs | mobile | all (default: all TS + C#)",
           "required": false,
           "variadic": false
         }
@@ -5062,7 +5062,7 @@
         {
           "flags": "--dry-run",
           "long": "--dry-run",
-          "description": "Same as --check with diff output",
+          "description": "Preview formatting commands without executing them",
           "required": false,
           "optional": false,
           "bool": true
@@ -5329,12 +5329,12 @@
       "id": "scripe_lint",
       "name": "lint",
       "fullName": "scripe lint",
-      "description": "Lint code (oxlint for TypeScript, Roslynator for C#)",
+      "description": "Lint code (oxlint for TypeScript, Roslynator for C#, Dart analyze for mobile)",
       "aliases": [],
       "arguments": [
         {
           "name": "target",
-          "description": "frontend | backend | docs (default: all)",
+          "description": "frontend | backend | docs | mobile | all (default: all TS + C#)",
           "required": false,
           "variadic": false
         }
@@ -5355,6 +5355,22 @@
           "required": false,
           "optional": false,
           "bool": true
+        },
+        {
+          "flags": "--changed",
+          "long": "--changed",
+          "description": "Only lint files changed vs base git ref (plus working tree)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--base <ref>",
+          "long": "--base",
+          "description": "Git base ref for --changed diff (implies --changed; default: auto-detect origin/development)",
+          "required": true,
+          "optional": false,
+          "bool": false
         },
         {
           "flags": "--oxc",

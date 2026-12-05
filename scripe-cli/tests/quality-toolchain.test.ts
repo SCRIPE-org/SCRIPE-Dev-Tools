@@ -125,8 +125,8 @@ describe("quality plan", () => {
       changedFiles: { frontend: ["src/app/page.tsx"] },
     });
     expect(writeSteps.map((s) => describeStep(s))).toEqual([
-      "pnpm exec oxfmt src/app/page.tsx",
       "pnpm exec oxlint --fix --quiet src/app/page.tsx",
+      "pnpm exec oxfmt src/app/page.tsx",
     ]);
 
     const gate = gatePlan({ solutionFile: SLN, oxfmtTargets: { frontend: true, docs: true } });

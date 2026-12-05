@@ -16,6 +16,7 @@ import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
 import { resolveDiagnosticFlags } from "../config/scripe-config.js";
 import { StepTree } from "../ui/engine/step-manager.js";
 import { renderScorecard } from "../ui/engine/scorecard.js";
+import { discoverEfTargets, getCoreInfraDir, resolveEfModuleTarget, type EfCheckTarget } from "./db.js";
 
 function isProductionTarget(envOpt: string | undefined, resolved: EnvironmentInfo): boolean {
       const explicitEnv = (envOpt || "").trim().toLowerCase();
@@ -46,6 +47,9 @@ function isProductionTarget(envOpt: string | undefined, resolved: EnvironmentInf
 
 function resolveCanonicalModuleName(config: any, requestedModule: string): string {
       assertSafeName(requestedModule, "module name");
+      if (requestedModule.toLowerCase() === "core" && existsSync(getCoreInfraDir(config))) {
+            return "Core";
+      }
       const modulesDir = config.paths?.backend?.modulesDir;
       if (!modulesDir || !existsSync(modulesDir)) {
             return requestedModule;
@@ -244,11 +248,11 @@ export async function dbResetCommand(opts: {
             }
       }
 
-      const modules = getTargetModules(config, targetModule, opts.all);
+      const targets = getTargetEfContexts(config, targetModule, opts.all);
 
       if (opts.dryRun) {
             print.dryRunBanner();
-            console.log(`  Would reset module-owned schemas for: ${modules.join(", ")} (${resolved.label})`);
+            console.log(`  Would reset module-owned schemas for: ${targets.map((t) => t.module).join(", ")} (${resolved.label})`);
             console.log(`  Steps:`);
             console.log(`    1. Roll back each selected module to migration 0`);
             console.log(`    2. Reapply that module's migrations`);
@@ -269,9 +273,10 @@ export async function dbResetCommand(opts: {
 
       const diagFlags = resolveDiagnosticFlags(opts);
 
-      for (const mod of modules) {
-            const infraDir = getInfraDir(config, mod);
-            if (!infraDir) { print.warn(`Module ${mod} not found, skipping`); continue; }
+      for (const target of targets) {
+            const mod = target.module;
+            const infraDir = target.moduleDir;
+            if (!existsSync(infraDir)) { print.warn(`Module ${mod} not found, skipping`); continue; }
 
             const contextName = `${provider}${mod}DbContext`;
 
@@ -350,9 +355,15 @@ export async function dbStatusCommand(opts: {
       const config = loadConfig();
       ensureRestore();
       const resolved = resolveEnvironment(opts.env);
-      const modules = getTargetModules(config, opts.module, opts.all);
+      const targets = getTargetEfContexts(config, opts.module, opts.all);
       const apiProjectDir = config.paths.backend.hostDir;
       const provider = detectDatabaseProviderForEnv(apiProjectDir, opts.env);
+
+      if (opts.module && (targets.length === 0 || !existsSync(targets[0].moduleDir))) {
+            print.error(`EF Core persistence project not found for module "${opts.module}".`);
+            process.exitCode = 1;
+            return;
+      }
 
       const results: {
             module: string;
@@ -364,9 +375,10 @@ export async function dbStatusCommand(opts: {
 
       print.header("Migration Status", `[${resolved.label}]`);
 
-      for (const mod of modules) {
-            const infraDir = getInfraDir(config, mod);
-            if (!infraDir) continue;
+      for (const target of targets) {
+            const mod = target.module;
+            const infraDir = target.moduleDir;
+            if (!existsSync(infraDir)) continue;
 
             const contextName = `${provider}${mod}DbContext`;
             const result = tryRunFile(
@@ -385,11 +397,21 @@ export async function dbStatusCommand(opts: {
             );
 
             if (!result.ok) {
-                  console.log(chalk.red(`  ${mod}: Failed to list migrations`));
+                  const rawLines = (result.output || "")
+                        .split(/\r?\n/)
+                        .map((l) => l.trim())
+                        .filter(Boolean);
+                  const detail = rawLines.find((l) => /error|exception|unable|failed|not found|timed out/i.test(l)) || rawLines[0];
+                  const errorMsg = detail
+                        ? `EF Core could not list migration status for ${mod}: ${detail}`
+                        : "EF Core could not list migration status for this module.";
+                  if (!opts.json) {
+                        console.log(chalk.red(`  ${mod}: Failed to list migrations${detail ? ` — ${detail}` : ""}`));
+                  }
                   results.push({
                         module: mod,
                         status: "unknown",
-                        error: "EF Core could not list migration status for this module.",
+                        error: errorMsg,
                         migrations: [],
                   });
                   hasUnknownStatus = true;
@@ -450,8 +472,8 @@ export async function dbStatusCommand(opts: {
                         ...(hasUnknownStatus
                               ? ["Action Required: EF Core could not verify migration history for one or more modules; do not treat this status as a pass."]
                               : totalPending > 0
-                              ? ["Action Required: Run `scripe db update` to apply pending schema migrations"]
-                              : ["100% Schema Parity: All database schemas are fully up to date"]),
+                                    ? ["Action Required: Run `scripe db update` to apply pending schema migrations"]
+                                    : ["100% Schema Parity: All database schemas are fully up to date"]),
                   ],
             },
             theme
@@ -504,19 +526,12 @@ export { dbBackupCommand } from "./db-backup-restore.js";
 
 // ── Helpers ──
 
-function getTargetModules(config: any, module?: string, all?: boolean): string[] {
-      if (module) return [module];
+function getTargetEfContexts(config: any, module?: string, all?: boolean): EfCheckTarget[] {
+      if (module) {
+            return [resolveEfModuleTarget(config, module)];
+      }
       if (all) {
-            const modulesDir = config.paths.backend.modulesDir;
-            if (!existsSync(modulesDir)) return [];
-            return readdirSync(modulesDir, { withFileTypes: true })
-                  .filter((d: any) => d.isDirectory())
-                  .map((d: any) => d.name);
+            return discoverEfTargets(config.paths.backend.modulesDir, getCoreInfraDir(config));
       }
       return [];
-}
-
-function getInfraDir(config: any, module: string): string | null {
-      const infraDir = join(config.paths.backend.modulesDir, module, `${module}.Infrastructure`);
-      return existsSync(infraDir) ? infraDir : null;
 }

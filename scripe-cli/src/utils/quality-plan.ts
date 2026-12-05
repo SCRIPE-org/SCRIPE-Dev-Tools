@@ -171,12 +171,12 @@ export function formatPlan(
             if (t === "frontend" || t === "docs") {
                   const hasOxfmt = Boolean(opts.oxfmtTargets?.[t]);
                   if (hasOxfmt) {
-                        steps.push(...oxfmtSteps(t, check, opts));
                         if (!check) {
                               steps.push(
                                     ...oxlintSteps(t, true, "oxlint Auto-Fix (formatting-adjacent rules)", opts)
                               );
                         }
+                        steps.push(...oxfmtSteps(t, check, opts));
                   } else {
                         steps.push(
                               ...oxlintSteps(

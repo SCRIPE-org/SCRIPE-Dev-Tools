@@ -46,10 +46,10 @@ export function resolveDbTarget(moduleName?: string, envFlag?: string): Resolved
   let password = "";
 
   if (provider === "postgresql") {
-    host = connString.match(/Host=([^;]+)/i)?.[1] || "localhost";
+    host = connString.match(/(?:Host|Server)=([^;]+)/i)?.[1] || "localhost";
     port = connString.match(/Port=([^;]+)/i)?.[1] || "5432";
     database = connString.match(/Database=([^;]+)/i)?.[1] || "SCRIPE_SHARED";
-    user = connString.match(/(?:Username|User Id)=([^;]+)/i)?.[1] || "postgres";
+    user = connString.match(/(?:Username|User\s*Id|User)=([^;]+)/i)?.[1] || "postgres";
     password = connString.match(/Password=([^;]+)/i)?.[1] || "";
   } else if (provider === "sqlserver") {
     const srv = connString.match(/Server=([^;]+)/i)?.[1] || "localhost";
