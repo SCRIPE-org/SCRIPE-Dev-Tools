@@ -70,10 +70,10 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     };
   }
 
-  it("ensures .agents/rules directory exists and contains all 16 platform rules", () => {
+  it("ensures .agents/rules directory exists and contains all 17 platform rules", () => {
     expect(existsSync(rulesDir)).toBe(true);
     const ruleFiles = readdirSync(rulesDir).filter((f) => f.endsWith(".md"));
-    expect(ruleFiles.length).toBe(16);
+    expect(ruleFiles.length).toBe(17);
 
     const expectedRules = [
       "api-conventions.md",
@@ -87,6 +87,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       "domain-modeling-and-performance.md",
       "frontend-architecture.md",
       "frontend-patterns.md",
+      "git-branching-and-pr-workflow.md",
       "naming-conventions.md",
       "security-and-infrastructure.md",
       "shared-foundations-generation.md",
@@ -151,6 +152,7 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       "archify-docs-portal-ssot.md",
       "cli-feedback-and-evolution.md",
       "cli-tools.md",
+      "git-branching-and-pr-workflow.md",
       "naming-conventions.md",
       "uat-readiness-and-seeding.md",
     ];
