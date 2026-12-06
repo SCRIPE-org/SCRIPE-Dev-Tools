@@ -1,12 +1,12 @@
 /**
  * SCRIPE Architecture Compliance -- Permanent Security & Privacy Gates
  *
- * Implements Section 8 regression-prevention rules across Backend (BE-040..BE-042)
+ * Implements Section 8 regression-prevention rules across Backend (BE-040..BE-045)
  * and Frontend (FE-035..FE-036) so remediated vulnerability classes cannot regress.
  */
 
 import { existsSync, readdirSync, readFileSync } from "fs";
-import { join } from "path";
+import { basename, join, relative } from "path";
 import { type Violation, stripTsComments } from "./arch-check-scanner.js";
 
 function walkFiles(dir: string, exts: string[], skipDirs: Set<string>, out: string[] = []): string[] {
@@ -42,8 +42,436 @@ const SENSITIVE_ENTITY_PROPS = new Set([
   "ActiveCheckoutSessionId",
 ]);
 
+const APPROVED_RAW_SQL_REL_PATHS = [
+  "src/Core/Core.Infrastructure/Database/BaseDbContext.cs",
+  "src/Core/Core.Infrastructure/Outbox/OutboxTableInitializer.cs",
+  "src/Core/Core.Infrastructure/RowLevelSecurity/RlsProviderSqlAdapter.cs",
+  "src/Core/Core.Infrastructure/RowLevelSecurity/RlsRuntimeRoleVerifier.cs",
+  "src/Core/Core.Infrastructure/RowLevelSecurity/Provisioning/RlsPolicyProvisioner.cs",
+  "src/Core/Core.Infrastructure/RowLevelSecurity/Provisioning/RlsPolicyProvisioner.Postgres.cs",
+  "src/Core/Core.Infrastructure/RowLevelSecurity/Provisioning/RlsPolicyProvisioner.SqlServer.cs",
+  "src/Core/Core.Infrastructure/RowLevelSecurity/Provisioning/RlsPolicyProvisioner.Oracle.cs",
+  "src/Core/Core.Infrastructure/RowLevelSecurity/Provisioning/RlsVerificationProbe.cs",
+  "src/Core/Core.Infrastructure/Services/SequenceGenerator.cs",
+  "src/Host/API/Seeding/AcademyUatEnvironmentProvisioner.cs",
+  "src/Modules/Identity/Identity.Infrastructure/Persistence/Repositories/TenantRepository.HierarchyAndQuota.cs",
+  "src/Modules/Identity/Identity.Infrastructure/Persistence/Seeding/GuardianTriggerSeeder.cs",
+  "src/Modules/Identity/Identity.Infrastructure/Persistence/Seeding/GuardianTriggerSeeder.Postgres.cs",
+  "src/Modules/Identity/Identity.Infrastructure/Persistence/Seeding/GuardianTriggerSeeder.SqlServer.cs",
+  "src/Modules/Identity/Identity.Infrastructure/Persistence/Seeding/GuardianTriggerSeeder.Oracle.cs",
+  "src/Modules/Identity/Identity.Infrastructure/Persistence/Seeding/GuardianTriggerSeeder.SqliteAndMySql.cs",
+];
+
+const APPROVED_RAW_SQL_REL_PATHS_LOWER = new Set(
+  APPROVED_RAW_SQL_REL_PATHS.map((p) => p.toLowerCase())
+);
+
 /**
- * Scans SCRIPE-Backend for permanent security invariants (BE-040, BE-041, BE-042).
+ * Strips C# single-line (`//`) and block (`/* ... *\/`) comments while preserving
+ * string literals and line numbers so static rules never false-positive on comments.
+ * Uses chunked string slicing for O(n) zero-thrash performance across thousands of files.
+ */
+export function stripCSharpComments(source: string): string {
+  if (!source.includes("//") && !source.includes("/*")) {
+    return source;
+  }
+
+  const parts: string[] = [];
+  let chunkStart = 0;
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const ch = source[i];
+    const next = i + 1 < n ? source[i + 1] : "";
+
+    // Verbatim string @"..."
+    if (ch === "@" && next === '"') {
+      i += 2;
+      while (i < n) {
+        if (source[i] === '"' && source[i + 1] === '"') {
+          i += 2;
+        } else if (source[i] === '"') {
+          i += 1;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+
+    // Normal or interpolated string "..."
+    if (ch === '"') {
+      i += 1;
+      while (i < n) {
+        if (source[i] === "\\" && i + 1 < n) {
+          i += 2;
+        } else if (source[i] === '"') {
+          i += 1;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+
+    // Char literal '...'
+    if (ch === "'") {
+      i += 1;
+      while (i < n) {
+        if (source[i] === "\\" && i + 1 < n) {
+          i += 2;
+        } else if (source[i] === "'") {
+          i += 1;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+
+    // Line comment //
+    if (ch === "/" && next === "/") {
+      if (i > chunkStart) parts.push(source.slice(chunkStart, i));
+      i += 2;
+      while (i < n && source[i] !== "\n") {
+        i += 1;
+      }
+      chunkStart = i;
+      continue;
+    }
+
+    // Block comment /* ... */
+    if (ch === "/" && next === "*") {
+      if (i > chunkStart) parts.push(source.slice(chunkStart, i));
+      i += 2;
+      let newlines = 0;
+      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") newlines++;
+        i += 1;
+      }
+      if (i < n) i += 2;
+      if (newlines > 0) parts.push("\n".repeat(newlines));
+      chunkStart = i;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  if (chunkStart < n) {
+    parts.push(source.slice(chunkStart));
+  }
+  return parts.join("");
+}
+
+/**
+ * Validates whether a C# source file is in the explicit repo-relative raw SQL / ADO.NET
+ * infrastructure allowlist. Rejects basename spoofing from arbitrary module directories.
+ */
+export function isApprovedRawSqlFile(filePath: string, backendRoot?: string): boolean {
+  let normalized: string;
+  if (backendRoot) {
+    normalized = relative(backendRoot, filePath).replace(/\\/g, "/");
+  } else {
+    const fwd = filePath.replace(/\\/g, "/");
+    const srcIdx = fwd.toLowerCase().lastIndexOf("/src/");
+    normalized = srcIdx >= 0 ? fwd.slice(srcIdx + 1) : fwd.replace(/^\.\//, "");
+  }
+  return APPROVED_RAW_SQL_REL_PATHS_LOWER.has(normalized.toLowerCase());
+}
+
+interface EntityTenantMeta {
+  hasDirectTenantId: boolean;
+  baseTypes: string[];
+}
+
+const TENANT_INTERFACE_RE =
+  /\b(?:ITenantAwareEntity|ITenantEntity|IOptionalTenantEntity|IScopedTenantEntity)\b/;
+const TENANT_PROP_RE =
+  /\bpublic\s+(?:virtual\s+|new\s+|override\s+|required\s+|sealed\s+)*(?:System\.)?Guid\??\s+(?:TenantId|ScopedTenantId|MemberTenantId)\s*(?:\{|=>)/;
+const PRIMARY_CTOR_TENANT_PARAM_RE =
+  /\b(?:System\.)?Guid\??\s+(?:TenantId|ScopedTenantId|MemberTenantId)\b/;
+const TYPE_DECL_RE =
+  /\b(?:public|internal)\s+(?:sealed\s+|abstract\s+|partial\s+|static\s+|readonly\s+)*(?:class|record(?:\s+class|\s+struct)?)\s+(\w+)(?:<[^>]+>)?(\s*\([^)]*\))?(?:\s*:\s*([^\{;]+))?/g;
+
+function indexEntityTenantMetadataFromSource(
+  raw: string,
+  map: Map<string, EntityTenantMeta>,
+  preStripped?: string
+): void {
+  if (!raw.includes("class ") && !raw.includes("record ")) return;
+  const stripped = preStripped ?? stripCSharpComments(raw);
+
+  TYPE_DECL_RE.lastIndex = 0;
+  const matches: Array<{
+    index: number;
+    className: string;
+    primaryCtor: string;
+    baseClause: string;
+  }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = TYPE_DECL_RE.exec(stripped)) !== null) {
+    matches.push({
+      index: m.index,
+      className: m[1],
+      primaryCtor: m[2] || "",
+      baseClause: m[3] || "",
+    });
+  }
+
+  for (let idx = 0; idx < matches.length; idx++) {
+    const decl = matches[idx];
+    const baseTypes = decl.baseClause
+      .split(",")
+      .map((t) => t.trim().replace(/<.*$/, "").replace(/\(.*$/, "").split(".").pop() || "")
+      .filter(Boolean);
+    const implementsTenantInterface = TENANT_INTERFACE_RE.test(decl.baseClause);
+    const hasPrimaryCtorTenantId =
+      decl.primaryCtor.length > 0 && PRIMARY_CTOR_TENANT_PARAM_RE.test(decl.primaryCtor);
+
+    // Slice strictly from this type header up to the next top-level class/record declaration (never to EOF!)
+    const nextStartIdx = idx + 1 < matches.length ? matches[idx + 1].index : stripped.length;
+    const bodySlice = stripped.slice(decl.index, nextStartIdx);
+    const hasDirectProp = TENANT_PROP_RE.test(bodySlice);
+
+    const existing = map.get(decl.className);
+    if (existing) {
+      existing.hasDirectTenantId =
+        existing.hasDirectTenantId ||
+        implementsTenantInterface ||
+        hasPrimaryCtorTenantId ||
+        hasDirectProp;
+      for (const b of baseTypes) {
+        if (!existing.baseTypes.includes(b)) existing.baseTypes.push(b);
+      }
+    } else {
+      map.set(decl.className, {
+        hasDirectTenantId:
+          implementsTenantInterface || hasPrimaryCtorTenantId || hasDirectProp,
+        baseTypes,
+      });
+    }
+  }
+}
+
+function entityHasTenantId(
+  entityName: string,
+  metaMap: Map<string, EntityTenantMeta>,
+  visited = new Set<string>()
+): boolean {
+  if (visited.has(entityName)) return false;
+  visited.add(entityName);
+  const meta = metaMap.get(entityName);
+  if (!meta) return false;
+  if (meta.hasDirectTenantId) return true;
+  for (const base of meta.baseTypes) {
+    if (entityHasTenantId(base, metaMap, visited)) return true;
+  }
+  return false;
+}
+
+function splitTopLevelArgs(argList: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let depthParen = 0;
+  let depthBracket = 0;
+  let depthBrace = 0;
+  let inString = false;
+
+  for (let i = 0; i < argList.length; i++) {
+    const ch = argList[i];
+    if (inString) {
+      current += ch;
+      if (ch === "\\" && i + 1 < argList.length) {
+        current += argList[++i];
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      current += ch;
+    } else if (ch === "(") {
+      depthParen++;
+      current += ch;
+    } else if (ch === ")") {
+      depthParen--;
+      current += ch;
+    } else if (ch === "[") {
+      depthBracket++;
+      current += ch;
+    } else if (ch === "]") {
+      depthBracket--;
+      current += ch;
+    } else if (ch === "{") {
+      depthBrace++;
+      current += ch;
+    } else if (ch === "}") {
+      depthBrace--;
+      current += ch;
+    } else if (ch === "," && depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
+      args.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+
+  if (current.trim().length > 0) {
+    args.push(current.trim());
+  }
+  return args;
+}
+
+function extractBalancedParenArgs(source: string, openParenIdx: number): { argsText: string; endIdx: number } | null {
+  if (source[openParenIdx] !== "(") return null;
+  let depth = 0;
+  let inString = false;
+
+  for (let i = openParenIdx; i < source.length; i++) {
+    const ch = source[i];
+    if (inString) {
+      if (ch === "\\" && i + 1 < source.length) {
+        i++;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth === 0) {
+        return { argsText: source.slice(openParenIdx + 1, i), endIdx: i };
+      }
+    }
+  }
+  return null;
+}
+
+function extractStringLiteral(arg: string): string | null {
+  const m = arg.match(/^"([A-Za-z_][A-Za-z0-9_]*)"$/);
+  return m ? m[1] : null;
+}
+
+/**
+ * Extracts explicitly registered RLS entity CLR names from `RlsPolicyRegistry*.cs`
+ * using structured spec/helper parsing (never matching arbitrary capitalized string literals).
+ */
+export function extractRegisteredRlsEntities(rlsDir: string): Set<string> {
+  const registered = new Set<string>();
+  if (!existsSync(rlsDir)) return registered;
+  const registryFiles = readdirSync(rlsDir)
+    .filter((f) => /^RlsPolicyRegistry.*\.cs$/.test(f))
+    .map((f) => join(rlsDir, f));
+
+  const variadicHelpers = new Set<string>([
+    "Strict",
+    "Hybrid",
+    "HybridSovereign",
+    "Global",
+    "PlatformOnly",
+    "PlatformGlobalWriteFenced",
+    "WriteFenced",
+    "GlobalWriteFenced",
+    "OutboxWriteAppend",
+  ]);
+  const singleEntityHelpers = new Set<string>(["InheritedRead", "Child"]);
+
+  for (const file of registryFiles) {
+    const stripped = stripCSharpComments(readFileSync(file, "utf-8"));
+
+    // 1. Dynamically discover any local variadic or single-entity helpers in BuildAllSpecs
+    const variadicDeclRe =
+      /\bvoid\s+([A-Z]\w*)\s*\(\s*string\s+\w+\s*,\s*params\s+string\[\]\s+\w+\s*\)/g;
+    let dm: RegExpExecArray | null;
+    while ((dm = variadicDeclRe.exec(stripped)) !== null) {
+      variadicHelpers.add(dm[1]);
+    }
+    const singleDeclRe =
+      /\bvoid\s+([A-Z]\w*)\s*\(\s*string\s+\w+\s*,\s*string\s+\w+/g;
+    while ((dm = singleDeclRe.exec(stripped)) !== null) {
+      if (!variadicHelpers.has(dm[1])) {
+        singleEntityHelpers.add(dm[1]);
+      }
+    }
+
+    // 2. Strongly-typed typeof(Entity) / nameof(Entity) registrations
+    for (const re of [
+      /\btypeof\s*\(\s*(?:[\w.]+\.)?([A-Z]\w*)\s*\)/g,
+      /\bnameof\s*\(\s*(?:[\w.]+\.)?([A-Z]\w*)\s*\)/g,
+    ]) {
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(stripped)) !== null) {
+        registered.add(match[1]);
+      }
+    }
+
+    // 3. Direct `new RlsEntityPolicySpec(...)` constructor invocations
+    const specCtorRe = /\bnew\s+RlsEntityPolicySpec\s*\(/g;
+    let sm: RegExpExecArray | null;
+    while ((sm = specCtorRe.exec(stripped)) !== null) {
+      const openIdx = stripped.indexOf("(", sm.index);
+      const balanced = extractBalancedParenArgs(stripped, openIdx);
+      if (!balanced) continue;
+      const args = splitTopLevelArgs(balanced.argsText);
+      const named = args.find((a) => /^EntityClrName\s*:/.test(a));
+      if (named) {
+        const val = extractStringLiteral(named.replace(/^EntityClrName\s*:\s*/, ""));
+        if (val) registered.add(val);
+      } else if (args.length > 0) {
+        const val = extractStringLiteral(args[0]);
+        if (val) registered.add(val);
+      }
+    }
+
+    // 4. Variadic helper calls: Helper("Module", "Entity1", "Entity2", ...)
+    for (const helper of variadicHelpers) {
+      const callRe = new RegExp(`(?<!\\bvoid\\s+)\\b${helper}\\s*\\(`, "g");
+      let cm: RegExpExecArray | null;
+      while ((cm = callRe.exec(stripped)) !== null) {
+        const openIdx = stripped.indexOf("(", cm.index);
+        const balanced = extractBalancedParenArgs(stripped, openIdx);
+        if (!balanced) continue;
+        const args = splitTopLevelArgs(balanced.argsText);
+        // Skip arg 0 (module name); collect all positional string literal entity names
+        for (let i = 1; i < args.length; i++) {
+          if (args[i].includes(":")) continue;
+          const val = extractStringLiteral(args[i]);
+          if (val) registered.add(val);
+        }
+      }
+    }
+
+    // 5. Single-entity helper calls: Helper("Module", "Entity", ...)
+    for (const helper of singleEntityHelpers) {
+      const callRe = new RegExp(`(?<!\\bvoid\\s+)\\b${helper}\\s*\\(`, "g");
+      let cm: RegExpExecArray | null;
+      while ((cm = callRe.exec(stripped)) !== null) {
+        const openIdx = stripped.indexOf("(", cm.index);
+        const balanced = extractBalancedParenArgs(stripped, openIdx);
+        if (!balanced) continue;
+        const args = splitTopLevelArgs(balanced.argsText);
+        if (args.length >= 2) {
+          const val = extractStringLiteral(args[1].replace(/^\w+\s*:\s*/, ""));
+          if (val) registered.add(val);
+        }
+      }
+    }
+  }
+  return registered;
+}
+
+/**
+ * Scans SCRIPE-Backend for permanent security invariants (BE-040..BE-045).
  */
 export function scanBackendSecurityGates(backendRoot: string): Violation[] {
   const violations: Violation[] = [];
@@ -104,57 +532,174 @@ export function scanBackendSecurityGates(backendRoot: string): Violation[] {
     }
   }
 
-  // ── BE-041: Raw SQL interpolation & shared HttpClient DefaultRequestHeaders guard ──
+  // ── Single-pass scan over SCRIPE-Backend/src/*.cs for BE-041, BE-044 (pool + entity metadata), BE-045 (Raw SQL & TestFixture) ──
+  const rlsDir = join(backendRoot, "src", "Core", "Core.Infrastructure", "RowLevelSecurity");
+  const rlsRegistryPath = join(rlsDir, "RlsPolicyRegistry.cs");
+  const hasRlsRegistry = existsSync(rlsRegistryPath);
+  const entityMeta = new Map<string, EntityTenantMeta>();
+  const dbContextSources: Array<{ file: string; content: string }> = [];
+
   const srcFiles = walkFiles(join(backendRoot, "src"), [".cs"], skip);
   for (const file of srcFiles) {
     const content = readFileSync(file, "utf-8");
-    if (
-      !content.includes("SqlRaw") &&
-      !content.includes("DefaultRequestHeaders.Authorization")
-    ) {
+    const fileBase = basename(file);
+    const isDbContext = fileBase.endsWith("DbContext.cs");
+
+    if (hasRlsRegistry && isDbContext) {
+      dbContextSources.push({ file, content });
+    }
+
+    const hasBe041 =
+      content.includes("SqlRaw") ||
+      content.includes("DefaultRequestHeaders.Authorization");
+    const hasDbContextPool =
+      content.includes("AddDbContextPool") ||
+      content.includes("AddPooledDbContextFactory");
+    const hasRawSql =
+      content.includes("FromSql") ||
+      content.includes("SqlQuery") ||
+      content.includes("ExecuteSql") ||
+      content.includes("GetDbConnection") ||
+      content.includes("CreateCommand") ||
+      content.includes("NpgsqlConnection") ||
+      content.includes("SqlConnection") ||
+      content.includes("OracleConnection");
+    const hasTestFixture = content.includes("RlsElevationReason.TestFixture");
+
+    let strippedCache: string | undefined;
+
+    if (hasRlsRegistry && !isDbContext && (content.includes("class ") || content.includes("record "))) {
+      // Only index files that can define domain entities / base classes or tenant-bearing types
+      const isLikelyEntityOrBase =
+        content.includes("TenantId") ||
+        content.includes("ITenant") ||
+        content.includes("IScopedTenant") ||
+        content.includes("IOptionalTenant") ||
+        content.includes("abstract class") ||
+        file.includes("Entities") ||
+        file.includes("Domain");
+      if (isLikelyEntityOrBase) {
+        strippedCache = stripCSharpComments(content);
+        indexEntityTenantMetadataFromSource(content, entityMeta, strippedCache);
+      }
+    }
+
+    if (!hasBe041 && !hasDbContextPool && !hasRawSql && !hasTestFixture) {
       continue;
     }
-    const lines = content.split(/\r?\n/);
-    let ef1002Suppressed = false;
-    const hasTokenLock = /\bSemaphoreSlim\b/.test(content);
-    const isDiConfig = /(?:DependencyInjection|Configuration|Extensions)\.cs$/i.test(file);
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (/^\s*#pragma\s+warning\s+disable\b.*\bEF1002\b/.test(line)) ef1002Suppressed = true;
-      if (/^\s*#pragma\s+warning\s+restore\b.*\bEF1002\b/.test(line)) ef1002Suppressed = false;
+    if (hasBe041) {
+      const lines = content.split(/\r?\n/);
+      let ef1002Suppressed = false;
+      const hasTokenLock = /\bSemaphoreSlim\b/.test(content);
+      const isDiConfig = /(?:DependencyInjection|Configuration|Extensions)\.cs$/i.test(file);
 
-      if (!ef1002Suppressed && /\b(?:ExecuteSqlRaw(?:Async)?|FromSqlRaw)\s*\(/.test(line)) {
-        const callWindow = lines.slice(i, Math.min(lines.length, i + 4)).join(" ");
-        if (/\b(?:ExecuteSqlRaw(?:Async)?|FromSqlRaw)\s*\(\s*\$["@]/.test(callWindow)) {
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (/^\s*#pragma\s+warning\s+disable\b.*\bEF1002\b/.test(line)) ef1002Suppressed = true;
+        if (/^\s*#pragma\s+warning\s+restore\b.*\bEF1002\b/.test(line)) ef1002Suppressed = false;
+
+        if (!ef1002Suppressed && /\b(?:ExecuteSqlRaw(?:Async)?|FromSqlRaw)\s*\(/.test(line)) {
+          const callWindow = lines.slice(i, Math.min(lines.length, i + 4)).join(" ");
+          if (/\b(?:ExecuteSqlRaw(?:Async)?|FromSqlRaw)\s*\(\s*\$["@]/.test(callWindow)) {
+            violations.push({
+              id: nextId("BE041"),
+              severity: "critical",
+              module: "SecurityGates",
+              rule: "BE-041: Raw SQL & Shared HttpClient Guard",
+              message: "Interpolated string passed directly to *SqlRaw* without parameterized SQL or audited EF1002 SqlIdentifier guard.",
+              file,
+              line: i + 1,
+              actual: line.trim(),
+              expected: "ExecuteSqlInterpolatedAsync / FromSqlInterpolated or parameterized SQL",
+              fix: "Replace *SqlRaw($\"...\") with *SqlInterpolated($\"...\") or bind parameters.",
+            });
+          }
+        }
+
+        if (!isDiConfig && !hasTokenLock && /\.DefaultRequestHeaders\.Authorization\s*=/.test(line)) {
           violations.push({
             id: nextId("BE041"),
             severity: "critical",
             module: "SecurityGates",
             rule: "BE-041: Raw SQL & Shared HttpClient Guard",
-            message: "Interpolated string passed directly to *SqlRaw* without parameterized SQL or audited EF1002 SqlIdentifier guard.",
+            message: "Mutating shared HttpClient.DefaultRequestHeaders.Authorization causes cross-request credential races.",
             file,
             line: i + 1,
             actual: line.trim(),
-            expected: "ExecuteSqlInterpolatedAsync / FromSqlInterpolated or parameterized SQL",
-            fix: "Replace *SqlRaw($\"...\") with *SqlInterpolated($\"...\") or bind parameters.",
+            expected: "request.Headers.Authorization = new AuthenticationHeaderValue(...)",
+            fix: "Attach Authorization headers to a per-request HttpRequestMessage instead of DefaultRequestHeaders.",
           });
         }
       }
+    }
 
-      if (!isDiConfig && !hasTokenLock && /\.DefaultRequestHeaders\.Authorization\s*=/.test(line)) {
-        violations.push({
-          id: nextId("BE041"),
-          severity: "critical",
-          module: "SecurityGates",
-          rule: "BE-041: Raw SQL & Shared HttpClient Guard",
-          message: "Mutating shared HttpClient.DefaultRequestHeaders.Authorization causes cross-request credential races.",
-          file,
-          line: i + 1,
-          actual: line.trim(),
-          expected: "request.Headers.Authorization = new AuthenticationHeaderValue(...)",
-          fix: "Attach Authorization headers to a per-request HttpRequestMessage instead of DefaultRequestHeaders.",
-        });
+    if (hasDbContextPool || hasRawSql || hasTestFixture) {
+      const stripped = strippedCache ?? stripCSharpComments(content);
+      const strippedLines = stripped.split(/\r?\n/);
+      const approvedRawSql = hasRawSql ? isApprovedRawSqlFile(file, backendRoot) : true;
+
+      for (let i = 0; i < strippedLines.length; i++) {
+        const line = strippedLines[i];
+
+        if (
+          hasDbContextPool &&
+          /\b(?:AddDbContextPool|AddPooledDbContextFactory)\s*[<(]/.test(line)
+        ) {
+          violations.push({
+            id: nextId("BE044"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "BE-044: Tenant Entity RLS Classification & Policy Coverage",
+            message:
+              "AddDbContextPool / AddPooledDbContextFactory is strictly forbidden because pooled DbContexts break scoped RLS interceptors and tenant isolation.",
+            file,
+            line: i + 1,
+            actual: line.trim(),
+            expected: "services.AddDbContext<TContext>(...)",
+            fix: "Replace AddDbContextPool / AddPooledDbContextFactory with scoped AddDbContext so per-request RLS interceptors and ICurrentUser stay isolated.",
+          });
+        }
+
+        if (
+          hasRawSql &&
+          !approvedRawSql &&
+          (/\b(?:FromSqlRaw|FromSqlInterpolated|FromSql|SqlQueryRaw|SqlQuery|ExecuteSqlRaw(?:Async)?|ExecuteSqlInterpolated(?:Async)?|ExecuteSql(?:Async)?)\s*(?:<[^>]+>)?\s*\(/.test(
+            line
+          ) ||
+            /\b(?:GetDbConnection|CreateCommand)\s*\(/.test(line) ||
+            /\bnew\s+(?:NpgsqlConnection|SqlConnection|OracleConnection)\s*\(/.test(line))
+        ) {
+          violations.push({
+            id: nextId("BE045"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+            message:
+              "Raw SQL / direct ADO.NET APIs (FromSql*/SqlQuery*/ExecuteSql*/GetDbConnection/CreateCommand/new *Connection) are restricted to the normalized repo-relative infrastructure allowlist to prevent unverified RLS bypasses.",
+            file,
+            line: i + 1,
+            actual: line.trim(),
+            expected: "Typed EF Core LINQ / Ardalis Specification queries or allowlisted Core RLS infrastructure",
+            fix: "Replace raw SQL / direct ADO.NET access with typed EF Core queries, or move audited infrastructure SQL into an explicitly allowlisted infrastructure file.",
+          });
+        }
+
+        if (hasTestFixture && /\bRlsElevationReason\.TestFixture\b/.test(line)) {
+          violations.push({
+            id: nextId("BE045"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+            message:
+              "RlsElevationReason.TestFixture (including Begin/BeginAmbient or any non-test reference) is strictly forbidden inside production SCRIPE-Backend/src/ code.",
+            file,
+            line: i + 1,
+            actual: line.trim(),
+            expected: "Production RlsElevationReason (or remove TestFixture reference from src/)",
+            fix: "Remove all RlsElevationReason.TestFixture references from src/ code; TestFixture is permitted only in test projects.",
+          });
+        }
       }
     }
   }
@@ -221,6 +766,215 @@ export function scanBackendSecurityGates(backendRoot: string): Violation[] {
         file: buildPropsPath,
         fix: "Add <NuGetAudit>true</NuGetAudit> and <NuGetAuditMode>all</NuGetAuditMode> to Directory.Build.props.",
       });
+    }
+  }
+
+  // ── BE-044: Tenant Entity RLS Classification & Policy Coverage (RlsPolicyRegistry) ──
+  if (hasRlsRegistry) {
+    const registeredEntities = extractRegisteredRlsEntities(rlsDir);
+    const seenUnregistered = new Set<string>();
+
+    for (const { file: dbCtxFile, content: dbCtxRaw } of dbContextSources) {
+      const stripped = stripCSharpComments(dbCtxRaw);
+      const lines = stripped.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const dbSetMatch = lines[i].match(
+          /\bpublic\s+(?:virtual\s+|new\s+|override\s+)*DbSet\s*<\s*(?:[\w.]+\.)?(\w+)\s*>/
+        );
+        if (!dbSetMatch) continue;
+        const entityName = dbSetMatch[1];
+        if (!entityHasTenantId(entityName, entityMeta)) continue;
+        if (registeredEntities.has(entityName)) continue;
+
+        const key = `${dbCtxFile}::${entityName}`;
+        if (seenUnregistered.has(key)) continue;
+        seenUnregistered.add(key);
+
+        violations.push({
+          id: nextId("BE044"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-044: Tenant Entity RLS Classification & Policy Coverage",
+          message: `Tenant-scoped DbSet entity '${entityName}' is not registered in RlsPolicyRegistry.cs.`,
+          file: dbCtxFile,
+          line: i + 1,
+          actual: lines[i].trim(),
+          expected: `Explicit RlsTableTier classification for '${entityName}' in RlsPolicyRegistry.cs`,
+          fix: `Register '${entityName}' with its RlsTableTier in Core.Infrastructure/RowLevelSecurity/RlsPolicyRegistry.cs.`,
+        });
+      }
+    }
+  }
+
+  // ── BE-045: Host appsettings RLS Credential, MigrationConnectionString & Disablement Guard ──
+  const hostDir = join(backendRoot, "src", "Host");
+  const jsonFiles = walkFiles(hostDir, [".json"], skip);
+  for (const jsonFile of jsonFiles) {
+    const name = basename(jsonFile);
+    const isProdOrStaging = /^appsettings\.(?:Production|Staging)(?:\..+)?\.json$/i.test(name);
+    const isBaseAppSettings = /^appsettings\.json$/i.test(name);
+    if (!isProdOrStaging && !isBaseAppSettings) continue;
+
+    const stripped = stripCSharpComments(readFileSync(jsonFile, "utf-8"));
+    const lines = stripped.split(/\r?\n/);
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+
+      if (isProdOrStaging && /"MigrationConnectionString"\s*:/i.test(line)) {
+        violations.push({
+          id: nextId("BE045"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+          message:
+            "Production/Staging config files must never contain MigrationConnectionString (elevated DDL credentials belong exclusively to CI/migration runners).",
+          file: jsonFile,
+          line: i + 1,
+          actual: line.trim(),
+          expected: "Omit MigrationConnectionString from appsettings.Production*.json / appsettings.Staging*.json",
+          fix: "Remove MigrationConnectionString from production/staging appsettings files and supply it only in migration pipelines via environment variables.",
+        });
+      } else if (
+        isBaseAppSettings &&
+        /"MigrationConnectionString"\s*:\s*"[^"\s]+/i.test(line)
+      ) {
+        violations.push({
+          id: nextId("BE045"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+          message:
+            "Base appsettings.json must never embed a non-empty MigrationConnectionString credential.",
+          file: jsonFile,
+          line: i + 1,
+          actual: line.trim(),
+          expected: 'Empty placeholder "MigrationConnectionString": "" or omit key',
+          fix: "Keep MigrationConnectionString empty in base appsettings.json and supply it only via migration-runner environment variables.",
+        });
+      }
+
+      if (
+        /(?:Username|User\s*Id|User|UID)\s*=\s*(?:postgres|scripe_migrator|supabase_admin)\b/i.test(
+          line
+        ) ||
+        /postgres(?:ql)?:\/\/(?:postgres|scripe_migrator|supabase_admin)(?:[:@]|$)/i.test(line)
+      ) {
+        violations.push({
+          id: nextId("BE045"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+          message:
+            "Committed host config must never use privileged PostgreSQL/Supabase roles (postgres, scripe_migrator, supabase_admin) that bypass RLS.",
+          file: jsonFile,
+          line: i + 1,
+          actual: line.trim(),
+          expected: "Restricted runtime role (e.g., Username=scripe_app with NOBYPASSRLS) supplied via env secrets",
+          fix: "Use the restricted scripe_app role via runtime environment secrets instead of privileged roles.",
+        });
+      }
+
+      if (/(?:User\s*Id|UID)\s*=\s*sa\b/i.test(line)) {
+        violations.push({
+          id: nextId("BE045"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+          message:
+            "Committed host config must never use SQL Server 'User Id=sa' credentials (bypasses RLS).",
+          file: jsonFile,
+          line: i + 1,
+          actual: line.trim(),
+          expected: "Restricted runtime role (e.g., User Id=scripe_app without sysadmin/db_owner)",
+          fix: "Use the restricted scripe_app login via runtime environment secrets instead of 'sa'.",
+        });
+      }
+    }
+
+    // Validate Database.RowLevelSecurity section against silent RLS disablement / downgrade flags
+    let rlsSection: Record<string, unknown> | null = null;
+    try {
+      const cleanedJson = stripped.replace(/,\s*([}\]])/g, "$1");
+      const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+      const dbSection = parsed?.Database as Record<string, unknown> | undefined;
+      if (dbSection && typeof dbSection.RowLevelSecurity === "object" && dbSection.RowLevelSecurity !== null) {
+        rlsSection = dbSection.RowLevelSecurity as Record<string, unknown>;
+      }
+    } catch {
+      // Fallback: inspect explicit RowLevelSecurity block via regex if JSONC could not be parsed
+      const rlsBlockMatch = stripped.match(/"RowLevelSecurity"\s*:\s*\{([\s\S]*?)\}/);
+      if (rlsBlockMatch) {
+        const block = rlsBlockMatch[1];
+        rlsSection = {};
+        if (/"Enabled"\s*:\s*false\b/i.test(block)) rlsSection.Enabled = false;
+        const modeM = block.match(/"EnforcementMode"\s*:\s*"([^"]+)"/i);
+        if (modeM) rlsSection.EnforcementMode = modeM[1];
+        if (/"VerifyRuntimeRoleOnStartup"\s*:\s*false\b/i.test(block)) {
+          rlsSection.VerifyRuntimeRoleOnStartup = false;
+        }
+        if (/"AllowUnrestrictedRuntimeRoleInDevelopment"\s*:\s*true\b/i.test(block)) {
+          rlsSection.AllowUnrestrictedRuntimeRoleInDevelopment = true;
+        }
+      }
+    }
+
+    if (rlsSection) {
+      if (rlsSection.Enabled === false) {
+        violations.push({
+          id: nextId("BE045"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+          message: `Config '${name}' disables Database:RowLevelSecurity:Enabled (must remain true).`,
+          file: jsonFile,
+          actual: '"Enabled": false',
+          expected: '"Enabled": true',
+          fix: "Set Database:RowLevelSecurity:Enabled to true in base/staging/production appsettings.",
+        });
+      }
+      if (
+        typeof rlsSection.EnforcementMode === "string" &&
+        /^(?:off|audit)$/i.test(rlsSection.EnforcementMode.trim())
+      ) {
+        violations.push({
+          id: nextId("BE045"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+          message: `Config '${name}' weakens Database:RowLevelSecurity:EnforcementMode to '${rlsSection.EnforcementMode}' (must be 'Enforce').`,
+          file: jsonFile,
+          actual: `"EnforcementMode": "${rlsSection.EnforcementMode}"`,
+          expected: '"EnforcementMode": "Enforce"',
+          fix: "Set Database:RowLevelSecurity:EnforcementMode to 'Enforce' in base/staging/production appsettings.",
+        });
+      }
+      if (rlsSection.VerifyRuntimeRoleOnStartup === false) {
+        violations.push({
+          id: nextId("BE045"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+          message: `Config '${name}' disables Database:RowLevelSecurity:VerifyRuntimeRoleOnStartup (must remain true).`,
+          file: jsonFile,
+          actual: '"VerifyRuntimeRoleOnStartup": false',
+          expected: '"VerifyRuntimeRoleOnStartup": true',
+          fix: "Set Database:RowLevelSecurity:VerifyRuntimeRoleOnStartup to true so privileged runtime roles fail closed at boot.",
+        });
+      }
+      if (rlsSection.AllowUnrestrictedRuntimeRoleInDevelopment === true) {
+        violations.push({
+          id: nextId("BE045"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "BE-045: RLS Bypass & Raw SQL Safety Guard",
+          message: `Config '${name}' enables AllowUnrestrictedRuntimeRoleInDevelopment: true outside appsettings.Development.json.`,
+          file: jsonFile,
+          actual: '"AllowUnrestrictedRuntimeRoleInDevelopment": true',
+          expected: '"AllowUnrestrictedRuntimeRoleInDevelopment": false',
+          fix: "Keep AllowUnrestrictedRuntimeRoleInDevelopment false in base/staging/production appsettings.",
+        });
+      }
     }
   }
 

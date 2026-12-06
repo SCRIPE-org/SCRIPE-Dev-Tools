@@ -1,9 +1,56 @@
 import { existsSync } from "fs";
-import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { isDockerRunning } from "../utils/coverage-checker.js";
 import { executeWithTelemetry, getActiveTheme } from "../ui/index.js";
 import { log } from "../utils/logger.js";
+
+export interface BackendTestFilterResolution {
+  filter?: string;
+  mode: "docker" | "loopback-full" | "loopback-rls" | "skip-integration";
+  label: string;
+}
+
+/**
+ * Resolves the `dotnet test --filter` expression for backend test runs.
+ * Even when Docker is unavailable, setting `SCRIPE_API_TEST_POSTGRESQL` runs the full
+ * `API.IntegrationTests` suite against loopback PostgreSQL, and setting BOTH
+ * `SCRIPE_RLS_APP_POSTGRESQL_TEST` and `SCRIPE_RLS_MIGRATOR_POSTGRESQL_TEST` includes
+ * `Category=RlsVerification` tests alongside unit tests.
+ */
+export function resolveBackendTestFilter(
+  dockerRunning: boolean,
+  env: NodeJS.ProcessEnv = process.env
+): BackendTestFilterResolution {
+  if (dockerRunning) {
+    return { filter: undefined, mode: "docker", label: "" };
+  }
+
+  const hasFullLoopbackPg = Boolean(env.SCRIPE_API_TEST_POSTGRESQL?.trim());
+  if (hasFullLoopbackPg) {
+    return {
+      filter: undefined,
+      mode: "loopback-full",
+      label: " (loopback PG)",
+    };
+  }
+
+  const hasRlsLoopbackPg =
+    Boolean(env.SCRIPE_RLS_APP_POSTGRESQL_TEST?.trim()) &&
+    Boolean(env.SCRIPE_RLS_MIGRATOR_POSTGRESQL_TEST?.trim());
+  if (hasRlsLoopbackPg) {
+    return {
+      filter: "FullyQualifiedName!~API.IntegrationTests|Category=RlsVerification",
+      mode: "loopback-rls",
+      label: " (loopback RLS)",
+    };
+  }
+
+  return {
+    filter: "FullyQualifiedName!~API.IntegrationTests",
+    mode: "skip-integration",
+    label: " (Docker skipped)",
+  };
+}
 
 export async function runTestsCommand(
   target?: "backend" | "frontend" | "docs" | "mobile" | "e2e" | "all",
@@ -35,9 +82,18 @@ export async function runTestsCommand(
     if (options.coverage) {
       testArgs.push("--collect:XPlat Code Coverage", "--results-directory", "TestResults");
     }
-    if (!isDockerRunning()) {
+    const filterRes = resolveBackendTestFilter(isDockerRunning());
+    if (filterRes.mode === "skip-integration") {
       log.warn("Docker daemon not detected. Skipping integration tests.");
-      testArgs.push("--filter", "FullyQualifiedName!~API.IntegrationTests");
+    } else if (filterRes.mode === "loopback-full") {
+      log.info("Docker daemon not detected; running API.IntegrationTests via SCRIPE_API_TEST_POSTGRESQL.");
+    } else if (filterRes.mode === "loopback-rls") {
+      log.info(
+        "Docker daemon not detected; including Category=RlsVerification via SCRIPE_RLS_APP_POSTGRESQL_TEST + SCRIPE_RLS_MIGRATOR_POSTGRESQL_TEST."
+      );
+    }
+    if (filterRes.filter) {
+      testArgs.push("--filter", filterRes.filter);
     }
 
     const testRes = await executeWithTelemetry({
