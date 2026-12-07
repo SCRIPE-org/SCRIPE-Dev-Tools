@@ -22,6 +22,79 @@ import {
 import { extensionsForRoot, resolveChangedFiles } from "../utils/git-changed-files.js";
 import { checkPendingModelChanges } from "./db.js";
 import { runDbSeed } from "./db-lifecycle.js";
+import { resolveBackendTestFilter } from "./run-tests.js";
+import {
+  discoverBackendModules,
+  scanBackendMigrationAndConfigParity,
+  scanBackendNamingGovernance,
+  type Violation,
+} from "./arch-check-scanner.js";
+import { scanBackendSecurityGates } from "./arch-check-security-rules.js";
+
+export const CHECK_ARCH_RULES = ["BE-036", "BE-043", "BE-044", "BE-045"] as const;
+
+export interface BackendArchGateResult {
+  ok: boolean;
+  criticalCount: number;
+  violations: Violation[];
+}
+
+/**
+ * Executes the mandatory static backend architecture & RLS security gates
+ * (`BE-036`, `BE-043`, `BE-044`, `BE-045`) as part of `scripe check`.
+ */
+export function runBackendArchSecurityGate(
+  backendRoot: string,
+  rules: readonly string[] = CHECK_ARCH_RULES
+): BackendArchGateResult {
+  const ruleSet = new Set(rules);
+  const violations: Violation[] = [];
+
+  if (ruleSet.has("BE-036")) {
+    violations.push(
+      ...scanBackendNamingGovernance(backendRoot, { includeModules: true }).filter((v) =>
+        ruleSet.has(v.rule.split(":")[0])
+      )
+    );
+  }
+
+  if (ruleSet.has("BE-043")) {
+    const coreInfraDir = join(backendRoot, "src", "Core", "Core.Infrastructure");
+    if (existsSync(coreInfraDir)) {
+      violations.push(
+        ...scanBackendMigrationAndConfigParity(coreInfraDir, "Core").filter((v) =>
+          ruleSet.has(v.rule.split(":")[0])
+        )
+      );
+    }
+    const modulesDir = join(backendRoot, "src", "Modules");
+    for (const modName of discoverBackendModules(backendRoot)) {
+      const modInfraDir = join(modulesDir, modName, `${modName}.Infrastructure`);
+      if (existsSync(modInfraDir)) {
+        violations.push(
+          ...scanBackendMigrationAndConfigParity(modInfraDir, modName).filter((v) =>
+            ruleSet.has(v.rule.split(":")[0])
+          )
+        );
+      }
+    }
+  }
+
+  if (ruleSet.has("BE-044") || ruleSet.has("BE-045")) {
+    violations.push(
+      ...scanBackendSecurityGates(backendRoot).filter((v) =>
+        ruleSet.has(v.rule.split(":")[0])
+      )
+    );
+  }
+
+  const criticalCount = violations.filter((v) => v.severity === "critical").length;
+  return {
+    ok: criticalCount === 0,
+    criticalCount,
+    violations,
+  };
+}
 
 interface StepResult {
   name: string;
@@ -207,12 +280,20 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     }
 
     const dockerRunning = isDockerRunning();
-    let backendCmd = `dotnet test "${config.paths.backend.solutionFile}" --no-build --collect:"XPlat Code Coverage" --results-directory "TestResults"`;
-    if (!dockerRunning) {
-      backendCmd += ` --filter "FullyQualifiedName!~API.IntegrationTests"`;
+    const filterRes = resolveBackendTestFilter(dockerRunning);
+    const backendTestArgs = [
+      "test",
+      config.paths.backend.solutionFile,
+      "--no-build",
+      "--collect:XPlat Code Coverage",
+      "--results-directory",
+      "TestResults",
+    ];
+    if (filterRes.filter) {
+      backendTestArgs.push("--filter", filterRes.filter);
     }
 
-    const be = tryRun(backendCmd, { cwd: config.paths.backend.root });
+    const be = tryRunFile("dotnet", backendTestArgs, { cwd: config.paths.backend.root });
     const fe = tryRun("pnpm exec vitest run --passWithNoTests", { cwd: config.paths.frontend.root });
     const docs = tryRun("pnpm exec vitest run", { cwd: config.paths.docs.root });
 
@@ -230,7 +311,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     const dur = Date.now() - s;
     results.push({ name: "Tests", ok: testsOk, duration: dur, error: coverageError });
     stepTree.addStep(
-      `Test Suites & 80% Coverage Gate${!dockerRunning ? " (Docker skipped)" : ""}`,
+      `Test Suites & 80% Coverage Gate${filterRes.label}`,
       testsOk ? "success" : "error",
       `${(dur / 1000).toFixed(1)}s`
     );
@@ -260,6 +341,31 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
       results.push({ name: "Locales", ok: false, duration: dur, error: "Locale validation threw" });
       stepTree.addStep("Bilingual Locale Parity (EN/AR)", "error", `${(dur / 1000).toFixed(1)}s`);
     }
+  }
+
+  // Step 5b: Static Backend Architecture & RLS Security Gates (BE-036, BE-043, BE-044, BE-045)
+  {
+    const s = Date.now();
+    const archGate = runBackendArchSecurityGate(config.paths.backend.root, CHECK_ARCH_RULES);
+    const dur = Date.now() - s;
+    const summarySnippet = archGate.violations
+      .filter((v) => v.severity === "critical")
+      .slice(0, 5)
+      .map((v) => `[${v.rule.split(":")[0]}] ${v.message}${v.file ? ` (${v.file}${v.line ? `:${v.line}` : ""})` : ""}`)
+      .join("\n");
+    results.push({
+      name: "ArchCheck",
+      ok: archGate.ok,
+      duration: dur,
+      error: archGate.ok
+        ? undefined
+        : `${archGate.criticalCount} critical violation(s) in ${CHECK_ARCH_RULES.join(", ")}:\n${summarySnippet}`,
+    });
+    stepTree.addStep(
+      `Architecture & RLS Security Gates (${CHECK_ARCH_RULES.join(", ")})`,
+      archGate.ok ? "success" : "error",
+      `${(dur / 1000).toFixed(1)}s`
+    );
   }
 
   // Step 6: Dynamic EF Core pending model changes check across all 3 providers (Core + Modules)
@@ -335,7 +441,9 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
       const scopedFormatHint =
         f.name === "Format" && isScoped
           ? `Run 'scripe format backend --changed${opts?.base ? ` --base ${opts.base}` : ""}' to auto-format PR files.`
-          : `Run 'scripe ${f.name.toLowerCase()}' individually to inspect and resolve violations.`;
+          : f.name === "ArchCheck"
+            ? `Run 'scripe arch-check --target backend --rules ${CHECK_ARCH_RULES.join(",")}' to inspect and resolve violations.`
+            : `Run 'scripe ${f.name.toLowerCase()}' individually to inspect and resolve violations.`;
       log.diagnostic({
         title: `Gate Failure in [${f.name}]`,
         offense: f.error || "Stage returned non-zero exit code",

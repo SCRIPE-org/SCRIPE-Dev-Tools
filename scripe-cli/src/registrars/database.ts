@@ -1,6 +1,6 @@
 // ─── Database Command Registrar ──────────────────────────────────
 // Registers: db add-migration, db update, db remove-migration, db seed,
-//            db reset, db status, db backup, db compare, db snapshot,
+//            db reset, db status, db rls, db backup, db compare, db snapshot,
 //            db history, db generate-seed, db anonymize, db export, db import
 
 import type { Command } from "commander";
@@ -11,6 +11,12 @@ import { dbBackupCommand, dbRestoreCommand } from "../commands/db-backup-restore
 import { dbListBackupsCommand, dbPruneBackupsCommand } from "../commands/db-backup-manage.js";
 import { dbCompareCommand, dbSnapshotCommand, dbHistoryCommand, dbGenerateSeedCommand, dbAnonymizeCommand, dbExportCommand, dbImportCommand } from "../commands/db-extended.js";
 import { outboxStatusCommand, outboxReplayCommand, outboxPurgeCommand } from "../commands/outbox.js";
+import {
+  dbRlsStatusCommand,
+  dbRlsApplyCommand,
+  dbRlsVerifyCommand,
+  dbRlsSetupDevRoleCommand,
+} from "../commands/db-rls.js";
 
 export function registerDatabaseCommands(program: Command): void {
   const db = program.command("db").description("Manage multi-database EF Core migrations");
@@ -144,6 +150,36 @@ export function registerDatabaseCommands(program: Command): void {
     .option("--dry-run", "Preview records that would be purged")
     .option("-e, --env <environment>", "Target environment")
     .action((opts, command: Command) => outboxPurgeCommand(mergeCommandOptions(opts, command)));
+
+  const rls = db.command("rls").description("Inspect, apply, verify, and provision Multi-DB Row-Level Security (RLS) policies and roles");
+  rls.command("status").description("Inspect RLS policy coverage and runtime database role privilege posture")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Inspect all modules (default)")
+    .option("-e, --env <environment>", "Target environment (production, development, local, uat)")
+    .option("--json", "Machine-readable JSON output")
+    .action((opts, command: Command) => dbRlsStatusCommand(mergeCommandOptions(opts, command)));
+  rls.command("apply").description("Idempotently apply provider RLS policies and FORCE ROW LEVEL SECURITY from EF model metadata")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Apply across all modules (default)")
+    .option("-e, --env <environment>", "Target environment (production, development, local, uat)")
+    .option("--mode <mode>", "RLS enforcement mode: off | audit | enforce")
+    .option("--dry-run", "Preview DDL without applying changes")
+    .option("--confirm", "Required when targeting the Production environment")
+    .action((opts, command: Command) => dbRlsApplyCommand(mergeCommandOptions(opts, command)));
+  rls.command("verify").description("Verify runtime role (rolsuper=false, rolbypassrls=false), 100% policy coverage, and canary fail-closed isolation")
+    .option("-m, --module <name>", "Specific module")
+    .option("--all", "Verify all modules (default)")
+    .option("-e, --env <environment>", "Target environment (production, development, local, uat)")
+    .option("--json", "Machine-readable JSON output")
+    .action((opts, command: Command) => dbRlsVerifyCommand(mergeCommandOptions(opts, command)));
+  rls.command("setup-dev-role").description("Provision local development scripe_app (least-privilege NOBYPASSRLS) and scripe_migrator roles")
+    .option("-e, --env <environment>", "Target environment (development, local, uat)")
+    .option("--dry-run", "Print exact idempotent SQL without mutating the database")
+    .option("--app-role <name>", "Runtime least-privilege role name (default: scripe_app)")
+    .option("--migrator-role <name>", "Migrator/DDL role name (default: scripe_migrator)")
+    .option("--app-password <password>", "Runtime role password (or SCRIPE_DEV_APP_DB_PASSWORD)")
+    .option("--migrator-password <password>", "Migrator role password (or SCRIPE_DEV_MIGRATOR_DB_PASSWORD)")
+    .action((opts, command: Command) => dbRlsSetupDevRoleCommand(mergeCommandOptions(opts, command)));
 
   db.command("backup").description("Backup database (real physical dump via pg_dump / sqlcmd)")
     .option("-m, --module <name>", "Single module")
