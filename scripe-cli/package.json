@@ -16,7 +16,7 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "@clack/prompts": "^1.8.1",
+    "@clack/prompts": "^1.9.0",
     "@scripe/codegen": "file:../scripe-codegen",
     "@types/marked": "^5.0.2",
     "chalk": "^6.0.1",
