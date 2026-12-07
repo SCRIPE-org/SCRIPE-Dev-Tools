@@ -1,18 +1,18 @@
 {
   "version": "5.1.3",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-12-05T01:54:05.950Z",
+  "generatedAt": "2026-12-06T14:08:54.354Z",
   "totalNamespaces": 108,
-  "totalLeafCommands": 198,
+  "totalLeafCommands": 202,
   "tierCounts": {
-    "READ_ONLY": 119,
+    "READ_ONLY": 121,
     "GENERATIVE_MUTATING": 34,
-    "OPERATIONAL_MUTATING": 37,
+    "OPERATIONAL_MUTATING": 39,
     "DESTRUCTIVE": 8
   },
   "statusCounts": {
     "REGISTERED": 76,
-    "TESTED": 49,
+    "TESTED": 53,
     "VERIFIED": 22,
     "DOCUMENTED": 47,
     "KNOWN_STUB": 2,
@@ -26,7 +26,7 @@
     "Enterprise & Environment": 16,
     "Build & Dev": 14,
     "Cryptographic Lifecycle": 6,
-    "Database": 21,
+    "Database": 25,
     "Documentation": 13,
     "Scaffolding": 7,
     "Studio Visual UI": 1
@@ -3009,6 +3009,237 @@
       "knownLimitations": "Native provider backup/restore currently only implemented for SQL Server; throws for PostgreSql and Oracle.",
       "supportsDryRun": true,
       "supportsConfirm": true,
+      "registrarCategory": "Database"
+    },
+    {
+      "id": "scripe_db_rls_apply",
+      "name": "apply",
+      "fullName": "scripe db rls apply",
+      "namespace": "db rls",
+      "description": "Idempotently apply provider RLS policies and FORCE ROW LEVEL SECURITY from EF model metadata",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "-m, --module <name>",
+          "short": "-m",
+          "long": "--module",
+          "description": "Specific module",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--all",
+          "long": "--all",
+          "description": "Apply across all modules (default)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "-e, --env <environment>",
+          "short": "-e",
+          "long": "--env",
+          "description": "Target environment (production, development, local, uat)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--mode <mode>",
+          "long": "--mode",
+          "description": "RLS enforcement mode: off | audit | enforce",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Preview DDL without applying changes",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--confirm",
+          "long": "--confirm",
+          "description": "Required when targeting the Production environment",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": true,
+      "registrarCategory": "Database"
+    },
+    {
+      "id": "scripe_db_rls_setup-dev-role",
+      "name": "setup-dev-role",
+      "fullName": "scripe db rls setup-dev-role",
+      "namespace": "db rls",
+      "description": "Provision local development scripe_app (least-privilege NOBYPASSRLS) and scripe_migrator roles",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "-e, --env <environment>",
+          "short": "-e",
+          "long": "--env",
+          "description": "Target environment (development, local, uat)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--dry-run",
+          "long": "--dry-run",
+          "description": "Print exact idempotent SQL without mutating the database",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--app-role <name>",
+          "long": "--app-role",
+          "description": "Runtime least-privilege role name (default: scripe_app)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--migrator-role <name>",
+          "long": "--migrator-role",
+          "description": "Migrator/DDL role name (default: scripe_migrator)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--app-password <password>",
+          "long": "--app-password",
+          "description": "Runtime role password (or SCRIPE_DEV_APP_DB_PASSWORD)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--migrator-password <password>",
+          "long": "--migrator-password",
+          "description": "Migrator role password (or SCRIPE_DEV_MIGRATOR_DB_PASSWORD)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        }
+      ],
+      "safetyTier": "OPERATIONAL_MUTATING",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": true,
+      "supportsConfirm": false,
+      "registrarCategory": "Database"
+    },
+    {
+      "id": "scripe_db_rls_status",
+      "name": "status",
+      "fullName": "scripe db rls status",
+      "namespace": "db rls",
+      "description": "Inspect RLS policy coverage and runtime database role privilege posture",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "-m, --module <name>",
+          "short": "-m",
+          "long": "--module",
+          "description": "Specific module",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--all",
+          "long": "--all",
+          "description": "Inspect all modules (default)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "-e, --env <environment>",
+          "short": "-e",
+          "long": "--env",
+          "description": "Target environment (production, development, local, uat)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "Machine-readable JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
+      "registrarCategory": "Database"
+    },
+    {
+      "id": "scripe_db_rls_verify",
+      "name": "verify",
+      "fullName": "scripe db rls verify",
+      "namespace": "db rls",
+      "description": "Verify runtime role (rolsuper=false, rolbypassrls=false), 100% policy coverage, and canary fail-closed isolation",
+      "aliases": [],
+      "arguments": [],
+      "options": [
+        {
+          "flags": "-m, --module <name>",
+          "short": "-m",
+          "long": "--module",
+          "description": "Specific module",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--all",
+          "long": "--all",
+          "description": "Verify all modules (default)",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "-e, --env <environment>",
+          "short": "-e",
+          "long": "--env",
+          "description": "Target environment (production, development, local, uat)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "Machine-readable JSON output",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
+      "safetyTier": "READ_ONLY",
+      "implementationStatus": "TESTED",
+      "supportsDryRun": false,
+      "supportsConfirm": false,
       "registrarCategory": "Database"
     },
     {

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { generateManifest, ManifestOutput } from "../scripts/export-manifest.js";
 
 describe("SCRIPE CLI Manifest & Commander Registry Parity", () => {
-  const EXPECTED_LEAF_COMMANDS = 198;
+  const EXPECTED_LEAF_COMMANDS = 202;
   const cliRootDir = resolve(__dirname, "..");
   const manifestPath = join(cliRootDir, "docs", "scripe_cli_manifest.json");
   const agentSkillManifestPath = resolve(
