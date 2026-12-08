@@ -74,7 +74,7 @@ describe("Template Convergence Alignment: Backend & Frontend Guardrails", () => 
     }
   });
 
-  it("newHookCommand and newComponentCommand emit Tailwind 3.4.17 Nexus tokens, useEnhancedToast, and useCurrentTenantId and pass FE-037", async () => {
+  it("newHookCommand and newComponentCommand emit Tailwind 4.3.5 Nexus tokens, useEnhancedToast, and useCurrentTenantId and pass FE-037", async () => {
     const root = mkdtempSync(join(tmpdir(), "scripe-fe-codegen-"));
     try {
       const modulesDir = join(root, "SCRIPE-Frontend", "src", "modules");

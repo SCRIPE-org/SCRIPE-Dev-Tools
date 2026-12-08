@@ -1059,7 +1059,7 @@ export function scanFrontendFeature(
     });
   }
 
-  // ── FE-037: Tailwind v3 nx-<token>/<alpha> & Light-Mode Contrast Guard ──
+  // ── FE-037: Tailwind v4 Compatibility & Light-Mode Contrast Guard ────────
   for (const filePath of frontendFiles) {
     if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next") || filePath.includes(".test.") || filePath.includes(".spec.") || filePath.endsWith(".d.ts")) continue;
     violations.push(...scanFrontendTailwindContrastFile(filePath, moduleName, vid, featureName));
@@ -3783,23 +3783,22 @@ export function scanFrontendNamingGovernance(
   return violations;
 }
 
-// ── FE-037: Tailwind v3 Token Opacity & Light-Mode Contrast Guard ─────────
+// ── FE-037: Tailwind CSS 4.3.5 Compatibility & Light-Mode Contrast Guard ──
 
-const FE037_NX_ALPHA_RE =
-  /\b(?:bg|text|border|ring|divide|outline|fill|stroke|from|via|to|decoration|placeholder|caret|shadow)-nx-[a-z0-9-]+\/(?:\d+|\[[^\]]+\])/;
-const FE037_V4_BLUR_RE = /\bbackdrop-blur-xs\b/;
-const FE037_V4_FRAC_SPACING_RE =
-  /\b(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|space-x|space-y|w|h|min-w|min-h|max-w|max-h|size)-(?:(?:[4-9]|\d{2,})\.5|\d+\.(?:[1-46-9]))\b/;
+const FE037_V3_OPACITY_RE =
+  /\b(?:bg|text|border|ring|divide|placeholder)-opacity-(?:\d+|\[[^\]]+\])\b/;
 const FE037_TEXT_WHITE_RE = /(?<![:\w-])text-white(?:\/(?:\d+|\[[^\]]+\]))?\b/;
 const FE037_LIGHT_OR_ADAPTIVE_SURFACE_RE =
-  /\b(?:bg-nx-(?:surface|ground|raised|raised-2|accent|accent-fill|accent-wash)|bg-white|bg-card|bg-background|bg-muted)\b/;
+  /\b(?:bg-nx-(?:surface|surface-subtle|ground|raised|raised-2|accent|accent-fill|accent-wash)|bg-white|bg-card|bg-background|bg-muted)\b/;
 const FE037_DARK_SURFACE_RE =
   /\b(?:bg-nx-obsidian|bg-nx-scrim|bg-scrim|bg-black(?![/\w-])|bg-black\/(?:[6-9]\d|100)|bg-(?:slate|zinc|neutral|stone|gray)-(?:800|900|950)|bg-(?:emerald|green|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|red|orange|amber)-(?:600|700|800|900|950)|bg-destructive(?![/\w-])|bg-\[#(?:0|1|2)[0-9a-fA-F]{5}\])(?=\b|["'`\s])|data-theme=["']dark["']|dark-surface/;
 
 /**
- * Scans a single frontend `.ts`/`.tsx` file for Tailwind v3 `nx-<token>/<alpha>` opacity modifiers,
- * Tailwind v4-only utilities (`backdrop-blur-xs`, fractional non-`.5` spacing), and unbacked
- * `text-white` light-mode contrast violations (with explicit dark-surface exclusions).
+ * Scans a single frontend `.ts`/`.tsx` file for removed Tailwind v3 opacity utilities
+ * (`bg-opacity-*`, `text-opacity-*`, etc.) incompatible with Tailwind CSS 4.3.5 and
+ * unbacked `text-white` light-mode contrast violations (with explicit dark-surface exclusions).
+ * Valid Tailwind v4 utilities (`nx-<token>/<alpha>`, `backdrop-blur-xs`, dynamic fractional spacing)
+ * are allowed under `@theme inline` in `globals.css`.
  */
 export function scanFrontendTailwindContrastFile(
   filePath: string,
@@ -3833,39 +3832,20 @@ export function scanFrontendTailwindContrastFile(
     const lineNum = i + 1;
     if (hasArchException(raw, lineNum, lineNum)) continue;
 
-    const alphaMatch = line.match(FE037_NX_ALPHA_RE);
-    if (alphaMatch) {
+    const v3OpacityMatch = line.match(FE037_V3_OPACITY_RE);
+    if (v3OpacityMatch) {
       violations.push({
         id: vid(),
         severity: "critical",
         module: moduleName,
         ...(featureName ? { feature: featureName } : {}),
-        rule: "FE-037: Tailwind v3 & Light-Mode Contrast",
-        message: `Tailwind v4 opacity modifier '${alphaMatch[0]}' on CSS-variable Nexus token is silently dropped in Tailwind 3.4.17`,
+        rule: "FE-037: Tailwind v4 & Light-Mode Contrast",
+        message: `Removed Tailwind v3 opacity utility '${v3OpacityMatch[0]}' is ignored in Tailwind CSS 4.3.5`,
         file: filePath,
         line: lineNum,
-        actual: rawLines[i]?.trim() || alphaMatch[0],
-        expected: "Valid Tailwind 3.4.17 semantic token (e.g. bg-nx-accent-wash, bg-nx-raised, border-nx-line, bg-primary/10)",
-        fix: "Replace nx-*/<alpha> with a complete Nexus semantic token or HSL-backed Tailwind v3 color token.",
-      });
-    }
-
-    const v4Blur = line.match(FE037_V4_BLUR_RE);
-    const v4Frac = line.match(FE037_V4_FRAC_SPACING_RE);
-    const v4Util = v4Blur?.[0] ?? v4Frac?.[0];
-    if (v4Util) {
-      violations.push({
-        id: vid(),
-        severity: "critical",
-        module: moduleName,
-        ...(featureName ? { feature: featureName } : {}),
-        rule: "FE-037: Tailwind v3 & Light-Mode Contrast",
-        message: `Tailwind v4 utility '${v4Util}' is unsupported in Tailwind 3.4.17`,
-        file: filePath,
-        line: lineNum,
-        actual: rawLines[i]?.trim() || v4Util,
-        expected: "Tailwind 3.4.17 utility (backdrop-blur-sm/md, 0.5-step spacing)",
-        fix: "Replace Tailwind v4-only utility with a supported Tailwind 3.4.17 utility class.",
+        actual: rawLines[i]?.trim() || v3OpacityMatch[0],
+        expected: "Tailwind CSS 4.3.5 slash-opacity modifier (e.g. bg-nx-surface/80, border-nx-line/60, bg-black/50)",
+        fix: "Replace deprecated <utility>-opacity-* with Tailwind v4 slash-opacity syntax (e.g. bg-black/50 or bg-nx-surface/80).",
       });
     }
 
@@ -3881,7 +3861,7 @@ export function scanFrontendTailwindContrastFile(
           severity: "critical",
           module: moduleName,
           ...(featureName ? { feature: featureName } : {}),
-          rule: "FE-037: Tailwind v3 & Light-Mode Contrast",
+          rule: "FE-037: Tailwind v4 & Light-Mode Contrast",
           message: `Hardcoded 'text-white' in ${basename(filePath)} breaks Light-mode readability without an explicit dark-surface background`,
           file: filePath,
           line: lineNum,
@@ -3897,7 +3877,7 @@ export function scanFrontendTailwindContrastFile(
 }
 
 /**
- * Scans `SCRIPE-Frontend/src` for FE-037 Tailwind v3 token & light-mode contrast violations.
+ * Scans `SCRIPE-Frontend/src` for FE-037 Tailwind CSS 4.3.5 compatibility & light-mode contrast violations.
  */
 export function scanFrontendTailwindContrast(
   frontendRoot: string,
