@@ -3787,6 +3787,8 @@ export function scanFrontendNamingGovernance(
 
 const FE037_V3_OPACITY_RE =
   /\b(?:bg|text|border|ring|divide|placeholder)-opacity-(?:\d+|\[[^\]]+\])\b/;
+const FE037_INVALID_FRAC_SPACING_RE =
+  /\b(?:p|px|py|pt|pb|pl|pr|ps|pe|m|mx|my|mt|mb|ml|mr|ms|me|gap|gap-x|gap-y|space-x|space-y|w|h|min-w|min-h|max-w|max-h|size|inset|inset-x|inset-y|top|right|bottom|left|start|end|translate-x|translate-y|indent|basis|scroll-[mp][xytrblse]?)-(?:\d+\.(?!25\b|5\b|75\b)\d+)\b/;
 const FE037_TEXT_WHITE_RE = /(?<![:\w-])text-white(?:\/(?:\d+|\[[^\]]+\]))?\b/;
 const FE037_LIGHT_OR_ADAPTIVE_SURFACE_RE =
   /\b(?:bg-nx-(?:surface|surface-subtle|ground|raised|raised-2|accent|accent-fill|accent-wash)|bg-white|bg-card|bg-background|bg-muted)\b/;
@@ -3795,10 +3797,11 @@ const FE037_DARK_SURFACE_RE =
 
 /**
  * Scans a single frontend `.ts`/`.tsx` file for removed Tailwind v3 opacity utilities
- * (`bg-opacity-*`, `text-opacity-*`, etc.) incompatible with Tailwind CSS 4.3.5 and
- * unbacked `text-white` light-mode contrast violations (with explicit dark-surface exclusions).
- * Valid Tailwind v4 utilities (`nx-<token>/<alpha>`, `backdrop-blur-xs`, dynamic fractional spacing)
- * are allowed under `@theme inline` in `globals.css`.
+ * (`bg-opacity-*`, `text-opacity-*`, etc.), invalid non-quarter-step fractional spacing utilities
+ * dropped in Tailwind CSS 4.3.5 (values not ending in `.25`, `.5`, or `.75`), and unbacked
+ * `text-white` light-mode contrast violations (with explicit dark-surface exclusions).
+ * Valid Tailwind v4 utilities (`nx-<token>/<alpha>`, `backdrop-blur-xs`, and quarter-step spacing
+ * like `h-8.5`, `p-1.25`, `gap-2.75`) are allowed under `@theme inline` in `globals.css`.
  */
 export function scanFrontendTailwindContrastFile(
   filePath: string,
@@ -3846,6 +3849,23 @@ export function scanFrontendTailwindContrastFile(
         actual: rawLines[i]?.trim() || v3OpacityMatch[0],
         expected: "Tailwind CSS 4.3.5 slash-opacity modifier (e.g. bg-nx-surface/80, border-nx-line/60, bg-black/50)",
         fix: "Replace deprecated <utility>-opacity-* with Tailwind v4 slash-opacity syntax (e.g. bg-black/50 or bg-nx-surface/80).",
+      });
+    }
+
+    const invalidFracSpacingMatch = line.match(FE037_INVALID_FRAC_SPACING_RE);
+    if (invalidFracSpacingMatch) {
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        ...(featureName ? { feature: featureName } : {}),
+        rule: "FE-037: Tailwind v4 & Light-Mode Contrast",
+        message: `Unsupported fractional spacing utility '${invalidFracSpacingMatch[0]}' is dropped in Tailwind CSS 4.3.5 (spacing multipliers must be integers or .25/.5/.75 steps)`,
+        file: filePath,
+        line: lineNum,
+        actual: rawLines[i]?.trim() || invalidFracSpacingMatch[0],
+        expected: "Integer or quarter-step spacing utility (e.g. py-0.5, p-1.25, h-8.5) or arbitrary value (e.g. py-[0.2rem])",
+        fix: "Replace unsupported decimal spacing with a .25/.5/.75 step or explicit arbitrary bracket value.",
       });
     }
 

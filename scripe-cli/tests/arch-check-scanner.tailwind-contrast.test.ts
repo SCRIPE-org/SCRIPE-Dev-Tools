@@ -19,7 +19,7 @@ function withTempFrontend(run: (root: string) => void): void {
 }
 
 describe("arch-check-scanner: FE-037 Tailwind v4 & Light-Mode Contrast Guard", () => {
-  it("GREEN: allows Tailwind CSS 4.3.5 nx-*/<alpha> opacity modifiers, backdrop-blur-xs, and dynamic fractional spacing", () => {
+  it("GREEN: allows Tailwind CSS 4.3.5 nx-*/<alpha> opacity modifiers, backdrop-blur-xs, and quarter-step (.25/.5/.75) spacing", () => {
     withTempFrontend((root) => {
       const viewsDir = join(root, "src", "core", "crud", "table");
       mkdirSync(viewsDir, { recursive: true });
@@ -29,7 +29,7 @@ describe("arch-check-scanner: FE-037 Tailwind v4 & Light-Mode Contrast Guard", (
         `"use client";
 export function SampleTable() {
   return (
-    <div className="border-b border-nx-line/60 bg-nx-accent-fill/15 text-nx-ink/80 backdrop-blur-xs h-8.5 py-0.2 h-3.5 py-0.5">
+    <div className="border-b border-nx-line/60 bg-nx-accent-fill/15 text-nx-ink/80 backdrop-blur-xs h-8.5 h-3.5 p-1.25 gap-2.75 py-0.5 py-0.25">
       Row
     </div>
   );
@@ -73,6 +73,40 @@ export function GlassBar() {
       expect(violations.map((v) => v.actual).join("\n")).toContain("border-opacity-60");
       expect(violations.map((v) => v.actual).join("\n")).not.toContain("bg-nx-surface/80");
       expect(calculateScore(violations)).toBeLessThan(100);
+    });
+  });
+
+  it("RED: flags non-quarter-step fractional spacing dropped in Tailwind CSS 4.3.5 (py-0.2, h-1.3, m-2.15, py-0.50) while allowing .25/.5/.75 steps", () => {
+    withTempFrontend((root) => {
+      const compDir = join(root, "src", "components");
+      mkdirSync(compDir, { recursive: true });
+      const file = join(compDir, "SpacingChecks.tsx");
+      writeFileSync(
+        file,
+        `"use client";
+export function SpacingChecks() {
+  return (
+    <div>
+      <div className="py-0.2 bg-nx-surface">Dropped tenth</div>
+      <div className="h-1.3 bg-nx-surface">Dropped third</div>
+      <div className="-m-2.15 bg-nx-surface">Dropped hundredth</div>
+      <div className="py-0.50 bg-nx-surface">Dropped trailing zero</div>
+      <div className="h-8.5 p-1.25 gap-2.75 py-0.5 bg-nx-surface">Valid quarter steps</div>
+    </div>
+  );
+}
+`,
+        "utf-8"
+      );
+
+      const violations = scanFrontendTailwindContrastFile(file, "components", () => "FE-TW001");
+      expect(violations.length).toBe(4);
+      expect(violations.every((v) => v.rule === "FE-037: Tailwind v4 & Light-Mode Contrast" && v.severity === "critical")).toBe(true);
+      expect(violations.map((v) => v.actual).join("\n")).toContain("py-0.2");
+      expect(violations.map((v) => v.actual).join("\n")).toContain("h-1.3");
+      expect(violations.map((v) => v.actual).join("\n")).toContain("-m-2.15");
+      expect(violations.map((v) => v.actual).join("\n")).toContain("py-0.50");
+      expect(violations.map((v) => v.actual).join("\n")).not.toContain("h-8.5");
     });
   });
 
