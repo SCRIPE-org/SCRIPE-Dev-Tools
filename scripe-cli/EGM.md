@@ -37,7 +37,7 @@ Exposes `scripe db rls <subcommand>` delegating runtime inspection/provisioning 
   - Blocks `MigrationConnectionString`, `Username=postgres|scripe_migrator|supabase_admin`, `User Id=sa`, `postgresql://postgres:`, and RLS-disablement flags (`Enabled: false`, `EnforcementMode: Off|Audit`, `VerifyRuntimeRoleOnStartup: false`, `AllowUnrestrictedRuntimeRoleInDevelopment: true`) in production/staging configuration files.
   - Restricts raw SQL / direct connection primitives (`FromSql*`, `SqlQuery*`, `ExecuteSql*`, `GetDbConnection()`, `CreateCommand()`, `new NpgsqlConnection|SqlConnection|OracleConnection`) inside `SCRIPE-Backend/src/` strictly to repo-relative allowlisted infrastructure paths.
   - Prohibits `RlsElevationReason.TestFixture` anywhere in `SCRIPE-Backend/src/`.
-- **Companion Permanent Rules**: `BE-036` / `FE-034` (Domain-First Naming), `BE-040` (`[AuditRedacted]` sensitive properties), `FE-035` / `FE-036` (frontend secret/HTML/postMessage guards), `FE-037` (Tailwind 3.4.17 & contrast compliance).
+- **Companion Permanent Rules**: `BE-036` / `FE-034` (Domain-First Naming), `BE-040` (`[AuditRedacted]` sensitive properties), `FE-035` / `FE-036` (frontend secret/HTML/postMessage guards), `FE-037` (Tailwind 4.3.5 & contrast compliance).
 
 ### 3. Undo Journal Engine (`bin/scripe.ts`, `src/utils/journal.ts`)
 - The universal `preAction` hook in `bin/scripe.ts` automatically invokes `startJournal` for generative/mutating command prefixes (`new-`, `remove-`, `evolve-`, `add-bg-service`, `sync-api`, `rebrand`, `scaffold`), skipping automatically on `--dry-run`, `--check`, `--list`, `gen-preview`, or `undo`.
