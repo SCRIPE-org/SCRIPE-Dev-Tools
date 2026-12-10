@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import * as ui from "../src/ui/index.js";
 import * as print from "../src/utils/printer.js";
 import * as scripeConfig from "../src/config/scripe-config.js";
-import { checkPendingModelChanges, discoverEfModules, discoverEfTargets } from "../src/commands/db.js";
+import { checkPendingModelChanges, dbDiffCommand, discoverEfModules, discoverEfTargets } from "../src/commands/db.js";
 import { dbSeedCommand, runDbSeed } from "../src/commands/db-lifecycle.js";
 
 const successTelemetry = {
@@ -161,5 +161,44 @@ describe("Dynamic DB Gates: EF pending model changes & 2x idempotent clean-seed"
 
     const checkResult = await runDbSeed({ dev: true, verifyIdempotent: true, env: "production" });
     expect(checkResult).toEqual({ ok: false, exitCode: 1 });
+  });
+
+  it("GREEN: dbDiffCommand pre-builds API host once by default and runs EF drift checks with --no-build", async () => {
+    const { hostDir } = makeTempBackend();
+    const execute = vi.spyOn(ui, "executeWithTelemetry").mockResolvedValue(successTelemetry);
+
+    await dbDiffCommand("Academy", "PostgreSql", "development");
+
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[0][0].command).toBe("dotnet");
+    expect(execute.mock.calls[0][0].args).toEqual(["build", hostDir, "--nologo"]);
+    expect(execute.mock.calls[1][0].command).toBe("dotnet");
+    expect(execute.mock.calls[1][0].args).toContain("has-pending-model-changes");
+    expect(execute.mock.calls[1][0].args).toContain("--no-build");
+  });
+
+  it("RED: dbDiffCommand aborts with exit code 1 without running EF checks when pre-build fails", async () => {
+    makeTempBackend();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {}) as any);
+    const execute = vi
+      .spyOn(ui, "executeWithTelemetry")
+      .mockResolvedValueOnce({ ...successTelemetry, ok: false, exitCode: 1 });
+
+    await dbDiffCommand("Academy", "PostgreSql", "development");
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0][0].args[0]).toBe("build");
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("GREEN: dbDiffCommand skips pre-build when noBuild is true (--no-build)", async () => {
+    makeTempBackend();
+    const execute = vi.spyOn(ui, "executeWithTelemetry").mockResolvedValue(successTelemetry);
+
+    await dbDiffCommand("Academy", "PostgreSql", "development", false, true);
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0][0].args[0]).toBe("ef");
+    expect(execute.mock.calls[0][0].args).toContain("--no-build");
   });
 });
