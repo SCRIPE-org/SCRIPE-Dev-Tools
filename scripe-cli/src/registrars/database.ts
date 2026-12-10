@@ -124,8 +124,9 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-p, --provider <provider>", "Specific provider (SqlServer, Oracle, PostgreSql)")
     .option("--all-providers", "Audit all 3 providers (SqlServer, PostgreSql, Oracle)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
+    .option("--no-build", "Skip pre-building API host before running EF Core drift checks")
     .action(async (opts) => {
-      await dbDiffCommand(opts.module, opts.provider, opts.env, opts.allProviders === true);
+      await dbDiffCommand(opts.module, opts.provider, opts.env, opts.allProviders === true, opts.build === false);
     });
 
   const outbox = db.command("outbox").description("Inspect and supervise per-module Outbox & Inbox event dispatch queues");

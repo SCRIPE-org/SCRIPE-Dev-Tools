@@ -60,7 +60,7 @@ public abstract class Base{{module.name}}DbContextFactory<TContext> : IDesignTim
             databaseOptions.ConnectionString = configuration.GetConnectionString("DefaultConnection") ?? "";
             }
 
-            var connectionString = databaseOptions.GetConnectionString("{{module.name}}");
+            var connectionString = databaseOptions.GetMigrationConnectionString("{{module.name}}");
 
             if (string.IsNullOrEmpty(connectionString))
             {
@@ -76,6 +76,7 @@ public abstract class Base{{module.name}}DbContextFactory<TContext> : IDesignTim
             {
             Provider = ProviderName,
             ConnectionString = connectionString,
+            MigrationConnectionString = connectionString,
             Schema = databaseOptions.GetSchema("{{module.name}}"),
             EnableRetryOnFailure = databaseOptions.EnableRetryOnFailure,
             MaxRetryCount = databaseOptions.MaxRetryCount,
