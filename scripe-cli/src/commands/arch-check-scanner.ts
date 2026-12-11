@@ -56,8 +56,8 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037",
-    "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042", "BE-043",
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038",
+    "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042", "BE-043", "BE-044", "BE-045", "BE-046", "BE-047", "BE-048", "BE-049",
     "MO-001", "MO-002", "MO-005"
   ];
   const patternRules = [
@@ -369,7 +369,7 @@ export function skipBalancedGenerics(src: string, idx: number): number {
   return i;
 }
 
-function hasArchException(rawContent: string, startLine?: number, endLine?: number): boolean {
+export function hasArchException(rawContent: string, startLine?: number, endLine?: number): boolean {
   const marker = /\/\/\s*ARCH-EXCEPTION\b|\/\*\s*ARCH-EXCEPTION\b/;
   if (startLine === undefined || endLine === undefined) {
     return marker.test(rawContent);
@@ -2816,6 +2816,9 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   // BE-043: EF Core Migration Attribute, BuildTargetModel, Multi-DB Parity & Shared Config Guard
   violations.push(...scanBackendMigrationAndConfigParity(infrastructure, moduleName, vid));
 
+  // BE-046, BE-047, BE-049: DataExchange, Reporting & Document Rendering Boundaries
+  violations.push(...scanBackendDataExchangeModuleRules(modDir, moduleName, vid));
+
   if (depth === "standard") return violations;
 
   // ── Deep checks ──
@@ -4119,6 +4122,281 @@ export function scanBackendMigrationAndConfigParity(
               actual: rawLines[i]?.trim() || toTableMatch[0],
               expected: 'builder.ToTable("TableName") without hardcoded schema string',
               fix: "Remove the hardcoded schema argument from ToTable(...) so each provider DbContext applies its canonical schema casing.",
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+// ── BE-046, BE-047, BE-049: DataExchange, Reporting & Document Rendering Boundaries ──
+
+const BE046_FORBIDDEN_RENDER_LIBS_RE =
+  /(?:QuestPDF|ClosedXML|CsvHelper|DocumentFormat\.OpenXml|SkiaSharp)/;
+const BE046_CSPROJ_REF_RE =
+  /<PackageReference\b[^>]*\bInclude\s*=\s*"((?:QuestPDF|ClosedXML|CsvHelper|DocumentFormat\.OpenXml|SkiaSharp)(?:\.[^"]*)?)"/gi;
+const BE046_CS_USING_RE =
+  /^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?(QuestPDF|ClosedXML|CsvHelper|DocumentFormat\.OpenXml|SkiaSharp)\b/;
+const BE047_BINARY_RETURN_RE =
+  /\bICommand\s*<\s*(?:(?:[\w.]+\.)?Result\s*<\s*)?(?:[\w.]+\.)?(DataExchangeBinaryFile|GeneratedDocumentFile|FileDownloadDto|GenerateReportResultDto)\b/;
+const BE047_IS_RESPONSE_CACHEABLE_FALSE_RE =
+  /\b(?:IIdempotentCommand\s*\.\s*)?IsResponseCacheable\s*(?:=>\s*false\b|\{\s*get\s*(?:=>\s*false\b|;\s*\}\s*=\s*false\b|\{\s*return\s+false\s*;))/s;
+const BE049_PROVIDER_INTERFACE_RE =
+  /\b(IEntityDataExchangeProvider|IReportDatasetProvider)\b/;
+
+interface CSharpTypeDecl {
+  name: string;
+  baseClause: string;
+  body: string;
+  line: number;
+  headerLine: string;
+}
+
+function skipBalancedDelimiters(src: string, start: number, openCh: string, closeCh: string): number {
+  if (src[start] !== openCh) return start;
+  let depth = 0;
+  let i = start;
+  while (i < src.length) {
+    if (src[i] === openCh) depth++;
+    else if (src[i] === closeCh) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return src.length;
+}
+
+function stripXmlCommentsPreserveLines(xml: string): string {
+  return xml.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
+}
+
+/**
+ * Extracts C# class/record declarations along with their base/interface clause and brace body
+ * from comment-and-string-stripped C# source, immune to multi-line primary constructors.
+ */
+function extractCSharpTypeDeclarations(stripped: string, rawLines: string[]): CSharpTypeDecl[] {
+  const decls: CSharpTypeDecl[] = [];
+  const typeRe = /\b(?:class|record(?:\s+class|\s+struct)?)\s+(\w+)/g;
+  const modifiers = new Set([
+    "public", "internal", "private", "protected",
+    "sealed", "abstract", "partial", "static", "readonly", "new", "unsafe",
+  ]);
+  let match: RegExpExecArray | null;
+
+  while ((match = typeRe.exec(stripped)) !== null) {
+    // Reject `where T : class` generic constraints by walking backward over modifiers
+    let back = match.index - 1;
+    while (back >= 0) {
+      while (back >= 0 && /\s/.test(stripped[back])) back--;
+      if (back < 0) break;
+      if (/[A-Za-z_]/.test(stripped[back])) {
+        const endTok = back + 1;
+        while (back >= 0 && /[A-Za-z0-9_]/.test(stripped[back])) back--;
+        const tok = stripped.slice(back + 1, endTok);
+        if (modifiers.has(tok)) continue;
+      }
+      break;
+    }
+    if (back >= 0 && (stripped[back] === ":" || stripped[back] === ",")) {
+      continue;
+    }
+
+    const name = match[1];
+    let cursor = match.index + match[0].length;
+    while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+    if (stripped[cursor] === "<") {
+      cursor = skipBalancedDelimiters(stripped, cursor, "<", ">");
+      while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+    }
+    if (stripped[cursor] === "(") {
+      cursor = skipBalancedDelimiters(stripped, cursor, "(", ")");
+      while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+    }
+
+    let baseClause = "";
+    if (stripped[cursor] === ":") {
+      cursor++;
+      const baseStart = cursor;
+      let angleDepth = 0;
+      let parenDepth = 0;
+      while (cursor < stripped.length) {
+        const ch = stripped[cursor];
+        if (ch === "<") angleDepth++;
+        else if (ch === ">" && angleDepth > 0 && stripped[cursor - 1] !== "=") angleDepth--;
+        else if (ch === "(") parenDepth++;
+        else if (ch === ")" && parenDepth > 0) parenDepth--;
+        else if (angleDepth === 0 && parenDepth === 0) {
+          if (ch === "{" || ch === ";") break;
+          if (ch === "w" && /^where\b/.test(stripped.slice(cursor)) && (cursor === baseStart || /\s/.test(stripped[cursor - 1]))) {
+            break;
+          }
+        }
+        cursor++;
+      }
+      baseClause = stripped.slice(baseStart, cursor).trim();
+    }
+
+    while (cursor < stripped.length && stripped[cursor] !== "{" && stripped[cursor] !== ";") {
+      cursor++;
+    }
+
+    let body = "";
+    if (stripped[cursor] === "{") {
+      const bodyEnd = skipBalancedDelimiters(stripped, cursor, "{", "}");
+      body = stripped.slice(cursor, bodyEnd);
+    }
+
+    const line = getLineNumberAtOffset(stripped, match.index);
+    decls.push({
+      name,
+      baseClause,
+      body,
+      line,
+      headerLine: (rawLines[line - 1] ?? match[0]).trim(),
+    });
+  }
+
+  return decls;
+}
+
+/**
+ * Scans a backend module directory (`SCRIPE-Backend/src/Modules/<Module>`) for:
+ * - BE-046: Forbidden rendering libraries (`QuestPDF`, `ClosedXML`, `CsvHelper`, `DocumentFormat.OpenXml`, `SkiaSharp`)
+ * - BE-047: Missing `IsResponseCacheable => false` on binary file/report `IIdempotentCommand` records
+ * - BE-049: `IEntityDataExchangeProvider` / `IReportDatasetProvider` implementations placed outside `*.Infrastructure`
+ */
+export function scanBackendDataExchangeModuleRules(
+  modDir: string,
+  moduleName: string,
+  vid: () => string = (() => {
+    let n = 0;
+    return () => `BE-DX${String(++n).padStart(3, "0")}`;
+  })()
+): Violation[] {
+  const violations: Violation[] = [];
+  if (!existsSync(modDir)) return violations;
+
+  // 1. BE-046 (.csproj PackageReference check)
+  for (const csproj of findFiles(modDir, ".csproj")) {
+    const normProj = csproj.replace(/\\/g, "/");
+    if (normProj.includes("/bin/") || normProj.includes("/obj/")) continue;
+    const raw = readFileSync(csproj, "utf-8");
+    if (hasArchException(raw)) continue;
+    const strippedXml = stripXmlCommentsPreserveLines(raw);
+    const rawLines = raw.split(/\r?\n/);
+
+    BE046_CSPROJ_REF_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = BE046_CSPROJ_REF_RE.exec(strippedXml)) !== null) {
+      const lineNum = getLineNumberAtOffset(strippedXml, m.index);
+      if (hasArchException(raw, lineNum, lineNum)) continue;
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        rule: "BE-046: Rendering Library Boundary",
+        message: `Module project ${basename(csproj)} references '${m[1]}'. Technical rendering libraries belong strictly in Core.Infrastructure/Documents.`,
+        file: csproj,
+        line: lineNum,
+        actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+        expected: "Zero QuestPDF/ClosedXML/CsvHelper/DocumentFormat.OpenXml/SkiaSharp PackageReferences in src/Modules/*",
+        fix: "Remove the rendering PackageReference and delegate document generation to Core.Application.Documents.IDocumentGenerationService or DataTransfer.",
+      });
+    }
+  }
+
+  // 2. BE-046 (.cs using directives), BE-047, BE-049
+  const infraSegment = `/${moduleName}.Infrastructure/`.toLowerCase();
+  const csFiles = findFiles(modDir, ".cs").filter((f) => !shouldSkipCSharpScanFile(f));
+
+  for (const file of csFiles) {
+    const raw = readFileSync(file, "utf-8");
+    const hasRenderMention = BE046_FORBIDDEN_RENDER_LIBS_RE.test(raw);
+    const hasBinaryCommandCandidate =
+      raw.includes("IIdempotentCommand") &&
+      /(?:DataExchangeBinaryFile|GeneratedDocumentFile|FileDownloadDto|GenerateReportResultDto)/.test(raw);
+    const hasProviderCandidate =
+      raw.includes("IEntityDataExchangeProvider") || raw.includes("IReportDatasetProvider");
+
+    if (!hasRenderMention && !hasBinaryCommandCandidate && !hasProviderCandidate) {
+      continue;
+    }
+    if (hasArchException(raw)) continue;
+
+    const rawLines = raw.split(/\r?\n/);
+
+    if (hasRenderMention) {
+      const commentStripped = stripCSharpComments(raw);
+      const lines = commentStripped.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const lineNum = i + 1;
+        if (hasArchException(raw, lineNum, lineNum)) continue;
+        const usingMatch = lines[i].match(BE046_CS_USING_RE);
+        if (usingMatch) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-046: Rendering Library Boundary",
+            message: `Module file ${basename(file)} imports '${usingMatch[1]}'. Technical rendering libraries belong strictly in Core.Infrastructure/Documents.`,
+            file,
+            line: lineNum,
+            actual: (rawLines[i] ?? lines[i]).trim(),
+            expected: "Orchestrate exports/reports via IDocumentGenerationService or DataTransfer abstractions",
+            fix: `Remove 'using ${usingMatch[1]}' from ${moduleName} and route document rendering through Core.Infrastructure/Documents.`,
+          });
+        }
+      }
+    }
+
+    if (hasBinaryCommandCandidate || hasProviderCandidate) {
+      const stripped = stripCSharpCommentsAndStrings(raw);
+      const decls = extractCSharpTypeDeclarations(stripped, rawLines);
+      const normFile = file.replace(/\\/g, "/").toLowerCase();
+      const isInInfrastructure = normFile.includes(infraSegment);
+
+      for (const decl of decls) {
+        if (hasArchException(raw, decl.line, decl.line)) continue;
+
+        if (hasBinaryCommandCandidate) {
+          const isIdempotent = /\bIIdempotentCommand\b/.test(decl.baseClause);
+          const binaryRetMatch = decl.baseClause.match(BE047_BINARY_RETURN_RE);
+          if (isIdempotent && binaryRetMatch) {
+            if (!BE047_IS_RESPONSE_CACHEABLE_FALSE_RE.test(decl.body)) {
+              violations.push({
+                id: vid(),
+                severity: "critical",
+                module: moduleName,
+                rule: "BE-047: Binary Command Cache Exclusion",
+                message: `Binary/report IIdempotentCommand '${decl.name}' returning '${binaryRetMatch[1]}' must declare 'IsResponseCacheable => false' so binary payloads are never cached in the idempotency receipt store.`,
+                file,
+                line: decl.line,
+                actual: decl.headerLine,
+                expected: "bool IIdempotentCommand.IsResponseCacheable => false;",
+                fix: `Add 'bool IIdempotentCommand.IsResponseCacheable => false;' (or 'public bool IsResponseCacheable => false;') to ${decl.name}.`,
+              });
+            }
+          }
+        }
+
+        if (hasProviderCandidate && !isInInfrastructure) {
+          const providerMatch = decl.baseClause.match(BE049_PROVIDER_INTERFACE_RE);
+          if (providerMatch) {
+            violations.push({
+              id: vid(),
+              severity: "critical",
+              module: moduleName,
+              rule: "BE-049: DataExchange & Reporting Provider Layering",
+              message: `Provider implementation '${decl.name}' (${providerMatch[1]}) inside src/Modules/${moduleName} must live in ${moduleName}.Infrastructure, not outside Infrastructure.`,
+              file,
+              line: decl.line,
+              actual: decl.headerLine,
+              expected: `Place '${decl.name}' inside ${moduleName}.Infrastructure`,
+              fix: `Move '${decl.name}' from ${moduleName}.Application/Domain into ${moduleName}.Infrastructure and register it in ${moduleName}.Infrastructure/DependencyInjection.cs.`,
             });
           }
         }

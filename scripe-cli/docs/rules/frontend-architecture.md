@@ -294,3 +294,4 @@ export function useMyViewModel() {
 - **EVERY sub-module owns its own `locales/`** — shared keys go in the primary sub-module
 - **Register sub-module locales individually** in `core/locales/module-registry.ts`
 - **Avoid manual `useMemo` for lightweight derived values and NEVER use nested/optional-chained property dependency mismatches** (preserves React Compiler auto-memoization)
+- **`FE-038` (Data Exchange & Download Hygiene):** Never use `window.open(` targeting `/api/` or `/v1/` downloads, raw `fetch(` in `src/modules/` (outside first-party Next.js `/api/auth/` BFF helpers), `URL.createObjectURL(` outside `src/core/common/file-download.ts` (image previews `image-upload-field.tsx` and `useAvatarViewModel.ts` excepted), or legacy SpreadsheetML `.xls` XML builders (`schemas-microsoft-com:office:spreadsheet`).
