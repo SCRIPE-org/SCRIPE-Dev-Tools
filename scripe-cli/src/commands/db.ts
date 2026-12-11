@@ -639,7 +639,7 @@ export async function checkPendingModelChanges(opts: {
 }
 
 /**
- * scripe db diff [-m <module>] [-p <provider>] [-e <env>] [--all-providers]
+ * scripe db diff [-m <module>] [-p <provider>] [-e <env>] [--all-providers] [--no-build]
  *
  * Inspects EF Core DbContext model snapshots against compiled domain entities
  * to detect un-migrated schema changes before deployment.
@@ -648,7 +648,8 @@ export async function dbDiffCommand(
       moduleOpt?: string,
       providerOpt?: string,
       envFlag?: string,
-      allProviders = false
+      allProviders = false,
+      noBuild = false
 ) {
       if (moduleOpt) assertSafeName(moduleOpt, "module name");
       const config = loadConfig();
@@ -661,6 +662,7 @@ export async function dbDiffCommand(
                   ? resolveProviders(providerOpt)
                   : [detectDatabaseProviderForEnv(apiProjectDir, envFlag)];
       const resolved = resolveEnvironment(envFlag);
+      const flags = resolveDiagnosticFlags();
 
       const allTargets = discoverEfTargets(config.paths.backend.modulesDir, coreInfraDir);
       let targetList: EfCheckTarget[];
@@ -682,6 +684,7 @@ export async function dbDiffCommand(
       if (targetList.length === 0) {
             log.error(moduleOpt ? `Module "${moduleOpt}" not found.` : "No EF Core backend modules discovered.");
             process.exit(1);
+            return;
       }
 
       log.header(`DATABASE SCHEMA DRIFT & MODEL DIFF INSPECTOR (${providers.join(", ").toUpperCase()})`);
@@ -689,13 +692,34 @@ export async function dbDiffCommand(
       log.info(`Auditing ${targetList.length} EF Core persistence context(s) for pending model changes...`);
       console.log();
 
+      const env = { ...cleanEnv(), ...resolved.envVars };
+      if (!noBuild) {
+            const buildRes = await executeWithTelemetry({
+                  title: "API Host Startup Project Compilation",
+                  command: "dotnet",
+                  args: ["build", apiProjectDir, "--nologo"],
+                  mode: "dotnet-build",
+                  cwd: apiProjectDir,
+                  env,
+                  totalEstimatedSteps: 12,
+                  showErrors: flags.showErrors,
+                  showWarnings: flags.showWarnings,
+                  showSummary: false,
+            });
+            if (!buildRes.ok) {
+                  log.error("Failed to compile API startup project.");
+                  process.exit(1);
+                  return;
+            }
+      }
+
       const stepTree = createStepTree("EF Core Model Snapshot vs Entity Alignment");
       const summary = await checkPendingModelChanges({
             modulesDir: config.paths.backend.modulesDir,
             apiProjectDir,
             providers,
             targets: targetList,
-            env: { ...cleanEnv(), ...resolved.envVars },
+            env,
             noBuild: true,
       });
 
