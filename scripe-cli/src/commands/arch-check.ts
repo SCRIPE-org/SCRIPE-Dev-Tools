@@ -32,6 +32,7 @@ import {
 } from "./arch-check-scanner.js";
 import {
   scanBackendSecurityGates,
+  scanFrontendDataExchangeGates,
   scanFrontendSecurityGates,
 } from "./arch-check-security-rules.js";
 
@@ -355,6 +356,15 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
           feSec = feSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
         }
         pushDeduped(feExtra, feSec);
+      } else if (opts.module?.length && depth !== "quick") {
+        let feDx = scanFrontendDataExchangeGates(config.paths.frontend.root, {
+          modules: opts.module,
+          exclude: opts.exclude,
+        });
+        if (rulesFilter) {
+          feDx = feDx.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
+        pushDeduped(feExtra, feDx);
       }
       allViolations.push(...feExtra);
       appendExtraScores(feExtra, "frontend");

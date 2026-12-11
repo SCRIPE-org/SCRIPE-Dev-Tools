@@ -298,6 +298,15 @@ Migration exclusion hacks are prohibited. Every module context includes outbox i
 - **NEVER skip building after changes:** Always run `scripe build backend` or `dotnet build`
 - **NEVER put business logic in controllers** — controllers only dispatch to AstraFlow
 - **NEVER reference Infrastructure from Application** — dependency flows inward only
+
+---
+
+## Data Exchange, Reporting & Document Generation Rules (`BE-046..BE-049`)
+
+- **`BE-046`:** Never add `<PackageReference>` or `using` directives for `QuestPDF`, `ClosedXML`, `CsvHelper`, `DocumentFormat.OpenXml`, or `SkiaSharp` inside `SCRIPE-Backend/src/Modules/*`. Technical rendering lives strictly in `Core.Infrastructure/Documents`, invoked via `IDocumentGenerationService` or `DataTransfer`.
+- **`BE-047`:** Every `IIdempotentCommand` returning binary file/report payloads (`DataExchangeBinaryFile`, `GeneratedDocumentFile`, `FileDownloadDto`, or `GenerateReportResultDto`) MUST explicitly declare `IsResponseCacheable => false`.
+- **`BE-048`:** Controllers under `SCRIPE-Backend/src/Host/API/Controllers/` MUST NOT build CSV/binary payloads inline via `StringBuilder` or call `QuestPDF`/`ClosedXML`/`DocumentFormat.OpenXml` directly.
+- **`BE-049`:** Implementations of `IEntityDataExchangeProvider` and `IReportDatasetProvider` inside `src/Modules/*` MUST live in `*.Infrastructure` (never `*.Application` or `*.Domain`).
 - **NEVER create cross-module physical foreign keys** — use logical IDs (`Guid`) only
 - **ALWAYS declare `ModuleName` and `Schema`** in module DbContexts
 - **ALWAYS use CQRS** — no service-layer shortcuts for data access

@@ -1,13 +1,18 @@
 /**
  * SCRIPE Architecture Compliance -- Permanent Security & Privacy Gates
  *
- * Implements Section 8 regression-prevention rules across Backend (BE-040..BE-045)
- * and Frontend (FE-035..FE-036) so remediated vulnerability classes cannot regress.
+ * Implements Section 8 regression-prevention rules across Backend (BE-040..BE-045, BE-048)
+ * and Frontend (FE-035..FE-036, FE-038) so remediated vulnerability classes cannot regress.
  */
 
 import { existsSync, readdirSync, readFileSync } from "fs";
-import { basename, join, relative } from "path";
-import { type Violation, stripTsComments } from "./arch-check-scanner.js";
+import { basename, join, relative, resolve } from "path";
+import {
+  type Violation,
+  hasArchException,
+  stripTsComments,
+  stripTypeScriptCommentsAndStrings,
+} from "./arch-check-scanner.js";
 
 function walkFiles(dir: string, exts: string[], skipDirs: Set<string>, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
@@ -978,6 +983,100 @@ export function scanBackendSecurityGates(backendRoot: string): Violation[] {
     }
   }
 
+  violations.push(...scanBackendDataExchangeControllerGates(backendRoot, nextId));
+
+  return violations;
+}
+
+const BE048_DIRECT_RENDER_RE =
+  /\b(?:QuestPDF|ClosedXML|DocumentFormat\.OpenXml|XLWorkbook|SpreadsheetDocument)\b/;
+const BE048_STRINGBUILDER_DECL_RE =
+  /\b(?:new\s+(?:System\.Text\.)?StringBuilder\s*\(|(?:System\.Text\.)?StringBuilder\s+\w+\s*=)/;
+const BE048_CSV_CONTEXT_RE =
+  /(?:"text\/csv"|\.csv\b|\bcsv\b|\bAppendLine\s*\(|\bCsvFormulaGuard\b|\bFile\s*\()/i;
+
+/**
+ * Scans `SCRIPE-Backend/src/Host/API/Controllers` for BE-048 violations:
+ * controller-inline `StringBuilder` CSV construction or direct QuestPDF/ClosedXML/OpenXml rendering.
+ */
+export function scanBackendDataExchangeControllerGates(
+  backendRoot: string,
+  nextId: (prefix: string) => string = (() => {
+    let seq = 0;
+    return (prefix: string) => `${prefix}-DX-${++seq}`;
+  })()
+): Violation[] {
+  const violations: Violation[] = [];
+  const controllersDir = join(backendRoot, "src", "Host", "API", "Controllers");
+  if (!existsSync(controllersDir)) return violations;
+
+  const skip = new Set(["bin", "obj", ".git", "Migrations", "node_modules"]);
+  const controllerFiles = walkFiles(controllersDir, [".cs"], skip).filter(
+    (f) => !f.endsWith(".g.cs")
+  );
+
+  for (const file of controllerFiles) {
+    const raw = readFileSync(file, "utf-8");
+    if (
+      !raw.includes("StringBuilder") &&
+      !raw.includes("QuestPDF") &&
+      !raw.includes("ClosedXML") &&
+      !raw.includes("DocumentFormat.OpenXml") &&
+      !raw.includes("XLWorkbook") &&
+      !raw.includes("SpreadsheetDocument")
+    ) {
+      continue;
+    }
+    if (hasArchException(raw)) continue;
+
+    const stripped = stripCSharpComments(raw);
+    const lines = stripped.split(/\r?\n/);
+    const rawLines = raw.split(/\r?\n/);
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const lineNum = i + 1;
+      if (hasArchException(raw, lineNum, lineNum)) continue;
+
+      const renderMatch = line.match(BE048_DIRECT_RENDER_RE);
+      if (renderMatch) {
+        violations.push({
+          id: nextId("BE048"),
+          severity: "critical",
+          module: "DataTransfer",
+          rule: "BE-048: Controller Binary/CSV Rendering Boundary",
+          message: `Controller ${basename(file)} directly references '${renderMatch[0]}'. Controllers must remain thin and delegate document rendering to Application queries/commands via IDocumentGenerationService.`,
+          file,
+          line: lineNum,
+          actual: (rawLines[i] ?? line).trim(),
+          expected: "Thin ISender dispatch returning File(...) from Application query/command",
+          fix: "Move PDF/XLSX rendering into Core.Infrastructure/Documents orchestrated by an Application handler.",
+        });
+        continue;
+      }
+
+      if (BE048_STRINGBUILDER_DECL_RE.test(line)) {
+        const windowText = lines
+          .slice(Math.max(0, i - 3), Math.min(lines.length, i + 25))
+          .join("\n");
+        if (BE048_CSV_CONTEXT_RE.test(windowText)) {
+          violations.push({
+            id: nextId("BE048"),
+            severity: "critical",
+            module: "DataTransfer",
+            rule: "BE-048: Controller Binary/CSV Rendering Boundary",
+            message: `Controller ${basename(file)} constructs CSV/binary output inline with StringBuilder instead of delegating to DataTransfer / IDocumentGenerationService.`,
+            file,
+            line: lineNum,
+            actual: (rawLines[i] ?? line).trim(),
+            expected: "Dispatch Application query/command backed by DataTransfer or IDocumentGenerationService",
+            fix: "Remove inline StringBuilder CSV generation from the controller and delegate to a governed Application query/command.",
+          });
+        }
+      }
+    }
+  }
+
   return violations;
 }
 
@@ -1094,6 +1193,241 @@ export function scanFrontendSecurityGates(frontendRoot: string): Violation[] {
           actual: line.trim(),
           fix: "Pass an explicit targetOrigin (e.g., window.location.origin or validated pluginOrigin).",
         });
+      }
+    }
+  }
+
+  violations.push(...scanFrontendDataExchangeGates(frontendRoot, undefined, nextId));
+
+  return violations;
+}
+
+const FE038_WINDOW_OPEN_RE = /(?:globalThis\s*\.\s*)?window\s*\??\.\s*open\s*\(/g;
+const FE038_API_DOWNLOAD_PATH_RE = /(?:\/api\/|\/v1\/)/;
+const FE038_RAW_FETCH_RE = /(?<![.\w$])(?:(?:window|globalThis)\s*\.\s*)?fetch\s*\(/g;
+const FE038_AUTH_BFF_TARGET_RE = /^["'`]\/api\/auth\/[^"'`]*["'`]$/;
+const FE038_BINARY_RESPONSE_RE = /\.(?:blob|arrayBuffer)\s*\(/;
+const FE038_CREATE_OBJECT_URL_RE = /\bURL\s*\.\s*createObjectURL\s*\(/g;
+const FE038_SPREADSHEET_ML_RE = /schemas-microsoft-com:office:spreadsheet/i;
+
+const FE038_ALLOWED_OBJECT_URL_REL_PATHS = new Set([
+  "core/common/file-download.ts",
+  "core/ui/image-upload-field.tsx",
+]);
+const FE038_ALLOWED_OBJECT_URL_BASENAMES = new Set([
+  "image-upload-field.tsx",
+  "useAvatarViewModel.ts",
+]);
+
+function extractJsCallArgs(source: string, openParenIdx: number): string {
+  if (source[openParenIdx] !== "(") return "";
+  let depth = 0;
+  let i = openParenIdx;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < source.length) {
+        if (source[i] === "\\" && i + 1 < source.length) {
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return source.slice(openParenIdx + 1, i);
+    }
+    i++;
+  }
+  return source.slice(openParenIdx + 1);
+}
+
+/**
+ * Scans `SCRIPE-Frontend/src` for FE-038 Data Exchange & Download Hygiene violations:
+ * - `window.open(` targeting `/api/` or `/v1/` downloads
+ * - raw `fetch(` calls inside `src/modules/`
+ * - `URL.createObjectURL(` outside `src/core/common/file-download.ts` (allowing `image-upload-field.tsx` / `useAvatarViewModel.ts`)
+ * - legacy SpreadsheetML `.xls` XML builders (`schemas-microsoft-com:office:spreadsheet`)
+ */
+export function scanFrontendDataExchangeGates(
+  frontendRoot: string,
+  opts?: { modules?: string[]; exclude?: string[] },
+  nextId: (prefix: string) => string = (() => {
+    let seq = 0;
+    return (prefix: string) => `${prefix}-DX-${++seq}`;
+  })()
+): Violation[] {
+  const violations: Violation[] = [];
+  const srcDir = join(frontendRoot, "src");
+  if (!existsSync(srcDir)) return violations;
+
+  const skip = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git", "__tests__"]);
+  const srcFiles = walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
+    (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
+  );
+  const normSrcDir = resolve(srcDir).replace(/\\/g, "/");
+
+  for (const file of srcFiles) {
+    const normFile = resolve(file).replace(/\\/g, "/");
+    const rel = normFile.startsWith(`${normSrcDir}/`)
+      ? normFile.slice(normSrcDir.length + 1)
+      : relative(srcDir, file).replace(/\\/g, "/");
+    const topSegment = rel.split("/")[0] || "frontend";
+
+    if (opts?.modules?.length && !opts.modules.some((m) => rel.toLowerCase().includes(m.toLowerCase()))) {
+      continue;
+    }
+    if (opts?.exclude?.some((e) => topSegment.toLowerCase().includes(e.toLowerCase()))) {
+      continue;
+    }
+
+    const raw = readFileSync(file, "utf-8");
+    const hasWindowOpen = raw.includes("window") && raw.includes("open(");
+    const hasFetch = raw.includes("fetch(") || /\bfetch\s*\(/.test(raw);
+    const hasCreateObjectUrl = raw.includes("createObjectURL");
+    const hasSpreadsheetMl = raw.toLowerCase().includes("schemas-microsoft-com:office:spreadsheet");
+
+    if (!hasWindowOpen && !hasFetch && !hasCreateObjectUrl && !hasSpreadsheetMl) {
+      continue;
+    }
+    if (hasArchException(raw)) continue;
+
+    const rawLines = raw.split(/\r?\n/);
+    const commentStripped = stripTsComments(raw);
+    const commentLines = commentStripped.split(/\r?\n/);
+    const moduleMatch = rel.match(/^modules\/([^/]+)/);
+    const moduleLabel = moduleMatch ? moduleMatch[1] : topSegment === "core" ? "Core" : "Frontend";
+
+    // 1. window.open targeting /api/ or /v1/
+    if (hasWindowOpen) {
+      FE038_WINDOW_OPEN_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = FE038_WINDOW_OPEN_RE.exec(commentStripped)) !== null) {
+        const openIdx = commentStripped.indexOf("(", m.index);
+        const argsText = extractJsCallArgs(commentStripped, openIdx);
+        const lineNum = commentStripped.slice(0, m.index).split("\n").length;
+        if (hasArchException(raw, lineNum, lineNum)) continue;
+
+        let targetsApiDownload = FE038_API_DOWNLOAD_PATH_RE.test(argsText);
+        if (!targetsApiDownload) {
+          const firstArg = argsText.split(",")[0]?.trim() ?? "";
+          if (/^[A-Za-z_$][\w$]*$/.test(firstArg)) {
+            const prevWindow = commentLines
+              .slice(Math.max(0, lineNum - 9), lineNum - 1)
+              .join("\n");
+            const varAssignRe = new RegExp(`\\b${firstArg}\\s*=\\s*[^;\\n]*(?:\\/api\\/|\\/v1\\/)`);
+            if (varAssignRe.test(prevWindow)) {
+              targetsApiDownload = true;
+            }
+          }
+        }
+
+        if (targetsApiDownload) {
+          violations.push({
+            id: nextId("FE038"),
+            severity: "critical",
+            module: moduleLabel,
+            rule: "FE-038: Data Exchange & Download Hygiene",
+            message: `Unauthenticated window.open(...) targets an API/v1 download endpoint in ${basename(file)}.`,
+            file,
+            line: lineNum,
+            actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+            expected: "Authenticated download via @core/common/file-download (downloadBlobFile / downloadViaApiService)",
+            fix: "Replace window.open('/api/...') or window.open('/v1/...') with authenticated Blob download via @core/common/file-download.",
+          });
+        }
+      }
+    }
+
+    // 2. SpreadsheetML .xls XML builders
+    if (hasSpreadsheetMl) {
+      for (let i = 0; i < commentLines.length; i++) {
+        const lineNum = i + 1;
+        if (hasArchException(raw, lineNum, lineNum)) continue;
+        if (FE038_SPREADSHEET_ML_RE.test(commentLines[i])) {
+          violations.push({
+            id: nextId("FE038"),
+            severity: "critical",
+            module: moduleLabel,
+            rule: "FE-038: Data Exchange & Download Hygiene",
+            message: `Legacy SpreadsheetML (.xls XML) builder detected in ${basename(file)}. Client-side XML spreadsheet generation is prohibited.`,
+            file,
+            line: lineNum,
+            actual: (rawLines[i] ?? commentLines[i]).trim(),
+            expected: "Server-side governed XLSX/PDF/CSV generation via DataTransfer / ReportExportDialog",
+            fix: "Remove SpreadsheetML XML construction and delegate workbook generation to backend DataTransfer / Reporting APIs.",
+          });
+        }
+      }
+    }
+
+    // 3 & 4. Raw fetch() in src/modules/ & URL.createObjectURL() outside allowed files
+    const isInModules = rel.startsWith("modules/");
+    const relLower = rel.toLowerCase();
+    const base = basename(file);
+    const isObjectUrlAllowed =
+      FE038_ALLOWED_OBJECT_URL_REL_PATHS.has(relLower) ||
+      FE038_ALLOWED_OBJECT_URL_BASENAMES.has(base);
+
+    if ((isInModules && hasFetch) || (!isObjectUrlAllowed && hasCreateObjectUrl)) {
+      const codeStripped = stripTypeScriptCommentsAndStrings(raw);
+
+      if (isInModules && hasFetch) {
+        FE038_RAW_FETCH_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = FE038_RAW_FETCH_RE.exec(codeStripped)) !== null) {
+          const lineNum = codeStripped.slice(0, m.index).split("\n").length;
+          if (hasArchException(raw, lineNum, lineNum)) continue;
+          const openIdx = codeStripped.indexOf("(", m.index);
+          const argsText = extractJsCallArgs(commentStripped, openIdx);
+          const firstArg = argsText.split(",")[0]?.trim() ?? "";
+          const afterWindow = commentLines.slice(Math.max(0, lineNum - 1), lineNum + 8).join("\n");
+          if (FE038_AUTH_BFF_TARGET_RE.test(firstArg) && !FE038_BINARY_RESPONSE_RE.test(afterWindow)) {
+            continue;
+          }
+          violations.push({
+            id: nextId("FE038"),
+            severity: "critical",
+            module: moduleLabel,
+            rule: "FE-038: Data Exchange & Download Hygiene",
+            message: `Raw fetch(...) call in src/modules/ (${basename(file)}) bypasses ApiService auth/CSRF/download hygiene.`,
+            file,
+            line: lineNum,
+            actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+            expected: "Injected IApiService / IPublicApiService or @core/services/* / @core/common/file-download",
+            fix: "Route HTTP and file-download calls through Service/Repository using IApiService or @core/common/file-download.",
+          });
+        }
+      }
+
+      if (!isObjectUrlAllowed && hasCreateObjectUrl) {
+        FE038_CREATE_OBJECT_URL_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = FE038_CREATE_OBJECT_URL_RE.exec(codeStripped)) !== null) {
+          const lineNum = codeStripped.slice(0, m.index).split("\n").length;
+          if (hasArchException(raw, lineNum, lineNum)) continue;
+          violations.push({
+            id: nextId("FE038"),
+            severity: "critical",
+            module: moduleLabel,
+            rule: "FE-038: Data Exchange & Download Hygiene",
+            message: `Direct URL.createObjectURL(...) outside src/core/common/file-download.ts in ${basename(file)}.`,
+            file,
+            line: lineNum,
+            actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+            expected: "Centralized downloadBlobFile(...) in @core/common/file-download",
+            fix: "Use downloadBlobFile() from @core/common/file-download instead of calling URL.createObjectURL directly.",
+          });
+        }
       }
     }
   }
