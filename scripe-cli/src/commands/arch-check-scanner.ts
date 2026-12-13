@@ -750,13 +750,26 @@ export function scanFrontendFeature(
     }
   }
 
-  // View->Data
-  for (const hit of scanFilesForImport("presentation/views", /import.*(?:\/src\/data\/|\/data\/(?:services|repositories|models|mappers)\/|\/services\/|\/repositories\/)/)) {
+  const featureDataDirNorm = resolve(join(srcPath, "data")).replace(/\\/g, "/");
+  const isDirectDataLayerHit = (hit: { file: string; text: string }): boolean => {
+    if (/import.*(?:\/src\/data\/|\/data\/(?:services|repositories|models|mappers)\/|\/services\/|\/repositories\/)/.test(hit.text)) {
+      return true;
+    }
+    const relSpec = /\bfrom\s+["'](\.[^"']+)["']/.exec(hit.text)?.[1];
+    if (!relSpec) return false;
+    const resolvedTarget = resolve(dirname(hit.file), relSpec).replace(/\\/g, "/");
+    return resolvedTarget === featureDataDirNorm || resolvedTarget.startsWith(`${featureDataDirNorm}/`);
+  };
+
+  // View->Data (also catches relative ../../data/<file> imports resolving into the feature's data/ directory while excluding presentation static data & domain/models)
+  for (const hit of scanFilesForImport("presentation/views", /import.*(?:\/src\/data\/|\/data\/|\/services\/|\/repositories\/)/)) {
+    if (!isDirectDataLayerHit(hit)) continue;
     violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-012: View→Data", message: "View directly imports from data layer", file: hit.file, line: hit.line, actual: hit.text, fix: "Views should only use viewmodel hooks, not data layer directly" });
   }
 
   // Component->Data (Dialogs and custom components checks!)
-  for (const hit of scanFilesForImport("presentation/components", /import.*(?:\/src\/data\/|\/data\/(?:services|repositories|models|mappers)\/|\/services\/|\/repositories\/)/)) {
+  for (const hit of scanFilesForImport("presentation/components", /import.*(?:\/src\/data\/|\/data\/|\/services\/|\/repositories\/)/)) {
+    if (!isDirectDataLayerHit(hit)) continue;
     violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-012: Component→Data", message: "Component directly imports from data layer", file: hit.file, line: hit.line, actual: hit.text, fix: "Components should receive data through props or ViewModels, and never perform direct data fetching" });
   }
 
@@ -2197,8 +2210,8 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   const checkCsprojCrossReferences = (csprojPath: string, projectName: string) => {
     if (!existsSync(csprojPath)) return;
-    const content = readFileSync(csprojPath, "utf-8");
-    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*"([^"]+)"[^>]*\/?>/gi)];
+    const content = stripXmlCommentsPreserveLines(readFileSync(csprojPath, "utf-8"));
+    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["'][^>]*\/?>/gi)];
     for (const ref of refs) {
       const refPath = ref[1].replace(/\\/g, "/");
       const targetAbs = resolve(dirname(csprojPath), refPath);
@@ -2919,10 +2932,11 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   // BE-008: Application must not reference Infrastructure or other modules
   const appCsproj = join(application, `${moduleName}.Application.csproj`);
   if (existsSync(appCsproj)) {
-    const content = readFileSync(appCsproj, "utf-8");
-    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*"([^"]+)"[^>]*\/?>/gi)].map(r => r[1].replace(/\\/g, "/"));
-    if (refs.some(r => r.includes(`${moduleName}.Infrastructure`) || r.includes("Infrastructure.csproj"))) {
-      violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-008: Dependency Direction", message: "Application references Infrastructure (violates Clean Architecture)", file: appCsproj, fix: "Remove Infrastructure project reference from Application.csproj" });
+    const content = stripXmlCommentsPreserveLines(readFileSync(appCsproj, "utf-8"));
+    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["'][^>]*\/?>/gi)].map(r => r[1].replace(/\\/g, "/"));
+    const infraRef = refs.find(r => r.includes(`${moduleName}.Infrastructure`) || r.includes("Infrastructure.csproj"));
+    if (infraRef) {
+      violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-008: Dependency Direction", message: "Application references Infrastructure (violates Clean Architecture)", file: appCsproj, actual: infraRef, fix: "Remove Infrastructure project reference from Application.csproj" });
     }
     for (const refPath of refs) {
       const targetAbs = resolve(dirname(appCsproj), refPath);
@@ -2940,8 +2954,8 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   // BE-009: Domain isolation
   const domainCsproj = join(domain, `${moduleName}.Domain.csproj`);
   if (existsSync(domainCsproj)) {
-    const content = readFileSync(domainCsproj, "utf-8");
-    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*"([^"]+)"[^>]*\/?>/gi)].map(r => r[1].replace(/\\/g, "/"));
+    const content = stripXmlCommentsPreserveLines(readFileSync(domainCsproj, "utf-8"));
+    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["'][^>]*\/?>/gi)].map(r => r[1].replace(/\\/g, "/"));
     const violatesDomainIsolation = refs.some((refPath) => {
       const targetAbs = resolve(dirname(domainCsproj), refPath);
       const relToModules = relative(modulesDir, targetAbs).replace(/\\/g, "/");
@@ -3606,7 +3620,8 @@ export function scanMobileApp(mobileRoot: string): Violation[] {
         const dartImportRe = /(?:^|\n)\s*import\s+['"]([^'"]*(?:\/data\/|\/models\/|\/datasources\/)[^'"]*)['"]/g;
         let dartMatch: RegExpExecArray | null;
         while ((dartMatch = dartImportRe.exec(strippedDart)) !== null) {
-          const offset = dartMatch.index + (dartMatch[0].startsWith("\n") ? 1 : 0);
+          const importIdx = dartMatch[0].indexOf("import");
+          const offset = dartMatch.index + (importIdx >= 0 ? importIdx : 0);
           const lineNum = strippedDart.slice(0, offset).split("\n").length;
           violations.push({
             id: vid(),
@@ -4338,7 +4353,7 @@ function skipBalancedDelimiters(src: string, start: number, openCh: string, clos
   return src.length;
 }
 
-function stripXmlCommentsPreserveLines(xml: string): string {
+export function stripXmlCommentsPreserveLines(xml: string): string {
   return xml.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
 }
 

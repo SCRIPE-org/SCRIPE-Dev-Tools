@@ -12,6 +12,7 @@ import {
   hasArchException,
   stripTsComments,
   stripTypeScriptCommentsAndStrings,
+  stripXmlCommentsPreserveLines,
 } from "./arch-check-scanner.js";
 
 function walkFiles(dir: string, exts: string[], skipDirs: Set<string>, out: string[] = []): string[] {
@@ -1024,9 +1025,9 @@ export function scanBackendModularMonolithBoundaries(
 
       // Cycle graph edges & dependency direction checks from csproj ProjectReferences
       for (const csproj of walkFiles(modRoot, [".csproj"], skip)) {
-        const xml = readFileSync(csproj, "utf-8");
+        const xml = stripXmlCommentsPreserveLines(readFileSync(csproj, "utf-8"));
         const isAppCsproj = basename(csproj).toLowerCase() === `${modName.toLowerCase()}.application.csproj`;
-        for (const m of xml.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*"([^"]+)"[^>]*\/?>/gi)) {
+        for (const m of xml.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["'][^>]*\/?>/gi)) {
           const refNorm = m[1].replace(/\\/g, "/");
           const targetAbs = resolve(dirname(csproj), refNorm);
           const relToModules = relative(modulesDir, targetAbs).replace(/\\/g, "/");
@@ -1067,8 +1068,8 @@ export function scanBackendModularMonolithBoundaries(
       // BE-051: Application EF Core dependency ceiling
       const appCsproj = join(modRoot, `${modName}.Application`, `${modName}.Application.csproj`);
       if (existsSync(appCsproj) && !BE051_APPROVED_EF_APPLICATION_MODULES.has(modName)) {
-        const xml = readFileSync(appCsproj, "utf-8");
-        if (/PackageReference\s+Include="Microsoft\.EntityFrameworkCore(?:\.[^"]+)?"/.test(xml)) {
+        const xml = stripXmlCommentsPreserveLines(readFileSync(appCsproj, "utf-8"));
+        if (/<PackageReference\b[^>]*\bInclude\s*=\s*["']Microsoft\.EntityFrameworkCore(?:\.[^"']+)?["'][^>]*\/?>/i.test(xml)) {
           violations.push({
             id: nextId("BE051"),
             severity: "critical",
@@ -1424,6 +1425,102 @@ const FE039_ALLOWED_CORE_MODULE_REFS = new Set([
  * - FE-040: `core/ui/` must never call `getModuleApiService`, `IApiService`, or `apiService` directly
  * - FE-041: `core/crud/hooks/` queries must scope TanStack Query keys by current tenant ID
  */
+/**
+ * Blanks out quoted/template literal bodies while preserving newlines (and backticks/quotes)
+ * so import regexes never treat template-literal example code as runtime ES imports.
+ */
+function stripTemplateLiteralsPreserveLines(source: string): string {
+  if (!source.includes("`")) return source;
+  const out: string[] = [];
+  let i = 0;
+  let quote: "'" | '"' | "`" | null = null;
+  while (i < source.length) {
+    const ch = source[i];
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < source.length) {
+        if (quote === "`") {
+          out.push(" ", source[i + 1] === "\n" ? "\n" : " ");
+        } else {
+          out.push(ch, source[i + 1]);
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        out.push(ch);
+        quote = null;
+        i++;
+        continue;
+      }
+      if (quote === "`") {
+        out.push(ch === "\n" ? "\n" : " ");
+      } else {
+        out.push(ch);
+      }
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+    }
+    out.push(ch);
+    i++;
+  }
+  return out.join("");
+}
+
+/**
+ * Strips contents of `'...'`, `"..."`, and backtick literals while preserving newlines
+ * so identifier checks (e.g. FE-041 tenantId) cannot match constant string keys like `"tenantId"`.
+ */
+function stripQuotedStringLiterals(source: string): string {
+  const out: string[] = [];
+  let i = 0;
+  let quote: "'" | '"' | "`" | null = null;
+  while (i < source.length) {
+    const ch = source[i];
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < source.length) {
+        out.push(" ", source[i + 1] === "\n" ? "\n" : " ");
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        out.push(ch);
+        quote = null;
+        i++;
+        continue;
+      }
+      out.push(ch === "\n" ? "\n" : " ");
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+    }
+    out.push(ch);
+    i++;
+  }
+  return out.join("");
+}
+
+function advancePastStringLiteral(source: string, startIdx: number): number {
+  const quote = source[startIdx];
+  let i = startIdx + 1;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return i + 1;
+    }
+    i++;
+  }
+  return source.length;
+}
+
 export function scanFrontendCoreBoundaryGates(
   frontendRoot: string,
   nextId: (prefix: string) => string = (() => {
@@ -1452,15 +1549,16 @@ export function scanFrontendCoreBoundaryGates(
     const raw = readFileSync(file, "utf-8");
     if (hasArchException(raw)) continue;
     const stripped = stripTsComments(raw);
+    const strippedImports = stripTemplateLiteralsPreserveLines(stripped);
     const rawLines = raw.split(/\r?\n/);
 
     // FE-039: Core -> Module static runtime import guard
     if (!FE039_ALLOWED_CORE_MODULE_REFS.has(rel)) {
       staticValueImportRe.lastIndex = 0;
       let m: RegExpExecArray | null;
-      while ((m = staticValueImportRe.exec(stripped)) !== null) {
+      while ((m = staticValueImportRe.exec(strippedImports)) !== null) {
         const offset = m.index + (m[0].startsWith("\n") ? 1 : 0);
-        const lineNum = stripped.slice(0, offset).split("\n").length;
+        const lineNum = strippedImports.slice(0, offset).split("\n").length;
         if (hasArchException(raw, lineNum, lineNum)) continue;
         violations.push({
           id: nextId("FE039"),
@@ -1527,12 +1625,16 @@ export function scanFrontendCoreBoundaryGates(
         }
         if (stripped[cursor] !== "(") continue;
 
-        // Extract balanced (...) call arguments
+        // Extract balanced (...) call arguments, skipping string/template literals
         const argStart = cursor + 1;
         let parenDepth = 0;
         let argEnd = argStart;
         while (cursor < stripped.length) {
           const ch = stripped[cursor];
+          if (ch === "'" || ch === '"' || ch === "`") {
+            cursor = advancePastStringLiteral(stripped, cursor);
+            continue;
+          }
           if (ch === "(") parenDepth++;
           else if (ch === ")") {
             parenDepth--;
@@ -1546,12 +1648,17 @@ export function scanFrontendCoreBoundaryGates(
         const argsText = stripped.slice(argStart, argEnd);
         const keyPropMatch = /\bqueryKey\s*:\s*/.exec(argsText);
         let keyScoped = false;
+        const tenantIdentRe = /\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope)\b/;
         if (keyPropMatch) {
           let kStart = keyPropMatch.index + keyPropMatch[0].length;
           let kEnd = kStart;
           let depth = 0;
           while (kEnd < argsText.length) {
             const ch = argsText[kEnd];
+            if (ch === "'" || ch === '"' || ch === "`") {
+              kEnd = advancePastStringLiteral(argsText, kEnd);
+              continue;
+            }
             if (ch === "[" || ch === "(" || ch === "{") depth++;
             else if (ch === "]" || ch === ")" || ch === "}") {
               if (depth === 0) break;
@@ -1562,12 +1669,13 @@ export function scanFrontendCoreBoundaryGates(
             kEnd++;
           }
           const keyExpr = argsText.slice(kStart, kEnd).trim();
-          if (/\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope)\b/.test(keyExpr)) {
+          const keyExprNoStrings = stripQuotedStringLiterals(keyExpr);
+          if (tenantIdentRe.test(keyExprNoStrings)) {
             keyScoped = true;
           } else if (/^[A-Za-z_$][\w$]*$/.test(keyExpr)) {
             const declRe = new RegExp(`\\b(?:const|let|var)\\s+${keyExpr}\\b[^=]*=([\\s\\S]*?)(?:;|$)`);
             const declMatch = declRe.exec(stripped);
-            if (declMatch && /\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope)\b/.test(declMatch[1])) {
+            if (declMatch && tenantIdentRe.test(stripQuotedStringLiterals(declMatch[1]))) {
               keyScoped = true;
             }
           }

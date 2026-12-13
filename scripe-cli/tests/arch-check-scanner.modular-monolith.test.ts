@@ -367,4 +367,104 @@ describe("arch-check Modular Monolith & Hardening Regression Suite", () => {
     expect(mobViolations.filter((v) => v.file?.includes("multiline_view.dart"))).toHaveLength(1);
     expect(mobViolations.filter((v) => v.file?.includes("comment_only_view.dart"))).toHaveLength(0);
   });
+
+  it("CodeRabbit Round-2: strips XML comments, ignores template literals, parses string parens/keys in FE-041, aligns BE-008 identity, keeps exact MO-004 line, and enforces direct FE-012 data imports", () => {
+    const backendRoot = join(root, "backend-cr2");
+    const modulesDir = join(backendRoot, "src", "Modules");
+
+    // 1. Commented-out cross-module ProjectReference and PackageReference must NOT trigger BE-008/BE-021/BE-051
+    scaffoldBackendModule(modulesDir, "Alpha", {
+      applicationXml: `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
+        <!-- <ProjectReference Include="../../../Modules/Beta/Beta.Domain/Beta.Domain.csproj" /> -->
+        <!-- <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.15" /> -->
+      </ItemGroup></Project>`,
+    });
+    // 2. Single-quoted attribute-reordered PackageReference triggers BE-051; Infra ref deduplicates cleanly in BE-008
+    scaffoldBackendModule(modulesDir, "Beta", {
+      applicationXml: `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
+        <ProjectReference Include='../Beta.Infrastructure/Beta.Infrastructure.csproj' />
+        <PackageReference Version="10.0.15" Include='Microsoft.EntityFrameworkCore.SqlServer' />
+      </ItemGroup></Project>`,
+    });
+
+    const alphaModViolations = scanBackendModule(modulesDir, "Alpha", "deep", root);
+    expect(alphaModViolations.some((v) => v.rule.startsWith("BE-008") || v.rule.startsWith("BE-021"))).toBe(false);
+
+    const mmViolations = scanBackendModularMonolithBoundaries(backendRoot);
+    expect(mmViolations.some((v) => v.module === "Alpha" && v.rule.startsWith("BE-008"))).toBe(false);
+    expect(mmViolations.some((v) => v.module === "Alpha" && v.rule.startsWith("BE-051"))).toBe(false);
+    expect(mmViolations.some((v) => v.module === "Beta" && v.rule.startsWith("BE-051"))).toBe(true);
+
+    const betaModDirViolation = scanBackendModule(modulesDir, "Beta", "deep", root).find(
+      (v) => v.rule === "BE-008: Dependency Direction"
+    );
+    const betaMmDirViolation = mmViolations.find(
+      (v) => v.module === "Beta" && v.rule === "BE-008: Dependency Direction"
+    );
+    expect(betaModDirViolation?.actual).toBe("../Beta.Infrastructure/Beta.Infrastructure.csproj");
+    expect(betaMmDirViolation?.actual).toBe(betaModDirViolation?.actual);
+
+    // 3. Frontend: FE-039 template literal ignored; FE-041 string ")" & string-literal "tenantId"; FE-012 same-feature ../../data/client
+    const feRoot = join(root, "frontend-cr2");
+    const coreDir = join(feRoot, "src", "core");
+    mkdirSync(join(coreDir, "docs"), { recursive: true });
+    mkdirSync(join(coreDir, "crud", "hooks"), { recursive: true });
+
+    writeFileSync(
+      join(coreDir, "docs", "snippet.ts"),
+      "export const docExample = `\nimport { crmContainer } from \"@modules/crm/di\";\n`;\n",
+      "utf-8"
+    );
+    writeFileSync(
+      join(coreDir, "crud", "hooks", "useParensInFn.ts"),
+      `import { useQuery } from "@tanstack/react-query";
+function load(_s: string) { return Promise.resolve([]); }
+export function useParensInFn(tenantId: string) {
+  return useQuery({ queryFn: () => load(")"), queryKey: ["items", tenantId] });
+}
+`,
+      "utf-8"
+    );
+    writeFileSync(
+      join(coreDir, "crud", "hooks", "useStringLiteralTenantKey.ts"),
+      `import { useQuery } from "@tanstack/react-query";
+export function useStringLiteralTenantKey() {
+  return useQuery({ queryKey: ["tenantId", "items"], queryFn: async () => [] });
+}
+`,
+      "utf-8"
+    );
+
+    const feCoreViolations = scanFrontendCoreBoundaryGates(feRoot);
+    expect(feCoreViolations.some((v) => v.rule.startsWith("FE-039") && v.file?.includes("snippet.ts"))).toBe(false);
+    expect(feCoreViolations.some((v) => v.rule.startsWith("FE-041") && v.file?.includes("useParensInFn.ts"))).toBe(false);
+    expect(feCoreViolations.some((v) => v.rule.startsWith("FE-041") && v.file?.includes("useStringLiteralTenantKey.ts"))).toBe(true);
+
+    // FE-012 direct ../../data/<client> from presentation/views
+    const crmDir = join(feRoot, "src", "modules", "crm");
+    const leadsSrc = join(crmDir, "leads", "src");
+    mkdirSync(join(leadsSrc, "presentation", "views"), { recursive: true });
+    mkdirSync(join(leadsSrc, "data"), { recursive: true });
+    writeFileSync(join(crmDir, "di.ts"), "export const crmContainer = {};\n", "utf-8");
+    writeFileSync(
+      join(leadsSrc, "presentation", "views", "DirectDataView.tsx"),
+      `import { leadsHttpClient } from "../../data/leadsHttpClient";\nexport function DirectDataView() { void leadsHttpClient; return null; }\n`,
+      "utf-8"
+    );
+    const leadsViolations = scanFrontendFeature(leadsSrc, "leads", "crm", "deep", crmDir);
+    expect(leadsViolations.some((v) => v.rule === "FE-012: View→Data" && v.file?.includes("DirectDataView.tsx"))).toBe(true);
+
+    // 4. MO-004 exact line calculation across multiple blank lines
+    const mobileRoot = join(root, "mobile-cr2");
+    const presDir = join(mobileRoot, "lib", "features", "auth", "presentation", "views");
+    mkdirSync(presDir, { recursive: true });
+    writeFileSync(
+      join(presDir, "blank_lines_view.dart"),
+      `\n\nimport '../data/model.dart';\nclass BlankLinesView {}\n`,
+      "utf-8"
+    );
+    const mobViolations = scanMobileApp(mobileRoot);
+    const hit = mobViolations.find((v) => v.file?.includes("blank_lines_view.dart"));
+    expect(hit?.line).toBe(3);
+  });
 });
