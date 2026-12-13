@@ -29,9 +29,12 @@ import {
   scanBackendNamingGovernance,
   type Violation,
 } from "./arch-check-scanner.js";
-import { scanBackendSecurityGates } from "./arch-check-security-rules.js";
+import {
+  scanBackendModularMonolithBoundaries,
+  scanBackendSecurityGates,
+} from "./arch-check-security-rules.js";
 
-export const CHECK_ARCH_RULES = ["BE-036", "BE-043", "BE-044", "BE-045"] as const;
+export const CHECK_ARCH_RULES = ["BE-008", "BE-036", "BE-043", "BE-044", "BE-045", "BE-050", "BE-051"] as const;
 
 export interface BackendArchGateResult {
   ok: boolean;
@@ -83,6 +86,12 @@ export function runBackendArchSecurityGate(
   if (ruleSet.has("BE-044") || ruleSet.has("BE-045")) {
     violations.push(
       ...scanBackendSecurityGates(backendRoot).filter((v) =>
+        ruleSet.has(v.rule.split(":")[0])
+      )
+    );
+  } else if (ruleSet.has("BE-008") || ruleSet.has("BE-050") || ruleSet.has("BE-051")) {
+    violations.push(
+      ...scanBackendModularMonolithBoundaries(backendRoot).filter((v) =>
         ruleSet.has(v.rule.split(":")[0])
       )
     );

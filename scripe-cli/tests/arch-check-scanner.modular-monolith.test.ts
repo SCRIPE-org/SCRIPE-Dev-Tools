@@ -1,0 +1,255 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  scanBackendModule,
+  scanFrontendFeature,
+  scanMobileApp,
+} from "../src/commands/arch-check-scanner.js";
+import {
+  scanBackendModularMonolithBoundaries,
+  scanFrontendCoreBoundaryGates,
+} from "../src/commands/arch-check-security-rules.js";
+
+function scaffoldBackendModule(
+  modulesDir: string,
+  moduleName: string,
+  opts?: { applicationXml?: string; domainXml?: string }
+): {
+  modDir: string;
+  domain: string;
+  application: string;
+  infrastructure: string;
+} {
+  const modDir = join(modulesDir, moduleName);
+  const domain = join(modDir, `${moduleName}.Domain`);
+  const application = join(modDir, `${moduleName}.Application`);
+  const infrastructure = join(modDir, `${moduleName}.Infrastructure`);
+  mkdirSync(join(domain, "Entities"), { recursive: true });
+  mkdirSync(join(application, "Commands"), { recursive: true });
+  mkdirSync(join(application, "Queries"), { recursive: true });
+  mkdirSync(join(application, "DTOs"), { recursive: true });
+  mkdirSync(join(infrastructure, "Persistence", "Configurations"), { recursive: true });
+  mkdirSync(join(infrastructure, "BackgroundJobs"), { recursive: true });
+
+  writeFileSync(
+    join(domain, `${moduleName}.Domain.csproj`),
+    opts?.domainXml ?? `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>`,
+    "utf-8"
+  );
+  writeFileSync(
+    join(application, `${moduleName}.Application.csproj`),
+    opts?.applicationXml ?? `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>`,
+    "utf-8"
+  );
+  writeFileSync(
+    join(infrastructure, `${moduleName}.Infrastructure.csproj`),
+    `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>`,
+    "utf-8"
+  );
+  writeFileSync(join(application, "DTOs", "SampleDto.cs"), "namespace Sample; public record SampleDto(Guid Id);\n", "utf-8");
+
+  return { modDir, domain, application, infrastructure };
+}
+
+describe("arch-check Modular Monolith & Hardening Regression Suite", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "scripe-arch-mm-"));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("BE-001 & BE-002 & BE-022: catches extra module csproj, ignores secondary partial entities, and accepts AddAutoJob<T>()", () => {
+    const backendRoot = join(root, "backend");
+    const modulesDir = join(backendRoot, "src", "Modules");
+    const { modDir, domain, infrastructure } = scaffoldBackendModule(modulesDir, "Venue");
+
+    // Extra forbidden 4th project
+    writeFileSync(join(modDir, "Venue.SharedKernel.csproj"), "<Project />", "utf-8");
+
+    // Partial entity split across two files
+    writeFileSync(
+      join(domain, "Entities", "Court.cs"),
+      "namespace Venue.Domain.Entities;\npublic partial class Court : AuditableEntity {\n  public string Name { get; set; } = string.Empty;\n}\n",
+      "utf-8"
+    );
+    writeFileSync(
+      join(domain, "Entities", "Court.Audit.cs"),
+      "namespace Venue.Domain.Entities;\npublic partial class Court {\n  public int MaintenanceCount { get; set; }\n}\n",
+      "utf-8"
+    );
+
+    // AddAutoJob<T>() registration vs unregistered job
+    writeFileSync(
+      join(infrastructure, "BackgroundJobs", "SyncCourtsJob.cs"),
+      "public class SyncCourtsJob : IAutoRegisteredJob {}\n",
+      "utf-8"
+    );
+    writeFileSync(
+      join(infrastructure, "BackgroundJobs", "OrphanJob.cs"),
+      "public class OrphanJob : IAutoRegisteredJob {}\n",
+      "utf-8"
+    );
+    writeFileSync(
+      join(infrastructure, "DependencyInjection.cs"),
+      "public static class DependencyInjection { public static void Add() { services.AddAutoJob<SyncCourtsJob>(); } }\n",
+      "utf-8"
+    );
+
+    const violations = scanBackendModule(modulesDir, "Venue", "deep", root);
+    expect(violations.some((v) => v.rule.startsWith("BE-001") && v.message.includes("Venue.SharedKernel.csproj"))).toBe(true);
+    expect(violations.filter((v) => v.rule.startsWith("BE-002"))).toHaveLength(0);
+    expect(violations.some((v) => v.rule.startsWith("BE-022") && v.message.includes("SyncCourtsJob"))).toBe(false);
+    expect(violations.some((v) => v.rule.startsWith("BE-022") && v.message.includes("OrphanJob"))).toBe(true);
+  });
+
+  it("BE-007 & BE-008 & BE-050 & BE-051: catches primary-ctor host controller leaks, cycles, handler IServiceProvider, and non-exempt Application EF Core", () => {
+    const backendRoot = join(root, "backend");
+    const modulesDir = join(backendRoot, "src", "Modules");
+
+    // Cycle: Alpha.Application -> Beta.Domain, Beta.Application -> Alpha.Domain + EF Core
+    scaffoldBackendModule(modulesDir, "Alpha", {
+      applicationXml: `<Project><ItemGroup><ProjectReference Include="../../Modules/Beta/Beta.Domain/Beta.Domain.csproj" /></ItemGroup></Project>`,
+    });
+    scaffoldBackendModule(modulesDir, "Beta", {
+      applicationXml: `<Project><ItemGroup>
+        <ProjectReference Include="../../Modules/Alpha/Alpha.Domain/Alpha.Domain.csproj" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.14" />
+      </ItemGroup></Project>`,
+    });
+    // Tracked exception module Finance should be allowed for EF Core
+    scaffoldBackendModule(modulesDir, "Finance", {
+      applicationXml: `<Project><ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.14" /></ItemGroup></Project>`,
+    });
+
+    // Handler using IServiceProvider service locator
+    writeFileSync(
+      join(modulesDir, "Alpha", "Alpha.Application", "Commands", "DoWorkCommandHandler.cs"),
+      `public sealed class DoWorkCommandHandler(IServiceProvider sp) { }\n`,
+      "utf-8"
+    );
+
+    // Unmapped host controller directory (e.g. System/) with primary ctor repository injection
+    const sysControllers = join(backendRoot, "src", "Host", "API", "Controllers", "System");
+    mkdirSync(sysControllers, { recursive: true });
+    writeFileSync(
+      join(sysControllers, "SystemProbeController.cs"),
+      `public sealed class SystemProbeController(IOrderRepository repo) : ControllerBase {}\n`,
+      "utf-8"
+    );
+
+    const violations = scanBackendModularMonolithBoundaries(backendRoot);
+    expect(violations.some((v) => v.rule.startsWith("BE-008") && v.message.includes("->"))).toBe(true);
+    expect(violations.some((v) => v.rule.startsWith("BE-050") && v.file?.includes("DoWorkCommandHandler.cs"))).toBe(true);
+    expect(violations.some((v) => v.rule.startsWith("BE-051") && v.module === "Beta")).toBe(true);
+    expect(violations.some((v) => v.rule.startsWith("BE-051") && v.module === "Finance")).toBe(false);
+    expect(violations.some((v) => v.rule.startsWith("BE-007") && v.file?.includes("SystemProbeController.cs"))).toBe(true);
+  });
+
+  it("FE-011 & FE-012 & FE-018: recursively catches nested component data/DI/multiline @/modules cross-imports without static data FP", () => {
+    const feRoot = join(root, "frontend");
+    const crmMod = join(feRoot, "src", "modules", "crm");
+    const leadsSrc = join(crmMod, "leads", "src");
+    const nestedStudio = join(leadsSrc, "presentation", "components", "studio");
+    mkdirSync(nestedStudio, { recursive: true });
+    mkdirSync(join(leadsSrc, "domain", "entities"), { recursive: true });
+    mkdirSync(join(leadsSrc, "domain", "interfaces"), { recursive: true });
+    mkdirSync(join(leadsSrc, "data", "models"), { recursive: true });
+    mkdirSync(join(leadsSrc, "data", "mappers"), { recursive: true });
+    mkdirSync(join(leadsSrc, "data", "services"), { recursive: true });
+    mkdirSync(join(leadsSrc, "data", "repositories"), { recursive: true });
+    mkdirSync(join(leadsSrc, "presentation", "viewmodels"), { recursive: true });
+    mkdirSync(join(leadsSrc, "presentation", "views"), { recursive: true });
+    writeFileSync(join(crmMod, "di.ts"), "export const crmContainer = {};\n", "utf-8");
+    writeFileSync(join(crmMod, "index.ts"), "export {};\n", "utf-8");
+
+    // Forbidden nested component import of concrete data model + @/modules/venue cross-import + concrete sibling import vs shared/types barrels
+    writeFileSync(
+      join(nestedStudio, "NestedPanel.tsx"),
+      [
+        `import {`,
+        `  LeadDto,`,
+        `} from "../../../data/models/LeadDto";`,
+        `import { VenueCard } from "@/modules/venue/shared";`,
+        `import { COUNTRIES } from "../data/worldMapData";`,
+        `import { QuoteLine } from "../../domain/models/quote.types";`,
+        `import { CrmWorkflowDef } from "@modules/crm/workflows";`,
+        `import { SharedType } from "@modules/crm/types";`,
+        `import { SharedBadge } from "@modules/crm/shared";`,
+        `export function NestedPanel() { return null; }`,
+      ].join("\n"),
+      "utf-8"
+    );
+
+    const viewFile = join(leadsSrc, "presentation", "views", "LeadListView.tsx");
+    writeFileSync(
+      viewFile,
+      `import { LeadDialogsContainer } from "./LeadDialogsContainer";\nexport function LeadListView() { return null; }\n`,
+      "utf-8"
+    );
+
+    const violations = scanFrontendFeature(leadsSrc, "leads", "crm", "deep", crmMod);
+    expect(violations.some((v) => v.rule.startsWith("FE-012") && v.file?.includes("NestedPanel.tsx") && v.actual?.includes("data/models"))).toBe(true);
+    expect(violations.some((v) => v.rule.startsWith("FE-018") && v.file?.includes("NestedPanel.tsx") && v.actual?.includes("venue"))).toBe(true);
+    expect(violations.some((v) => v.rule.startsWith("FE-018") && v.actual?.includes('"@modules/crm/workflows"'))).toBe(true);
+    expect(violations.some((v) => v.rule.startsWith("FE-018") && (v.actual?.includes("@modules/crm/types") || v.actual?.includes("@modules/crm/shared")))).toBe(false);
+    expect(violations.some((v) => v.rule === "FE-018: View→DI" && v.file?.includes("LeadListView.tsx"))).toBe(false);
+    // Static UI data helper & domain/models must not trigger FE-012
+    expect(violations.filter((v) => v.rule.startsWith("FE-012") && (v.actual?.includes("worldMapData") || v.actual?.includes("domain/models")))).toHaveLength(0);
+  });
+
+  it("FE-039 & FE-040 & FE-041: catches Core->Module static runtime imports, core/ui API leaks, and unscoped CRUD query hooks", () => {
+    const feRoot = join(root, "frontend");
+    const coreDir = join(feRoot, "src", "core");
+    mkdirSync(join(coreDir, "hooks"), { recursive: true });
+    mkdirSync(join(coreDir, "ui"), { recursive: true });
+    mkdirSync(join(coreDir, "crud", "hooks"), { recursive: true });
+    mkdirSync(join(coreDir, "services"), { recursive: true });
+
+    writeFileSync(
+      join(coreDir, "hooks", "useBadCoreHook.ts"),
+      `import { crmContainer } from "@modules/crm/di";\nexport const x = crmContainer;\n`,
+      "utf-8"
+    );
+    writeFileSync(
+      join(coreDir, "services", "module-bridges.ts"),
+      `import type { ITenantRepository } from "@modules/identity/tenants";\nexport async function getRepo() { const { identityContainer } = await import("@modules/identity/di"); return identityContainer; }\n`,
+      "utf-8"
+    );
+    writeFileSync(
+      join(coreDir, "ui", "leaky-button.tsx"),
+      `import { getModuleApiService } from "@core/services/api-factory";\nexport const Leaky = () => { void getModuleApiService; return null; };\n`,
+      "utf-8"
+    );
+    writeFileSync(
+      join(coreDir, "crud", "hooks", "useUnscopedQuery.ts"),
+      `import { useQuery } from "@tanstack/react-query";\nexport function useUnscoped() { return useQuery({ queryKey: ["items"], queryFn: async () => [] }); }\n`,
+      "utf-8"
+    );
+
+    const violations = scanFrontendCoreBoundaryGates(feRoot);
+    expect(violations.some((v) => v.rule.startsWith("FE-039") && v.file?.includes("useBadCoreHook.ts"))).toBe(true);
+    expect(violations.some((v) => v.rule.startsWith("FE-039") && v.file?.includes("module-bridges.ts"))).toBe(false);
+    expect(violations.some((v) => v.rule.startsWith("FE-040") && v.file?.includes("leaky-button.tsx"))).toBe(true);
+    expect(violations.some((v) => v.rule.startsWith("FE-041") && v.file?.includes("useUnscopedQuery.ts"))).toBe(true);
+  });
+
+  it("MO-004: catches presentation -> data imports in Flutter mobile features", () => {
+    const mobileRoot = join(root, "mobile");
+    const presDir = join(mobileRoot, "lib", "features", "auth", "presentation", "views");
+    mkdirSync(presDir, { recursive: true });
+    writeFileSync(
+      join(presDir, "login_view.dart"),
+      `import 'package:coach_app/features/auth/data/models/login_dto.dart';\nclass LoginView {}\n`,
+      "utf-8"
+    );
+
+    const violations = scanMobileApp(mobileRoot);
+    expect(violations.some((v) => v.rule.startsWith("MO-004") && v.file?.includes("login_view.dart"))).toBe(true);
+  });
+});

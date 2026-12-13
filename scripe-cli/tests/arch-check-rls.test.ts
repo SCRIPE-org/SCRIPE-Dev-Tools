@@ -313,8 +313,8 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
     }
   });
 
-  it("wires BE-036, BE-043, BE-044, BE-045 into check.ts runBackendArchSecurityGate", () => {
-    expect([...CHECK_ARCH_RULES]).toEqual(["BE-036", "BE-043", "BE-044", "BE-045"]);
+  it("wires BE-008, BE-036, BE-043, BE-044, BE-045, BE-050, BE-051 into check.ts runBackendArchSecurityGate", () => {
+    expect([...CHECK_ARCH_RULES]).toEqual(["BE-008", "BE-036", "BE-043", "BE-044", "BE-045", "BE-050", "BE-051"]);
 
     const tmp = mkdtempSync(join(tmpdir(), "scripe-check-gate-"));
     try {

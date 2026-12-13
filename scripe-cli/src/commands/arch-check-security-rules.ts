@@ -984,6 +984,174 @@ export function scanBackendSecurityGates(backendRoot: string): Violation[] {
   }
 
   violations.push(...scanBackendDataExchangeControllerGates(backendRoot, nextId));
+  violations.push(...scanBackendModularMonolithBoundaries(backendRoot, nextId));
+
+  return violations;
+}
+
+const BE051_APPROVED_EF_APPLICATION_MODULES = new Set([
+  "CatalogPricing",
+  "CustomFields",
+  "Entitlements",
+  "Finance",
+]);
+
+/**
+ * Enforces Modular Monolith Clean Architecture boundaries across SCRIPE-Backend:
+ * - BE-008: Acyclic module project dependency graph
+ * - BE-050: Zero IServiceProvider service locator injection in Application handlers
+ * - BE-051: Application projects must not depend on Microsoft.EntityFrameworkCore (outside tracked exceptions)
+ * - BE-007 (Host unmapped controllers): Thin controller DI check across all Host/API/Controllers subdirs
+ */
+export function scanBackendModularMonolithBoundaries(
+  backendRoot: string,
+  nextId: (prefix: string) => string = (() => {
+    let seq = 0;
+    return (prefix: string) => `${prefix}-MM-${++seq}`;
+  })()
+): Violation[] {
+  const violations: Violation[] = [];
+  const skip = new Set(["bin", "obj", ".git", "Migrations", "node_modules"]);
+  const modulesDir = join(backendRoot, "src", "Modules");
+
+  if (existsSync(modulesDir)) {
+    const moduleAdj = new Map<string, Set<string>>();
+    for (const modEntry of readdirSync(modulesDir, { withFileTypes: true })) {
+      if (!modEntry.isDirectory()) continue;
+      const modName = modEntry.name;
+      const modRoot = join(modulesDir, modName);
+      if (!moduleAdj.has(modName)) moduleAdj.set(modName, new Set());
+
+      // Cycle graph edges from csproj ProjectReferences
+      for (const csproj of walkFiles(modRoot, [".csproj"], skip)) {
+        const xml = readFileSync(csproj, "utf-8");
+        for (const m of xml.matchAll(/ProjectReference\s+Include="([^"]+)"/g)) {
+          const refNorm = m[1].replace(/\\/g, "/");
+          const modRefMatch = refNorm.match(/\/Modules\/([^/]+)\//);
+          if (modRefMatch && modRefMatch[1] !== modName) {
+            moduleAdj.get(modName)!.add(modRefMatch[1]);
+          }
+        }
+      }
+
+      // BE-051: Application EF Core dependency ceiling
+      const appCsproj = join(modRoot, `${modName}.Application`, `${modName}.Application.csproj`);
+      if (existsSync(appCsproj) && !BE051_APPROVED_EF_APPLICATION_MODULES.has(modName)) {
+        const xml = readFileSync(appCsproj, "utf-8");
+        if (/PackageReference\s+Include="Microsoft\.EntityFrameworkCore(?:\.[^"]+)?"/.test(xml)) {
+          violations.push({
+            id: nextId("BE051"),
+            severity: "critical",
+            module: modName,
+            rule: "BE-051: Application EF Core Boundary",
+            message: `${modName}.Application.csproj references Microsoft.EntityFrameworkCore directly outside approved exceptions.`,
+            file: appCsproj,
+            expected: "Persistence-free Application layer using Domain repository/UoW abstractions",
+            fix: `Move EF Core queries/DbUpdateException handling into ${modName}.Infrastructure.`,
+          });
+        }
+      }
+
+      // BE-050: Handler IServiceProvider service-locator prohibition
+      const appDir = join(modRoot, `${modName}.Application`);
+      if (existsSync(appDir)) {
+        for (const csFile of walkFiles(appDir, [".cs"], skip)) {
+          if (!basename(csFile).includes("Handler")) continue;
+          const raw = readFileSync(csFile, "utf-8");
+          if (hasArchException(raw)) continue;
+          const stripped = stripCSharpComments(raw);
+          if (!stripped.includes("IServiceProvider")) continue;
+          const lines = stripped.split(/\r?\n/);
+          const rawLines = raw.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            const lineNum = i + 1;
+            if (hasArchException(raw, lineNum, lineNum)) continue;
+            if (/\bIServiceProvider\b/.test(lines[i])) {
+              violations.push({
+                id: nextId("BE050"),
+                severity: "critical",
+                module: modName,
+                rule: "BE-050: Handler Service Locator Prohibited",
+                message: `Application handler ${basename(csFile)} injects IServiceProvider (anti-pattern hiding explicit dependencies).`,
+                file: csFile,
+                line: lineNum,
+                actual: (rawLines[i] ?? lines[i]).trim(),
+                expected: "Explicit constructor-injected Domain/Core interfaces",
+                fix: "Replace IServiceProvider.GetService/GetRequiredService with explicit constructor dependencies.",
+              });
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Detect cycles in moduleAdj (DFS 3-color)
+    const state = new Map<string, number>(); // 0=unvisited, 1=visiting, 2=done
+    const stack: string[] = [];
+    const dfs = (node: string) => {
+      state.set(node, 1);
+      stack.push(node);
+      for (const next of moduleAdj.get(node) ?? []) {
+        const st = state.get(next) ?? 0;
+        if (st === 1) {
+          const cycleStart = stack.indexOf(next);
+          const cyclePath = [...stack.slice(cycleStart), next].join(" -> ");
+          violations.push({
+            id: nextId("BE008"),
+            severity: "critical",
+            module: next,
+            rule: "BE-008: Module Dependency Cycle",
+            message: `Circular cross-module project reference cycle detected: ${cyclePath}`,
+            file: join(modulesDir, node),
+            fix: "Break cross-module references using Core contracts and domain events.",
+          });
+        } else if (st === 0) {
+          dfs(next);
+        }
+      }
+      stack.pop();
+      state.set(node, 2);
+    };
+    for (const modName of moduleAdj.keys()) {
+      if ((state.get(modName) ?? 0) === 0) dfs(modName);
+    }
+  }
+
+  // Host controllers outside mapped module folder names (e.g., System/Plugins/Shared/Payments)
+  const hostControllersDir = join(backendRoot, "src", "Host", "API", "Controllers");
+  if (existsSync(hostControllersDir)) {
+    const knownModules = existsSync(modulesDir)
+      ? new Set(readdirSync(modulesDir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name.toLowerCase()))
+      : new Set<string>();
+    const unauthPatterns = [
+      { re: /\breadonly\s+\w*DbContext\b/, ctor: /(?:^|[,\s])(?:\w+\.)*\w*DbContext\s+\w+/, name: "DbContext" },
+      { re: /\breadonly\s+I\w*Repository\b/, ctor: /(?:^|[,\s])(?:\w+\.)*I\w*Repository\s+\w+/, name: "Repository" },
+      { re: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, ctor: /(?:^|[,\s])(?:\w+\.)*I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\s+\w+/, name: "Service" },
+    ];
+    for (const file of walkFiles(hostControllersDir, [".cs"], skip)) {
+      const rel = relative(hostControllersDir, file).replace(/\\/g, "/");
+      const topFolder = rel.split("/")[0]?.toLowerCase() ?? "";
+      if (knownModules.has(topFolder) || ["auth", "tenancy"].includes(topFolder)) continue;
+      const raw = readFileSync(file, "utf-8");
+      if (raw.includes("CQRS-EXCEPTION") || hasArchException(raw)) continue;
+      const stripped = stripCSharpComments(raw);
+      const primaryCtor = stripped.match(/\bclass\s+\w+Controller\s*\(([\s\S]*?)\)/)?.[1] ?? "";
+      for (const item of unauthPatterns) {
+        if (item.re.test(stripped) || (primaryCtor && item.ctor.test(primaryCtor))) {
+          violations.push({
+            id: nextId("BE007"),
+            severity: "critical",
+            module: topFolder || "Host",
+            rule: "BE-007: Controller Injection",
+            message: `Host controller ${basename(file)} directly injects a ${item.name} instead of dispatching via ISender`,
+            file,
+            fix: `Remove ${item.name} injection and dispatch commands/queries via ISender.`,
+          });
+        }
+      }
+    }
+  }
 
   return violations;
 }
@@ -1198,6 +1366,125 @@ export function scanFrontendSecurityGates(frontendRoot: string): Violation[] {
   }
 
   violations.push(...scanFrontendDataExchangeGates(frontendRoot, undefined, nextId));
+  violations.push(...scanFrontendCoreBoundaryGates(frontendRoot, nextId));
+
+  return violations;
+}
+
+const FE039_ALLOWED_CORE_MODULE_REFS = new Set([
+  "core/locales/module-registry.ts",
+  "core/common/types/permissions.ts",
+  // Section 8 governed auth surfaces & bridges
+  "core/auth/index.ts",
+  "core/components/auth-surfaces.ts",
+  "core/hooks/use-auth-bridge.ts",
+  "core/hooks/use-authorization-sync.ts",
+  "core/hooks/useTenantContextSwitcher.ts",
+  "core/providers/service-provider.tsx",
+  "core/providers/tenant-context-provider.tsx",
+  "core/store/useAppStore.ts",
+  "core/ui/layout/shared/tenant-context-banner.tsx",
+  "core/ui/user-profile-dropdown.tsx",
+]);
+
+/**
+ * Enforces Clean Architecture / MVVM boundaries inside `SCRIPE-Frontend/src/core`:
+ * - FE-039: `core/` must not hold static runtime imports from `@modules/*` or `@/modules/*` outside governed bridges/registries
+ * - FE-040: `core/ui/` must never call `getModuleApiService`, `IApiService`, or `apiService` directly
+ * - FE-041: `core/crud/hooks/` queries must scope TanStack Query keys by current tenant ID
+ */
+export function scanFrontendCoreBoundaryGates(
+  frontendRoot: string,
+  nextId: (prefix: string) => string = (() => {
+    let seq = 0;
+    return (prefix: string) => `${prefix}-CORE-${++seq}`;
+  })()
+): Violation[] {
+  const violations: Violation[] = [];
+  const srcDir = join(frontendRoot, "src");
+  const coreDir = join(srcDir, "core");
+  if (!existsSync(coreDir)) return violations;
+
+  const skip = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git", "__tests__"]);
+  const coreFiles = walkFiles(coreDir, [".ts", ".tsx"], skip).filter(
+    (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
+  );
+  const normSrcDir = resolve(srcDir).replace(/\\/g, "/");
+  const staticValueImportRe = /(?:^|\n)\s*import\s+(?!type\b)[\s\S]*?\bfrom\s+["']((?:@modules\/|@\/modules\/)[^"']+)["']/g;
+
+  for (const file of coreFiles) {
+    const normFile = resolve(file).replace(/\\/g, "/");
+    const rel = normFile.startsWith(`${normSrcDir}/`)
+      ? normFile.slice(normSrcDir.length + 1)
+      : relative(srcDir, file).replace(/\\/g, "/");
+    const raw = readFileSync(file, "utf-8");
+    if (hasArchException(raw)) continue;
+    const stripped = stripTsComments(raw);
+    const rawLines = raw.split(/\r?\n/);
+
+    // FE-039: Core -> Module static runtime import guard
+    if (!FE039_ALLOWED_CORE_MODULE_REFS.has(rel)) {
+      staticValueImportRe.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = staticValueImportRe.exec(stripped)) !== null) {
+        const offset = m.index + (m[0].startsWith("\n") ? 1 : 0);
+        const lineNum = stripped.slice(0, offset).split("\n").length;
+        if (hasArchException(raw, lineNum, lineNum)) continue;
+        violations.push({
+          id: nextId("FE039"),
+          severity: "critical",
+          module: "CoreBoundary",
+          rule: "FE-039: Core→Module Runtime Boundary",
+          message: `Core file ${rel} holds static runtime import '${m[1]}' from a feature module.`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+          expected: "Core depends only on Core abstractions or async dynamic bridges in @core/services/module-bridges",
+          fix: "Move shared interfaces to @core or resolve module capabilities lazily via dynamic import() in @core/services/module-bridges.",
+        });
+      }
+    }
+
+    // FE-040: Core UI primitives must never call API services directly
+    if (rel.startsWith("core/ui/")) {
+      for (let i = 0; i < rawLines.length; i++) {
+        const lineNum = i + 1;
+        if (hasArchException(raw, lineNum, lineNum)) continue;
+        const strippedLine = stripped.split(/\r?\n/)[i] ?? "";
+        if (/\b(?:getModuleApiService|IApiService|apiService)\b/.test(strippedLine)) {
+          violations.push({
+            id: nextId("FE040"),
+            severity: "critical",
+            module: "CoreUI",
+            rule: "FE-040: Core UI Direct API Prohibited",
+            message: `Presentation primitive ${rel} directly references ApiService/getModuleApiService.`,
+            file,
+            line: lineNum,
+            actual: rawLines[i].trim(),
+            expected: "Pure UI primitive receiving callbacks/data via props or Core hooks",
+            fix: "Inject callbacks or state via props / Core ViewModel hooks rather than importing API services into core/ui.",
+          });
+          break;
+        }
+      }
+    }
+
+    // FE-041: Core CRUD TanStack Query hooks must scope keys by tenant ID
+    if (rel.startsWith("core/crud/hooks/") && /\buse(?:Infinite)?Query\s*\(/.test(stripped)) {
+      if (!/\b(?:useCurrentTenantId|tenantId)\b/.test(stripped)) {
+        violations.push({
+          id: nextId("FE041"),
+          severity: "warning",
+          module: "CoreCRUD",
+          rule: "FE-041: Core CRUD Hook Tenant Scoping",
+          message: `TanStack Query hook ${rel} executes useQuery without tenant ID cache key isolation.`,
+          file,
+          expected: "Include useCurrentTenantId() in the queryKey array",
+          fix: "Scope queryKey with useCurrentTenantId() to prevent cross-tenant React Query cache leaks.",
+        });
+      }
+    }
+  }
 
   return violations;
 }
