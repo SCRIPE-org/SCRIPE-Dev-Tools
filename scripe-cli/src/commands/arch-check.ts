@@ -14,7 +14,7 @@
 
 import chalk from "chalk";
 import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "fs";
-import { join, resolve } from "path";
+import { join, relative, resolve } from "path";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
 import { getActiveTheme } from "../ui/index.js";
@@ -32,7 +32,6 @@ import {
 } from "./arch-check-scanner.js";
 import {
   scanBackendSecurityGates,
-  scanFrontendDataExchangeGates,
   scanFrontendSecurityGates,
 } from "./arch-check-security-rules.js";
 
@@ -350,21 +349,24 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         }
         pushDeduped(feExtra, feTailwind);
       }
-      if (!opts.module?.length && depth !== "quick") {
+      if (depth !== "quick") {
         let feSec = scanFrontendSecurityGates(config.paths.frontend.root);
+        if (opts.module?.length) {
+          feSec = feSec.filter(v => {
+            const relFile = v.file ? relative(config.paths.frontend.root, v.file).replace(/\\/g, "/") : "";
+            return opts.module!.some(m => (relFile + " " + v.module).toLowerCase().includes(m.toLowerCase()));
+          });
+        }
+        if (opts.exclude?.length) {
+          feSec = feSec.filter(v => {
+            const relFile = v.file ? relative(config.paths.frontend.root, v.file).replace(/\\/g, "/") : "";
+            return !opts.exclude!.some(e => (relFile + " " + v.module).toLowerCase().includes(e.toLowerCase()));
+          });
+        }
         if (rulesFilter) {
           feSec = feSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
         }
         pushDeduped(feExtra, feSec);
-      } else if (opts.module?.length && depth !== "quick") {
-        let feDx = scanFrontendDataExchangeGates(config.paths.frontend.root, {
-          modules: opts.module,
-          exclude: opts.exclude,
-        });
-        if (rulesFilter) {
-          feDx = feDx.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-        }
-        pushDeduped(feExtra, feDx);
       }
       allViolations.push(...feExtra);
       appendExtraScores(feExtra, "frontend");
@@ -418,8 +420,20 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         }
         pushDeduped(beExtra, coreBe043);
       }
-      if (!opts.module?.length && depth !== "quick") {
+      if (depth !== "quick") {
         let beSec = scanBackendSecurityGates(config.paths.backend.root);
+        if (opts.module?.length) {
+          beSec = beSec.filter(v => {
+            const relFile = v.file ? relative(config.paths.backend.root, v.file).replace(/\\/g, "/") : "";
+            return opts.module!.some(m => (relFile + " " + v.module).toLowerCase().includes(m.toLowerCase()));
+          });
+        }
+        if (opts.exclude?.length) {
+          beSec = beSec.filter(v => {
+            const relFile = v.file ? relative(config.paths.backend.root, v.file).replace(/\\/g, "/") : "";
+            return !opts.exclude!.some(e => (relFile + " " + v.module).toLowerCase().includes(e.toLowerCase()));
+          });
+        }
         if (rulesFilter) {
           beSec = beSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
         }
@@ -432,7 +446,10 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     // ── Mobile Scan (SCRIPE-Coach-App) ──
     if (target === "all" || target === "mobile") {
       if (existsSync(config.paths.mobile.root)) {
-        const mobViolations = scanMobileApp(config.paths.mobile.root);
+        let mobViolations = scanMobileApp(config.paths.mobile.root);
+        if (rulesFilter) {
+          mobViolations = mobViolations.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        }
         allViolations.push(...mobViolations);
         if (mobViolations.length > 0 || target === "mobile") {
           const ms = calculateScore(mobViolations);

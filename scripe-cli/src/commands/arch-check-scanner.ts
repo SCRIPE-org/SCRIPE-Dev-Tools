@@ -7,7 +7,7 @@
  */
 
 import { existsSync, readdirSync, statSync, readFileSync } from "fs";
-import { join, resolve, basename, dirname } from "path";
+import { join, resolve, basename, dirname, relative } from "path";
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -56,13 +56,13 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038",
-    "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042", "BE-043", "BE-044", "BE-045", "BE-046", "BE-047", "BE-048", "BE-049",
-    "MO-001", "MO-002", "MO-005"
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038", "FE-039", "FE-040",
+    "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042", "BE-043", "BE-044", "BE-045", "BE-046", "BE-047", "BE-048", "BE-049", "BE-050", "BE-051",
+    "MO-001", "MO-002", "MO-004", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
-    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "FE-030", "FE-033", "MO-003", "MO-004"
+    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "FE-030", "FE-033", "FE-041", "MO-003"
   ];
 
   let archScore = 100, patternScore = 100, orgScore = 100;
@@ -707,10 +707,33 @@ export function scanFrontendFeature(
     const hits: Array<{ file: string; line: number; text: string }> = [];
     const fullDir = join(srcPath, dir);
     if (!existsSync(fullDir)) return hits;
-    for (const file of readdirSync(fullDir).filter(f => /\.(ts|tsx)$/.test(f) && !f.includes(".test.") && !f.includes(".spec."))) {
-      const filePath = join(fullDir, file);
-      readFileSync(filePath, "utf-8").split("\n").forEach((line, idx) => {
-        if (pattern.test(line)) hits.push({ file: filePath, line: idx + 1, text: line.trim() });
+    const files = findFilesFiltered(fullDir, [".ts", ".tsx"], FRONTEND_SKIP_DIRS).filter(
+      (f) => !f.includes("__tests__") && !f.includes(".test.") && !f.includes(".spec.")
+    );
+    const importStmtRe = /(?:^|\n)\s*import\s+(?:type\s+)?[\s\S]*?(?:\bfrom\s+["'][^"']+["']|["'][^"']+["'])\s*;?/g;
+    for (const filePath of files) {
+      const raw = readFileSync(filePath, "utf-8");
+      const stripped = stripTsComments(raw);
+      const rawLines = raw.split(/\r?\n/);
+      const matchedLines = new Set<number>();
+
+      importStmtRe.lastIndex = 0;
+      let stmtMatch: RegExpExecArray | null;
+      while ((stmtMatch = importStmtRe.exec(stripped)) !== null) {
+        const collapsed = stmtMatch[0].replace(/\s+/g, " ").trim();
+        if (pattern.test(collapsed)) {
+          const offset = stmtMatch.index + (stmtMatch[0].startsWith("\n") ? 1 : 0);
+          const lineNum = getLineNumberAtOffset(stripped, offset);
+          matchedLines.add(lineNum);
+          hits.push({ file: filePath, line: lineNum, text: collapsed });
+        }
+      }
+
+      stripped.split(/\r?\n/).forEach((line, idx) => {
+        const lineNum = idx + 1;
+        if (!matchedLines.has(lineNum) && pattern.test(line)) {
+          hits.push({ file: filePath, line: lineNum, text: (rawLines[idx] ?? line).trim() });
+        }
       });
     }
     return hits;
@@ -727,13 +750,26 @@ export function scanFrontendFeature(
     }
   }
 
-  // View->Data
-  for (const hit of scanFilesForImport("presentation/views", /import.*(?:\/data\/|\/services\/|\/repositories\/|\/models\/)/)) {
+  const featureDataDirNorm = resolve(join(srcPath, "data")).replace(/\\/g, "/");
+  const isDirectDataLayerHit = (hit: { file: string; text: string }): boolean => {
+    if (/import.*(?:\/src\/data\/|\/data\/(?:services|repositories|models|mappers)\/|\/services\/|\/repositories\/)/.test(hit.text)) {
+      return true;
+    }
+    const relSpec = /\bfrom\s+["'](\.[^"']+)["']/.exec(hit.text)?.[1];
+    if (!relSpec) return false;
+    const resolvedTarget = resolve(dirname(hit.file), relSpec).replace(/\\/g, "/");
+    return resolvedTarget === featureDataDirNorm || resolvedTarget.startsWith(`${featureDataDirNorm}/`);
+  };
+
+  // View->Data (also catches relative ../../data/<file> imports resolving into the feature's data/ directory while excluding presentation static data & domain/models)
+  for (const hit of scanFilesForImport("presentation/views", /import.*(?:\/src\/data\/|\/data\/|\/services\/|\/repositories\/)/)) {
+    if (!isDirectDataLayerHit(hit)) continue;
     violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-012: View→Data", message: "View directly imports from data layer", file: hit.file, line: hit.line, actual: hit.text, fix: "Views should only use viewmodel hooks, not data layer directly" });
   }
 
   // Component->Data (Dialogs and custom components checks!)
-  for (const hit of scanFilesForImport("presentation/components", /import.*(?:\/data\/|\/services\/|\/repositories\/|\/models\/)/)) {
+  for (const hit of scanFilesForImport("presentation/components", /import.*(?:\/src\/data\/|\/data\/|\/services\/|\/repositories\/)/)) {
+    if (!isDirectDataLayerHit(hit)) continue;
     violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-012: Component→Data", message: "Component directly imports from data layer", file: hit.file, line: hit.line, actual: hit.text, fix: "Components should receive data through props or ViewModels, and never perform direct data fetching" });
   }
 
@@ -746,7 +782,7 @@ export function scanFrontendFeature(
   }
 
   // View->DI (Dumb Views accessing container/DI layer directly)
-  for (const hit of scanFilesForImport("presentation/views", /import.*(?:\/di\b|\bdi\b|systemContainer|identityContainer|\b(?!ResponsiveContainer\b|ChartContainer\b|TableContainer\b|PageContainer\b)\w+Container\b)/)) {
+  for (const hit of scanFilesForImport("presentation/views", /import.*(?:\/di\b|\bdi\b|systemContainer|identityContainer|\b(?!ResponsiveContainer\b|ChartContainer\b|TableContainer\b|PageContainer\b|\w*DialogsContainer\b)\w+Container\b)/)) {
     violations.push({
       id: vid(),
       severity: "critical",
@@ -762,7 +798,7 @@ export function scanFrontendFeature(
   }
 
   // Component->DI (Dumb Components accessing container/DI layer directly)
-  for (const hit of scanFilesForImport("presentation/components", /import.*(?:\/di\b|\bdi\b|systemContainer|identityContainer|\b(?!ResponsiveContainer\b|ChartContainer\b|TableContainer\b|PageContainer\b)\w+Container\b)/)) {
+  for (const hit of scanFilesForImport("presentation/components", /import.*(?:\/di\b|\bdi\b|systemContainer|identityContainer|\b(?!ResponsiveContainer\b|ChartContainer\b|TableContainer\b|PageContainer\b|\w*DialogsContainer\b)\w+Container\b)/)) {
     violations.push({
       id: vid(),
       severity: "critical",
@@ -777,76 +813,138 @@ export function scanFrontendFeature(
     });
   }
 
-
-
   // ── FE-018: Frontend Cross-Module Reference check (leakage audit) ──
   const modParts = moduleName.split("/");
   const modCategory = modParts[0];
   const modSubModule = modParts[1];
   const modAlias = modSubModule || modCategory;
+  const ALLOWED_SHARED_SEGMENTS = new Set(["di", "core", "index", "locales", "permissions", "permission-constants", "shared", "types"]);
 
-  const frontendFiles = [...findFiles(srcPath, ".ts"), ...findFiles(srcPath, ".tsx")];
+  let inferredFrontendRoot = srcPath;
+  while (inferredFrontendRoot && basename(inferredFrontendRoot) !== "modules" && inferredFrontendRoot !== resolve(inferredFrontendRoot, "..")) {
+    inferredFrontendRoot = resolve(inferredFrontendRoot, "..");
+  }
+  if (basename(inferredFrontendRoot) === "modules") {
+    inferredFrontendRoot = resolve(inferredFrontendRoot, "..", "..");
+  }
+
+  const frontendFiles = [...findFilesFiltered(srcPath, [".ts", ".tsx"], FRONTEND_SKIP_DIRS)]
+    .filter((f) => !f.includes("__tests__") && !f.includes(".test.") && !f.includes(".spec."));
+  const multiLineFromRe = /\bimport\s+(?:type\s+)?[\s\S]*?\bfrom\s+["']([^"']+)["']/g;
   for (const filePath of frontendFiles) {
     const content = readFileSync(filePath, "utf-8");
-    const lines = content.split(/\r?\n/);
-    lines.forEach((line, idx) => {
-      const trimmed = line.trim();
-      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
-      const match = trimmed.match(/import.*from\s+["']([^"']+)["']/);
-      if (match) {
-        const importPath = match[1];
-        if (importPath.startsWith("@modules/")) {
-          const importParts = importPath.substring("@modules/".length).split("/");
-          const importModule = importParts[0];
-          const importSubModule = importParts[1];
+    const stripped = stripTsComments(content);
+    const rawLines = content.split(/\r?\n/);
 
-          if (importModule !== modAlias && importModule !== modCategory) {
-            violations.push({
-              id: vid(),
-              severity: "critical",
-              module: moduleName,
-              feature: featureName,
-              rule: "FE-018: Cross-Module Reference",
-              message: `File ${basename(filePath)} imports from another module category: '${importModule}' (expected '${modAlias}')`,
-              file: filePath,
-              line: idx + 1,
-              actual: trimmed,
-              fix: "Move shared components/logic to @core/ or communicate via public hooks in @core"
-            });
-          } else if (featureName && importSubModule && importSubModule !== featureName && !["di", "core", "index", "locales", "permissions", "permission-constants", "shared", "types"].includes(importSubModule) && !importSubModule.endsWith(".endpoints") && !importSubModule.includes("endpoints")) {
-            violations.push({
-              id: vid(),
-              severity: "critical",
-              module: moduleName,
-              feature: featureName,
-              rule: "FE-018: Cross-Module Reference",
-              message: `File ${basename(filePath)} directly imports from another sub-module: '${importSubModule}' (should use DI container or core)`,
-              file: filePath,
-              line: idx + 1,
-              actual: trimmed,
-              fix: "Retrieve the dependency from the module's DI container rather than importing concrete sub-module features directly"
-            });
-          }
-        } else if (importPath.startsWith(".")) {
-          const absoluteImportPath = resolve(join(filePath, ".."), importPath);
-          const moduleRoot = moduleRootDir;
-          if (!absoluteImportPath.startsWith(moduleRoot) && absoluteImportPath.replace(/\\/g, "/").includes("/src/modules/")) {
-            violations.push({
-              id: vid(),
-              severity: "critical",
-              module: moduleName,
-              feature: featureName,
-              rule: "FE-018: Cross-Module Reference",
-              message: `File ${basename(filePath)} relatively imports from another module area: '${importPath}'`,
-              file: filePath,
-              line: idx + 1,
-              actual: trimmed,
-              fix: "Move shared components/logic to @core/ or communicate via public hooks in @core"
-            });
+    multiLineFromRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = multiLineFromRe.exec(stripped)) !== null) {
+      const importPath = m[1];
+      const lineNum = getLineNumberAtOffset(stripped, m.index);
+      const rawLine = m[0].replace(/\s+/g, " ").trim();
+
+      if (importPath.startsWith("@modules/")) {
+        const importParts = importPath.substring("@modules/".length).split("/");
+        const importModule = importParts[0];
+        const importSubModule = importParts[1];
+
+        if (importModule !== modAlias && importModule !== modCategory) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            feature: featureName,
+            rule: "FE-018: Cross-Module Reference",
+            message: `File ${basename(filePath)} imports from another module category: '${importModule}' (expected '${modAlias}')`,
+            file: filePath,
+            line: lineNum,
+            actual: rawLine,
+            fix: "Move shared components/logic to @core/ or communicate via public hooks in @core"
+          });
+        } else if (
+          featureName &&
+          importSubModule &&
+          importSubModule !== featureName &&
+          !ALLOWED_SHARED_SEGMENTS.has(importSubModule) &&
+          !importSubModule.endsWith(".endpoints") &&
+          !importSubModule.includes("endpoints")
+        ) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            feature: featureName,
+            rule: "FE-018: Cross-Module Reference",
+            message: `File ${basename(filePath)} directly imports from another sub-module: '${importSubModule}' (should use shared/types barrel or DI container)`,
+            file: filePath,
+            line: lineNum,
+            actual: rawLine,
+            fix: `Share contracts through @modules/${importModule}/shared or @modules/${importModule}/types instead of importing concrete sibling sub-modules directly.`
+          });
+        }
+      } else if (importPath.startsWith("@/modules/")) {
+        const targetAbs = resolve(join(inferredFrontendRoot, "src", importPath.slice(2)));
+        const relToModRoot = relative(moduleRootDir, targetAbs).replace(/\\/g, "/");
+        if (relToModRoot === ".." || relToModRoot.startsWith("../")) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            feature: featureName,
+            rule: "FE-018: Cross-Module Reference",
+            message: `File ${basename(filePath)} imports across module boundaries via alias '${importPath}'`,
+            file: filePath,
+            line: lineNum,
+            actual: rawLine,
+            fix: "Move shared components/logic to @core/ or use lazy module bridges in @core/services/module-bridges"
+          });
+        } else {
+          const relToSrcPath = relative(srcPath, targetAbs).replace(/\\/g, "/");
+          const isInsideOwnFeature = relToSrcPath !== ".." && !relToSrcPath.startsWith("../");
+          if (!isInsideOwnFeature) {
+            const seg = relToModRoot.split("/")[0]?.replace(/\.tsx?$/, "") || "";
+            if (
+              featureName &&
+              seg &&
+              seg !== featureName &&
+              !ALLOWED_SHARED_SEGMENTS.has(seg) &&
+              !seg.endsWith(".endpoints") &&
+              !seg.includes("endpoints")
+            ) {
+              violations.push({
+                id: vid(),
+                severity: "critical",
+                module: moduleName,
+                feature: featureName,
+                rule: "FE-018: Cross-Module Reference",
+                message: `File ${basename(filePath)} directly imports from another sub-module via '@/modules/': '${seg}'`,
+                file: filePath,
+                line: lineNum,
+                actual: rawLine,
+                fix: "Share contracts through shared/ or types.ts barrel instead of importing concrete sibling sub-modules directly."
+              });
+            }
           }
         }
+      } else if (importPath.startsWith(".")) {
+        const absoluteImportPath = resolve(join(filePath, ".."), importPath);
+        const relToModRoot = relative(moduleRootDir, absoluteImportPath).replace(/\\/g, "/");
+        if ((relToModRoot === ".." || relToModRoot.startsWith("../")) && absoluteImportPath.replace(/\\/g, "/").includes("/src/modules/")) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            feature: featureName,
+            rule: "FE-018: Cross-Module Reference",
+            message: `File ${basename(filePath)} relatively imports from another module area: '${importPath}'`,
+            file: filePath,
+            line: lineNum,
+            actual: rawLine,
+            fix: "Move shared components/logic to @core/ or communicate via public hooks in @core"
+          });
+        }
       }
-    });
+    }
   }
 
   if (!existsSync(join(moduleRootDir, "index.ts"))) {
@@ -1692,6 +1790,27 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   if (!existsSync(application))    violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Application Project", message: `Missing ${moduleName}.Application project`, fix: "Create Application project with Commands/, Queries/, DTOs/" });
   if (!existsSync(infrastructure)) violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Infrastructure Project", message: `Missing ${moduleName}.Infrastructure project`, fix: "Create Infrastructure project with Persistence/, Migrations/" });
 
+  const expectedCsprojs = new Set([
+    `${moduleName}.Domain.csproj`,
+    `${moduleName}.Application.csproj`,
+    `${moduleName}.Infrastructure.csproj`,
+  ]);
+  for (const csprojFile of findFiles(modDir, ".csproj")) {
+    const norm = csprojFile.replace(/\\/g, "/");
+    if (norm.includes("/bin/") || norm.includes("/obj/")) continue;
+    if (!expectedCsprojs.has(basename(csprojFile))) {
+      violations.push({
+        id: vid(),
+        severity: "critical",
+        module: moduleName,
+        rule: "BE-001: Module Project Boundary",
+        message: `Unexpected extra project '${basename(csprojFile)}' inside module '${moduleName}' (3-project invariant: Domain/Application/Infrastructure only)`,
+        file: csprojFile,
+        fix: `Consolidate types into ${moduleName}.Domain, ${moduleName}.Application, or ${moduleName}.Infrastructure.`
+      });
+    }
+  }
+
   // BE-000: AstraFlow-owned mediator and mapper only (MediatR/AutoMapper are retired)
   const backendFiles = [...findFiles(modDir, ".cs"), ...findFiles(modDir, ".csproj")];
   let moduleUsesLazyLoadingProxies = false;
@@ -1721,13 +1840,22 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   // BE-002: Entity inheritance
   const entitiesDir = join(domain, "Entities");
   if (existsSync(entitiesDir)) {
-    for (const file of readdirSync(entitiesDir).filter(f => f.endsWith(".cs"))) {
+    const validBases = [": AuditableEntity", ": AggregateRoot", ": BaseEntity", ": Entity<Guid>"];
+    const entityFiles = readdirSync(entitiesDir).filter(f => f.endsWith(".cs"));
+    const primaryDeclaredEntities = new Set<string>();
+    for (const file of entityFiles) {
+      const content = readFileSync(join(entitiesDir, file), "utf-8");
+      const m = content.match(/\bclass\s+(\w+)[^{]*:\s*(?:[\w.<>,\s]+)?(?:AuditableEntity|AggregateRoot|BaseEntity|Entity<Guid>)/);
+      if (m) primaryDeclaredEntities.add(m[1]);
+    }
+    for (const file of entityFiles) {
       const content = readFileSync(join(entitiesDir, file), "utf-8");
       if (content.includes("abstract class") || content.includes("enum ") || content.includes("static class") || !content.includes("class ")) continue;
+      const partialMatch = content.match(/\bpartial\s+class\s+(\w+)\b/);
+      if (partialMatch && primaryDeclaredEntities.has(partialMatch[1])) continue;
       const fkCount = (content.match(/public\s+Guid\s+\w+Id\s*\{/g) || []).length;
       const allProps = (content.match(/public\s+(?!virtual\s)(?:(?:string|int|long|bool|DateTime|decimal|double|float|Guid)\??\s+\w+\s*\{)/g) || []).length;
       if (fkCount >= 2 && (allProps - fkCount) <= 2) continue; // skip join entities
-      const validBases = [": AuditableEntity", ": AggregateRoot", ": BaseEntity", ": Entity<Guid>"];
       if (content.includes("NOT AuditableEntity") || content.includes("ARCH-EXEMPT")) continue;
       if (!validBases.some(base => content.includes(base))) {
         violations.push({ id: vid(), severity: "warning", module: moduleName, rule: "BE-002: Entity Inheritance", message: `Entity ${file} doesn't inherit AuditableEntity or AggregateRoot`, file: join(entitiesDir, file), fix: "Entity should inherit from AuditableEntity or AggregateRoot<Guid> (to guarantee soft delete and auditing)" });
@@ -2082,11 +2210,17 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
 
   const checkCsprojCrossReferences = (csprojPath: string, projectName: string) => {
     if (!existsSync(csprojPath)) return;
-    const content = readFileSync(csprojPath, "utf-8");
-    const refs = [...content.matchAll(/ProjectReference\s+Include="([^"]+)"/g)];
+    const content = stripXmlCommentsPreserveLines(readFileSync(csprojPath, "utf-8"));
+    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["'][^>]*\/?>/gi)];
     for (const ref of refs) {
       const refPath = ref[1].replace(/\\/g, "/");
-      if (refPath.includes("/Modules/") && !refPath.includes(`/Modules/${moduleName}/`)) {
+      const targetAbs = resolve(dirname(csprojPath), refPath);
+      const relToModules = relative(modulesDir, targetAbs).replace(/\\/g, "/");
+      const targetModule =
+        relToModules !== ".." && !relToModules.startsWith("../")
+          ? relToModules.split("/")[0]
+          : null;
+      if (targetModule && targetModule !== moduleName) {
         violations.push({
           id: vid(),
           severity: "critical",
@@ -2119,11 +2253,12 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     if (jobClasses.length > 0) {
       const infraDiPath = join(infrastructure, "DependencyInjection.cs");
       if (existsSync(infraDiPath)) {
-        const diContent = readFileSync(infraDiPath, "utf-8");
+        const diContent = stripTsComments(readFileSync(infraDiPath, "utf-8"));
         for (const job of jobClasses) {
+          const hasAutoJob = new RegExp(`\\.AddAutoJob<${job}>\\s*\\(\\s*\\)`).test(diContent);
           const hasConcrete = new RegExp(`\\.Add\\w+<${job}>\\s*\\(\\s*\\)`).test(diContent);
           const hasInterface = new RegExp(`\\.Add\\w+<IAutoRegisteredJob>\\(\\s*sp\\s*=>\\s*sp\\.GetRequiredService<${job}>\\(\\)\\)`).test(diContent);
-          if (!hasConcrete || !hasInterface) {
+          if (!hasAutoJob && (!hasConcrete || !hasInterface)) {
             violations.push({
               id: vid(),
               severity: "critical",
@@ -2794,22 +2929,45 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
     violations.push({ id: vid(), severity: "warning", module: moduleName, rule: "BE-006: DTOs", message: "No DTOs folder or empty DTOs", fix: "Create DTOs for each entity (Response, ListResponse, CreateRequest, UpdateRequest)" });
   }
 
-  // BE-008: Application must not reference Infrastructure
+  // BE-008: Application must not reference Infrastructure or other modules
   const appCsproj = join(application, `${moduleName}.Application.csproj`);
   if (existsSync(appCsproj)) {
-    const content = readFileSync(appCsproj, "utf-8");
-    if (content.includes(`${moduleName}.Infrastructure`)) {
-      violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-008: Dependency Direction", message: "Application references Infrastructure (violates Clean Architecture)", file: appCsproj, fix: "Remove Infrastructure project reference from Application.csproj" });
+    const content = stripXmlCommentsPreserveLines(readFileSync(appCsproj, "utf-8"));
+    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["'][^>]*\/?>/gi)].map(r => r[1].replace(/\\/g, "/"));
+    const infraRef = refs.find(r => r.includes(`${moduleName}.Infrastructure`) || r.includes("Infrastructure.csproj"));
+    if (infraRef) {
+      violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-008: Dependency Direction", message: "Application references Infrastructure (violates Clean Architecture)", file: appCsproj, actual: infraRef, fix: "Remove Infrastructure project reference from Application.csproj" });
+    }
+    for (const refPath of refs) {
+      const targetAbs = resolve(dirname(appCsproj), refPath);
+      const relToModules = relative(modulesDir, targetAbs).replace(/\\/g, "/");
+      const targetModule =
+        relToModules !== ".." && !relToModules.startsWith("../")
+          ? relToModules.split("/")[0]
+          : null;
+      if (targetModule && targetModule !== moduleName) {
+        violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-008: Cross-Module Reference", message: `Application project references another module project '${basename(refPath)}'`, file: appCsproj, actual: refPath, fix: "Communicate via Core contracts or Outbox events instead of cross-module ProjectReference." });
+      }
     }
   }
 
   // BE-009: Domain isolation
   const domainCsproj = join(domain, `${moduleName}.Domain.csproj`);
   if (existsSync(domainCsproj)) {
-    const content = readFileSync(domainCsproj, "utf-8");
-    const refs = [...content.matchAll(/ProjectReference.*?Include="(.*?)"/g)];
-    if (refs.filter(r => r[1].includes("Modules")).length > 0) {
-      violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-009: Domain Isolation", message: "Domain has project references to other modules", file: domainCsproj, fix: "Domain layer should have zero project references to module projects" });
+    const content = stripXmlCommentsPreserveLines(readFileSync(domainCsproj, "utf-8"));
+    const refs = [...content.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["'][^>]*\/?>/gi)].map(r => r[1].replace(/\\/g, "/"));
+    const violatesDomainIsolation = refs.some((refPath) => {
+      const targetAbs = resolve(dirname(domainCsproj), refPath);
+      const relToModules = relative(modulesDir, targetAbs).replace(/\\/g, "/");
+      const targetModule =
+        relToModules !== ".." && !relToModules.startsWith("../")
+          ? relToModules.split("/")[0]
+          : null;
+      if (targetModule && targetModule !== moduleName) return true;
+      return refPath.includes("Core.") && !refPath.includes("Core.Domain");
+    });
+    if (violatesDomainIsolation) {
+      violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-009: Domain Isolation", message: "Domain has project references to other modules or non-Core.Domain infrastructure layers", file: domainCsproj, fix: "Domain layer should reference at most Core.Domain and never other modules" });
     }
   }
 
@@ -2838,14 +2996,16 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       const content = readFileSync(file, "utf-8");
       if (content.includes("CQRS-EXCEPTION") || content.includes("ARCH-EXCEPTION")) continue;
 
-      // Check for raw repository, DbContext, or direct Application/Domain Service injection
+      // Check for raw repository, DbContext, or direct Application/Domain Service injection (fields + C# 12 primary constructors)
+      const primaryCtorParamsMatch = stripCSharpComments(content).match(/\bclass\s+\w+Controller\s*\(([\s\S]*?)\)/);
+      const primaryCtorParams = primaryCtorParamsMatch ? primaryCtorParamsMatch[1] : "";
       const unauthorizedInjections = [
-        { pattern: /\breadonly\s+\w*DbContext\b/, name: "DbContext" },
-        { pattern: /\breadonly\s+I\w*Repository\b/, name: "Repository" },
-        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, name: "Service" }
+        { pattern: /\breadonly\s+\w*DbContext\b/, ctorPattern: /(?:^|[,\s])(?:\w+\.)*\w*DbContext\s+\w+/, name: "DbContext" },
+        { pattern: /\breadonly\s+I\w*Repository\b/, ctorPattern: /(?:^|[,\s])(?:\w+\.)*I\w*Repository\s+\w+/, name: "Repository" },
+        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, ctorPattern: /(?:^|[,\s])(?:\w+\.)*I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\s+\w+/, name: "Service" }
       ];
       for (const injection of unauthorizedInjections) {
-        if (injection.pattern.test(content)) {
+        if (injection.pattern.test(content) || (primaryCtorParams && injection.ctorPattern.test(primaryCtorParams))) {
           violations.push({
             id: vid(),
             severity: "critical",
@@ -2853,7 +3013,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
             rule: "BE-007: Controller Injection",
             message: `Controller ${basename(file)} directly injects a ${injection.name} (violates Clean Architecture dependency flow)`,
             file,
-            fix: `Remove ${injection.name} injection; dispatch commands/queries via ISender/IMediator`
+            fix: `Remove ${injection.name} injection; dispatch commands/queries via ISender`
           });
         }
       }
@@ -3453,6 +3613,29 @@ export function scanMobileApp(mobileRoot: string): Violation[] {
               fix: "Inherit from SafeBloc to ensure proper tenant boundary cleanup and cancellation"
             });
           }
+        }
+
+        // MO-004: Direct data/model/datasource imports prohibited in presentation
+        const strippedDart = stripTsComments(content);
+        const dartImportRe = /(?:^|\n)\s*import\s+['"]([^'"]*(?:\/data\/|\/models\/|\/datasources\/)[^'"]*)['"]/g;
+        let dartMatch: RegExpExecArray | null;
+        while ((dartMatch = dartImportRe.exec(strippedDart)) !== null) {
+          const importIdx = dartMatch[0].indexOf("import");
+          const offset = dartMatch.index + (importIdx >= 0 ? importIdx : 0);
+          const lineNum = strippedDart.slice(0, offset).split("\n").length;
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: `mobile/${feat}`,
+            feature: feat,
+            rule: "MO-004: Direct Data Import Prohibited",
+            message: `Presentation file ${basename(file)} directly imports from data/models/datasources layer`,
+            file,
+            line: lineNum,
+            actual: dartMatch[0].replace(/\s+/g, " ").trim(),
+            expected: "Import domain entities, repositories, or presentation state only",
+            fix: "Depend on domain interfaces and inject data implementations via core/di."
+          });
         }
       }
     }
@@ -4170,7 +4353,7 @@ function skipBalancedDelimiters(src: string, start: number, openCh: string, clos
   return src.length;
 }
 
-function stripXmlCommentsPreserveLines(xml: string): string {
+export function stripXmlCommentsPreserveLines(xml: string): string {
   return xml.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
 }
 
