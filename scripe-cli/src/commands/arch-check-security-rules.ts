@@ -6,7 +6,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from "fs";
-import { basename, join, relative, resolve } from "path";
+import { basename, dirname, join, relative, resolve } from "path";
 import {
   type Violation,
   hasArchException,
@@ -1022,14 +1022,44 @@ export function scanBackendModularMonolithBoundaries(
       const modRoot = join(modulesDir, modName);
       if (!moduleAdj.has(modName)) moduleAdj.set(modName, new Set());
 
-      // Cycle graph edges from csproj ProjectReferences
+      // Cycle graph edges & dependency direction checks from csproj ProjectReferences
       for (const csproj of walkFiles(modRoot, [".csproj"], skip)) {
         const xml = readFileSync(csproj, "utf-8");
-        for (const m of xml.matchAll(/ProjectReference\s+Include="([^"]+)"/g)) {
+        const isAppCsproj = basename(csproj).toLowerCase() === `${modName.toLowerCase()}.application.csproj`;
+        for (const m of xml.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*"([^"]+)"[^>]*\/?>/gi)) {
           const refNorm = m[1].replace(/\\/g, "/");
-          const modRefMatch = refNorm.match(/\/Modules\/([^/]+)\//);
-          if (modRefMatch && modRefMatch[1] !== modName) {
-            moduleAdj.get(modName)!.add(modRefMatch[1]);
+          const targetAbs = resolve(dirname(csproj), refNorm);
+          const relToModules = relative(modulesDir, targetAbs).replace(/\\/g, "/");
+          const targetModule =
+            relToModules !== ".." && !relToModules.startsWith("../")
+              ? relToModules.split("/")[0]
+              : null;
+          if (targetModule && targetModule !== modName) {
+            moduleAdj.get(modName)!.add(targetModule);
+            if (isAppCsproj) {
+              violations.push({
+                id: nextId("BE008"),
+                severity: "critical",
+                module: modName,
+                rule: "BE-008: Cross-Module Reference",
+                message: `Application project references another module project '${basename(refNorm)}'`,
+                file: csproj,
+                actual: refNorm,
+                fix: "Communicate via Core contracts or Outbox events instead of cross-module ProjectReference.",
+              });
+            }
+          }
+          if (isAppCsproj && (refNorm.includes(`${modName}.Infrastructure`) || refNorm.includes("Infrastructure.csproj"))) {
+            violations.push({
+              id: nextId("BE008"),
+              severity: "critical",
+              module: modName,
+              rule: "BE-008: Dependency Direction",
+              message: "Application references Infrastructure (violates Clean Architecture)",
+              file: csproj,
+              actual: refNorm,
+              fix: "Remove Infrastructure project reference from Application.csproj",
+            });
           }
         }
       }
@@ -1380,6 +1410,7 @@ const FE039_ALLOWED_CORE_MODULE_REFS = new Set([
   "core/hooks/use-auth-bridge.ts",
   "core/hooks/use-authorization-sync.ts",
   "core/hooks/useTenantContextSwitcher.ts",
+  "core/providers/app-provider.tsx",
   "core/providers/service-provider.tsx",
   "core/providers/tenant-context-provider.tsx",
   "core/store/useAppStore.ts",
@@ -1410,7 +1441,8 @@ export function scanFrontendCoreBoundaryGates(
     (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
   );
   const normSrcDir = resolve(srcDir).replace(/\\/g, "/");
-  const staticValueImportRe = /(?:^|\n)\s*import\s+(?!type\b)[\s\S]*?\bfrom\s+["']((?:@modules\/|@\/modules\/)[^"']+)["']/g;
+  const staticValueImportRe =
+    /(?:^|\n)\s*import\s+(?!type\b)(?:(?:(?!\bimport\b)[^;])*?\bfrom\s+)?["']((?:@modules\/|@\/modules\/)[^"']+)["']/g;
 
   for (const file of coreFiles) {
     const normFile = resolve(file).replace(/\\/g, "/");
@@ -1469,19 +1501,92 @@ export function scanFrontendCoreBoundaryGates(
       }
     }
 
-    // FE-041: Core CRUD TanStack Query hooks must scope keys by tenant ID
-    if (rel.startsWith("core/crud/hooks/") && /\buse(?:Infinite)?Query\s*\(/.test(stripped)) {
-      if (!/\b(?:useCurrentTenantId|tenantId)\b/.test(stripped)) {
-        violations.push({
-          id: nextId("FE041"),
-          severity: "warning",
-          module: "CoreCRUD",
-          rule: "FE-041: Core CRUD Hook Tenant Scoping",
-          message: `TanStack Query hook ${rel} executes useQuery without tenant ID cache key isolation.`,
-          file,
-          expected: "Include useCurrentTenantId() in the queryKey array",
-          fix: "Scope queryKey with useCurrentTenantId() to prevent cross-tenant React Query cache leaks.",
-        });
+    // FE-041: Core CRUD TanStack Query hooks must scope each queryKey by tenant ID
+    if (rel.startsWith("core/crud/hooks/")) {
+      const queryCallRe = /\buse(?:Infinite)?Query\b/g;
+      let qm: RegExpExecArray | null;
+      while ((qm = queryCallRe.exec(stripped)) !== null) {
+        let cursor = qm.index + qm[0].length;
+        while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+        // Optional generic type parameters: useQuery<TData, TError>(...)
+        if (stripped[cursor] === "<") {
+          let angleDepth = 0;
+          while (cursor < stripped.length) {
+            const ch = stripped[cursor];
+            if (ch === "<") angleDepth++;
+            else if (ch === ">") {
+              angleDepth--;
+              if (angleDepth === 0) {
+                cursor++;
+                break;
+              }
+            }
+            cursor++;
+          }
+          while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+        }
+        if (stripped[cursor] !== "(") continue;
+
+        // Extract balanced (...) call arguments
+        const argStart = cursor + 1;
+        let parenDepth = 0;
+        let argEnd = argStart;
+        while (cursor < stripped.length) {
+          const ch = stripped[cursor];
+          if (ch === "(") parenDepth++;
+          else if (ch === ")") {
+            parenDepth--;
+            if (parenDepth === 0) {
+              argEnd = cursor;
+              break;
+            }
+          }
+          cursor++;
+        }
+        const argsText = stripped.slice(argStart, argEnd);
+        const keyPropMatch = /\bqueryKey\s*:\s*/.exec(argsText);
+        let keyScoped = false;
+        if (keyPropMatch) {
+          let kStart = keyPropMatch.index + keyPropMatch[0].length;
+          let kEnd = kStart;
+          let depth = 0;
+          while (kEnd < argsText.length) {
+            const ch = argsText[kEnd];
+            if (ch === "[" || ch === "(" || ch === "{") depth++;
+            else if (ch === "]" || ch === ")" || ch === "}") {
+              if (depth === 0) break;
+              depth--;
+            } else if (ch === "," && depth === 0) {
+              break;
+            }
+            kEnd++;
+          }
+          const keyExpr = argsText.slice(kStart, kEnd).trim();
+          if (/\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope)\b/.test(keyExpr)) {
+            keyScoped = true;
+          } else if (/^[A-Za-z_$][\w$]*$/.test(keyExpr)) {
+            const declRe = new RegExp(`\\b(?:const|let|var)\\s+${keyExpr}\\b[^=]*=([\\s\\S]*?)(?:;|$)`);
+            const declMatch = declRe.exec(stripped);
+            if (declMatch && /\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope)\b/.test(declMatch[1])) {
+              keyScoped = true;
+            }
+          }
+        }
+        if (!keyScoped) {
+          const lineNum = stripped.slice(0, qm.index).split("\n").length;
+          if (hasArchException(raw, lineNum, lineNum)) continue;
+          violations.push({
+            id: nextId("FE041"),
+            severity: "warning",
+            module: "CoreCRUD",
+            rule: "FE-041: Core CRUD Hook Tenant Scoping",
+            message: `TanStack Query hook ${rel} executes ${qm[0]} without tenant ID cache key isolation in queryKey.`,
+            file,
+            line: lineNum,
+            expected: "Include useCurrentTenantId() or tenantId inside the queryKey array",
+            fix: "Scope queryKey with useCurrentTenantId() to prevent cross-tenant React Query cache leaks.",
+          });
+        }
       }
     }
   }

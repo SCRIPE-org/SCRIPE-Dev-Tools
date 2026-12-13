@@ -11,6 +11,7 @@ import {
   scanBackendModularMonolithBoundaries,
   scanFrontendCoreBoundaryGates,
 } from "../src/commands/arch-check-security-rules.js";
+import { runBackendArchSecurityGate } from "../src/commands/check.js";
 
 function scaffoldBackendModule(
   modulesDir: string,
@@ -114,11 +115,11 @@ describe("arch-check Modular Monolith & Hardening Regression Suite", () => {
 
     // Cycle: Alpha.Application -> Beta.Domain, Beta.Application -> Alpha.Domain + EF Core
     scaffoldBackendModule(modulesDir, "Alpha", {
-      applicationXml: `<Project><ItemGroup><ProjectReference Include="../../Modules/Beta/Beta.Domain/Beta.Domain.csproj" /></ItemGroup></Project>`,
+      applicationXml: `<Project><ItemGroup><ProjectReference Include="../../../Modules/Beta/Beta.Domain/Beta.Domain.csproj" /></ItemGroup></Project>`,
     });
     scaffoldBackendModule(modulesDir, "Beta", {
       applicationXml: `<Project><ItemGroup>
-        <ProjectReference Include="../../Modules/Alpha/Alpha.Domain/Alpha.Domain.csproj" />
+        <ProjectReference Include="../../../Modules/Alpha/Alpha.Domain/Alpha.Domain.csproj" />
         <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.14" />
       </ItemGroup></Project>`,
     });
@@ -251,5 +252,119 @@ describe("arch-check Modular Monolith & Hardening Regression Suite", () => {
 
     const violations = scanMobileApp(mobileRoot);
     expect(violations.some((v) => v.rule.startsWith("MO-004") && v.file?.includes("login_view.dart"))).toBe(true);
+  });
+
+  it("FE-018: permits flat module self-import via @/modules/<mod>/<feat>/src/... without classifying src as sibling", () => {
+    const feRoot = join(root, "frontend-flat");
+    const venueMod = join(feRoot, "src", "modules", "venue");
+    const facSrc = join(venueMod, "facility", "src");
+    mkdirSync(join(facSrc, "presentation", "views"), { recursive: true });
+    mkdirSync(join(facSrc, "domain", "entities"), { recursive: true });
+    writeFileSync(join(venueMod, "di.ts"), "export const venueContainer = {};\n", "utf-8");
+    writeFileSync(join(venueMod, "index.ts"), "export {};\n", "utf-8");
+    writeFileSync(
+      join(facSrc, "presentation", "views", "CourtView.tsx"),
+      `import type { Court } from "@/modules/venue/facility/src/domain/entities/Court";\nexport function CourtView() { return null; }\n`,
+      "utf-8"
+    );
+
+    const violations = scanFrontendFeature(facSrc, "facility", "venue", "deep", join(venueMod, "facility"));
+    expect(violations.filter((v) => v.rule.startsWith("FE-018"))).toHaveLength(0);
+  });
+
+  it("BE-022 & BE-008 & BE-021: strips DI comments, parses unordered ProjectReference attributes, resolves relative paths, and enforces BE-008 in check gate", () => {
+    const backendRoot = join(root, "backend-edge");
+    const modulesDir = join(backendRoot, "src", "Modules");
+    const alpha = scaffoldBackendModule(modulesDir, "Alpha", {
+      applicationXml: `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
+        <ProjectReference Condition="true" Include="../Alpha.Infrastructure/Alpha.Infrastructure.csproj" />
+        <ProjectReference Condition="true" Include="../../Beta/Beta.Domain/Beta.Domain.csproj" />
+      </ItemGroup></Project>`,
+    });
+    scaffoldBackendModule(modulesDir, "Beta", {
+      applicationXml: `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
+        <ProjectReference Include="../../Alpha/Alpha.Domain/Alpha.Domain.csproj" />
+      </ItemGroup></Project>`,
+    });
+    const bgDir = join(alpha.infrastructure, "BackgroundJobs");
+    mkdirSync(bgDir, { recursive: true });
+    writeFileSync(
+      join(bgDir, "SyncCourtsJob.cs"),
+      `public class SyncCourtsJob : IAutoRegisteredJob { public Task ExecuteAsync(CancellationToken ct) => Task.CompletedTask; }\n`,
+      "utf-8"
+    );
+    writeFileSync(
+      join(alpha.infrastructure, "DependencyInjection.cs"),
+      `// services.AddAutoJob<SyncCourtsJob>();\n/* services.AddScoped<SyncCourtsJob>(); */\n`,
+      "utf-8"
+    );
+
+    const modViolations = scanBackendModule(modulesDir, "Alpha", "deep", root);
+    expect(modViolations.some((v) => v.rule.startsWith("BE-022"))).toBe(true);
+    expect(modViolations.some((v) => v.rule === "BE-008: Dependency Direction")).toBe(true);
+    expect(modViolations.some((v) => v.rule === "BE-008: Cross-Module Reference")).toBe(true);
+    expect(modViolations.some((v) => v.rule === "BE-021: Cross-Module Reference")).toBe(true);
+
+    const gate = runBackendArchSecurityGate(backendRoot, ["BE-008"]);
+    expect(gate.ok).toBe(false);
+    expect(gate.violations.some((v) => v.rule === "BE-008: Dependency Direction")).toBe(true);
+    expect(gate.violations.some((v) => v.rule.startsWith("BE-008") && v.message.includes("->"))).toBe(true);
+  });
+
+  it("FE-039 & FE-041 & MO-004: enforces declaration boundaries, side-effect imports, generic per-query keys, and multiline/comment-stripped Dart imports", () => {
+    const feRoot = join(root, "frontend-edge");
+    const coreDir = join(feRoot, "src", "core");
+    mkdirSync(join(coreDir, "hooks"), { recursive: true });
+    mkdirSync(join(coreDir, "crud", "hooks"), { recursive: true });
+
+    // Permitted: value import from react followed by import type from @modules
+    writeFileSync(
+      join(coreDir, "hooks", "useSafeTypeOnly.ts"),
+      `import { useMemo } from "react";\nimport type { X } from "@modules/crm/types";\nexport const fn = () => useMemo(() => null as X | null, []);\n`,
+      "utf-8"
+    );
+    // Forbidden: side-effect runtime import
+    writeFileSync(
+      join(coreDir, "hooks", "useSideEffect.ts"),
+      `import "@modules/crm/init";\nexport const ok = true;\n`,
+      "utf-8"
+    );
+    // Generic useQuery<Item[]> where tenantId is only in queryFn, NOT queryKey
+    writeFileSync(
+      join(coreDir, "crud", "hooks", "useGenericUnscoped.ts"),
+      `import { useQuery } from "@tanstack/react-query";\nexport function useGenericUnscoped(tenantId: string) { return useQuery<string[]>({ queryKey: ["items"], queryFn: () => Promise.resolve([tenantId]) }); }\n`,
+      "utf-8"
+    );
+    // Properly scoped generic useQuery<Item[]>
+    writeFileSync(
+      join(coreDir, "crud", "hooks", "useGenericScoped.ts"),
+      `import { useQuery } from "@tanstack/react-query";\nexport function useGenericScoped(tenantId: string) { return useQuery<string[]>({ queryKey: ["items", tenantId], queryFn: () => Promise.resolve([]) }); }\n`,
+      "utf-8"
+    );
+
+    const feViolations = scanFrontendCoreBoundaryGates(feRoot);
+    expect(feViolations.some((v) => v.rule.startsWith("FE-039") && v.file?.includes("useSafeTypeOnly.ts"))).toBe(false);
+    expect(feViolations.some((v) => v.rule.startsWith("FE-039") && v.file?.includes("useSideEffect.ts"))).toBe(true);
+    expect(feViolations.some((v) => v.rule.startsWith("FE-041") && v.file?.includes("useGenericUnscoped.ts"))).toBe(true);
+    expect(feViolations.some((v) => v.rule.startsWith("FE-041") && v.file?.includes("useGenericScoped.ts"))).toBe(false);
+
+    // MO-004: multiline Dart import caught; block-commented Dart import ignored
+    const mobileRoot = join(root, "mobile-edge");
+    const presDir = join(mobileRoot, "lib", "features", "auth", "presentation", "views");
+    mkdirSync(presDir, { recursive: true });
+    writeFileSync(
+      join(presDir, "multiline_view.dart"),
+      `/* import 'package:coach_app/features/auth/data/models/commented_dto.dart'; */\nimport\n  'package:coach_app/features/auth/data/models/login_dto.dart';\nclass MultilineView {}\n`,
+      "utf-8"
+    );
+    writeFileSync(
+      join(presDir, "comment_only_view.dart"),
+      `/*\nimport 'package:coach_app/features/auth/data/models/ignored_dto.dart';\n*/\nclass CleanView {}\n`,
+      "utf-8"
+    );
+
+    const mobViolations = scanMobileApp(mobileRoot);
+    expect(mobViolations.filter((v) => v.file?.includes("multiline_view.dart"))).toHaveLength(1);
+    expect(mobViolations.filter((v) => v.file?.includes("comment_only_view.dart"))).toHaveLength(0);
   });
 });

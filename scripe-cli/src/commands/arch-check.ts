@@ -14,7 +14,7 @@
 
 import chalk from "chalk";
 import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "fs";
-import { join, resolve } from "path";
+import { join, relative, resolve } from "path";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
 import { getActiveTheme } from "../ui/index.js";
@@ -352,14 +352,16 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       if (depth !== "quick") {
         let feSec = scanFrontendSecurityGates(config.paths.frontend.root);
         if (opts.module?.length) {
-          feSec = feSec.filter(v =>
-            opts.module!.some(m => ((v.file || "") + " " + v.module).toLowerCase().includes(m.toLowerCase()))
-          );
+          feSec = feSec.filter(v => {
+            const relFile = v.file ? relative(config.paths.frontend.root, v.file).replace(/\\/g, "/") : "";
+            return opts.module!.some(m => (relFile + " " + v.module).toLowerCase().includes(m.toLowerCase()));
+          });
         }
         if (opts.exclude?.length) {
-          feSec = feSec.filter(v =>
-            !opts.exclude!.some(e => v.module.toLowerCase().includes(e.toLowerCase()))
-          );
+          feSec = feSec.filter(v => {
+            const relFile = v.file ? relative(config.paths.frontend.root, v.file).replace(/\\/g, "/") : "";
+            return !opts.exclude!.some(e => (relFile + " " + v.module).toLowerCase().includes(e.toLowerCase()));
+          });
         }
         if (rulesFilter) {
           feSec = feSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
@@ -421,14 +423,16 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       if (depth !== "quick") {
         let beSec = scanBackendSecurityGates(config.paths.backend.root);
         if (opts.module?.length) {
-          beSec = beSec.filter(v =>
-            opts.module!.some(m => ((v.file || "") + " " + v.module).toLowerCase().includes(m.toLowerCase()))
-          );
+          beSec = beSec.filter(v => {
+            const relFile = v.file ? relative(config.paths.backend.root, v.file).replace(/\\/g, "/") : "";
+            return opts.module!.some(m => (relFile + " " + v.module).toLowerCase().includes(m.toLowerCase()));
+          });
         }
         if (opts.exclude?.length) {
-          beSec = beSec.filter(v =>
-            !opts.exclude!.some(e => v.module.toLowerCase().includes(e.toLowerCase()))
-          );
+          beSec = beSec.filter(v => {
+            const relFile = v.file ? relative(config.paths.backend.root, v.file).replace(/\\/g, "/") : "";
+            return !opts.exclude!.some(e => (relFile + " " + v.module).toLowerCase().includes(e.toLowerCase()));
+          });
         }
         if (rulesFilter) {
           beSec = beSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
