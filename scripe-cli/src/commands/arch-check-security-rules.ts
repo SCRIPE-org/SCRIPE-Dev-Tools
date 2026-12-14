@@ -1783,8 +1783,12 @@ function extractTopLevelJsxAttributes(
 function collectRealJsxIframeOffsets(stripped: string): number[] {
   const offsets: number[] = [];
   const len = stripped.length;
-  // Stack entries track whether we are currently inside JS ("js"), JSX opening tag ("tag"), or JSX children ("jsx")
-  const modeStack: Array<"js" | "jsx"> = ["js"];
+  // Stack entries track JS expressions (with brace depth at entry), JSX opening tags, or JSX children
+  type ModeFrame =
+    | { kind: "js"; braceDepthAtEntry: number }
+    | { kind: "tag" }
+    | { kind: "jsx" };
+  const modeStack: ModeFrame[] = [{ kind: "js", braceDepthAtEntry: 0 }];
   let templateBraces: number[] = [];
   let braceDepth = 0;
   let i = 0;
@@ -1798,7 +1802,7 @@ function collectRealJsxIframeOffsets(stripped: string): number[] {
     const prev = stripped[k];
     if ("([,{:?!&|=".includes(prev)) return true;
     if (prev === ">" && k > 0 && stripped[k - 1] === "=") return true; // after `=>`
-    if (prev === ";" && modeStack[modeStack.length - 1] === "js") return true;
+    if (prev === ";" && modeStack[modeStack.length - 1].kind === "js") return true;
     if (/[A-Za-z0-9_$]/.test(prev)) {
       let wordStart = k;
       while (wordStart > 0 && /[A-Za-z0-9_$]/.test(stripped[wordStart - 1])) wordStart--;
@@ -1808,14 +1812,65 @@ function collectRealJsxIframeOffsets(stripped: string): number[] {
     return false;
   };
 
+  const enterJsxOpeningTag = (tagIdx: number): number | null => {
+    const nameMatch = /^<([A-Za-z_][A-Za-z0-9_.:-]*)/.exec(stripped.slice(tagIdx));
+    if (!nameMatch) return null;
+    if (/^<iframe(?=$|[\s/>])/i.test(stripped.slice(tagIdx))) {
+      offsets.push(tagIdx);
+    }
+    let cursor = tagIdx + 1 + nameMatch[1].length;
+    // Skip optional TSX explicit generic type argument list on JSX element (`<Modal<string> ... />`)
+    if (stripped[cursor] === "<") {
+      let angleDepth = 1;
+      cursor++;
+      while (cursor < len && angleDepth > 0) {
+        const tc = stripped[cursor];
+        if (tc === "'" || tc === '"' || tc === "`") {
+          cursor = advancePastStringLiteral(stripped, cursor);
+          continue;
+        }
+        if (tc === "<") angleDepth++;
+        else if (tc === ">") angleDepth--;
+        cursor++;
+      }
+    }
+    modeStack.push({ kind: "tag" });
+    return cursor;
+  };
+
   while (i < len) {
-    const mode = modeStack[modeStack.length - 1];
+    const frame = modeStack[modeStack.length - 1];
     const ch = stripped[i];
 
-    if (mode === "jsx") {
+    if (frame.kind === "tag") {
+      if (ch === "'" || ch === '"') {
+        i = advancePastStringLiteral(stripped, i);
+        continue;
+      }
       if (ch === "{") {
         braceDepth++;
-        modeStack.push("js");
+        modeStack.push({ kind: "js", braceDepthAtEntry: braceDepth });
+        i++;
+        continue;
+      }
+      if (ch === "/" && stripped[i + 1] === ">") {
+        modeStack.pop();
+        i += 2;
+        continue;
+      }
+      if (ch === ">") {
+        modeStack[modeStack.length - 1] = { kind: "jsx" };
+        i++;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    if (frame.kind === "jsx") {
+      if (ch === "{") {
+        braceDepth++;
+        modeStack.push({ kind: "js", braceDepthAtEntry: braceDepth });
         i++;
         continue;
       }
@@ -1827,19 +1882,14 @@ function collectRealJsxIframeOffsets(stripped: string): number[] {
           continue;
         }
         if (stripped.startsWith("<>", i)) {
-          modeStack.push("jsx");
+          modeStack.push({ kind: "jsx" });
           i += 2;
           continue;
         }
         if (/[A-Za-z_]/.test(stripped[i + 1] ?? "")) {
-          if (/^<iframe\b/i.test(stripped.slice(i))) {
-            offsets.push(i);
-          }
-          const tag = extractJsxOpeningTag(stripped, i);
-          if (tag) {
-            const selfClosing = tag.tagText.trimEnd().endsWith("/>");
-            if (!selfClosing) modeStack.push("jsx");
-            i = tag.endIdx;
+          const nextCursor = enterJsxOpeningTag(i);
+          if (nextCursor !== null) {
+            i = nextCursor;
             continue;
           }
         }
@@ -1906,31 +1956,24 @@ function collectRealJsxIframeOffsets(stripped: string): number[] {
       continue;
     }
     if (ch === "}") {
-      if (modeStack.length > 1) {
+      if (modeStack.length > 1 && braceDepth === frame.braceDepthAtEntry) {
         modeStack.pop();
-        if (braceDepth > 0) braceDepth--;
-      } else if (braceDepth > 0) {
-        braceDepth--;
       }
+      if (braceDepth > 0) braceDepth--;
       i++;
       continue;
     }
 
     if (ch === "<" && isJsxTagStart(i)) {
       if (stripped.startsWith("<>", i)) {
-        modeStack.push("jsx");
+        modeStack.push({ kind: "jsx" });
         i += 2;
         continue;
       }
       if (!stripped.startsWith("</", i) && /[A-Za-z_]/.test(stripped[i + 1] ?? "")) {
-        if (/^<iframe\b/i.test(stripped.slice(i))) {
-          offsets.push(i);
-        }
-        const tag = extractJsxOpeningTag(stripped, i);
-        if (tag) {
-          const selfClosing = tag.tagText.trimEnd().endsWith("/>");
-          if (!selfClosing) modeStack.push("jsx");
-          i = tag.endIdx;
+        const nextCursor = enterJsxOpeningTag(i);
+        if (nextCursor !== null) {
+          i = nextCursor;
           continue;
         }
       }
@@ -3822,7 +3865,12 @@ function scanLocaleRegistryAndPermissionCollisions(
   const violations: Violation[] = [];
   const aliases = loadFrontendPathAliases(frontendRoot);
   const tsconfigPath = join(frontendRoot, "tsconfig.json");
-  const hasTsconfig = existsSync(tsconfigPath) && isPathWithinFrontendRoot(tsconfigPath, frontendRoot);
+  const isKnownAliasSpec = (spec: string): boolean =>
+    !spec.startsWith(".") &&
+    (spec.startsWith("@/") ||
+      spec.startsWith("@modules/") ||
+      spec.startsWith("@core/") ||
+      aliases.some((a) => spec.startsWith(a.prefix)));
 
   // FE-047(a): Alias-aware eager locale registry completeness
   const registryPath = join(srcDir, "core", "locales", "module-registry.ts");
@@ -3842,7 +3890,7 @@ function scanLocaleRegistryAndPermissionCollisions(
       let im: RegExpExecArray | null;
       while ((im = importSpecRe.exec(registryStripped)) !== null) {
         const spec = im[1];
-        if (!spec.startsWith(".") && aliases.some((a) => spec.startsWith(a.prefix))) {
+        if (isKnownAliasSpec(spec)) {
           registryUsesAlias = true;
         }
         const res = resolveFrontendSpecifierWithAlias(spec, registryPath, frontendRoot, aliases);
@@ -3877,7 +3925,7 @@ function scanLocaleRegistryAndPermissionCollisions(
             message: `Locale barrel ${rel} is not imported in src/core/locales/module-registry.ts.`,
             file: localeFile,
             contributingFiles: expandInRootLinkedTargets(
-              [registryPath, ...(hasTsconfig && registryUsesAlias ? [tsconfigPath] : [])],
+              [registryPath, ...(registryUsesAlias ? [tsconfigPath] : [])],
               frontendRoot
             ),
             expected: "Eager or explicitly imported entry in src/core/locales/module-registry.ts",
@@ -4014,6 +4062,7 @@ function scanLocaleRegistryAndPermissionCollisions(
         Array<{ valueText: string; source: string; sourceFiles: string[]; usesAlias: boolean }>
       >();
 
+      let sawAliasImport = false;
       const inspectObject = (
         body: string,
         sourceName: string,
@@ -4043,6 +4092,7 @@ function scanLocaleRegistryAndPermissionCollisions(
             );
           } else if (mod?.imports.has(spreadIdent)) {
             const imp = mod.imports.get(spreadIdent)!;
+            if (isKnownAliasSpec(imp.spec)) sawAliasImport = true;
             const resolvedSpec = resolveFrontendSpecifierWithAlias(imp.spec, currentFile, frontendRoot, aliases);
             const resolvedImport = resolvedSpec
               ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
@@ -4093,12 +4143,12 @@ function scanLocaleRegistryAndPermissionCollisions(
 
         const first = contributors[0];
         const firstConflict = contributors.find((c) => c.valueText !== first.valueText)!;
-        const usesAlias = contributors.some((c) => c.usesAlias);
+        const usesAlias = sawAliasImport || contributors.some((c) => c.usesAlias);
         const contributingFiles = expandInRootLinkedTargets(
           [
             permPath,
             ...contributors.flatMap((c) => c.sourceFiles),
-            ...(hasTsconfig && usesAlias ? [tsconfigPath] : []),
+            ...(usesAlias ? [tsconfigPath] : []),
           ],
           frontendRoot
         );
