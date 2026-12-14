@@ -279,6 +279,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
             cwd: rootMap[root],
             base: opts?.base,
             includeDeleted: true,
+            allowHeadFallback: false,
           });
           frontendArchChangedFiles = resolvedArch.files;
           const feExts = new Set(extensionsForRoot("frontend").map((e) => e.toLowerCase()));

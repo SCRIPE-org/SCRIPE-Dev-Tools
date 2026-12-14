@@ -1460,7 +1460,7 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
     writeProjectFile(
       outsideTargetsDir,
       "permissions.ts",
-      `export const SYSTEM_PERMISSIONS = { A: "bad", B: "worse" } as const;\nexport const EVIL = { K: "e" } as const;`
+      `export const OUTSIDE_A = { K: "one" } as const;\nexport const OUTSIDE_B = { K: "two" } as const;\nexport const SYSTEM_PERMISSIONS = { ...OUTSIDE_A, ...OUTSIDE_B } as const;\nexport const EVIL = { K: "e" } as const;`
     );
     const rejectedAliasRoot = join(permParent, "frontend-rejected-alias");
     writeProjectFile(
@@ -1562,7 +1562,14 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
     );
     expect(runFrontendArchSecurityGate(linkedFeRoot, ["FE-047"], [linkedRealFile]).criticalCount).toBe(1);
 
-    // Arch #1: Linked entry-point permissions.ts directory pointing outside frontend root must NOT be read
+    // Arch #1: Linked entry-point permissions.ts directory pointing outside frontend root must NOT be read (with in-root positive control)
+    const positiveEntryRoot = join(permParent, "frontend-positive-entry");
+    writeProjectFile(
+      positiveEntryRoot,
+      "src/core/common/types/permissions.ts",
+      `export const OUTSIDE_A = { K: "one" } as const;\nexport const OUTSIDE_B = { K: "two" } as const;\nexport const SYSTEM_PERMISSIONS = { ...OUTSIDE_A, ...OUTSIDE_B } as const;`
+    );
+    expect(runFrontendArchSecurityGate(positiveEntryRoot, ["FE-047"]).criticalCount).toBe(1);
     const linkedEntryRoot = join(permParent, "frontend-linked-entry");
     const linkedTypesDir = join(linkedEntryRoot, "src/core/common/types");
     mkdirSync(join(linkedTypesDir, ".."), { recursive: true });
@@ -1638,10 +1645,225 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         export: "json",
         output: reportsDir,
       });
+      const devSavedMatch = outChunks.join("\n").match(/JSON report saved to:\s*(.+)/);
+      const devSavedPath = devSavedMatch?.[1]?.trim() ?? "";
+      expect(devSavedPath).toContain(`arch-report-changed-development-`);
+      expect(devSavedPath.endsWith(`-${dateStr}.json`)).toBe(true);
       expect(existsSync(join(reportsDir, `arch-report-${dateStr}.json`))).toBe(true);
-      expect(existsSync(join(reportsDir, `arch-report-changed-${dateStr}.json`))).toBe(true);
+      expect(existsSync(devSavedPath)).toBe(true);
+
+      outChunks.length = 0;
+      await archCheckCommand({
+        target: "frontend",
+        changed: true,
+        base: "HEAD",
+        depth: "quick",
+        export: "json",
+        output: reportsDir,
+      });
+      const headSavedMatch = outChunks.join("\n").match(/JSON report saved to:\s*(.+)/);
+      const headSavedPath = headSavedMatch?.[1]?.trim() ?? "";
+      expect(headSavedPath).toContain(`arch-report-changed-HEAD-`);
+      expect(headSavedPath).not.toBe(devSavedPath);
+      expect(existsSync(devSavedPath)).toBe(true);
+      expect(existsSync(headSavedPath)).toBe(true);
     } finally {
       console.log = origLog;
+      process.chdir(origCwd);
+      process.exitCode = origExitCode;
+    }
+  });
+
+  it("enforces strict base-ref resolution, symlink containment, module exclusions, braced JSX iframe scanning, deleted tsconfig tracking, and changed-file boundary retention", async () => {
+    // 1. FE-035 custom web components (<iframe-preview>) ignored, while braced JSX prop iframes inside opening tags are scanned
+    const jsxRoot = createTempWorkspace("scripe-r5-jsx-");
+    writeProjectFile(
+      jsxRoot,
+      "src/core/components/CustomPreview.tsx",
+      `export function CustomPreview() { return <iframe-preview sandbox="allow-scripts allow-same-origin" />; }\n`
+    );
+    expect(runFrontendArchSecurityGate(jsxRoot, ["FE-035"]).criticalCount).toBe(0);
+
+    writeProjectFile(
+      jsxRoot,
+      "src/core/components/BracedModal.tsx",
+      `export function BracedModal() {\n  return (\n    <Modal config={{ keep: true }} body={<iframe sandbox="allow-scripts allow-same-origin" />} />\n  );\n}\n`
+    );
+    const bracedRes = runFrontendArchSecurityGate(jsxRoot, ["FE-035"]);
+    expect(bracedRes.criticalCount).toBe(1);
+    expect(bracedRes.violations[0].line).toBe(3);
+
+    // 2. FE-047 symlinked outside-root tsconfig.json rejected cleanly; deleted tsconfig.json keeps FE-047(a) & FE-047(b) contributingFiles under --changed
+    const tsParent = createTempWorkspace("scripe-r5-ts-");
+    const evilTsTarget = join(tsParent, "outside-tsconfig.json");
+    writeProjectFile(
+      tsParent,
+      "outside-tsconfig.json",
+      JSON.stringify({ compilerOptions: { paths: { "@modules/*": ["./nonexistent-evil/*"] } } })
+    );
+    const symTsRoot = join(tsParent, "frontend-sym-tsconfig");
+    writeProjectFile(symTsRoot, "src/core/locales/module-registry.ts", `import "@modules/crm/locales";\nexport {};`);
+    writeProjectFile(symTsRoot, "src/modules/crm/locales/index.ts", `export {};`);
+    try {
+      symlinkSync(evilTsTarget, join(symTsRoot, "tsconfig.json"), "file");
+    } catch {
+      // On restricted Windows environments without Developer Mode file symlinks, junction dir test in R4 still protects dir containment
+    }
+    if (existsSync(join(symTsRoot, "tsconfig.json"))) {
+      expect(runFrontendArchSecurityGate(symTsRoot, ["FE-047"]).warningCount).toBe(0);
+    }
+
+    const deletedTsRoot = join(tsParent, "frontend-deleted-tsconfig");
+    const deletedTsPath = join(deletedTsRoot, "tsconfig.json");
+    writeProjectFile(deletedTsRoot, "src/modules/sales/locales/index.ts", `export {};`);
+    writeProjectFile(deletedTsRoot, "src/modules/crm/locales/index.ts", `export {};`);
+    writeProjectFile(deletedTsRoot, "src/core/locales/module-registry.ts", `import "@modules/sales/locales";\nexport {};`);
+    writeProjectFile(deletedTsRoot, "src/modules/alpha/perms.ts", `export const A_P = { K: "1" } as const;`);
+    writeProjectFile(deletedTsRoot, "src/modules/beta/perms.ts", `export const B_P = { K: "2" } as const;`);
+    writeProjectFile(
+      deletedTsRoot,
+      "src/core/common/types/permissions.ts",
+      `import { A_P } from "@modules/alpha/perms";\nimport { B_P } from "@modules/beta/perms";\nexport const SYSTEM_PERMISSIONS = { ...A_P, ...B_P } as const;`
+    );
+    const deletedTsRes = runFrontendArchSecurityGate(deletedTsRoot, ["FE-047"], [deletedTsPath]);
+    expect(deletedTsRes.warningCount).toBe(1);
+    expect(deletedTsRes.criticalCount).toBe(1);
+
+    // 3. FE-034 --exclude crm must NOT exclude src/modules/sales/Wave1CrmBridge.ts by filename substring
+    const exclRepo = createTempWorkspace("scripe-r5-excl-");
+    execSync("git init -b development", { cwd: exclRepo, stdio: "ignore" });
+    execSync('git config user.email "test@example.com"', { cwd: exclRepo, stdio: "ignore" });
+    execSync('git config user.name "Test"', { cwd: exclRepo, stdio: "ignore" });
+    writeProjectFile(
+      exclRepo,
+      "scripe.config.json",
+      JSON.stringify({
+        backend: {
+          root: "./SCRIPE-Backend",
+          solutionFile: "SCRIPE.slnx",
+          modulesDir: "src/Modules",
+          hostDir: "src/Host",
+          coreDir: "src/Core",
+        },
+        frontend: {
+          root: "./SCRIPE-Frontend",
+          modulesDir: "src/modules",
+          appDir: "src/app",
+          coreDir: "src/core",
+          localesDir: "src/core/locales",
+        },
+        defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+      })
+    );
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/modules/sales/Wave1CrmBridge.ts", `export const bridge = 1;\n`);
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/modules/crm/leads/Wave1CrmLead.ts", `export const lead = 1;\n`);
+    writeProjectFile(
+      exclRepo,
+      "SCRIPE-Frontend/tsconfig.json",
+      JSON.stringify({ compilerOptions: { paths: { "@modules/*": ["src/modules/*"] } } })
+    );
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/modules/crm/leads/di.ts", `export {};`);
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/modules/crm/leads/index.ts", `export {};`);
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/modules/crm/leads/src/LeadView.ts", `export const LeadView = 1;`);
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/app/crm/leads/page.tsx", `import { LeadView } from "@modules/crm/leads/src/LeadView";\nexport default function P() { return LeadView; }`);
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/app/sales/leads/page.tsx", `import { LeadView } from "@modules/crm/leads/src/LeadView";\nexport default function Q() { return LeadView; }`);
+    // Boundary deletion coverage fixtures (FE-015, BE-006, BE-013, BE-014)
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/modules/sales/deals/di.ts", `export {};`);
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/modules/sales/deals/index.ts", `export {};`);
+    writeProjectFile(exclRepo, "SCRIPE-Frontend/src/modules/sales/deals/src/DealView.ts", `export const d = 1;`);
+    writeProjectFile(exclRepo, "SCRIPE-Backend/src/Modules/Sales/Sales.Domain/Sales.Domain.csproj", `<Project Sdk="Microsoft.NET.Sdk" />`);
+    writeProjectFile(exclRepo, "SCRIPE-Backend/src/Modules/Sales/Sales.Application/DTOs/DealDto.cs", `namespace Sales.Application.DTOs; public record DealDto();`);
+    writeProjectFile(exclRepo, "SCRIPE-Backend/src/Modules/Sales/Sales.Application/Commands/CreateDealCommand.cs", `namespace Sales.Application.Commands; public record CreateDealCommand();`);
+    writeProjectFile(exclRepo, "SCRIPE-Backend/src/Modules/Sales/Sales.Application/Commands/CreateDealValidator.cs", `namespace Sales.Application.Commands; public class CreateDealValidator : AbstractValidator<CreateDealCommand> {}`);
+    writeProjectFile(exclRepo, "SCRIPE-Backend/src/Modules/Sales/Sales.Infrastructure/Persistence/EntityConfigurations/DealConfig.cs", `namespace Sales.Infrastructure.Persistence; public class DealConfig {}`);
+    execSync("git add .", { cwd: exclRepo, stdio: "ignore" });
+    execSync('git commit -m "base"', { cwd: exclRepo, stdio: "ignore" });
+
+    // Edit ONLY tsconfig.json and delete the 4 boundary artifacts cleanly
+    writeProjectFile(
+      exclRepo,
+      "SCRIPE-Frontend/tsconfig.json",
+      JSON.stringify({ compilerOptions: { paths: { "@modules/*": ["./src/modules/*"] } } })
+    );
+    execSync("git rm -f SCRIPE-Frontend/src/modules/sales/deals/index.ts", { cwd: exclRepo, stdio: "ignore" });
+    execSync("git rm -f SCRIPE-Backend/src/Modules/Sales/Sales.Application/DTOs/DealDto.cs", { cwd: exclRepo, stdio: "ignore" });
+    execSync("git rm -f SCRIPE-Backend/src/Modules/Sales/Sales.Application/Commands/CreateDealValidator.cs", { cwd: exclRepo, stdio: "ignore" });
+    execSync("git rm -f SCRIPE-Backend/src/Modules/Sales/Sales.Infrastructure/Persistence/EntityConfigurations/DealConfig.cs", { cwd: exclRepo, stdio: "ignore" });
+
+    const origCwd = process.cwd();
+    const origLog = console.log;
+    const origErr = console.error;
+    const origExitCode = process.exitCode;
+    const outChunks: string[] = [];
+    const errChunks: string[] = [];
+    try {
+      process.chdir(exclRepo);
+      console.log = (...args: unknown[]) => {
+        outChunks.push(args.map((a) => String(a)).join(" "));
+      };
+      console.error = (...args: unknown[]) => {
+        errChunks.push(args.map((a) => String(a)).join(" "));
+      };
+
+      // FE-034 exclude must flag sales/Wave1CrmBridge.ts while hiding crm/leads/Wave1CrmLead.ts
+      await archCheckCommand({ target: "frontend", exclude: ["crm"], rules: ["FE-034"], json: true });
+      const exclReport = JSON.parse(outChunks.join("\n")) as { violations: Array<{ file?: string }> };
+      expect(exclReport.violations).toHaveLength(1);
+      expect(exclReport.violations[0].file?.replace(/\\/g, "/")).toContain("modules/sales/Wave1CrmBridge.ts");
+
+      // FE-032 retained when ONLY tsconfig.json changed
+      outChunks.length = 0;
+      await archCheckCommand({ target: "frontend", changed: true, rules: ["FE-032"], json: true });
+      const fe032Report = JSON.parse(outChunks.join("\n")) as { violations: Array<{ rule: string; contributingFiles?: string[] }> };
+      expect(fe032Report.violations).toHaveLength(1);
+      expect(fe032Report.violations[0].contributingFiles?.some((f) => f.replace(/\\/g, "/").endsWith("tsconfig.json"))).toBe(true);
+
+      // FE-015 retained when index.ts is deleted
+      outChunks.length = 0;
+      await archCheckCommand({ target: "frontend", changed: true, rules: ["FE-015"], json: true });
+      const fe015Report = JSON.parse(outChunks.join("\n")) as { violations: Array<{ rule: string; file?: string }> };
+      expect(fe015Report.violations).toHaveLength(1);
+      expect(fe015Report.violations[0].file?.replace(/\\/g, "/")).toContain("modules/sales/deals/index.ts");
+
+      // BE-006, BE-013, BE-014 retained when DTOs/Configs/Validators are deleted
+      outChunks.length = 0;
+      await archCheckCommand({ target: "backend", changed: true, rules: ["BE-006", "BE-013", "BE-014"], json: true });
+      const beDeletedReport = JSON.parse(outChunks.join("\n")) as { violations: Array<{ rule: string }> };
+      expect(beDeletedReport.violations.map((v) => v.rule.split(":")[0]).sort()).toEqual(["BE-006", "BE-013", "BE-014"]);
+
+      // Non-default branch repo without development/main must fail loudly under bare --changed (no silent HEAD fallback)
+      const noBaseRepo = createTempWorkspace("scripe-r5-nobase-");
+      execSync("git init -b topic-only", { cwd: noBaseRepo, stdio: "ignore" });
+      execSync('git config user.email "test@example.com"', { cwd: noBaseRepo, stdio: "ignore" });
+      execSync('git config user.name "Test"', { cwd: noBaseRepo, stdio: "ignore" });
+      writeProjectFile(
+        noBaseRepo,
+        "scripe.config.json",
+        JSON.stringify({
+          backend: { root: "./SCRIPE-Backend", solutionFile: "SCRIPE.slnx", modulesDir: "src/Modules", hostDir: "src/Host", coreDir: "src/Core" },
+          frontend: { root: "./SCRIPE-Frontend", modulesDir: "src/modules", appDir: "src/app", coreDir: "src/core", localesDir: "src/core/locales" },
+          defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+        })
+      );
+      writeProjectFile(noBaseRepo, "SCRIPE-Frontend/src/core/Wave1Topic.ts", `export const t = 1;\n`);
+      execSync("git add .", { cwd: noBaseRepo, stdio: "ignore" });
+      execSync('git commit -m "topic commit"', { cwd: noBaseRepo, stdio: "ignore" });
+
+      process.chdir(noBaseRepo);
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "frontend", changed: true, json: true });
+      expect(process.exitCode).toBe(2);
+      const errJson = JSON.parse(outChunks.join("\n")) as { error?: string };
+      expect(errJson.error).toContain("HEAD fallback is disabled");
+
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "frontend", changed: true, base: "HEAD", rules: ["FE-034"], json: true });
+      expect(process.exitCode).toBe(0);
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
       process.chdir(origCwd);
       process.exitCode = origExitCode;
     }

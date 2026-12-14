@@ -14,6 +14,7 @@
  */
 
 import chalk from "chalk";
+import { createHash } from "crypto";
 import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "fs";
 import { join, relative, resolve } from "path";
 import { loadConfig } from "../config/scripe-config.js";
@@ -311,7 +312,12 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
 
     for (const { key, root } of scopeRoots) {
       try {
-        const resolved = resolveChangedFiles({ cwd: root, base: opts.base, includeDeleted: true });
+        const resolved = resolveChangedFiles({
+          cwd: root,
+          base: opts.base,
+          includeDeleted: true,
+          allowHeadFallback: false,
+        });
         changedByTarget[key] = resolved.files;
         baseRefsByTarget[key] = resolved.baseRef;
       } catch (err: unknown) {
@@ -383,10 +389,13 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
             return true;
           }
           const ownedRoutes = frontendContext.routeOwnershipMap.get(`${mod.module}::${feat.name}`) ?? [];
-          return ownedRoutes.some((entry) =>
-            entry.pagePaths.some((p) =>
-              dirHasChangedFiles(p, changedByTarget.frontend, config.paths.frontend.root)
-            )
+          const tsconfigPath = join(config.paths.frontend.root, "tsconfig.json");
+          return ownedRoutes.some(
+            (entry) =>
+              (entry.usesAlias && dirHasChangedFiles(tsconfigPath, changedByTarget.frontend, config.paths.frontend.root)) ||
+              entry.pagePaths.some((p) =>
+                dirHasChangedFiles(p, changedByTarget.frontend, config.paths.frontend.root)
+              )
           );
         };
         if (isChangedScoped && !mod.features.some(featureHasChanges)) {
@@ -739,8 +748,25 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
       const dateStr = new Date().toISOString().slice(0, 10);
       const format  = opts.export.toLowerCase();
+      const scopeBaseTag = (() => {
+        const entries = Object.entries(baseRefsByTarget)
+          .filter(([, ref]) => Boolean(ref))
+          .sort(([a], [b]) => a.localeCompare(b));
+        if (entries.length === 0) return "unscoped";
+        const uniqueRefs = Array.from(new Set(entries.map(([, ref]) => ref!)));
+        const rawSlug =
+          (uniqueRefs.length === 1 ? uniqueRefs[0] : entries.map(([k, r]) => `${k}-${r}`).join("_"))
+            .replace(/[^A-Za-z0-9._-]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 40) || "ref";
+        const digest = createHash("sha256")
+          .update(JSON.stringify({ target, baseRefsByTarget }))
+          .digest("hex")
+          .slice(0, 8);
+        return `${rawSlug}-${digest}`;
+      })();
       const exportName = isChangedScoped
-        ? `arch-report-changed-${dateStr}.json`
+        ? `arch-report-changed-${scopeBaseTag}-${dateStr}.json`
         : `arch-report-${dateStr}.json`;
 
       if (format === "json") {
