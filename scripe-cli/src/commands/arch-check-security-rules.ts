@@ -5,7 +5,7 @@
  * and Frontend (FE-035..FE-036, FE-038..FE-047) so remediated vulnerability and modernization classes cannot regress.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
 import {
   type Violation,
@@ -1314,148 +1314,164 @@ const SECRET_PUBLIC_ENV_RE =
  */
 export function scanFrontendSecurityGates(
   frontendRoot: string,
-  opts?: { modules?: string[]; exclude?: string[] }
+  opts?: { modules?: string[]; exclude?: string[]; rules?: readonly string[] }
 ): Violation[] {
   const violations: Violation[] = [];
   let seq = 0;
   const nextId = (prefix: string) => `${prefix}-SEC-${++seq}`;
   const skip = new Set(["node_modules", ".next", "dist", "coverage", ".git", "__tests__"]);
+  const ruleSet = opts?.rules?.length ? new Set(opts.rules) : null;
+  const wantFe035 = !ruleSet || ruleSet.has("FE-035");
+  const wantFe036 = !ruleSet || ruleSet.has("FE-036");
 
-  const nextConfigPath = join(frontendRoot, "next.config.ts");
-  if (existsSync(nextConfigPath)) {
-    const nextCfg = stripTsComments(readFileSync(nextConfigPath, "utf-8"));
-    if (/\bproductionBrowserSourceMaps\s*:\s*true\b/.test(nextCfg)) {
-      violations.push({
-        id: nextId("FE035"),
-        severity: "critical",
-        module: "SecurityGates",
-        rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-        message: "next.config.ts must never enable productionBrowserSourceMaps: true in production.",
-        file: nextConfigPath,
-        fix: "Set productionBrowserSourceMaps: false in next.config.ts.",
-      });
-    }
-  }
-
-  const srcDir = join(frontendRoot, "src");
-  const srcFiles = existsSync(srcDir)
-    ? walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
-        (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
-      )
-    : [];
-
-  for (const file of srcFiles) {
-    const raw = readFileSync(file, "utf-8");
-    const rawLower = raw.toLowerCase();
-    if (
-      !raw.includes("NEXT_PUBLIC_") &&
-      !raw.includes("dangerouslySetInnerHTML") &&
-      !raw.includes("postMessage") &&
-      !raw.includes("addEventListener") &&
-      !rawLower.includes("<iframe") &&
-      !rawLower.includes("sandbox")
-    ) {
-      continue;
-    }
-    const stripped = stripTsComments(raw);
-    const lines = stripped.split(/\r?\n/);
-    const rawLines = raw.split(/\r?\n/);
-
-    // FE-035 iframe sandbox guard (never combine allow-scripts with allow-same-origin)
-    if (rawLower.includes("<iframe") || rawLower.includes("sandbox")) {
-      for (const hit of findUnsafeIframeSandboxes(stripped)) {
-        if (hasScopedArchException(raw, "FE-035", hit.lineNum, hit.lineNum)) continue;
+  if (wantFe035 || wantFe036) {
+    const nextConfigPath = join(frontendRoot, "next.config.ts");
+    if (wantFe035 && existsSync(nextConfigPath)) {
+      const nextCfg = stripTsComments(readFileSync(nextConfigPath, "utf-8"));
+      if (/\bproductionBrowserSourceMaps\s*:\s*true\b/.test(nextCfg)) {
         violations.push({
           id: nextId("FE035"),
           severity: "critical",
           module: "SecurityGates",
           rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-          message:
-            "Iframe sandbox combines 'allow-scripts' and 'allow-same-origin', allowing embedded scripts to strip their own sandbox and access the parent origin.",
-          file,
-          line: hit.lineNum,
-          actual: (rawLines[hit.lineNum - 1] ?? hit.snippet).trim(),
-          expected: "allow-scripts without allow-same-origin, or strict srcdoc/static allow-same-origin without scripts",
-          fix: "Remove 'allow-same-origin' when 'allow-scripts' is enabled on <iframe> sandbox attributes.",
+          message: "next.config.ts must never enable productionBrowserSourceMaps: true in production.",
+          file: nextConfigPath,
+          fix: "Set productionBrowserSourceMaps: false in next.config.ts.",
         });
       }
     }
 
-    // FE-036 file-level message listener origin check
-    if (/\baddEventListener\s*\(\s*["']message["']/.test(stripped)) {
-      const checksOrigin =
-        /\.origin\b/.test(stripped) ||
-        /\b(?:isTrustedSameOrigin|verifyOrigin|validateOrigin)\w*\s*\(/.test(stripped);
-      if (!checksOrigin) {
-        violations.push({
-          id: nextId("FE036"),
-          severity: "critical",
-          module: "SecurityGates",
-          rule: "FE-036: Cross-Origin postMessage Guard",
-          message: "window.addEventListener('message', ...) handler must verify MessageEvent.origin before trusting payload.",
-          file,
-          fix: "Validate event.origin against an explicit expected origin before reading event.data.",
-        });
+    const srcDir = join(frontendRoot, "src");
+    const srcFiles = existsSync(srcDir)
+      ? walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
+          (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
+        )
+      : [];
+
+    for (const file of srcFiles) {
+      const raw = readFileSync(file, "utf-8");
+      const rawLower = raw.toLowerCase();
+      if (
+        !raw.includes("NEXT_PUBLIC_") &&
+        !raw.includes("dangerouslySetInnerHTML") &&
+        !raw.includes("postMessage") &&
+        !raw.includes("addEventListener") &&
+        !rawLower.includes("<iframe") &&
+        !rawLower.includes("sandbox")
+      ) {
+        continue;
       }
-    }
+      const stripped = stripTsComments(raw);
+      const lines = stripped.split(/\r?\n/);
+      const rawLines = raw.split(/\r?\n/);
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      const secretEnvMatch = line.match(SECRET_PUBLIC_ENV_RE);
-      if (secretEnvMatch) {
-        violations.push({
-          id: nextId("FE035"),
-          severity: "critical",
-          module: "SecurityGates",
-          rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-          message: `Secret-named env var '${secretEnvMatch[0]}' must never use NEXT_PUBLIC_ prefix (inlined into browser bundles).`,
-          file,
-          line: i + 1,
-          actual: secretEnvMatch[0],
-          fix: "Move server secrets to non-NEXT_PUBLIC_ server-only environment variables.",
-        });
-      }
-
-      if (/\bdangerouslySetInnerHTML\s*=/.test(line)) {
-        const snippet = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 5)).join(" ");
-        const isSafeSink =
-          /\b(?:sanitize\w*|DOMPurify\.sanitize)\s*\(/.test(snippet) ||
-          /__html\s*:\s*[A-Z][A-Z0-9_]{3,}\b/.test(snippet);
-        if (!isSafeSink) {
+      // FE-035 iframe sandbox guard (never combine allow-scripts with allow-same-origin)
+      if (wantFe035 && (rawLower.includes("<iframe") || rawLower.includes("sandbox"))) {
+        for (const hit of findUnsafeIframeSandboxes(stripped)) {
+          if (hasScopedArchException(raw, "FE-035", hit.lineNum, hit.lineNum)) continue;
           violations.push({
             id: nextId("FE035"),
             severity: "critical",
             module: "SecurityGates",
             rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-            message: "Unsanitized dangerouslySetInnerHTML sink detected without DOMPurify/sanitize* wrapper.",
+            message:
+              "Iframe sandbox combines 'allow-scripts' and 'allow-same-origin', allowing embedded scripts to strip their own sandbox and access the parent origin.",
             file,
-            line: i + 1,
-            actual: line.trim(),
-            fix: "Wrap HTML/CSS in sanitizeRichHtml() / sanitizeCss() or use safe React JSX nodes.",
+            line: hit.lineNum,
+            actual: (rawLines[hit.lineNum - 1] ?? hit.snippet).trim(),
+            expected: "allow-scripts without allow-same-origin, or strict srcdoc/static allow-same-origin without scripts",
+            fix: "Remove 'allow-same-origin' when 'allow-scripts' is enabled on <iframe> sandbox attributes.",
           });
         }
       }
 
-      if (/\.postMessage\s*\([^)]*,\s*["']\*["']\s*\)/.test(line)) {
-        violations.push({
-          id: nextId("FE036"),
-          severity: "critical",
-          module: "SecurityGates",
-          rule: "FE-036: Cross-Origin postMessage Guard",
-          message: "postMessage wildcard targetOrigin '*' leaks messages to untrusted frames.",
-          file,
-          line: i + 1,
-          actual: line.trim(),
-          fix: "Pass an explicit targetOrigin (e.g., window.location.origin or validated pluginOrigin).",
-        });
+      // FE-036 file-level message listener origin check
+      if (wantFe036 && /\baddEventListener\s*\(\s*["']message["']/.test(stripped)) {
+        const checksOrigin =
+          /\.origin\b/.test(stripped) ||
+          /\b(?:isTrustedSameOrigin|verifyOrigin|validateOrigin)\w*\s*\(/.test(stripped);
+        if (!checksOrigin) {
+          violations.push({
+            id: nextId("FE036"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "FE-036: Cross-Origin postMessage Guard",
+            message: "window.addEventListener('message', ...) handler must verify MessageEvent.origin before trusting payload.",
+            file,
+            fix: "Validate event.origin against an explicit expected origin before reading event.data.",
+          });
+        }
+      }
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+
+        if (wantFe035) {
+          const secretEnvMatch = line.match(SECRET_PUBLIC_ENV_RE);
+          if (secretEnvMatch) {
+            violations.push({
+              id: nextId("FE035"),
+              severity: "critical",
+              module: "SecurityGates",
+              rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+              message: `Secret-named env var '${secretEnvMatch[0]}' must never use NEXT_PUBLIC_ prefix (inlined into browser bundles).`,
+              file,
+              line: i + 1,
+              actual: secretEnvMatch[0],
+              fix: "Move server secrets to non-NEXT_PUBLIC_ server-only environment variables.",
+            });
+          }
+
+          if (/\bdangerouslySetInnerHTML\s*=/.test(line)) {
+            const snippet = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 5)).join(" ");
+            const isSafeSink =
+              /\b(?:sanitize\w*|DOMPurify\.sanitize)\s*\(/.test(snippet) ||
+              /__html\s*:\s*[A-Z][A-Z0-9_]{3,}\b/.test(snippet);
+            if (!isSafeSink) {
+              violations.push({
+                id: nextId("FE035"),
+                severity: "critical",
+                module: "SecurityGates",
+                rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+                message: "Unsanitized dangerouslySetInnerHTML sink detected without DOMPurify/sanitize* wrapper.",
+                file,
+                line: i + 1,
+                actual: line.trim(),
+                fix: "Wrap HTML/CSS in sanitizeRichHtml() / sanitizeCss() or use safe React JSX nodes.",
+              });
+            }
+          }
+        }
+
+        if (wantFe036 && /\.postMessage\s*\([^)]*,\s*["']\*["']\s*\)/.test(line)) {
+          violations.push({
+            id: nextId("FE036"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "FE-036: Cross-Origin postMessage Guard",
+            message: "postMessage wildcard targetOrigin '*' leaks messages to untrusted frames.",
+            file,
+            line: i + 1,
+            actual: line.trim(),
+            fix: "Pass an explicit targetOrigin (e.g., window.location.origin or validated pluginOrigin).",
+          });
+        }
       }
     }
   }
 
-  violations.push(...scanFrontendDataExchangeGates(frontendRoot, opts, nextId));
-  violations.push(...scanFrontendCoreBoundaryGates(frontendRoot, opts, nextId));
-  violations.push(...scanFrontendModernizationGates(frontendRoot, opts, nextId));
+  if (!ruleSet || ruleSet.has("FE-038")) {
+    violations.push(...scanFrontendDataExchangeGates(frontendRoot, opts, nextId));
+  }
+  if (!ruleSet || ruleSet.has("FE-039") || ruleSet.has("FE-040") || ruleSet.has("FE-041")) {
+    violations.push(...scanFrontendCoreBoundaryGates(frontendRoot, opts, nextId));
+  }
+  if (
+    !ruleSet ||
+    ["FE-042", "FE-043", "FE-044", "FE-045", "FE-046", "FE-047"].some((r) => ruleSet.has(r))
+  ) {
+    violations.push(...scanFrontendModernizationGates(frontendRoot, opts, nextId));
+  }
 
   return violations;
 }
@@ -1679,6 +1695,91 @@ function hasUnsafeIframeSandboxValue(rawValue: string): boolean {
   return hasBothTokens(rawValue);
 }
 
+function extractTopLevelJsxAttributes(
+  tagText: string
+): Array<{ name: string; value: string }> {
+  const attrs: Array<{ name: string; value: string }> = [];
+  const firstSpace = tagText.search(/\s/);
+  if (firstSpace < 0) return attrs;
+  const end = tagText.endsWith("/>") ? tagText.length - 2 : tagText.length - 1;
+  let i = firstSpace;
+
+  while (i < end) {
+    while (i < end && /\s/.test(tagText[i])) i++;
+    if (i >= end) break;
+
+    if (tagText[i] === "{") {
+      // Skip JSX spread attributes `{...props}` cleanly
+      let depth = 0;
+      while (i < end) {
+        const c = tagText[i];
+        if (c === "'" || c === '"' || c === "`") {
+          i = advancePastStringLiteral(tagText, i);
+          continue;
+        }
+        if (c === "{") depth++;
+        else if (c === "}") {
+          depth--;
+          i++;
+          if (depth === 0) break;
+          continue;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    const nameMatch = /^[A-Za-z_:][\w:.-]*/.exec(tagText.slice(i, end));
+    if (!nameMatch) {
+      i++;
+      continue;
+    }
+    const name = nameMatch[0];
+    i += name.length;
+    while (i < end && /\s/.test(tagText[i])) i++;
+
+    let value = "";
+    if (i < end && tagText[i] === "=") {
+      i++;
+      while (i < end && /\s/.test(tagText[i])) i++;
+      const ch = tagText[i];
+      if (ch === '"' || ch === "'" || ch === "`") {
+        const strEnd = advancePastStringLiteral(tagText, i);
+        value = tagText.slice(i, strEnd);
+        i = strEnd;
+      } else if (ch === "{") {
+        const valStart = i;
+        let depth = 0;
+        while (i < end) {
+          const c = tagText[i];
+          if (c === "'" || c === '"' || c === "`") {
+            i = advancePastStringLiteral(tagText, i);
+            continue;
+          }
+          if (c === "{") depth++;
+          else if (c === "}") {
+            depth--;
+            if (depth === 0) {
+              value = tagText.slice(valStart + 1, i);
+              i++;
+              break;
+            }
+          }
+          i++;
+        }
+      } else {
+        const start = i;
+        while (i < end && !/\s/.test(tagText[i])) i++;
+        value = tagText.slice(start, i);
+      }
+    }
+
+    attrs.push({ name, value });
+  }
+
+  return attrs;
+}
+
 function findUnsafeIframeSandboxes(
   stripped: string
 ): Array<{ lineNum: number; snippet: string }> {
@@ -1688,36 +1789,9 @@ function findUnsafeIframeSandboxes(
   while ((m = iframeRe.exec(stripped)) !== null) {
     const tag = extractJsxOpeningTag(stripped, m.index);
     if (!tag) continue;
-    const sandboxMatch = /(?:^|\s)sandbox\s*=\s*/i.exec(tag.tagText);
-    if (!sandboxMatch) continue;
-    let valStart = sandboxMatch.index + sandboxMatch[0].length;
-    while (valStart < tag.tagText.length && /\s/.test(tag.tagText[valStart])) valStart++;
-    let valText = "";
-    const ch = tag.tagText[valStart];
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const end = advancePastStringLiteral(tag.tagText, valStart);
-      valText = tag.tagText.slice(valStart, end);
-    } else if (ch === "{") {
-      let depth = 0;
-      let cursor = valStart;
-      while (cursor < tag.tagText.length) {
-        const c = tag.tagText[cursor];
-        if (c === "'" || c === '"' || c === "`") {
-          cursor = advancePastStringLiteral(tag.tagText, cursor);
-          continue;
-        }
-        if (c === "{") depth++;
-        else if (c === "}") {
-          depth--;
-          if (depth === 0) {
-            valText = tag.tagText.slice(valStart + 1, cursor);
-            break;
-          }
-        }
-        cursor++;
-      }
-    }
-    if (valText && hasUnsafeIframeSandboxValue(valText)) {
+    const attrs = extractTopLevelJsxAttributes(tag.tagText);
+    const sandboxAttr = attrs.find((a) => a.name.toLowerCase() === "sandbox");
+    if (sandboxAttr && sandboxAttr.value && hasUnsafeIframeSandboxValue(sandboxAttr.value)) {
       hits.push({
         lineNum: stripped.slice(0, m.index).split("\n").length,
         snippet: tag.tagText,
@@ -1779,9 +1853,78 @@ export function filterViolationsByChangedFiles(
   });
 }
 
+function extractTopLevelObjectPropertyExpr(argsText: string, propName: string): string | null {
+  let i = 0;
+  while (i < argsText.length && /\s/.test(argsText[i])) i++;
+  if (argsText[i] !== "{") return null;
+  const body = extractBalancedBlock(argsText, i, "{", "}");
+  let cursor = 0;
+  const skipToComma = () => {
+    let bDepth = 0;
+    let kDepth = 0;
+    let pDepth = 0;
+    while (cursor < body.length) {
+      const ch = body[cursor];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        cursor = advancePastStringLiteral(body, cursor);
+        continue;
+      }
+      if (ch === "{") bDepth++;
+      else if (ch === "}" && bDepth > 0) bDepth--;
+      else if (ch === "[") kDepth++;
+      else if (ch === "]" && kDepth > 0) kDepth--;
+      else if (ch === "(") pDepth++;
+      else if (ch === ")" && pDepth > 0) pDepth--;
+      else if (ch === "," && bDepth === 0 && kDepth === 0 && pDepth === 0) break;
+      cursor++;
+    }
+  };
+
+  while (cursor < body.length) {
+    while (cursor < body.length && /[\s,]/.test(body[cursor])) cursor++;
+    if (cursor >= body.length) break;
+
+    if (body.startsWith("...", cursor)) {
+      cursor += 3;
+      skipToComma();
+      continue;
+    }
+
+    const keyMatch = /^(?:async\s+)?(?:(["'])([^"']+)\1|([A-Za-z_$][\w$]*))\b/.exec(body.slice(cursor));
+    if (!keyMatch) {
+      skipToComma();
+      continue;
+    }
+
+    const keyName = keyMatch[2] ?? keyMatch[3];
+    const isAsyncMethod = keyMatch[0].startsWith("async");
+    cursor += keyMatch[0].length;
+    while (cursor < body.length && /\s/.test(body[cursor])) cursor++;
+
+    if (!isAsyncMethod && body[cursor] === ":") {
+      cursor++;
+      while (cursor < body.length && /\s/.test(body[cursor])) cursor++;
+      const valStart = cursor;
+      skipToComma();
+      if (keyName === propName) {
+        return body.slice(valStart, cursor).trim();
+      }
+      continue;
+    }
+
+    if (!isAsyncMethod && (cursor >= body.length || body[cursor] === ",")) {
+      if (keyName === propName) return propName;
+      continue;
+    }
+
+    skipToComma();
+  }
+  return null;
+}
+
 export function scanFrontendCoreBoundaryGates(
   frontendRoot: string,
-  opts?: { modules?: string[]; exclude?: string[] },
+  opts?: { modules?: string[]; exclude?: string[]; rules?: readonly string[] },
   nextId: (prefix: string) => string = (() => {
     let seq = 0;
     return (prefix: string) => `${prefix}-CORE-${++seq}`;
@@ -1791,12 +1934,18 @@ export function scanFrontendCoreBoundaryGates(
   const srcDir = join(frontendRoot, "src");
   if (!existsSync(srcDir)) return violations;
 
+  const ruleSet = opts?.rules?.length ? new Set(opts.rules) : null;
+  const wantFe039 = !ruleSet || ruleSet.has("FE-039");
+  const wantFe040 = !ruleSet || ruleSet.has("FE-040");
+  const wantFe041 = !ruleSet || ruleSet.has("FE-041");
+  if (!wantFe039 && !wantFe040 && !wantFe041) return violations;
+
   const skip = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git", "__tests__"]);
   const coreDir = join(srcDir, "core");
   const modulesDir = join(srcDir, "modules");
   const targetFiles = [
     ...(existsSync(coreDir) ? walkFiles(coreDir, [".ts", ".tsx"], skip) : []),
-    ...(existsSync(modulesDir) ? walkFiles(modulesDir, [".ts", ".tsx"], skip) : []),
+    ...(wantFe041 && existsSync(modulesDir) ? walkFiles(modulesDir, [".ts", ".tsx"], skip) : []),
   ].filter((f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts"));
 
   const staticValueImportRe =
@@ -1805,23 +1954,279 @@ export function scanFrontendCoreBoundaryGates(
   const tenantIdentRe =
     /\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope|effectiveScopeKey|effectiveSecurityScope|securityScopeKey|useEffectiveSecurityScope|resolveSecurityScopeKey|useEffectiveTenantId|useQueryScopeKey|effectiveTenant\w*|authScopeKey|sessionScopeKey|organizationId|orgId|cacheScope|scopeKey|scopeState|tenantSegment|scopeToken|queryContextKey|useEffectiveQueryScope|useModuleQueryScope|useActiveTenantScopeKey)\b/;
 
-  const findIdentUnsafeFallback = (source: string, ident: string): string | null => {
-    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const declRe = new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\b[^=\\n;]*=(?!=)([\\s\\S]*?)(?:;|$)`, "gm");
-    let dm: RegExpExecArray | null;
-    while ((dm = declRe.exec(source)) !== null) {
-      const firstLine = dm[1].split("\n")[0] ?? dm[1];
-      const hit = firstLine.match(unsafeScopeFallbackRe) ?? dm[1].match(unsafeScopeFallbackRe);
-      if (hit && !firstLine.includes(";") && dm[1].split("\n").length <= 6) {
-        return `${ident} = ... ${hit[0]}`;
+  const readInitializerFromEq = (source: string, eqIdx: number, limitOffset: number): { expr: string; end: number } => {
+    let cursor = eqIdx + 1;
+    const exprStart = cursor;
+    let pDepth = 0;
+    let bDepth = 0;
+    let kDepth = 0;
+    while (cursor < limitOffset) {
+      const c = source[cursor];
+      if (c === "'" || c === '"' || c === "`") {
+        cursor = advancePastStringLiteral(source, cursor);
+        continue;
       }
-      if (firstLine.match(unsafeScopeFallbackRe)) {
-        return `${ident} = ... ${firstLine.match(unsafeScopeFallbackRe)![0]}`;
+      if (c === "(") pDepth++;
+      else if (c === ")" && pDepth > 0) pDepth--;
+      else if (c === "{") bDepth++;
+      else if (c === "}" && bDepth > 0) bDepth--;
+      else if (c === "[") kDepth++;
+      else if (c === "]" && kDepth > 0) kDepth--;
+      else if (pDepth === 0 && bDepth === 0 && kDepth === 0) {
+        if (c === ";" || c === ",") break;
+        if (c === "\n") {
+          const soFar = source.slice(exprStart, cursor).trimEnd();
+          if (soFar.length > 0) {
+            const endsWithContinuation =
+              /(?:[+\-*/%&|^!<>=?:.,]|=>|\?\?|\|\||&&|\b(?:typeof|await|new|as|satisfies))\s*$/.test(soFar);
+            const nextToken = source.slice(cursor + 1).replace(/^[ \t]*(?:\r?\n[ \t]*)*/, "");
+            const startsWithContinuation =
+              /^(?:\?\.|\.\b|[?:,*/%]|\?\?|\|\||&&|=>|\.(?=[A-Za-z_$])|(?:as|satisfies)\b)/.test(nextToken);
+            if (!endsWithContinuation && !startsWithContinuation) {
+              break;
+            }
+          }
+        }
+      }
+      cursor++;
+    }
+    return { expr: source.slice(exprStart, cursor), end: cursor };
+  };
+
+  const scanDirectDeclarationsInSpan = (
+    source: string,
+    spanStart: number,
+    spanEnd: number,
+    ident: string
+  ): { initializers: string[]; shadowed: boolean } => {
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const identWordRe = new RegExp(`\\b${escaped}\\b`);
+    const initializers: string[] = [];
+    let shadowed = false;
+    let i = spanStart;
+
+    while (i < spanEnd) {
+      const ch = source[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(source, i);
+        continue;
+      }
+      if (ch === "{") {
+        // Skip child blocks (nested control-flow / sibling functions) so their locals cannot leak out
+        const body = extractBalancedBlock(source, i, "{", "}");
+        i += 1 + body.length + 1;
+        continue;
+      }
+
+      const kwMatch = /^(const|let|var)\b/.exec(source.slice(i, spanEnd));
+      if (kwMatch && (i === spanStart || !/[A-Za-z0-9_$]/.test(source[i - 1]))) {
+        let cursor = i + kwMatch[0].length;
+        while (cursor < spanEnd && /[ \t]/.test(source[cursor])) cursor++;
+
+        if (source[cursor] === "{" || source[cursor] === "[") {
+          const openPat = source[cursor];
+          const closePat = openPat === "{" ? "}" : "]";
+          const patBody = extractBalancedBlock(source, cursor, openPat, closePat);
+          cursor += 1 + patBody.length + 1;
+          while (cursor < spanEnd && /[ \t]/.test(source[cursor])) cursor++;
+          // Advance past optional `: TypeAnnotation` on destructuring
+          if (source[cursor] === ":") {
+            cursor++;
+            let tP = 0;
+            let tB = 0;
+            let tK = 0;
+            let tA = 0;
+            while (cursor < spanEnd) {
+              const tc = source[cursor];
+              if (tc === "'" || tc === '"' || tc === "`") {
+                cursor = advancePastStringLiteral(source, cursor);
+                continue;
+              }
+              if (tc === "(") tP++;
+              else if (tc === ")" && tP > 0) tP--;
+              else if (tc === "{") tB++;
+              else if (tc === "}" && tB > 0) tB--;
+              else if (tc === "[") tK++;
+              else if (tc === "]" && tK > 0) tK--;
+              else if (tc === "<") tA++;
+              else if (tc === ">" && tA > 0) tA--;
+              else if (tP === 0 && tB === 0 && tK === 0 && tA === 0 && tc === "=" && source[cursor + 1] !== ">") {
+                break;
+              }
+              cursor++;
+            }
+          }
+          if (source[cursor] === "=" && source[cursor + 1] !== "=" && source[cursor + 1] !== ">") {
+            const rhs = readInitializerFromEq(source, cursor, spanEnd);
+            if (identWordRe.test(patBody)) {
+              if (tenantIdentRe.test(stripQuotedStringLiterals(rhs.expr)) || tenantIdentRe.test(patBody)) {
+                initializers.push(rhs.expr);
+                shadowed = false;
+              } else {
+                initializers.length = 0;
+                shadowed = true;
+              }
+            }
+            i = rhs.end;
+            continue;
+          }
+          if (identWordRe.test(patBody)) {
+            initializers.length = 0;
+            shadowed = true;
+          }
+          i = cursor;
+          continue;
+        }
+
+        const declHeadRe = /^[A-Za-z_$][\w$]*/.exec(source.slice(cursor, spanEnd));
+        if (declHeadRe) {
+          const declName = declHeadRe[0];
+          cursor += declName.length;
+          while (cursor < spanEnd && /[ \t]/.test(source[cursor])) cursor++;
+          if (source[cursor] === ":") {
+            cursor++;
+            let tP = 0;
+            let tB = 0;
+            let tK = 0;
+            let tA = 0;
+            while (cursor < spanEnd) {
+              const tc = source[cursor];
+              if (tc === "'" || tc === '"' || tc === "`") {
+                cursor = advancePastStringLiteral(source, cursor);
+                continue;
+              }
+              if (tc === "(") tP++;
+              else if (tc === ")" && tP > 0) tP--;
+              else if (tc === "{") tB++;
+              else if (tc === "}" && tB > 0) tB--;
+              else if (tc === "[") tK++;
+              else if (tc === "]" && tK > 0) tK--;
+              else if (tc === "<") tA++;
+              else if (tc === ">" && tA > 0) tA--;
+              else if (tP === 0 && tB === 0 && tK === 0 && tA === 0) {
+                if (tc === "=" && source[cursor + 1] !== ">" && source[cursor + 1] !== "=") break;
+                if (tc === ";" || tc === "\n" || tc === ",") break;
+              }
+              cursor++;
+            }
+          }
+          if (source[cursor] === "=" && source[cursor + 1] !== "=" && source[cursor + 1] !== ">") {
+            const rhs = readInitializerFromEq(source, cursor, spanEnd);
+            if (declName === ident) {
+              initializers.push(rhs.expr);
+              shadowed = true;
+            }
+            i = rhs.end;
+            continue;
+          }
+          if (declName === ident) {
+            initializers.length = 0;
+            shadowed = true;
+          }
+          i = cursor;
+          continue;
+        }
+      }
+
+      i++;
+    }
+
+    return { initializers, shadowed };
+  };
+
+  const blockShadowsViaParams = (source: string, openBraceIdx: number, ident: string): boolean => {
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const identWordRe = new RegExp(`\\b${escaped}\\b`);
+    const prefix = source.slice(Math.max(0, openBraceIdx - 400), openBraceIdx);
+    const trimmed = prefix.trimEnd();
+    let closeParenIdx = -1;
+    if (trimmed.endsWith(")")) {
+      closeParenIdx = openBraceIdx - (prefix.length - trimmed.length) - 1;
+    } else if (trimmed.endsWith("=>")) {
+      const beforeArrow = trimmed.slice(0, -2).trimEnd();
+      if (beforeArrow.endsWith(")")) {
+        closeParenIdx = openBraceIdx - (prefix.length - beforeArrow.length) - 1;
+      } else {
+        const bareParamMatch = /\b([A-Za-z_$][\w$]*)$/.exec(beforeArrow);
+        return bareParamMatch?.[1] === ident;
+      }
+    } else {
+      // Handle `function foo(queryKey: string[]): ReturnType {`
+      const arrowMatch = /\)\s*(?::[^=>{]+)?(?:=>)?\s*$/.exec(prefix);
+      if (arrowMatch) {
+        closeParenIdx = openBraceIdx - (prefix.length - arrowMatch.index);
       }
     }
-    const assignRe = new RegExp(`(?<![.\\w$])${escaped}\\s*(?::\\s*[^=\\n]+)?=(?!=)([^\\n;]+)`, "g");
+    if (closeParenIdx < 0) return false;
+    let depth = 0;
+    let openParenIdx = closeParenIdx;
+    while (openParenIdx >= 0) {
+      const c = source[openParenIdx];
+      if (c === ")") depth++;
+      else if (c === "(") {
+        depth--;
+        if (depth === 0) break;
+      }
+      openParenIdx--;
+    }
+    if (openParenIdx < 0) return false;
+    const beforeParen = source.slice(Math.max(0, openParenIdx - 24), openParenIdx).trimEnd();
+    if (/\b(?:if|for|while|switch|with|typeof|return)$/.test(beforeParen)) return false;
+    const paramText = stripQuotedStringLiterals(source.slice(openParenIdx + 1, closeParenIdx));
+    return identWordRe.test(paramText);
+  };
+
+  const resolveLexicalInitializers = (source: string, callOffset: number, ident: string): string[] => {
+    // Collect open ancestor `{` blocks at callOffset (innermost last)
+    const stack: number[] = [];
+    let i = 0;
+    while (i < callOffset && i < source.length) {
+      const ch = source[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(source, i);
+        continue;
+      }
+      if (ch === "{") stack.push(i);
+      else if (ch === "}" && stack.length > 0) stack.pop();
+      i++;
+    }
+
+    // Climb innermost block -> outermost block -> module top-level
+    for (let sIdx = stack.length - 1; sIdx >= 0; sIdx--) {
+      const openIdx = stack[sIdx];
+      const { initializers, shadowed } = scanDirectDeclarationsInSpan(source, openIdx + 1, callOffset, ident);
+      if (initializers.length > 0) {
+        return [initializers[initializers.length - 1]];
+      }
+      if (shadowed || blockShadowsViaParams(source, openIdx, ident)) {
+        return [];
+      }
+    }
+
+    const moduleBefore = scanDirectDeclarationsInSpan(source, 0, callOffset, ident);
+    if (moduleBefore.initializers.length > 0) {
+      return [moduleBefore.initializers[moduleBefore.initializers.length - 1]];
+    }
+    if (moduleBefore.shadowed) return [];
+
+    // Hoisted module-level top-level declarations (excludes all function/hook brace bodies)
+    const moduleAfter = scanDirectDeclarationsInSpan(source, callOffset, source.length, ident);
+    return moduleAfter.initializers.length > 0 ? [moduleAfter.initializers[0]] : [];
+  };
+
+  const findIdentUnsafeFallback = (
+    source: string,
+    callOffset: number,
+    ident: string
+  ): string | null => {
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const initExpr of resolveLexicalInitializers(source, callOffset, ident)) {
+      const hit = initExpr.match(unsafeScopeFallbackRe);
+      if (hit) return `${ident} = ... ${hit[0]}`;
+    }
+    const assignRe = new RegExp(`(?<![.\\w$])${escaped}\\s*(?::\\s*[^=\\n]+)?=(?![=>])([^\\n;]+)`, "g");
     let am: RegExpExecArray | null;
-    while ((am = assignRe.exec(source)) !== null) {
+    while ((am = assignRe.exec(source.slice(0, callOffset))) !== null) {
       const hit = am[1].match(unsafeScopeFallbackRe);
       if (hit) return `${ident} = ... ${hit[0]}`;
     }
@@ -1832,6 +2237,16 @@ export function scanFrontendCoreBoundaryGates(
     const rel = toNormalizedRelPath(srcDir, file);
     if (!shouldIncludeFrontendFile(rel, opts)) continue;
 
+    const isCoreFile = rel.startsWith("core/");
+    const inFe039Scope = wantFe039 && isCoreFile && !FE039_ALLOWED_CORE_MODULE_REFS.has(rel);
+    const inFe040Scope = wantFe040 && rel.startsWith("core/ui/");
+    const inFe041Scope =
+      wantFe041 &&
+      (rel.startsWith("core/crud/hooks/") ||
+        rel.startsWith("core/hooks/") ||
+        (rel.startsWith("modules/") && !rel.startsWith("modules/shared/auth/")));
+    if (!inFe039Scope && !inFe040Scope && !inFe041Scope) continue;
+
     const raw = readFileSync(file, "utf-8");
     const stripped = stripTsComments(raw);
     const strippedImports = stripTemplateLiteralsPreserveLines(stripped);
@@ -1839,7 +2254,7 @@ export function scanFrontendCoreBoundaryGates(
     const rawLines = raw.split(/\r?\n/);
 
     // FE-039: Core -> Module static runtime import guard
-    if (rel.startsWith("core/") && !FE039_ALLOWED_CORE_MODULE_REFS.has(rel)) {
+    if (inFe039Scope) {
       staticValueImportRe.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = staticValueImportRe.exec(strippedImports)) !== null) {
@@ -1862,7 +2277,7 @@ export function scanFrontendCoreBoundaryGates(
     }
 
     // FE-040: Core UI primitives must never call API services or Core container directly
-    if (rel.startsWith("core/ui/")) {
+    if (inFe040Scope) {
       let flaggedDirectApi = false;
       let flaggedContainer = false;
       for (let i = 0; i < rawLines.length; i++) {
@@ -1904,10 +2319,6 @@ export function scanFrontendCoreBoundaryGates(
     }
 
     // FE-041: Effective Security-Scope Query Key Isolation across Core & Module hooks/viewmodels
-    const inFe041Scope =
-      rel.startsWith("core/crud/hooks/") ||
-      rel.startsWith("core/hooks/") ||
-      (rel.startsWith("modules/") && !rel.startsWith("modules/shared/auth/"));
     if (inFe041Scope) {
       const moduleLabel = rel.startsWith("core/crud/hooks/")
         ? "CoreCRUD"
@@ -1917,14 +2328,20 @@ export function scanFrontendCoreBoundaryGates(
 
       for (const call of findUseQueryCalls(stripped)) {
         const argsText = call.argsText;
-        const keyPropMatch = /(?:\bqueryKey\s*:\s*|\bqueryKey(?=\s*(?:,|\}|$)))/.exec(argsText);
+        const extractedKeyExpr = extractTopLevelObjectPropertyExpr(argsText, "queryKey");
+        const fallbackPropMatch =
+          extractedKeyExpr !== null
+            ? null
+            : /(?:\bqueryKey\s*:\s*|\bqueryKey(?=\s*(?:,|\}|$)))/.exec(argsText);
         let keyScoped = false;
         let unsafeFallbackDetail: string | null = null;
 
-        if (keyPropMatch) {
+        if (extractedKeyExpr !== null || fallbackPropMatch) {
           let keyExpr: string;
-          if (keyPropMatch[0].includes(":")) {
-            const kStart = keyPropMatch.index + keyPropMatch[0].length;
+          if (extractedKeyExpr !== null) {
+            keyExpr = extractedKeyExpr;
+          } else if (fallbackPropMatch![0].includes(":")) {
+            const kStart = fallbackPropMatch!.index + fallbackPropMatch![0].length;
             let kEnd = kStart;
             let depth = 0;
             while (kEnd < argsText.length) {
@@ -1947,7 +2364,6 @@ export function scanFrontendCoreBoundaryGates(
             keyExpr = "queryKey";
           }
 
-          const beforeCall = stripped.slice(0, call.index);
           const unsafeInline = keyExpr.match(unsafeScopeFallbackRe);
           if (unsafeInline) {
             unsafeFallbackDetail = unsafeInline[0];
@@ -1956,7 +2372,7 @@ export function scanFrontendCoreBoundaryGates(
               new Set(stripQuotedStringLiterals(keyExpr).match(/\b[A-Za-z_$][\w$]*\b/g) ?? [])
             );
             for (const ident of identMatches) {
-              const hit = findIdentUnsafeFallback(beforeCall, ident) ?? findIdentUnsafeFallback(stripped, ident);
+              const hit = findIdentUnsafeFallback(stripped, call.index, ident);
               if (hit) {
                 unsafeFallbackDetail = hit;
                 break;
@@ -1973,15 +2389,10 @@ export function scanFrontendCoreBoundaryGates(
                 new Set(keyExprNoStrings.match(/\b[A-Za-z_$][\w$]*\b/g) ?? [])
               );
               for (const ident of identMatches) {
-                const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                const declRe = new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\b[^=\\n;]*=([\\s\\S]*?)(?:;|$)`, "g");
-                let lastMatchBefore: RegExpExecArray | null = null;
-                let dm: RegExpExecArray | null;
-                while ((dm = declRe.exec(beforeCall)) !== null) {
-                  lastMatchBefore = dm;
-                }
-                const declMatch = lastMatchBefore ?? new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\b[^=\\n;]*=([\\s\\S]*?)(?:;|$)`).exec(stripped);
-                if (declMatch && tenantIdentRe.test(stripQuotedStringLiterals(declMatch[1]))) {
+                const scopedInits = resolveLexicalInitializers(stripped, call.index, ident);
+                if (
+                  scopedInits.some((init) => tenantIdentRe.test(stripQuotedStringLiterals(init)))
+                ) {
                   keyScoped = true;
                   break;
                 }
@@ -2413,30 +2824,33 @@ function scanUseEffectMountWrites(
       deferredSpans.some(([s, e]) => offset >= s && offset <= e);
 
     const namedPatterns: Array<{ re: RegExp; desc: string }> = [
-      { re: /\bupdateCurrentAdminSettings\s*\(/, desc: "updateCurrentAdminSettings(...)" },
-      { re: /\bsetActiveWorkflow\s*\(/, desc: "setActiveWorkflow(...)" },
+      { re: /\bupdateCurrentAdminSettings\s*\(/g, desc: "updateCurrentAdminSettings(...)" },
+      { re: /\bsetActiveWorkflow\s*\(/g, desc: "setActiveWorkflow(...)" },
       {
-        re: /\bdispatchEvent\s*\(\s*new\s+CustomEvent\s*\(\s*["']settings-changed["']/,
+        re: /\bdispatchEvent\s*\(\s*new\s+CustomEvent\s*\(\s*["']settings-changed["']/g,
         desc: 'dispatchEvent(new CustomEvent("settings-changed", ...))',
       },
     ];
     for (const pat of namedPatterns) {
-      const m = pat.re.exec(argsText);
-      if (!m || inDeferredEventCallback(m.index)) continue;
-      const lineNum = baseLine + argsText.slice(0, m.index).split("\n").length - 1;
-      if (hasScopedArchException(raw, "FE-042", lineNum, lineNum)) continue;
-      violations.push({
-        id: nextId("FE042"),
-        severity: "warning",
-        module: moduleLabel,
-        rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
-        message: `${rel} triggers unsolicited mount-time state mutation ${pat.desc} inside useEffect.`,
-        file,
-        line: lineNum,
-        actual: (rawLines[lineNum - 1] ?? pat.desc).trim(),
-        expected: "User-initiated action or event-driven mutation instead of mount-time useEffect write",
-        fix: "Move preference/workflow mutation into an explicit user handler or document justified initialization with // @arch-exception FE-042: <reason>.",
-      });
+      pat.re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = pat.re.exec(argsText)) !== null) {
+        if (inDeferredEventCallback(m.index)) continue;
+        const lineNum = baseLine + argsText.slice(0, m.index).split("\n").length - 1;
+        if (hasScopedArchException(raw, "FE-042", lineNum, lineNum)) continue;
+        violations.push({
+          id: nextId("FE042"),
+          severity: "warning",
+          module: moduleLabel,
+          rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
+          message: `${rel} triggers unsolicited mount-time state mutation ${pat.desc} inside useEffect.`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] ?? pat.desc).trim(),
+          expected: "User-initiated action or event-driven mutation instead of mount-time useEffect write",
+          fix: "Move preference/workflow mutation into an explicit user handler or document justified initialization with // @arch-exception FE-042: <reason>.",
+        });
+      }
     }
 
     const putPatchRe = /\.(?:put|patch)\s*\(/g;
@@ -2621,6 +3035,27 @@ function scanQueryLoadingAndSpinners(
 
   // FE-044: TanStack Query v5 conditional `isLoading` trap (evaluated per query call)
   if (raw.includes("useQuery") || raw.includes("useInfiniteQuery")) {
+    const resolveEnclosingBlockBounds = (offset: number): { start: number; end: number } => {
+      const stack: number[] = [];
+      let i = 0;
+      while (i < offset && i < stripped.length) {
+        const ch = stripped[i];
+        if (ch === "'" || ch === '"' || ch === "`") {
+          i = advancePastStringLiteral(stripped, i);
+          continue;
+        }
+        if (ch === "{") stack.push(i);
+        else if (ch === "}" && stack.length > 0) stack.pop();
+        i++;
+      }
+      if (stack.length > 0) {
+        const openIdx = stack[stack.length - 1];
+        const body = extractBalancedBlock(stripped, openIdx, "{", "}");
+        return { start: openIdx + 1, end: openIdx + 1 + body.length };
+      }
+      return { start: 0, end: stripped.length };
+    };
+
     const conditionalCalls = findUseQueryCalls(stripped).filter((c) => /\benabled\s*:/.test(c.argsText));
     if (conditionalCalls.length > 0) {
       const emittedLines = new Set<number>();
@@ -2643,32 +3078,45 @@ function scanQueryLoadingAndSpinners(
         } else if (identMatch) {
           const qVar = identMatch[1];
           const escapedVar = qVar.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const declOffset = call.index - prefixSlice.length + identMatch.index;
+          const block = resolveEnclosingBlockBounds(declOffset);
+          const scanStart = Math.max(block.start, call.index);
+          let scanEnd = block.end;
+          // Stop before any same-scope redeclaration of the same variable name
+          const redeclRe = new RegExp(`\\b(?:const|let|var)\\s+${escapedVar}\\b`);
+          const afterCallText = stripped.slice(scanStart, scanEnd);
+          const rm = redeclRe.exec(afterCallText);
+          if (rm) scanEnd = scanStart + rm.index;
+          const scopeSlice = stripped.slice(scanStart, scanEnd);
+
           const varUnifiedRe = new RegExp(
             `(?:\\b${escapedVar}\\s*\\.\\s*isPending\\b|\\b(?:resolveQueryUiState|useQueryUiState|useQueryLoadingState)\\s*\\([^)]*\\b${escapedVar}\\b)`
           );
-          if (!varUnifiedRe.test(stripped)) {
+          if (!varUnifiedRe.test(scopeSlice)) {
             const varLoadingRe = new RegExp(`\\b${escapedVar}\\s*\\.\\s*isLoading\\b`);
-            const vm = varLoadingRe.exec(stripped);
+            const vm = varLoadingRe.exec(scopeSlice);
             if (vm) {
-              hitLineNum = stripped.slice(0, vm.index).split("\n").length;
+              hitLineNum = stripped.slice(0, scanStart + vm.index).split("\n").length;
               hitToken = vm[0];
             } else {
               const varDestructRe = new RegExp(
                 `\\b(?:const|let|var)\\s*(\\{[^}]*\\bisLoading\\b[^}]*\\})\\s*=\\s*${escapedVar}\\b`
               );
-              const dm = varDestructRe.exec(stripped);
+              const dm = varDestructRe.exec(scopeSlice);
               if (dm && !/\bisPending\b/.test(dm[1])) {
-                hitLineNum = stripped.slice(0, dm.index).split("\n").length;
+                hitLineNum = stripped.slice(0, scanStart + dm.index).split("\n").length;
                 hitToken = dm[1];
               }
             }
           }
         } else {
-          const hasUnifiedState = /\b(?:isPending|resolveQueryUiState|useQueryUiState|useQueryLoadingState)\b/.test(stripped);
+          const block = resolveEnclosingBlockBounds(call.index);
+          const scopeSlice = stripped.slice(block.start, block.end);
+          const hasUnifiedState = /\b(?:isPending|resolveQueryUiState|useQueryUiState|useQueryLoadingState)\b/.test(scopeSlice);
           const isLoadingRefRe = /(?:\.\s*isLoading\b|\{\s*[^}]*\bisLoading\b[^}]*\})/;
-          const lm = isLoadingRefRe.exec(stripped);
+          const lm = isLoadingRefRe.exec(scopeSlice);
           if (!hasUnifiedState && lm !== null) {
-            hitLineNum = stripped.slice(0, lm.index).split("\n").length;
+            hitLineNum = stripped.slice(0, block.start + lm.index).split("\n").length;
             hitToken = lm[0];
           }
         }
@@ -2869,25 +3317,60 @@ function scanLoadingAccessibilityAndBoundaries(
   return violations;
 }
 
-function isPathWithinFrontendRoot(candidatePath: string, frontendRoot: string): boolean {
-  const normRoot = resolve(frontendRoot).replace(/\\/g, "/");
-  const normCandidate = resolve(candidatePath).replace(/\\/g, "/");
-  return normCandidate === normRoot || normCandidate.startsWith(`${normRoot}/`);
+function normalizeContainmentPath(filePath: string): string {
+  const forward = filePath.replace(/\\/g, "/");
+  return process.platform === "win32" || process.platform === "darwin"
+    ? forward.toLowerCase()
+    : forward;
 }
 
-function resolveFrontendSpecifier(
+function isRealPathWithinRoot(targetPath: string, realRootNorm: string): boolean {
+  let cursor = resolve(targetPath);
+  while (true) {
+    if (existsSync(cursor)) {
+      try {
+        const realNorm = normalizeContainmentPath(realpathSync(cursor));
+        return realNorm === realRootNorm || realNorm.startsWith(`${realRootNorm}/`);
+      } catch {
+        return false;
+      }
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) return false;
+    cursor = parent;
+  }
+}
+
+function isPathWithinFrontendRoot(candidatePath: string, frontendRoot: string): boolean {
+  let realRootNorm: string;
+  try {
+    realRootNorm = normalizeContainmentPath(realpathSync(frontendRoot));
+  } catch {
+    return false;
+  }
+  const normRoot = normalizeContainmentPath(resolve(frontendRoot));
+  const normCandidate = normalizeContainmentPath(resolve(candidatePath));
+  if (normCandidate !== normRoot && !normCandidate.startsWith(`${normRoot}/`)) {
+    return false;
+  }
+  return isRealPathWithinRoot(candidatePath, realRootNorm);
+}
+
+function resolveFrontendSpecifierWithAlias(
   specifier: string,
   fromFile: string,
   frontendRoot: string,
   aliases: Array<{ prefix: string; targetDir: string }>
-): string | null {
+): { resolved: string; viaAlias: boolean } | null {
   let candidate: string | null = null;
+  let viaAlias = false;
   if (specifier.startsWith(".")) {
     candidate = resolve(dirname(fromFile), specifier);
   } else {
     for (const { prefix, targetDir } of aliases) {
       if (specifier.startsWith(prefix)) {
         candidate = resolve(targetDir, specifier.slice(prefix.length));
+        viaAlias = true;
         break;
       }
     }
@@ -2898,7 +3381,7 @@ function resolveFrontendSpecifier(
   if (!candidate || !isPathWithinFrontendRoot(candidate, frontendRoot)) {
     return null;
   }
-  return candidate.replace(/\\/g, "/");
+  return { resolved: candidate.replace(/\\/g, "/"), viaAlias };
 }
 
 function extractBalancedBlock(source: string, openIdx: number, openChar: string, closeChar: string): string {
@@ -2995,7 +3478,72 @@ function collectObjectDefsInSource(source: string): Map<string, string> {
   return defs;
 }
 
-function resolveImportToExistingTsFile(baseResolved: string, frontendRoot: string): string | null {
+interface ParsedTsModuleMeta {
+  defs: Map<string, string>;
+  imports: Map<string, { spec: string; origName: string }>;
+  namedReexports: Map<string, { spec: string; origName: string }>;
+  localExports: Map<string, string>;
+  starReexports: string[];
+}
+
+function parseBracedSpecifierList(
+  rawList: string
+): Array<{ origName: string; aliasName: string }> {
+  const pairs: Array<{ origName: string; aliasName: string }> = [];
+  for (const item of rawList.split(",")) {
+    const trimmed = item.trim();
+    if (!trimmed || /^type\s+/.test(trimmed)) continue;
+    const aliasPair = trimmed.split(/\s+as\s+/);
+    const origName = aliasPair[0]?.trim();
+    const aliasName = (aliasPair[1] ?? aliasPair[0])?.trim();
+    if (origName && aliasName) {
+      pairs.push({ origName, aliasName });
+    }
+  }
+  return pairs;
+}
+
+function parseTsModuleMeta(strippedSource: string): ParsedTsModuleMeta {
+  const defs = collectObjectDefsInSource(strippedSource);
+  const imports = new Map<string, { spec: string; origName: string }>();
+  const namedReexports = new Map<string, { spec: string; origName: string }>();
+  const localExports = new Map<string, string>();
+  const starReexports: string[] = [];
+
+  const importDeclRe = /\bimport\s+(?!type\b)\{([^}]+)\}\s+from\s+["']([^"']+)["']/g;
+  let impMatch: RegExpExecArray | null;
+  while ((impMatch = importDeclRe.exec(strippedSource)) !== null) {
+    for (const { origName, aliasName } of parseBracedSpecifierList(impMatch[1])) {
+      imports.set(aliasName, { spec: impMatch[2], origName });
+    }
+  }
+
+  const exportBracedRe = /\bexport\s+(?!type\b)\{([^}]+)\}(?:\s+from\s+["']([^"']+)["'])?/g;
+  let expMatch: RegExpExecArray | null;
+  while ((expMatch = exportBracedRe.exec(strippedSource)) !== null) {
+    const fromSpec = expMatch[2];
+    for (const { origName, aliasName } of parseBracedSpecifierList(expMatch[1])) {
+      if (fromSpec) {
+        namedReexports.set(aliasName, { spec: fromSpec, origName });
+      } else {
+        localExports.set(aliasName, origName);
+      }
+    }
+  }
+
+  const starRe = /\bexport\s+\*\s+from\s+["']([^"']+)["']/g;
+  let starMatch: RegExpExecArray | null;
+  while ((starMatch = starRe.exec(strippedSource)) !== null) {
+    starReexports.push(starMatch[1]);
+  }
+
+  return { defs, imports, namedReexports, localExports, starReexports };
+}
+
+function resolveImportToExistingTsFile(
+  baseResolved: string,
+  frontendRoot: string
+): { file: string; fallbackCandidates: string[] } | null {
   const candidates = [
     baseResolved,
     `${baseResolved}.ts`,
@@ -3003,14 +3551,18 @@ function resolveImportToExistingTsFile(baseResolved: string, frontendRoot: strin
     join(baseResolved, "index.ts").replace(/\\/g, "/"),
     join(baseResolved, "index.tsx").replace(/\\/g, "/"),
   ];
+  const fallbackCandidates: string[] = [];
   for (const candidate of candidates) {
     if (!isPathWithinFrontendRoot(candidate, frontendRoot)) continue;
     try {
-      if (existsSync(candidate) && statSync(candidate).isFile()) {
-        return candidate;
+      if (existsSync(candidate) && statSync(realpathSync(candidate)).isFile()) {
+        return { file: candidate, fallbackCandidates };
       }
     } catch {
-      // Ignore unreadable candidate paths
+      // Ignore unreadable or dangling candidate paths
+    }
+    if (/\.(?:tsx?)$/.test(candidate)) {
+      fallbackCandidates.push(candidate);
     }
   }
   return null;
@@ -3024,6 +3576,8 @@ function scanLocaleRegistryAndPermissionCollisions(
 ): Violation[] {
   const violations: Violation[] = [];
   const aliases = loadFrontendPathAliases(frontendRoot);
+  const tsconfigPath = join(frontendRoot, "tsconfig.json");
+  const hasTsconfig = existsSync(tsconfigPath);
 
   // FE-047(a): Alias-aware eager locale registry completeness
   const registryPath = join(srcDir, "core", "locales", "module-registry.ts");
@@ -3037,23 +3591,28 @@ function scanLocaleRegistryAndPermissionCollisions(
     const registryStripped = stripTemplateLiteralsPreserveLines(stripTsComments(registryRaw));
     if (!hasScopedArchException(registryRaw, "FE-047")) {
       const registeredLocaleDirs = new Set<string>();
+      let registryUsesAlias = false;
       const importSpecRe = /(?:\bfrom\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g;
       let im: RegExpExecArray | null;
       while ((im = importSpecRe.exec(registryStripped)) !== null) {
-        const resolved = resolveFrontendSpecifier(im[1], registryPath, frontendRoot, aliases);
-        if (!resolved) continue;
-        const cleanResolved = resolved.replace(/\.(?:tsx?|js)$/, "");
+        const res = resolveFrontendSpecifierWithAlias(im[1], registryPath, frontendRoot, aliases);
+        if (!res) continue;
+        if (res.viaAlias) registryUsesAlias = true;
+        const cleanResolved = res.resolved.replace(/\.(?:tsx?|js)$/, "");
         const localesMatch = cleanResolved.match(/^(.*\/locales)(?:\/.*)?$/);
         if (localesMatch) {
           registeredLocaleDirs.add(localesMatch[1].toLowerCase());
-        } else if (existsSync(join(cleanResolved, "locales"))) {
-          registeredLocaleDirs.add(join(cleanResolved, "locales").replace(/\\/g, "/").toLowerCase());
+        } else {
+          const localesCandidate = join(cleanResolved, "locales");
+          if (existsSync(localesCandidate) && isPathWithinFrontendRoot(localesCandidate, frontendRoot)) {
+            registeredLocaleDirs.add(localesCandidate.replace(/\\/g, "/").toLowerCase());
+          }
         }
       }
 
       const skip = new Set(["node_modules", ".next", "dist", "coverage", ".git", "__tests__"]);
-      const localeIndexFiles = walkFiles(modulesDir, [".ts"], skip).filter((f) =>
-        /(?:^|[\\/])locales[\\/]index\.ts$/.test(f)
+      const localeIndexFiles = walkFiles(modulesDir, [".ts"], skip).filter(
+        (f) => /(?:^|[\\/])locales[\\/]index\.ts$/.test(f) && isPathWithinFrontendRoot(f, frontendRoot)
       );
       for (const localeFile of localeIndexFiles) {
         const rel = toNormalizedRelPath(srcDir, localeFile);
@@ -3067,7 +3626,10 @@ function scanLocaleRegistryAndPermissionCollisions(
             rule: "FE-047: Eager Locale Registry & Permission Key Integrity",
             message: `Locale barrel ${rel} is not imported in src/core/locales/module-registry.ts.`,
             file: localeFile,
-            contributingFiles: [registryPath],
+            contributingFiles: [
+              registryPath,
+              ...(hasTsconfig && registryUsesAlias ? [tsconfigPath] : []),
+            ],
             expected: "Eager or explicitly imported entry in src/core/locales/module-registry.ts",
             fix: `Register ${rel} in src/core/locales/module-registry.ts (resolving via @modules/* tsconfig alias).`,
           });
@@ -3081,33 +3643,110 @@ function scanLocaleRegistryAndPermissionCollisions(
   if (existsSync(permPath) && !opts?.exclude?.some((e) => e.toLowerCase() === "core")) {
     const permRaw = readFileSync(permPath, "utf-8");
     const permStripped = stripTsComments(permRaw);
-    const localDefs = collectObjectDefsInSource(permStripped);
     const sysMatch = /\bexport\s+const\s+SYSTEM_PERMISSIONS\b[^=]*=\s*\{/.exec(permStripped);
     if (sysMatch && !hasScopedArchException(permRaw, "FE-047")) {
-      const importedSourceCache = new Map<
-        string,
-        { file: string; exportName: string; defs: Map<string, string> }
-      >();
-      const importDeclRe = /import\s+\{([^}]+)\}\s+from\s+["']([^"']+)["']/g;
-      let impMatch: RegExpExecArray | null;
-      while ((impMatch = importDeclRe.exec(permStripped)) !== null) {
-        const baseSpec = resolveFrontendSpecifier(impMatch[2], permPath, frontendRoot, aliases);
-        const resolvedFile = baseSpec ? resolveImportToExistingTsFile(baseSpec, frontendRoot) : null;
-        if (!resolvedFile) continue;
-        const fileDefs = collectObjectDefsInSource(stripTsComments(readFileSync(resolvedFile, "utf-8")));
-        for (const item of impMatch[1].split(",")) {
-          const aliasPair = item.trim().split(/\s+as\s+/);
-          const origName = aliasPair[0]?.trim();
-          const localName = (aliasPair[1] ?? aliasPair[0])?.trim();
-          if (localName && origName && fileDefs.has(origName)) {
-            importedSourceCache.set(localName, {
-              file: resolvedFile,
-              exportName: origName,
-              defs: fileDefs,
-            });
+      const moduleCache = new Map<string, ParsedTsModuleMeta>();
+      const getModuleMeta = (filePath: string): ParsedTsModuleMeta | null => {
+        if (!isPathWithinFrontendRoot(filePath, frontendRoot)) return null;
+        const cacheKey = normalizeComparisonPath(filePath);
+        if (moduleCache.has(cacheKey)) return moduleCache.get(cacheKey)!;
+        const parsed = parseTsModuleMeta(stripTsComments(readFileSync(filePath, "utf-8")));
+        moduleCache.set(cacheKey, parsed);
+        return parsed;
+      };
+      moduleCache.set(normalizeComparisonPath(permPath), parseTsModuleMeta(permStripped));
+
+      const resolveExportedSymbol = (
+        filePath: string,
+        exportName: string,
+        trailFiles: string[],
+        viaAlias: boolean,
+        visitedPairs: Set<string>
+      ): { file: string; exportName: string; body: string; trailFiles: string[]; usedAlias: boolean } | null => {
+        const pairKey = `${normalizeComparisonPath(filePath)}::${exportName}`;
+        if (visitedPairs.has(pairKey)) return null;
+        visitedPairs.add(pairKey);
+
+        const mod = getModuleMeta(filePath);
+        if (!mod) return null;
+        const nextTrail = [...trailFiles, filePath];
+
+        if (mod.defs.has(exportName)) {
+          return {
+            file: filePath,
+            exportName,
+            body: mod.defs.get(exportName)!,
+            trailFiles: nextTrail,
+            usedAlias: viaAlias,
+          };
+        }
+
+        const directReexport = mod.namedReexports.get(exportName);
+        if (directReexport) {
+          const resolvedSpec = resolveFrontendSpecifierWithAlias(directReexport.spec, filePath, frontendRoot, aliases);
+          const nextResolved = resolvedSpec
+            ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
+            : null;
+          if (nextResolved) {
+            const target = resolveExportedSymbol(
+              nextResolved.file,
+              directReexport.origName,
+              [...nextTrail, ...nextResolved.fallbackCandidates],
+              viaAlias || resolvedSpec!.viaAlias,
+              visitedPairs
+            );
+            if (target) return target;
           }
         }
-      }
+
+        if (mod.localExports.has(exportName)) {
+          const localIdent = mod.localExports.get(exportName)!;
+          if (mod.defs.has(localIdent)) {
+            return {
+              file: filePath,
+              exportName,
+              body: mod.defs.get(localIdent)!,
+              trailFiles: nextTrail,
+              usedAlias: viaAlias,
+            };
+          }
+          const localImp = mod.imports.get(localIdent);
+          if (localImp) {
+            const resolvedSpec = resolveFrontendSpecifierWithAlias(localImp.spec, filePath, frontendRoot, aliases);
+            const nextResolved = resolvedSpec
+              ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
+              : null;
+            if (nextResolved) {
+              const target = resolveExportedSymbol(
+                nextResolved.file,
+                localImp.origName,
+                [...nextTrail, ...nextResolved.fallbackCandidates],
+                viaAlias || resolvedSpec!.viaAlias,
+                visitedPairs
+              );
+              if (target) return target;
+            }
+          }
+        }
+
+        for (const starSpec of mod.starReexports) {
+          const resolvedSpec = resolveFrontendSpecifierWithAlias(starSpec, filePath, frontendRoot, aliases);
+          const nextResolved = resolvedSpec
+            ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
+            : null;
+          if (!nextResolved) continue;
+          const target = resolveExportedSymbol(
+            nextResolved.file,
+            exportName,
+            [...nextTrail, ...nextResolved.fallbackCandidates],
+            viaAlias || resolvedSpec!.viaAlias,
+            visitedPairs
+          );
+          if (target) return target;
+        }
+
+        return null;
+      };
 
       const sysBody = extractBalancedBlock(
         permStripped,
@@ -3115,45 +3754,82 @@ function scanLocaleRegistryAndPermissionCollisions(
         "{",
         "}"
       );
-      const seenKeys = new Map<string, { valueText: string; source: string; sourceFile: string }>();
+      const seenKeys = new Map<
+        string,
+        { valueText: string; source: string; sourceFiles: string[]; usesAlias: boolean }
+      >();
 
       const inspectObject = (
         body: string,
         sourceName: string,
-        sourceFile: string,
-        defsPool: Map<string, string>,
+        currentFile: string,
+        viaFiles: string[],
+        viaAlias: boolean,
+        activeSymbols: Set<string>,
         depth = 0
       ) => {
-        if (depth > 3) return;
+        if (depth > 8) return;
+        const mod = getModuleMeta(currentFile);
         const parsed = parseTopLevelObjectEntries(body);
         for (const spreadIdent of parsed.spreads) {
-          if (defsPool.has(spreadIdent)) {
+          if (mod?.defs.has(spreadIdent)) {
+            const localKey = `${normalizeComparisonPath(currentFile)}::${spreadIdent}`;
+            if (activeSymbols.has(localKey)) continue;
+            const nextActive = new Set(activeSymbols);
+            nextActive.add(localKey);
             inspectObject(
-              defsPool.get(spreadIdent)!,
+              mod.defs.get(spreadIdent)!,
               `${sourceName}->${spreadIdent}`,
-              sourceFile,
-              defsPool,
+              currentFile,
+              viaFiles,
+              viaAlias,
+              nextActive,
               depth + 1
             );
-          } else if (depth === 0 && importedSourceCache.has(spreadIdent)) {
-            const imported = importedSourceCache.get(spreadIdent)!;
-            const bodyFromImport = imported.defs.get(imported.exportName);
-            if (bodyFromImport) {
-              inspectObject(
-                bodyFromImport,
-                `${basename(imported.file)}:${imported.exportName}`,
-                imported.file,
-                imported.defs,
-                depth + 1
-              );
-            }
+          } else if (mod?.imports.has(spreadIdent)) {
+            const imp = mod.imports.get(spreadIdent)!;
+            const resolvedSpec = resolveFrontendSpecifierWithAlias(imp.spec, currentFile, frontendRoot, aliases);
+            const resolvedImport = resolvedSpec
+              ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
+              : null;
+            if (!resolvedImport) continue;
+            const resolvedSym = resolveExportedSymbol(
+              resolvedImport.file,
+              imp.origName,
+              [...viaFiles, currentFile, ...resolvedImport.fallbackCandidates],
+              viaAlias || resolvedSpec!.viaAlias,
+              new Set()
+            );
+            if (!resolvedSym) continue;
+            const symKey = `${normalizeComparisonPath(resolvedSym.file)}::${resolvedSym.exportName}`;
+            if (activeSymbols.has(symKey)) continue;
+            const nextActive = new Set(activeSymbols);
+            nextActive.add(symKey);
+            inspectObject(
+              resolvedSym.body,
+              `${basename(resolvedSym.file)}:${resolvedSym.exportName}`,
+              resolvedSym.file,
+              resolvedSym.trailFiles,
+              resolvedSym.usedAlias,
+              nextActive,
+              depth + 1
+            );
           }
         }
         for (const entry of parsed.entries) {
           const prev = seenKeys.get(entry.key);
           if (prev) {
             if (prev.valueText !== entry.valueText) {
-              const contributingFiles = Array.from(new Set([permPath, prev.sourceFile, sourceFile]));
+              const usesAlias = prev.usesAlias || viaAlias;
+              const contributingFiles = Array.from(
+                new Set([
+                  permPath,
+                  ...prev.sourceFiles,
+                  ...viaFiles,
+                  currentFile,
+                  ...(hasTsconfig && usesAlias ? [tsconfigPath] : []),
+                ])
+              );
               if (
                 opts?.modules?.length &&
                 !contributingFiles.some((cf) =>
@@ -3178,12 +3854,18 @@ function scanLocaleRegistryAndPermissionCollisions(
               });
             }
           } else {
-            seenKeys.set(entry.key, { valueText: entry.valueText, source: sourceName, sourceFile });
+            seenKeys.set(entry.key, {
+              valueText: entry.valueText,
+              source: sourceName,
+              sourceFiles: [...viaFiles, currentFile],
+              usesAlias: viaAlias,
+            });
           }
         }
       };
 
-      inspectObject(sysBody, "SYSTEM_PERMISSIONS", permPath, localDefs);
+      const initialActive = new Set<string>([`${normalizeComparisonPath(permPath)}::SYSTEM_PERMISSIONS`]);
+      inspectObject(sysBody, "SYSTEM_PERMISSIONS", permPath, [], false, initialActive);
     }
   }
 
@@ -3196,7 +3878,7 @@ function scanLocaleRegistryAndPermissionCollisions(
  */
 export function scanFrontendModernizationGates(
   frontendRoot: string,
-  opts?: { modules?: string[]; exclude?: string[] },
+  opts?: { modules?: string[]; exclude?: string[]; rules?: readonly string[] },
   nextId: (prefix: string) => string = (() => {
     let seq = 0;
     return (prefix: string) => `${prefix}-MOD-${++seq}`;
@@ -3206,31 +3888,63 @@ export function scanFrontendModernizationGates(
   const srcDir = join(frontendRoot, "src");
   if (!existsSync(srcDir)) return violations;
 
-  const skip = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git", "__tests__"]);
-  const srcFiles = walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
-    (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
-  );
+  const ruleSet = opts?.rules?.length ? new Set(opts.rules) : null;
+  const wantFe042 = !ruleSet || ruleSet.has("FE-042");
+  const wantFe043 = !ruleSet || ruleSet.has("FE-043");
+  const wantFe044 = !ruleSet || ruleSet.has("FE-044");
+  const wantFe045 = !ruleSet || ruleSet.has("FE-045");
+  const wantFe046 = !ruleSet || ruleSet.has("FE-046");
+  const wantFe047 = !ruleSet || ruleSet.has("FE-047");
+  if (!wantFe042 && !wantFe043 && !wantFe044 && !wantFe045 && !wantFe046 && !wantFe047) {
+    return violations;
+  }
 
-  if (shouldIncludeFrontendFile("app/globals.css", opts)) {
+  const skip = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git", "__tests__"]);
+  const needSrcFiles = wantFe042 || wantFe043 || wantFe044 || wantFe045 || wantFe046;
+  const srcFiles = needSrcFiles
+    ? walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
+        (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
+      )
+    : [];
+
+  if (wantFe042 && shouldIncludeFrontendFile("app/globals.css", opts)) {
     violations.push(...scanGlobalsCssStagger(srcDir, nextId));
   }
 
-  for (const file of srcFiles) {
-    const rel = toNormalizedRelPath(srcDir, file);
-    if (!shouldIncludeFrontendFile(rel, opts)) continue;
+  if (wantFe042 || wantFe043 || wantFe044 || wantFe045) {
+    for (const file of srcFiles) {
+      const rel = toNormalizedRelPath(srcDir, file);
+      if (!shouldIncludeFrontendFile(rel, opts)) continue;
 
-    const raw = readFileSync(file, "utf-8");
-    const stripped = stripTsComments(raw);
-    const rawLines = raw.split(/\r?\n/);
-    const moduleLabel = deriveModuleLabel(rel);
+      const raw = readFileSync(file, "utf-8");
+      const stripped = stripTsComments(raw);
+      const rawLines = raw.split(/\r?\n/);
+      const moduleLabel = deriveModuleLabel(rel);
 
-    violations.push(...scanUseEffectMountWrites(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
-    violations.push(...scanRtlAndShortcutHygiene(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
-    violations.push(...scanQueryLoadingAndSpinners(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
+      if (wantFe042) {
+        violations.push(...scanUseEffectMountWrites(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
+      }
+      if (wantFe043) {
+        violations.push(...scanRtlAndShortcutHygiene(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
+      }
+      if (wantFe044 || wantFe045) {
+        const qsHits = scanQueryLoadingAndSpinners(file, rel, moduleLabel, raw, stripped, rawLines, nextId);
+        for (const hit of qsHits) {
+          const code = hit.rule.split(":")[0];
+          if ((code === "FE-044" && wantFe044) || (code === "FE-045" && wantFe045)) {
+            violations.push(hit);
+          }
+        }
+      }
+    }
   }
 
-  violations.push(...scanLoadingAccessibilityAndBoundaries(srcDir, srcFiles, opts, nextId));
-  violations.push(...scanLocaleRegistryAndPermissionCollisions(frontendRoot, srcDir, opts, nextId));
+  if (wantFe046) {
+    violations.push(...scanLoadingAccessibilityAndBoundaries(srcDir, srcFiles, opts, nextId));
+  }
+  if (wantFe047) {
+    violations.push(...scanLocaleRegistryAndPermissionCollisions(frontendRoot, srcDir, opts, nextId));
+  }
 
   return violations;
 }
