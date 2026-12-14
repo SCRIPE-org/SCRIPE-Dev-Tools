@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { execSync } from "child_process";
@@ -12,6 +12,7 @@ import {
 } from "../src/commands/arch-check-security-rules.js";
 import { applyArchitectureFixes, archCheckCommand } from "../src/commands/arch-check.js";
 import {
+  buildFrontendRouteOwnershipMap,
   hasArchException,
   hasScopedArchException,
   scanBackendModule,
@@ -1146,7 +1147,7 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       "src/modules/crm/permissions/index.ts",
       `
       export * from "./cycle";
-      export { CRM_PERMS } from "./crm";
+      export * from "./crm";
       `
     );
     writeProjectFile(
@@ -1205,7 +1206,7 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         symlinkTestRoot,
         "src/core/common/types/permissions.ts",
         `
-        import { EVIL } from "../../modules/evil-link/evil";
+        import { EVIL } from "../../../modules/evil-link/evil";
         export const SYSTEM_PERMISSIONS = { SHARED: "local", ...EVIL } as const;
         `
       );
@@ -1322,5 +1323,327 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
 
     // scanFrontendSecurityGates respects --rules BEFORE running unrelated FE-047 permission scans
     expect(scanFrontendSecurityGates(feAdvRoot, { rules: ["FE-041"] })).toEqual([]);
+  });
+
+  it("enforces Round 4 regressions (FE-009 hooks, FE-032 route pages, FE-035 string iframe, FE-041 quoted key, FE-042 listener args, FE-047 public re-exports / 3-way contributors / rejected-alias / symlink root & target, FE-034 exclude, scoped export filename)", async () => {
+    const r4Root = createTempWorkspace("scripe-r4-gates-");
+
+    // #4913100367: FE-009 includes feature-local presentation/hooks in contributingFiles
+    const fe009FeatSrc = join(r4Root, "src/modules/crm/hooks-deleted/src");
+    writeProjectFile(r4Root, "src/modules/crm/hooks-deleted/src/domain/entities/Hookless.ts", `export class Hookless {}`);
+    const fe009Violations = scanFrontendFeature(
+      fe009FeatSrc,
+      "hooks-deleted",
+      "crm",
+      "quick",
+      join(r4Root, "src/modules/crm/hooks-deleted")
+    );
+    const fe009 = fe009Violations.find((v) => v.rule.startsWith("FE-009:"));
+    expect(fe009).toBeDefined();
+    expect(
+      filterViolationsByChangedFiles(
+        fe009Violations,
+        ["src/modules/crm/hooks-deleted/src/presentation/hooks/useDeletedHook.ts"],
+        r4Root
+      ).some((v) => v.rule.startsWith("FE-009:"))
+    ).toBe(true);
+
+    // #4913100375: FE-032 keeps distinct route count while tracking ALL pagePaths under each normalized route
+    const routeRoot = createTempWorkspace("scripe-r4-routes-");
+    writeProjectFile(routeRoot, "src/modules/crm/di.ts", `export {};`);
+    writeProjectFile(routeRoot, "src/modules/crm/leads/src/domain/entities/Lead.ts", `export class Lead {}`);
+    writeProjectFile(
+      routeRoot,
+      "src/app/(modules)/(workspace-crm)/deals/page.tsx",
+      `import { A } from "@modules/crm/leads/presentation/A";\nexport default function P1() { return A; }`
+    );
+    writeProjectFile(
+      routeRoot,
+      "src/app/(modules)/(workspace-crm)/deals/create/page.tsx",
+      `import { B } from "@modules/crm/leads/presentation/B";\nexport default function P2() { return B; }`
+    );
+    const sameNormMap = buildFrontendRouteOwnershipMap(routeRoot);
+    const sameNormCtx = { routeOwnershipMap: sameNormMap };
+    expect(
+      scanFrontendFeature(
+        join(routeRoot, "src/modules/crm/leads/src"),
+        "leads",
+        "crm",
+        "standard",
+        join(routeRoot, "src/modules/crm/leads"),
+        sameNormCtx
+      ).filter((v) => v.rule.startsWith("FE-032:"))
+    ).toHaveLength(0);
+
+    writeProjectFile(
+      routeRoot,
+      "src/app/(modules)/(workspace-crm)/accounts/page.tsx",
+      `import { C } from "@modules/crm/leads/presentation/C";\nexport default function P3() { return C; }`
+    );
+    const multiNormCtx = { routeOwnershipMap: buildFrontendRouteOwnershipMap(routeRoot) };
+    const fe032Multi = scanFrontendFeature(
+      join(routeRoot, "src/modules/crm/leads/src"),
+      "leads",
+      "crm",
+      "standard",
+      join(routeRoot, "src/modules/crm/leads"),
+      multiNormCtx
+    ).filter((v) => v.rule.startsWith("FE-032:"));
+    expect(fe032Multi).toHaveLength(1);
+    expect(
+      filterViolationsByChangedFiles(
+        fe032Multi,
+        ["src/app/(modules)/(workspace-crm)/deals/create/page.tsx"],
+        routeRoot
+      )
+    ).toHaveLength(1);
+
+    // #4913100377: Non-JSX <iframe ... /> string and template examples must not trigger FE-035
+    const stringIframeDoc = writeProjectFile(
+      r4Root,
+      "src/core/ui/IframeDocsExample.tsx",
+      [
+        `const docs1 = '<iframe sandbox="allow-scripts allow-same-origin" />';`,
+        `const docs2 = \`Example: <iframe sandbox="allow-scripts allow-same-origin" />\`;`,
+        `export function IframeDocsExample() { return <p>{docs1}{docs2}</p>; }`,
+      ].join("\n")
+    );
+    const realTextAndJsxIframe = writeProjectFile(
+      r4Root,
+      "src/core/ui/ApostropheThenRealIframe.tsx",
+      `export function ApostropheThenRealIframe() { return <div><p>User's section</p><iframe sandbox="allow-scripts allow-same-origin" /></div>; }`
+    );
+    const r4Fe035 = scanFrontendSecurityGates(r4Root, { rules: ["FE-035"] });
+    expect(r4Fe035.some((v) => v.file === stringIframeDoc)).toBe(false);
+    expect(r4Fe035.filter((v) => v.file === realTextAndJsxIframe)).toHaveLength(1);
+
+    // #4913100386: Quoted "queryKey" property must match FE-041 cleanly
+    const quotedKeyOk = writeProjectFile(
+      r4Root,
+      "src/modules/crm/leads/presentation/viewmodels/useQuotedKeyOk.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useQuotedKeyOk(tenantId: string) {
+        return useQuery({ "queryKey": ["items", tenantId], queryFn: async () => [] });
+      }
+      `
+    );
+    const r4Fe041 = scanFrontendSecurityGates(r4Root, { rules: ["FE-041"] });
+    expect(r4Fe041.some((v) => v.file === quotedKeyOk)).toBe(false);
+
+    // #4913100393: FE-042 must exempt only event callback body, NOT sync factory args passed to addEventListener
+    const listenerFactoryWrite = writeProjectFile(
+      r4Root,
+      "src/modules/crm/leads/ListenerFactoryWrite.tsx",
+      `
+      import { useEffect } from "react";
+      export function ListenerFactoryWrite() {
+        useEffect(() => {
+          window.addEventListener("click", makeListener(setActiveWorkflow("pipeline")));
+          window.addEventListener("keydown", () => setActiveWorkflow("deferred"));
+        }, []);
+        return <div />;
+      }
+      `
+    );
+    const r4Fe042 = scanFrontendSecurityGates(r4Root, { rules: ["FE-042"] }).filter(
+      (v) => v.file === listenerFactoryWrite
+    );
+    expect(r4Fe042).toHaveLength(1);
+    expect(r4Fe042[0].line).toBe(5);
+
+    // #4913100404, #4913100414, #4913100430:
+    // Rejected alias in module-registry attributes tsconfig.json; explicit re-export beats private const; 3-way contributor attribution includes C
+    const permParent = createTempWorkspace("scripe-r4-perm-");
+    const outsideTargetsDir = join(permParent, "outside-targets");
+    writeProjectFile(outsideTargetsDir, "crm/locales/index.ts", `export {};`);
+    writeProjectFile(
+      outsideTargetsDir,
+      "permissions.ts",
+      `export const SYSTEM_PERMISSIONS = { A: "bad", B: "worse" } as const;\nexport const EVIL = { K: "e" } as const;`
+    );
+    const rejectedAliasRoot = join(permParent, "frontend-rejected-alias");
+    writeProjectFile(
+      rejectedAliasRoot,
+      "tsconfig.json",
+      JSON.stringify({ compilerOptions: { paths: { "@modules/*": ["../outside-targets/*"] } } })
+    );
+    writeProjectFile(rejectedAliasRoot, "src/core/locales/module-registry.ts", `import "@modules/crm/locales";\nexport {};`);
+    writeProjectFile(rejectedAliasRoot, "src/modules/crm/locales/index.ts", `export {};`);
+    expect(runFrontendArchSecurityGate(rejectedAliasRoot, ["FE-047"], ["tsconfig.json"]).warningCount).toBe(1);
+
+    const fePermRoot = join(permParent, "frontend");
+    writeProjectFile(
+      fePermRoot,
+      "tsconfig.json",
+      JSON.stringify({ compilerOptions: { paths: { "@modules/*": ["src/modules/*"] } } })
+    );
+    // Test #4913100414 + #4913100430 with canonical @modules/* alias
+    const contributorA = writeProjectFile(
+      fePermRoot,
+      "src/modules/alpha/permissions.ts",
+      `export const A_PERMS = { KEY_ONE: "val_x" } as const;`
+    );
+    const contributorC = writeProjectFile(
+      fePermRoot,
+      "src/modules/gamma/permissions.ts",
+      `export const C_PERMS = { KEY_ONE: "val_x" } as const;`
+    );
+    writeProjectFile(
+      fePermRoot,
+      "src/modules/beta/permissions.ts",
+      `export const B_PERMS = { KEY_ONE: "val_y" } as const;`
+    );
+    // Private local `CRM_REEXPORTED` has identical value, while explicit named re-export brings in conflicting value!
+    const realExportedCrm = writeProjectFile(
+      fePermRoot,
+      "src/modules/crm/real-perms/crm.ts",
+      `export const CRM_REEXPORTED = { KEY_TWO: "conflict_b" } as const;`
+    );
+    writeProjectFile(
+      fePermRoot,
+      "src/modules/crm/permissions/barrel.ts",
+      `
+      const CRM_REEXPORTED = { KEY_TWO: "same_as_venue" } as const;
+      export { CRM_REEXPORTED } from "../real-perms/crm";
+      `
+    );
+    writeProjectFile(
+      fePermRoot,
+      "src/modules/venue/permissions.ts",
+      `export const VENUE_REEXPORTED = { KEY_TWO: "same_as_venue" } as const;`
+    );
+    writeProjectFile(
+      fePermRoot,
+      "src/core/common/types/permissions.ts",
+      `
+      import { A_PERMS } from "@modules/alpha/permissions";
+      import { B_PERMS } from "@modules/beta/permissions";
+      import { C_PERMS } from "@modules/gamma/permissions";
+      import { CRM_REEXPORTED } from "@modules/crm/permissions/barrel";
+      import { VENUE_REEXPORTED } from "@modules/venue/permissions";
+      export const SYSTEM_PERMISSIONS = { ...A_PERMS, ...B_PERMS, ...C_PERMS, ...CRM_REEXPORTED, ...VENUE_REEXPORTED } as const;
+      `
+    );
+    const r4Fe047Full = runFrontendArchSecurityGate(fePermRoot, ["FE-047"]);
+    expect(r4Fe047Full.criticalCount).toBe(2);
+    // Both contributor A and identical-value third contributor C are retained under --changed
+    expect(runFrontendArchSecurityGate(fePermRoot, ["FE-047"], [contributorA]).criticalCount).toBe(1);
+    expect(runFrontendArchSecurityGate(fePermRoot, ["FE-047"], [contributorC]).criticalCount).toBe(1);
+
+    // Arch #2: In-root linked directory target retains --changed attribution when real target changes
+    const inRootLink = join(fePermRoot, "src/modules/crm/linked-perms");
+    const realPermsDir = join(fePermRoot, "src/modules/crm/real-perms");
+    mkdirSync(join(inRootLink, ".."), { recursive: true });
+    symlinkSync(realPermsDir, inRootLink, process.platform === "win32" ? "junction" : "dir");
+    const linkedFeRoot = join(permParent, "frontend-inroot-link");
+    const linkedAliasDir = join(linkedFeRoot, "src/modules/crm/linked-perms");
+    const linkedRealDir = join(linkedFeRoot, "src/modules/crm/real-perms");
+    const linkedRealFile = writeProjectFile(
+      linkedFeRoot,
+      "src/modules/crm/real-perms/crm.ts",
+      `export const CRM_L = { K: "a" } as const;`
+    );
+    mkdirSync(join(linkedAliasDir, ".."), { recursive: true });
+    symlinkSync(linkedRealDir, linkedAliasDir, process.platform === "win32" ? "junction" : "dir");
+    writeProjectFile(
+      linkedFeRoot,
+      "src/modules/venue/permissions.ts",
+      `export const VEN_L = { K: "b" } as const;`
+    );
+    writeProjectFile(
+      linkedFeRoot,
+      "src/core/common/types/permissions.ts",
+      `
+      import { CRM_L } from "../../../modules/crm/linked-perms/crm";
+      import { VEN_L } from "../../../modules/venue/permissions";
+      export const SYSTEM_PERMISSIONS = { ...CRM_L, ...VEN_L } as const;
+      `
+    );
+    expect(runFrontendArchSecurityGate(linkedFeRoot, ["FE-047"], [linkedRealFile]).criticalCount).toBe(1);
+
+    // Arch #1: Linked entry-point permissions.ts directory pointing outside frontend root must NOT be read
+    const linkedEntryRoot = join(permParent, "frontend-linked-entry");
+    const linkedTypesDir = join(linkedEntryRoot, "src/core/common/types");
+    mkdirSync(join(linkedTypesDir, ".."), { recursive: true });
+    symlinkSync(outsideTargetsDir, linkedTypesDir, process.platform === "win32" ? "junction" : "dir");
+    expect(runFrontendArchSecurityGate(linkedEntryRoot, ["FE-047"]).criticalCount).toBe(0);
+    expect(realExportedCrm).toBeTruthy();
+
+    // #4913100439 & Arch #3: arch-check --exclude crm suppresses crm/leads/*/src, and --changed --export does not clobber full report
+    const cliR4Repo = createTempWorkspace("scripe-r4-arch-cmd-");
+    execSync("git init -b development", { cwd: cliR4Repo, stdio: "ignore" });
+    execSync('git config user.email "test@example.com"', { cwd: cliR4Repo, stdio: "ignore" });
+    execSync('git config user.name "Test"', { cwd: cliR4Repo, stdio: "ignore" });
+    writeProjectFile(
+      cliR4Repo,
+      "scripe.config.json",
+      JSON.stringify({
+        backend: {
+          root: "./SCRIPE-Backend",
+          solutionFile: "SCRIPE.slnx",
+          modulesDir: "src/Modules",
+          hostDir: "src/Host",
+          coreDir: "src/Core",
+        },
+        frontend: {
+          root: "./SCRIPE-Frontend",
+          modulesDir: "src/modules",
+          appDir: "src/app",
+          coreDir: "src/core",
+          localesDir: "src/core/locales",
+        },
+        defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+      })
+    );
+    writeProjectFile(cliR4Repo, "SCRIPE-Frontend/src/modules/crm/leads/src/Wave1Service.ts", `export class Wave1Service {}\n`);
+    writeProjectFile(cliR4Repo, "SCRIPE-Frontend/src/core/ok.ts", `export const ok = 1;\n`);
+    execSync("git add .", { cwd: cliR4Repo, stdio: "ignore" });
+    execSync('git commit -m "base"', { cwd: cliR4Repo, stdio: "ignore" });
+
+    const reportsDir = join(cliR4Repo, "reports");
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const origCwd = process.cwd();
+    const origLog = console.log;
+    const origExitCode = process.exitCode;
+    const outChunks: string[] = [];
+    try {
+      process.chdir(cliR4Repo);
+      console.log = (...args: unknown[]) => {
+        outChunks.push(args.map((a) => String(a)).join(" "));
+      };
+
+      await archCheckCommand({
+        target: "frontend",
+        exclude: ["crm"],
+        rules: ["FE-034"],
+        json: true,
+      });
+      const excludedReport = JSON.parse(outChunks.join("\n")) as { totalViolations: number };
+      expect(excludedReport.totalViolations).toBe(0);
+
+      outChunks.length = 0;
+      await archCheckCommand({
+        target: "frontend",
+        depth: "quick",
+        export: "json",
+        output: reportsDir,
+      });
+      writeProjectFile(cliR4Repo, "SCRIPE-Frontend/src/core/ok.ts", `export const ok = 2;\n`);
+      outChunks.length = 0;
+      await archCheckCommand({
+        target: "frontend",
+        changed: true,
+        depth: "quick",
+        export: "json",
+        output: reportsDir,
+      });
+      expect(existsSync(join(reportsDir, `arch-report-${dateStr}.json`))).toBe(true);
+      expect(existsSync(join(reportsDir, `arch-report-changed-${dateStr}.json`))).toBe(true);
+    } finally {
+      console.log = origLog;
+      process.chdir(origCwd);
+      process.exitCode = origExitCode;
+    }
   });
 });
