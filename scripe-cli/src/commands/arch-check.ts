@@ -384,7 +384,9 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
           }
           const ownedRoutes = frontendContext.routeOwnershipMap.get(`${mod.module}::${feat.name}`) ?? [];
           return ownedRoutes.some((entry) =>
-            dirHasChangedFiles(entry.pagePath, changedByTarget.frontend, config.paths.frontend.root)
+            entry.pagePaths.some((p) =>
+              dirHasChangedFiles(p, changedByTarget.frontend, config.paths.frontend.root)
+            )
           );
         };
         if (isChangedScoped && !mod.features.some(featureHasChanges)) {
@@ -737,14 +739,17 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
       const dateStr = new Date().toISOString().slice(0, 10);
       const format  = opts.export.toLowerCase();
+      const exportName = isChangedScoped
+        ? `arch-report-changed-${dateStr}.json`
+        : `arch-report-${dateStr}.json`;
 
       if (format === "json") {
-        const filePath = join(outputDir, `arch-report-${dateStr}.json`);
+        const filePath = join(outputDir, exportName);
         writeFileSync(filePath, JSON.stringify(report, null, 2));
  console.log(chalk.green(` JSON report saved to: ${filePath}`));
       } else {
         console.log(chalk.yellow(`  ⚠️  DOCX/HTML export is available via Studio (scripe studio → Quality → Architecture Compliance → Export)`));
-        const filePath = join(outputDir, `arch-report-${dateStr}.json`);
+        const filePath = join(outputDir, exportName);
         writeFileSync(filePath, JSON.stringify(report, null, 2));
  console.log(chalk.green(` JSON fallback saved to: ${filePath}`));
       }
