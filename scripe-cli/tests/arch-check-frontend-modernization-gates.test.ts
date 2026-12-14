@@ -1,0 +1,634 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { execSync } from "child_process";
+import {
+  filterViolationsByChangedFiles,
+  scanBackendModularMonolithBoundaries,
+  scanFrontendCoreBoundaryGates,
+  scanFrontendModernizationGates,
+  scanFrontendSecurityGates,
+} from "../src/commands/arch-check-security-rules.js";
+import {
+  CHECK_FRONTEND_ARCH_RULES,
+  runFrontendArchSecurityGate,
+} from "../src/commands/check.js";
+import { resolveChangedFiles } from "../src/utils/git-changed-files.js";
+
+const tempDirs: string[] = [];
+
+function createTempWorkspace(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function writeProjectFile(root: string, relPath: string, content: string): string {
+  const fullPath = join(root, relPath);
+  mkdirSync(join(fullPath, ".."), { recursive: true });
+  writeFileSync(fullPath, content, "utf-8");
+  return fullPath;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
+  it("FE-035 flags iframe sandboxes combining allow-scripts and allow-same-origin while allowing safe configurations", () => {
+    const feRoot = createTempWorkspace("scripe-fe035-");
+    writeProjectFile(
+      feRoot,
+      "src/core/ui/SafeEmailFrame.tsx",
+      `
+      export function SafeEmailFrame({ html, src }: { html: string; src: string }) {
+        // Comments mentioning allow-same-origin alongside allow-scripts must never trigger
+        return (
+          <>
+            <iframe srcDoc={html} sandbox="allow-same-origin" />
+            <iframe src={src} sandbox="allow-scripts" />
+          </>
+        );
+      }
+      `
+    );
+    writeProjectFile(
+      feRoot,
+      "src/core/ui/SafeTernaryFrame.tsx",
+      `
+      export function SafeTernaryFrame({ trusted }: { trusted: boolean }) {
+        return <iframe sandbox={trusted ? "allow-same-origin" : "allow-scripts"} />;
+      }
+      `
+    );
+    const unsafeJsx = writeProjectFile(
+      feRoot,
+      "src/core/ui/UnsafeFrame.tsx",
+      `
+      export function UnsafeFrame({ src }: { src: string }) {
+        return <iframe src={src} sandbox="allow-scripts allow-same-origin" />;
+      }
+      `
+    );
+    const unsafeDom = writeProjectFile(
+      feRoot,
+      "src/core/ui/UnsafeDomFrame.tsx",
+      `
+      export function mountFrame(el: HTMLIFrameElement) {
+        el.setAttribute("sandbox", "allow-same-origin allow-scripts");
+      }
+      `
+    );
+    writeProjectFile(
+      feRoot,
+      "src/core/ui/ExceptedFrame.tsx",
+      `
+      export function ExceptedFrame({ src }: { src: string }) {
+        // @arch-exception FE-035: legacy vendor widget sandboxed by CSP frame-src
+        return <iframe src={src} sandbox="allow-scripts allow-same-origin" />;
+      }
+      `
+    );
+
+    const violations = scanFrontendSecurityGates(feRoot).filter((v) =>
+      v.rule.startsWith("FE-035:")
+    );
+    expect(violations).toHaveLength(2);
+    expect(violations.every((v) => v.severity === "critical")).toBe(true);
+    expect(violations.map((v) => v.file).sort()).toEqual([unsafeDom, unsafeJsx].sort());
+  });
+
+  it("FE-040 catches getCoreContainer as warning and direct API service references as critical without masking critical hits", () => {
+    const feRoot = createTempWorkspace("scripe-fe040-");
+    writeProjectFile(
+      feRoot,
+      "src/core/ui/PureCard.tsx",
+      `export function PureCard({ onSave }: { onSave: () => void }) { return <button onClick={onSave}>Save</button>; }`
+    );
+    const mixedFile = writeProjectFile(
+      feRoot,
+      "src/core/ui/MixedControl.tsx",
+      `
+      import { getCoreContainer } from "@core/di";
+      import { getModuleApiService } from "@core/services/api-factory";
+      export function MixedControl() {
+        const c = getCoreContainer();
+        const api = getModuleApiService("CORE");
+        return { c, api };
+      }
+      `
+    );
+
+    const fe040 = scanFrontendCoreBoundaryGates(feRoot).filter((v) =>
+      v.rule.startsWith("FE-040:")
+    );
+    expect(fe040).toHaveLength(2);
+    const critical = fe040.find((v) => v.severity === "critical");
+    const warning = fe040.find((v) => v.severity === "warning");
+    expect(critical?.file).toBe(mixedFile);
+    expect(warning?.file).toBe(mixedFile);
+    expect(warning?.message).toContain("getCoreContainer");
+  });
+
+  it("FE-041 checks queryKey effective security scope across core hooks and modules while banning host/platform fallbacks", () => {
+    const feRoot = createTempWorkspace("scripe-fe041-");
+    // Compliant hooks & excluded auth folder
+    writeProjectFile(
+      feRoot,
+      "src/core/crud/hooks/useTenantItems.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      import { useCurrentTenantId } from "@core/providers/tenant-context-provider";
+      export function useTenantItems() {
+        const tenantId = useCurrentTenantId();
+        return useQuery({ queryKey: ["items", tenantId], queryFn: async () => [] });
+      }
+      `
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/viewmodels/useScopedLeads.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useScopedLeads() {
+        const scopeKey = useEffectiveSecurityScope();
+        return useQuery({ queryKey: ["crm", "leads", scopeKey], queryFn: async () => [] });
+      }
+      `
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/shared/auth/login/useLoginQuery.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useLoginQuery() {
+        return useQuery({ queryKey: ["auth-config"], queryFn: async () => ({}) });
+      }
+      `
+    );
+
+    // Violating hooks: host fallback, platform fallback, unscoped module query
+    const hostFallbackFile = writeProjectFile(
+      feRoot,
+      "src/core/crud/hooks/useGenericQuery.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useGenericQuery(resource: string, tenantId: string | null) {
+        const effectiveTenant = tenantId ?? "host";
+        return useQuery({ queryKey: [resource, effectiveTenant], queryFn: async () => [] });
+      }
+      `
+    );
+    const platformFallbackFile = writeProjectFile(
+      feRoot,
+      "src/core/hooks/usePermissionCatalog.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function usePermissionCatalog(tenantId?: string) {
+        return useQuery({ queryKey: ["permissions", tenantId || "platform"], queryFn: async () => [] });
+      }
+      `
+    );
+    const unscopedModuleFile = writeProjectFile(
+      feRoot,
+      "src/modules/crm/deals/presentation/viewmodels/useDeals.ts",
+      `
+      import { useInfiniteQuery } from "@tanstack/react-query";
+      export function useDeals() {
+        return useInfiniteQuery({ queryKey: ["crm", "deals"], queryFn: async () => [] });
+      }
+      `
+    );
+    // Scoped exception must not bypass FE-039 in the same file
+    const exceptionFile = writeProjectFile(
+      feRoot,
+      "src/core/hooks/useStaticLookup.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      import { leak } from "@modules/crm";
+      export function useStaticLookup() {
+        // @arch-exception FE-041: platform-static reference table without tenant partition
+        return useQuery({ queryKey: ["static-countries"], queryFn: async () => [leak] });
+      }
+      `
+    );
+
+    const violations = scanFrontendCoreBoundaryGates(feRoot);
+    const fe041 = violations.filter((v) => v.rule.startsWith("FE-041:"));
+    const fe039 = violations.filter((v) => v.rule.startsWith("FE-039:"));
+
+    expect(fe041.map((v) => v.file).sort()).toEqual(
+      [hostFallbackFile, platformFallbackFile, unscopedModuleFile].sort()
+    );
+    expect(fe041.every((v) => v.severity === "warning")).toBe(true);
+    expect(fe041.find((v) => v.file === hostFallbackFile)?.message).toContain("host");
+    expect(fe041.find((v) => v.file === platformFallbackFile)?.message).toContain("platform");
+    expect(fe039.map((v) => v.file)).toEqual([exceptionFile]);
+  });
+
+  it("FE-042 flags globals.css moderate/high opacity-0 stagger and unsolicited useEffect writes while ignoring URLSearchParams.delete", () => {
+    const feRoot = createTempWorkspace("scripe-fe042-");
+    const globalsFile = writeProjectFile(
+      feRoot,
+      "src/app/globals.css",
+      `
+      @keyframes nxFadeUp { from { opacity: 0; } to { opacity: 1; } }
+      :root[data-animation="moderate"] .card,
+      :root[data-animation="moderate"] tbody tr {
+        opacity: 0;
+        animation: nxFadeUp 0.25s ease both;
+      }
+      `
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/shared/account/SetupAccountView.tsx",
+      `
+      import { useEffect } from "react";
+      export function SetupAccountView() {
+        useEffect(() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("token");
+          const nextParams = new URLSearchParams(window.location.search);
+          nextParams.delete("ssoLinked");
+        }, []);
+        return <div />;
+      }
+      `
+    );
+    const badSettings = writeProjectFile(
+      feRoot,
+      "src/core/settings/settings-provider.tsx",
+      `
+      import { useEffect } from "react";
+      export function SettingsProvider() {
+        useEffect(() => {
+          window.dispatchEvent(new CustomEvent("settings-changed", { detail: {} }));
+        }, []);
+        return <div />;
+      }
+      `
+    );
+    const badWorkflow = writeProjectFile(
+      feRoot,
+      "src/modules/crm/opportunities/OpportunitiesView.tsx",
+      `
+      import { useEffect } from "react";
+      export function OpportunitiesView() {
+        useEffect(() => {
+          setActiveWorkflow("pipeline");
+          apiService.delete("/v1/crm/drafts/1");
+        }, []);
+        return <div />;
+      }
+      `
+    );
+
+    const fe042 = scanFrontendModernizationGates(feRoot).filter((v) =>
+      v.rule.startsWith("FE-042:")
+    );
+    expect(fe042.some((v) => v.file === globalsFile)).toBe(true);
+    expect(fe042.some((v) => v.file === badSettings)).toBe(true);
+    expect(fe042.filter((v) => v.file === badWorkflow)).toHaveLength(2);
+    expect(fe042.some((v) => v.file?.endsWith("SetupAccountView.tsx"))).toBe(false);
+  });
+
+  it("FE-043 flags Ctrl/Meta single-letter e.key shortcuts and physical CSS while permitting Enter/Escape/e.code/dir=ltr", () => {
+    const feRoot = createTempWorkspace("scripe-fe043-");
+    writeProjectFile(
+      feRoot,
+      "src/core/ui/SafeShortcutsAndRtl.tsx",
+      `
+      export function SafeShortcutsAndRtl() {
+        const onKeyDown = (e: KeyboardEvent) => {
+          if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab" || e.key === "Backspace") return;
+          if ((e.metaKey || e.ctrlKey) && e.code === "KeyK") return;
+        };
+        return (
+          <div className="sticky start-0 ms-4 pe-2 border-s rounded-e-md rtl:ml-2 flex space-x-2 rtl:space-x-reverse" onKeyDown={onKeyDown}>
+            <div dir="ltr" className="ml-4 pr-2 font-mono">LTR-ONLY</div>
+          </div>
+        );
+      }
+      `
+    );
+    const badShortcuts = writeProjectFile(
+      feRoot,
+      "src/core/ui/ShortcutBar.tsx",
+      `
+      export function ShortcutBar() {
+        const onKeyDown = (event: KeyboardEvent) => {
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") event.preventDefault();
+          if (event.ctrlKey && event.key === "z") event.preventDefault();
+        };
+        return <div className="rotate-90 rtl:-rotate-90 sticky left-0 ml-4 flex space-x-3" onKeyDown={onKeyDown} />;
+      }
+      `
+    );
+
+    const fe043 = scanFrontendModernizationGates(feRoot).filter((v) =>
+      v.rule.startsWith("FE-043:")
+    );
+    expect(fe043.every((v) => v.file === badShortcuts)).toBe(true);
+    expect(fe043.some((v) => v.message.includes('e.key'))).toBe(true);
+    expect(fe043.some((v) => v.message.includes("rotate-90"))).toBe(true);
+    expect(fe043.some((v) => v.message.includes("physical directional"))).toBe(true);
+    expect(fe043.some((v) => v.message.includes("space-x-3"))).toBe(true);
+  });
+
+  it("FE-044 flags conditional enabled: queries relying on raw isLoading unless isPending or unified query helper is used", () => {
+    const feRoot = createTempWorkspace("scripe-fe044-");
+    writeProjectFile(
+      feRoot,
+      "src/modules/crm/contacts/UseSafeContacts.ts",
+      `
+      export function useSafeContacts(tenantId?: string) {
+        const q = useQuery({ queryKey: ["contacts", tenantId], enabled: Boolean(tenantId), queryFn: async () => [] });
+        const ui = resolveQueryUiState(q);
+        return { isLoading: q.isLoading, ui };
+      }
+      `
+    );
+    const badFile = writeProjectFile(
+      feRoot,
+      "src/modules/crm/contacts/UseBadContacts.ts",
+      `
+      export function useBadContacts(tenantId?: string) {
+        const { data, isLoading } = useQuery({ queryKey: ["contacts", tenantId], enabled: Boolean(tenantId), queryFn: async () => [] });
+        return { data, isLoading };
+      }
+      `
+    );
+
+    const fe044 = scanFrontendModernizationGates(feRoot).filter((v) =>
+      v.rule.startsWith("FE-044:")
+    );
+    expect(fe044.map((v) => v.file)).toEqual([badFile]);
+  });
+
+  it("FE-045 and FE-046 enforce skeleton boundaries, inline spinner scoping, and workspace loading/error coverage", () => {
+    const feRoot = createTempWorkspace("scripe-fe045-046-");
+    writeProjectFile(
+      feRoot,
+      "src/modules/account/presentation/components/AccountSkeletons.tsx",
+      `export { ProfileSkeleton } from "./ProfileSkeleton";`
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/components/InlineBadge.tsx",
+      `export function InlineBadge() { return <LoadingSpinner />; }`
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/views/CleanView.tsx",
+      `export function CleanView() { return <LoadingSpinner size="inline" />; }`
+    );
+    const badView = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/views/BadView.tsx",
+      `export function BadView() { return <LoadingSpinner showText={false} />; }`
+    );
+    const badAuthLoading = writeProjectFile(
+      feRoot,
+      "src/app/(auth)/loading.tsx",
+      `export default function AuthLoading() { return (<div aria-hidden="true"><span /></div>); }`
+    );
+    const doublePaddingWs = writeProjectFile(
+      feRoot,
+      "src/app/(modules)/(workspace-crm)/loading.tsx",
+      `export default function CrmLoading() { return (<LoadingRegion className="p-6"><div /></LoadingRegion>); }`
+    );
+    writeProjectFile(
+      feRoot,
+      "src/app/(modules)/(workspace-crm)/error.tsx",
+      `"use client"; export default function CrmError() { return <div />; }`
+    );
+    // Clean workspace group with ModulesLoadingSkeleton & error.tsx
+    writeProjectFile(
+      feRoot,
+      "src/app/(modules)/(workspace-admin)/loading.tsx",
+      `export default function AdminLoading() { return <ModulesLoadingSkeleton />; }`
+    );
+    writeProjectFile(
+      feRoot,
+      "src/app/(modules)/(workspace-admin)/error.tsx",
+      `"use client"; export default function AdminError() { return <div />; }`
+    );
+    // Incomplete workspace group missing loading.tsx & error.tsx
+    writeProjectFile(
+      feRoot,
+      "src/app/(modules)/(workspace-academy)/page.tsx",
+      `export default function AcademyPage() { return <div />; }`
+    );
+
+    const violations = scanFrontendModernizationGates(feRoot);
+    const fe045 = violations.filter((v) => v.rule.startsWith("FE-045:"));
+    const fe046 = violations.filter((v) => v.rule.startsWith("FE-046:"));
+
+    expect(fe045.map((v) => v.file)).toEqual([badView]);
+    expect(fe046.some((v) => v.file?.endsWith("AccountSkeletons.tsx"))).toBe(false);
+    expect(fe046.some((v) => v.file?.endsWith("(workspace-admin)\\loading.tsx") || v.file?.endsWith("(workspace-admin)/loading.tsx"))).toBe(false);
+    expect(fe046.filter((v) => v.file === badAuthLoading).length).toBeGreaterThanOrEqual(2);
+    expect(fe046.some((v) => v.file === doublePaddingWs && v.message.includes("p-6"))).toBe(true);
+    expect(fe046.some((v) => v.message.includes("(workspace-academy)") && v.message.includes("loading.tsx"))).toBe(true);
+    expect(fe046.some((v) => v.message.includes("(workspace-academy)") && v.message.includes("error.tsx"))).toBe(true);
+  });
+
+  it("FE-047 resolves tsconfig @modules/* aliases (including Venue direct locale imports) and catches SYSTEM_PERMISSIONS collisions as critical", () => {
+    const feRoot = createTempWorkspace("scripe-fe047-");
+    writeProjectFile(
+      feRoot,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: {
+          paths: {
+            "@modules/identity/*": ["src/modules/admin/identity/*"],
+            "@modules/*": ["src/modules/*"],
+            "@core/*": ["src/core/*"],
+          },
+        },
+      })
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/admin/identity/locales/index.ts",
+      `export const identityEn = {};`
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/venue/courts/locales/index.ts",
+      `export const courtsEn = {};`
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/venue/courts/locales/courts.en.ts",
+      `export const courtsLocaleEn = {};`
+    );
+    const missingLocale = writeProjectFile(
+      feRoot,
+      "src/modules/organization-core/teams/locales/index.ts",
+      `export const teamsEn = {};`
+    );
+    writeProjectFile(
+      feRoot,
+      "src/core/locales/module-registry.ts",
+      `
+      import "@modules/identity/locales";
+      import "@modules/venue/courts/locales/courts.en";
+      `
+    );
+
+    writeProjectFile(
+      feRoot,
+      "src/modules/crm/permissions.ts",
+      `export const CRM_PERMISSIONS = { VIEW_RECORDS: "crm.records.view", SHARED_KEY: "shared.view" } as const;`
+    );
+    writeProjectFile(
+      feRoot,
+      "src/modules/venue/permissions.ts",
+      `export const VENUE_PERMISSIONS = { VIEW_RECORDS: "venue.records.view", SHARED_KEY: "shared.view" } as const;`
+    );
+    const permFile = writeProjectFile(
+      feRoot,
+      "src/core/common/types/permissions.ts",
+      `
+      import { CRM_PERMISSIONS } from "@modules/crm/permissions";
+      import { VENUE_PERMISSIONS } from "@modules/venue/permissions";
+      export const SYSTEM_PERMISSIONS = {
+        ...CRM_PERMISSIONS,
+        ...VENUE_PERMISSIONS,
+      } as const;
+      `
+    );
+
+    const fe047 = scanFrontendModernizationGates(feRoot).filter((v) =>
+      v.rule.startsWith("FE-047:")
+    );
+    const localeMissing = fe047.filter((v) => v.severity === "warning");
+    const permCollision = fe047.filter((v) => v.severity === "critical");
+
+    expect(localeMissing.map((v) => v.file)).toEqual([missingLocale]);
+    expect(permCollision).toHaveLength(1);
+    expect(permCollision[0].file).toBe(permFile);
+    expect(permCollision[0].message).toContain("VIEW_RECORDS");
+  });
+});
+
+describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
+  it("BE-051 blocks FrameworkReference Microsoft.AspNetCore.App outside CRM and DataTransfer", () => {
+    const beRoot = createTempWorkspace("scripe-be051-");
+    writeProjectFile(
+      beRoot,
+      "src/Modules/CRM/CRM.Application/CRM.Application.csproj",
+      `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup></Project>`
+    );
+    const rogueApp = writeProjectFile(
+      beRoot,
+      "src/Modules/Billing/Billing.Application/Billing.Application.csproj",
+      `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup></Project>`
+    );
+
+    const be051 = scanBackendModularMonolithBoundaries(beRoot).filter((v) =>
+      v.rule.startsWith("BE-051:")
+    );
+    expect(be051).toHaveLength(1);
+    expect(be051[0].severity).toBe("critical");
+    expect(be051[0].file).toBe(rogueApp);
+  });
+
+  it("filterViolationsByChangedFiles & runFrontendArchSecurityGate isolate PR-changed files cleanly", () => {
+    const feRoot = createTempWorkspace("scripe-changed-gate-");
+    const dirtyFile = writeProjectFile(
+      feRoot,
+      "src/core/ui/DirtyFrame.tsx",
+      `export function DirtyFrame() { return <iframe sandbox="allow-scripts allow-same-origin" />; }`
+    );
+    const cleanChangedFile = writeProjectFile(
+      feRoot,
+      "src/core/ui/CleanText.tsx",
+      `export function CleanText() { return <span>ok</span>; }`
+    );
+    const wsDir = join(feRoot, "src/app/(modules)/(workspace-crm)");
+    const wsPage = writeProjectFile(
+      feRoot,
+      "src/app/(modules)/(workspace-crm)/page.tsx",
+      `export default function Page() { return <div />; }`
+    );
+
+    const dirBoundaryFiltered = filterViolationsByChangedFiles(
+      [
+        {
+          id: "1",
+          severity: "warning",
+          module: "AppRoutes",
+          rule: "FE-046: test",
+          message: "missing loading",
+          file: wsDir,
+        },
+        {
+          id: "2",
+          severity: "critical",
+          module: "CoreUI",
+          rule: "FE-035: test",
+          message: "dirty",
+          file: dirtyFile,
+        },
+      ],
+      [wsPage]
+    );
+    expect(dirBoundaryFiltered.map((v) => v.id)).toEqual(["1"]);
+
+    expect(CHECK_FRONTEND_ARCH_RULES).toContain("FE-047");
+    const passCleanOnly = runFrontendArchSecurityGate(feRoot, CHECK_FRONTEND_ARCH_RULES, [
+      cleanChangedFile,
+    ]);
+    expect(passCleanOnly.ok).toBe(true);
+    expect(passCleanOnly.criticalCount).toBe(0);
+
+    const failDirty = runFrontendArchSecurityGate(feRoot, CHECK_FRONTEND_ARCH_RULES, [dirtyFile]);
+    expect(failDirty.ok).toBe(false);
+    expect(failDirty.criticalCount).toBe(1);
+  });
+
+  it("resolveChangedFiles supports comparing feature commit against base branch ref", () => {
+    const repo = createTempWorkspace("scripe-git-changed-");
+    execSync("git init -b development", { cwd: repo, stdio: "ignore" });
+    execSync('git config user.email "test@example.com"', { cwd: repo, stdio: "ignore" });
+    execSync('git config user.name "Test User"', { cwd: repo, stdio: "ignore" });
+    writeProjectFile(repo, "src/base.ts", "export const a = 1;\n");
+    execSync("git add . && git commit -m base", { cwd: repo, stdio: "ignore" });
+    execSync("git checkout -b feat/test", { cwd: repo, stdio: "ignore" });
+    const changed = writeProjectFile(repo, "src/feature.ts", "export const b = 2;\n");
+
+    const resolved = resolveChangedFiles({ cwd: repo, base: "development" });
+    expect(resolved.baseRef).toBe("development");
+    expect(resolved.files.map((f) => f.replace(/\\/g, "/"))).toContain("src/feature.ts");
+    const filtered = filterViolationsByChangedFiles(
+      [
+        {
+          id: "1",
+          severity: "critical",
+          module: "Core",
+          rule: "FE-035: test",
+          message: "changed file hit",
+          file: changed,
+        },
+        {
+          id: "2",
+          severity: "critical",
+          module: "Core",
+          rule: "FE-035: test",
+          message: "base file untouched",
+          file: join(repo, "src/base.ts"),
+        },
+      ],
+      resolved.files,
+      repo
+    );
+    expect(filtered.map((v) => v.id)).toEqual(["1"]);
+  });
+});
