@@ -1803,7 +1803,7 @@ export function scanFrontendCoreBoundaryGates(
     /(?:^|\n)\s*import\s+(?!type\b)(?:(?:(?!\bimport\b)[^;])*?\bfrom\s+)?["']((?:@modules\/|@\/modules\/)[^"']+)["']/g;
   const unsafeScopeFallbackRe = /(?:\?\?|\|\|)\s*["'`](?:platform|host|default|global)["'`]/i;
   const tenantIdentRe =
-    /\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope|effectiveScopeKey|effectiveSecurityScope|securityScopeKey|useEffectiveSecurityScope|resolveSecurityScopeKey|useEffectiveTenantId|useQueryScopeKey|effectiveTenant\w*|authScopeKey|sessionScopeKey|organizationId|orgId)\b/;
+    /\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope|effectiveScopeKey|effectiveSecurityScope|securityScopeKey|useEffectiveSecurityScope|resolveSecurityScopeKey|useEffectiveTenantId|useQueryScopeKey|effectiveTenant\w*|authScopeKey|sessionScopeKey|organizationId|orgId|cacheScope|scopeKey|scopeState|tenantSegment|scopeToken|queryContextKey|useEffectiveQueryScope|useModuleQueryScope|useActiveTenantScopeKey)\b/;
 
   const findIdentUnsafeFallback = (source: string, ident: string): string | null => {
     const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1917,30 +1917,37 @@ export function scanFrontendCoreBoundaryGates(
 
       for (const call of findUseQueryCalls(stripped)) {
         const argsText = call.argsText;
-        const keyPropMatch = /\bqueryKey\s*:\s*/.exec(argsText);
+        const keyPropMatch = /(?:\bqueryKey\s*:\s*|\bqueryKey(?=\s*(?:,|\}|$)))/.exec(argsText);
         let keyScoped = false;
         let unsafeFallbackDetail: string | null = null;
 
         if (keyPropMatch) {
-          let kStart = keyPropMatch.index + keyPropMatch[0].length;
-          let kEnd = kStart;
-          let depth = 0;
-          while (kEnd < argsText.length) {
-            const ch = argsText[kEnd];
-            if (ch === "'" || ch === '"' || ch === "`") {
-              kEnd = advancePastStringLiteral(argsText, kEnd);
-              continue;
+          let keyExpr: string;
+          if (keyPropMatch[0].includes(":")) {
+            const kStart = keyPropMatch.index + keyPropMatch[0].length;
+            let kEnd = kStart;
+            let depth = 0;
+            while (kEnd < argsText.length) {
+              const ch = argsText[kEnd];
+              if (ch === "'" || ch === '"' || ch === "`") {
+                kEnd = advancePastStringLiteral(argsText, kEnd);
+                continue;
+              }
+              if (ch === "[" || ch === "(" || ch === "{") depth++;
+              else if (ch === "]" || ch === ")" || ch === "}") {
+                if (depth === 0) break;
+                depth--;
+              } else if (ch === "," && depth === 0) {
+                break;
+              }
+              kEnd++;
             }
-            if (ch === "[" || ch === "(" || ch === "{") depth++;
-            else if (ch === "]" || ch === ")" || ch === "}") {
-              if (depth === 0) break;
-              depth--;
-            } else if (ch === "," && depth === 0) {
-              break;
-            }
-            kEnd++;
+            keyExpr = argsText.slice(kStart, kEnd).trim();
+          } else {
+            keyExpr = "queryKey";
           }
-          const keyExpr = argsText.slice(kStart, kEnd).trim();
+
+          const beforeCall = stripped.slice(0, call.index);
           const unsafeInline = keyExpr.match(unsafeScopeFallbackRe);
           if (unsafeInline) {
             unsafeFallbackDetail = unsafeInline[0];
@@ -1949,7 +1956,7 @@ export function scanFrontendCoreBoundaryGates(
               new Set(stripQuotedStringLiterals(keyExpr).match(/\b[A-Za-z_$][\w$]*\b/g) ?? [])
             );
             for (const ident of identMatches) {
-              const hit = findIdentUnsafeFallback(stripped, ident);
+              const hit = findIdentUnsafeFallback(beforeCall, ident) ?? findIdentUnsafeFallback(stripped, ident);
               if (hit) {
                 unsafeFallbackDetail = hit;
                 break;
@@ -1962,11 +1969,18 @@ export function scanFrontendCoreBoundaryGates(
             if (tenantIdentRe.test(keyExprNoStrings)) {
               keyScoped = true;
             } else {
-              const identMatches = keyExprNoStrings.match(/\b[A-Za-z_$][\w$]*\b/g) ?? [];
+              const identMatches = Array.from(
+                new Set(keyExprNoStrings.match(/\b[A-Za-z_$][\w$]*\b/g) ?? [])
+              );
               for (const ident of identMatches) {
                 const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                const declRe = new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\b[^=\\n;]*=([\\s\\S]*?)(?:;|$)`);
-                const declMatch = declRe.exec(stripped);
+                const declRe = new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\b[^=\\n;]*=([\\s\\S]*?)(?:;|$)`, "g");
+                let lastMatchBefore: RegExpExecArray | null = null;
+                let dm: RegExpExecArray | null;
+                while ((dm = declRe.exec(beforeCall)) !== null) {
+                  lastMatchBefore = dm;
+                }
+                const declMatch = lastMatchBefore ?? new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\b[^=\\n;]*=([\\s\\S]*?)(?:;|$)`).exec(stripped);
                 if (declMatch && tenantIdentRe.test(stripQuotedStringLiterals(declMatch[1]))) {
                   keyScoped = true;
                   break;
