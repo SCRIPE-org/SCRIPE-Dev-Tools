@@ -1,7 +1,7 @@
 {
   "version": "5.1.3",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-12-06T14:08:54.354Z",
+  "generatedAt": "2026-12-13T23:29:24.332Z",
   "totalNamespaces": 108,
   "totalLeafCommands": 202,
   "tierCounts": {
@@ -212,6 +212,22 @@
           "flags": "--rules <rules...>",
           "long": "--rules",
           "description": "Run specific rule IDs only (e.g., FE-001 BE-007)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--changed",
+          "long": "--changed",
+          "description": "Restrict scan findings to files changed against git base ref",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--base <ref>",
+          "long": "--base",
+          "description": "Compare changed files against specified git base ref (implies --changed)",
           "required": true,
           "optional": false,
           "bool": false
@@ -2348,6 +2364,14 @@
           "long": "--env",
           "description": "Target environment (production, development, local)",
           "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--no-build",
+          "long": "--no-build",
+          "description": "Skip pre-building API host before running EF Core drift checks",
+          "required": false,
           "optional": false,
           "bool": false
         }
