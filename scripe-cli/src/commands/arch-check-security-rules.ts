@@ -6,7 +6,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
+import { basename, dirname, join, posix, relative, resolve, win32 } from "path";
 import {
   type Violation,
   hasArchException,
@@ -1326,18 +1326,22 @@ export function scanFrontendSecurityGates(
 
   if (wantFe035 || wantFe036) {
     const nextConfigPath = join(frontendRoot, "next.config.ts");
-    if (wantFe035 && existsSync(nextConfigPath)) {
-      const nextCfg = stripTsComments(readFileSync(nextConfigPath, "utf-8"));
-      if (/\bproductionBrowserSourceMaps\s*:\s*true\b/.test(nextCfg)) {
-        violations.push({
-          id: nextId("FE035"),
-          severity: "critical",
-          module: "SecurityGates",
-          rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-          message: "next.config.ts must never enable productionBrowserSourceMaps: true in production.",
-          file: nextConfigPath,
-          fix: "Set productionBrowserSourceMaps: false in next.config.ts.",
-        });
+    if (wantFe035 && existsSync(nextConfigPath) && isPathWithinFrontendRoot(nextConfigPath, frontendRoot)) {
+      try {
+        const nextCfg = stripTsComments(readFileSync(nextConfigPath, "utf-8"));
+        if (/\bproductionBrowserSourceMaps\s*:\s*true\b/.test(nextCfg)) {
+          violations.push({
+            id: nextId("FE035"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+            message: "next.config.ts must never enable productionBrowserSourceMaps: true in production.",
+            file: nextConfigPath,
+            fix: "Set productionBrowserSourceMaps: false in next.config.ts.",
+          });
+        }
+      } catch {
+        // Ignore unreadable or symlink-raced config files
       }
     }
 
@@ -1595,6 +1599,77 @@ function advancePastStringLiteral(source: string, startIdx: number): number {
   return source.length;
 }
 
+function isRegexLiteralStart(source: string, idx: number): boolean {
+  const next = source[idx + 1] ?? "";
+  if (next === "/" || next === "*" || !next || next === "\n" || next === "\r") {
+    return false;
+  }
+  let k = idx - 1;
+  while (k >= 0 && /[ \t\r\n]/.test(source[k])) k--;
+  if (k < 0) return true;
+  const prev = source[k];
+  if (prev === "+" && k > 0 && source[k - 1] === "+") return false;
+  if (prev === "-" && k > 0 && source[k - 1] === "-") return false;
+  if ("([,{:?!&|=;~+-*%^<>".includes(prev)) return true;
+  if (/[A-Za-z0-9_$]/.test(prev)) {
+    let wordStart = k;
+    while (wordStart > 0 && /[A-Za-z0-9_$]/.test(source[wordStart - 1])) wordStart--;
+    const word = source.slice(wordStart, k + 1);
+    return (
+      word === "return" ||
+      word === "yield" ||
+      word === "else" ||
+      word === "case" ||
+      word === "await" ||
+      word === "typeof" ||
+      word === "void" ||
+      word === "delete" ||
+      word === "throw" ||
+      word === "in" ||
+      word === "instanceof" ||
+      word === "of" ||
+      word === "new" ||
+      word === "do"
+    );
+  }
+  return false;
+}
+
+function advancePastRegexLiteral(source: string, startIdx: number): number {
+  let i = startIdx + 1;
+  let inCharClass = false;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "\\") {
+      if (i + 1 >= source.length || source[i + 1] === "\n" || source[i + 1] === "\r") {
+        return startIdx + 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "\n" || ch === "\r") {
+      return startIdx + 1;
+    }
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      i++;
+      continue;
+    }
+    if (ch === "/") {
+      i++;
+      while (i < source.length && /[a-z]/i.test(source[i])) i++;
+      return i;
+    }
+    i++;
+  }
+  return startIdx + 1;
+}
+
 function toNormalizedRelPath(srcDir: string, file: string): string {
   const normSrcDir = resolve(srcDir).replace(/\\/g, "/");
   const normFile = resolve(file).replace(/\\/g, "/");
@@ -1675,6 +1750,9 @@ function extractJsxOpeningTag(
       braceDepth++;
     } else if (ch === "}") {
       if (braceDepth > 0) braceDepth--;
+    } else if (ch === "/" && braceDepth > 0 && isRegexLiteralStart(source, i)) {
+      i = advancePastRegexLiteral(source, i);
+      continue;
     } else if (ch === ">" && braceDepth === 0) {
       return { tagText: source.slice(tagStartIdx, i + 1), endIdx: i + 1 };
     }
@@ -1928,6 +2006,11 @@ function collectRealJsxIframeOffsets(stripped: string): number[] {
       continue;
     }
 
+    if (ch === "/" && isRegexLiteralStart(stripped, i)) {
+      i = advancePastRegexLiteral(stripped, i);
+      continue;
+    }
+
     if (ch === "`") {
       i++;
       while (i < len) {
@@ -2025,11 +2108,17 @@ function findUnsafeIframeSandboxes(
  * Normalizes a filesystem path for comparison while preserving case sensitivity
  * on POSIX systems (Linux) so distinct `Widget.tsx` vs `widget.tsx` never collide.
  */
-export function normalizeComparisonPath(filePath: string, rootDir?: string): string {
-  const abs = (
-    isAbsolute(filePath) ? resolve(filePath) : resolve(rootDir ?? process.cwd(), filePath)
-  ).replace(/\\/g, "/");
-  return process.platform === "win32" || process.platform === "darwin" ? abs.toLowerCase() : abs;
+export function normalizeComparisonPath(
+  filePath: string,
+  rootDir?: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const pathApi = platform === "win32" ? win32 : posix;
+  const rawAbs = pathApi.isAbsolute(filePath)
+    ? pathApi.resolve(filePath)
+    : pathApi.resolve(rootDir ?? process.cwd(), filePath);
+  const abs = platform === "win32" ? rawAbs.replace(/\\/g, "/") : rawAbs;
+  return platform === "win32" || platform === "darwin" ? abs.toLowerCase() : abs;
 }
 
 /**
@@ -3570,7 +3659,7 @@ function scanLoadingAccessibilityAndBoundaries(
 }
 
 function normalizeContainmentPath(filePath: string): string {
-  const forward = filePath.replace(/\\/g, "/");
+  const forward = process.platform === "win32" ? filePath.replace(/\\/g, "/") : filePath;
   return process.platform === "win32" || process.platform === "darwin"
     ? forward.toLowerCase()
     : forward;
@@ -3657,9 +3746,9 @@ function extractBalancedBlock(source: string, openIdx: number, openChar: string,
 
 function parseTopLevelObjectEntries(
   objBody: string
-): { spreads: string[]; entries: Array<{ key: string; valueText: string }> } {
+): { spreads: string[]; entries: Array<{ key: string; valueText: string; compareKey: string }> } {
   const spreads: string[] = [];
-  const entries: Array<{ key: string; valueText: string }> = [];
+  const entries: Array<{ key: string; valueText: string; compareKey: string }> = [];
   let i = 0;
 
   while (i < objBody.length) {
@@ -3712,11 +3801,58 @@ function parseTopLevelObjectEntries(
       }
       i++;
     }
-    const rawVal = objBody.slice(valStart, i).trim().replace(/^["']|["']$/g, "");
-    entries.push({ key: keyName, valueText: rawVal });
+    const rawExpr = objBody.slice(valStart, i).trim();
+    const norm = normalizePermissionValue(rawExpr);
+    entries.push({ key: keyName, valueText: norm.valueText, compareKey: norm.compareKey });
   }
 
   return { spreads, entries };
+}
+
+function normalizePermissionValue(rawExpr: string): { valueText: string; compareKey: string } {
+  const trimmedOrig = rawExpr.trim();
+  const asConstMatch = /^(['"`][\s\S]*['"`])\s+as\s+const$/.exec(trimmedOrig);
+  const candidate = asConstMatch ? asConstMatch[1].trim() : trimmedOrig;
+  if (candidate.length >= 2) {
+    const q = candidate[0];
+    if ((q === '"' || q === "'" || q === "`") && candidate[candidate.length - 1] === q) {
+      let idx = 1;
+      let out = "";
+      let validClosedLiteral = true;
+      let hasInterpolation = false;
+      while (idx < candidate.length - 1) {
+        const ch = candidate[idx];
+        if (ch === "\\") {
+          const next = candidate[idx + 1];
+          if (next === undefined) {
+            validClosedLiteral = false;
+            break;
+          }
+          if (next === "n") out += "\n";
+          else if (next === "r") out += "\r";
+          else if (next === "t") out += "\t";
+          else out += next;
+          idx += 2;
+          continue;
+        }
+        if (q === "`" && ch === "$" && candidate[idx + 1] === "{") {
+          hasInterpolation = true;
+          break;
+        }
+        if (ch === q) {
+          validClosedLiteral = false;
+          break;
+        }
+        out += ch;
+        idx++;
+      }
+      if (validClosedLiteral && !hasInterpolation) {
+        return { valueText: out, compareKey: `lit:${out}` };
+      }
+    }
+  }
+  const normalizedExpr = trimmedOrig.replace(/\s+/g, " ");
+  return { valueText: normalizedExpr, compareKey: `expr:${normalizedExpr}` };
 }
 
 function collectObjectDefsInSource(source: string): Map<string, string> {
@@ -4059,7 +4195,7 @@ function scanLocaleRegistryAndPermissionCollisions(
       );
       const contributorsByKey = new Map<
         string,
-        Array<{ valueText: string; source: string; sourceFiles: string[]; usesAlias: boolean }>
+        Array<{ valueText: string; compareKey: string; source: string; sourceFiles: string[]; usesAlias: boolean }>
       >();
 
       let sawAliasImport = false;
@@ -4125,6 +4261,7 @@ function scanLocaleRegistryAndPermissionCollisions(
           const list = contributorsByKey.get(entry.key) ?? [];
           list.push({
             valueText: entry.valueText,
+            compareKey: entry.compareKey,
             source: sourceName,
             sourceFiles: [...viaFiles, currentFile],
             usesAlias: viaAlias,
@@ -4138,11 +4275,11 @@ function scanLocaleRegistryAndPermissionCollisions(
 
       const sysLine = permStripped.slice(0, sysMatch.index).split("\n").length;
       for (const [key, contributors] of contributorsByKey.entries()) {
-        const distinctValues = new Set(contributors.map((c) => c.valueText));
+        const distinctValues = new Set(contributors.map((c) => c.compareKey));
         if (distinctValues.size <= 1) continue;
 
         const first = contributors[0];
-        const firstConflict = contributors.find((c) => c.valueText !== first.valueText)!;
+        const firstConflict = contributors.find((c) => c.compareKey !== first.compareKey)!;
         const usesAlias = sawAliasImport || contributors.some((c) => c.usesAlias);
         const contributingFiles = expandInRootLinkedTargets(
           [

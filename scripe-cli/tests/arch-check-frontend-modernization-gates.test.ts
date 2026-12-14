@@ -9,6 +9,7 @@ import {
   scanFrontendCoreBoundaryGates,
   scanFrontendModernizationGates,
   scanFrontendSecurityGates,
+  normalizeComparisonPath,
 } from "../src/commands/arch-check-security-rules.js";
 import { applyArchitectureFixes, archCheckCommand } from "../src/commands/arch-check.js";
 import {
@@ -1861,6 +1862,66 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       process.exitCode = 0;
       await archCheckCommand({ target: "frontend", changed: true, base: "HEAD", rules: ["FE-034"], json: true });
       expect(process.exitCode).toBe(0);
+
+      // 4. FE-035 JS regex literals with quotes/char-classes must NOT hide unsafe <iframe> tags
+      const regexJsxRoot = createTempWorkspace("scripe-r6-regex-");
+      writeProjectFile(
+        regexJsxRoot,
+        "src/core/components/RegexQuoteFrame.tsx",
+        `export function RegexQuoteFrame() {\n  const p = /"/g;\n  const re = /[/"']/g;\n  return <iframe title={String(p.source + re.source)} sandbox="allow-scripts allow-same-origin" />;\n}\n`
+      );
+      expect(runFrontendArchSecurityGate(regexJsxRoot, ["FE-035"]).criticalCount).toBe(1);
+
+      const regexInPropRoot = createTempWorkspace("scripe-r6-regex-prop-");
+      writeProjectFile(
+        regexInPropRoot,
+        "src/core/components/RegexPropFrame.tsx",
+        `export function RegexPropFrame() {\n  return <Modal check={/"/.test("x")} body={<iframe sandbox="allow-scripts allow-same-origin" />} />;\n}\n`
+      );
+      expect(runFrontendArchSecurityGate(regexInPropRoot, ["FE-035"]).criticalCount).toBe(1);
+
+      // 5. FE-047 static template literals match quoted equivalents while non-static expressions remain distinct
+      const permQuoteRoot = createTempWorkspace("scripe-r6-perm-");
+      writeProjectFile(permQuoteRoot, "src/modules/a/p.ts", `export const A = { READ: "crm.read", DYN: \`\${MOD}.x\`, ID_VS_STR: CRM_READ } as const;`);
+      writeProjectFile(permQuoteRoot, "src/modules/b/p.ts", `export const B = { READ: \`crm.read\`, DYN: "crm.x", ID_VS_STR: "CRM_READ" } as const;`);
+      writeProjectFile(
+        permQuoteRoot,
+        "src/core/common/types/permissions.ts",
+        `import { A } from "../../../modules/a/p";\nimport { B } from "../../../modules/b/p";\nexport const SYSTEM_PERMISSIONS = { ...A, ...B } as const;`
+      );
+      const r6Fe047 = runFrontendArchSecurityGate(permQuoteRoot, ["FE-047"]);
+      expect(r6Fe047.criticalCount).toBe(2);
+      expect(r6Fe047.violations.some((v) => v.message.includes("'READ'"))).toBe(false);
+
+      // 6. normalizeComparisonPath keeps backslash distinct from slash on POSIX while normalizing on Windows
+      expect(normalizeComparisonPath("src/core/a\\b.tsx", "/repo", "linux")).not.toBe(
+        normalizeComparisonPath("src/core/a/b.tsx", "/repo", "linux")
+      );
+      expect(normalizeComparisonPath("src/core/a\\b.tsx", "C:\\repo", "win32")).toBe(
+        normalizeComparisonPath("src/core/a/b.tsx", "C:\\repo", "win32")
+      );
+
+      // 7. FE-035 next.config.ts rejects symlinked config pointing outside frontend root
+      const nextCfgParent = createTempWorkspace("scripe-r6-nextcfg-");
+      const outsideCfg = writeProjectFile(
+        nextCfgParent,
+        "outside-next.config.ts",
+        `export default { productionBrowserSourceMaps: true };\n`
+      );
+      const inRootCfgFe = join(nextCfgParent, "fe-inroot");
+      writeProjectFile(inRootCfgFe, "next.config.ts", `export default { productionBrowserSourceMaps: true };\n`);
+      expect(runFrontendArchSecurityGate(inRootCfgFe, ["FE-035"]).criticalCount).toBe(1);
+
+      const symCfgFe = join(nextCfgParent, "fe-symlink");
+      mkdirSync(symCfgFe, { recursive: true });
+      try {
+        symlinkSync(outsideCfg, join(symCfgFe, "next.config.ts"), "file");
+      } catch {
+        // Skip file symlink assertion if Windows environment lacks file-symlink privilege
+      }
+      if (existsSync(join(symCfgFe, "next.config.ts"))) {
+        expect(runFrontendArchSecurityGate(symCfgFe, ["FE-035"]).criticalCount).toBe(0);
+      }
     } finally {
       console.log = origLog;
       console.error = origErr;
