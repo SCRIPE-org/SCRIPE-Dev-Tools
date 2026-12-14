@@ -51,7 +51,7 @@ export interface ArchReport {
 }
 
 export interface FrontendScanContext {
-  routeOwnershipMap: Map<string, Array<{ route: string; pagePath: string }>>;
+  routeOwnershipMap: Map<string, Array<{ route: string; pagePath: string; pagePaths: string[] }>>;
 }
 
 // ── Score Calculation ─────────────────────────────────────────────
@@ -625,8 +625,8 @@ export function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: s
 export function buildFrontendRouteOwnershipMap(
   frontendRoot: string,
   discoveredModules?: ReturnType<typeof discoverFrontendModules>
-): Map<string, Array<{ route: string; pagePath: string }>> {
-  const ownershipMap = new Map<string, Array<{ route: string; pagePath: string }>>();
+): Map<string, Array<{ route: string; pagePath: string; pagePaths: string[] }>> {
+  const ownershipMap = new Map<string, Array<{ route: string; pagePath: string; pagePaths: string[] }>>();
   const appDir = join(frontendRoot, "src", "app");
   if (!existsSync(appDir)) return ownershipMap;
 
@@ -655,7 +655,10 @@ export function buildFrontendRouteOwnershipMap(
   };
   walkPages(appDir);
 
-  const seenPerFeature = new Map<string, Set<string>>();
+  const seenPerFeature = new Map<
+    string,
+    Map<string, { route: string; pagePath: string; pagePaths: string[] }>
+  >();
 
   for (const pagePath of pageFiles) {
     const rel = pagePath.slice(appDir.length + 1).replace(/\\/g, "/");
@@ -691,16 +694,20 @@ export function buildFrontendRouteOwnershipMap(
       }
 
       if (!matchedKey) continue;
-      let routeSet = seenPerFeature.get(matchedKey);
-      if (!routeSet) {
-        routeSet = new Set<string>();
-        seenPerFeature.set(matchedKey, routeSet);
+      let routeMap = seenPerFeature.get(matchedKey);
+      if (!routeMap) {
+        routeMap = new Map();
+        seenPerFeature.set(matchedKey, routeMap);
       }
-      if (!routeSet.has(route)) {
-        routeSet.add(route);
+      const existing = routeMap.get(route);
+      if (!existing) {
+        const entry = { route, pagePath, pagePaths: [pagePath] };
+        routeMap.set(route, entry);
         const list = ownershipMap.get(matchedKey) ?? [];
-        list.push({ route, pagePath });
+        list.push(entry);
         ownershipMap.set(matchedKey, list);
+      } else if (!existing.pagePaths.includes(pagePath)) {
+        existing.pagePaths.push(pagePath);
       }
     }
   }
@@ -881,6 +888,7 @@ export function scanFrontendFeature(
         file: join(srcPath, "presentation", "views"),
         contributingFiles: [
           join(srcPath, "presentation", "components"),
+          join(srcPath, "presentation", "hooks"),
           join(moduleRootDir, "presentation", "views"),
           join(moduleRootDir, "presentation", "components"),
         ],
@@ -1342,7 +1350,7 @@ export function scanFrontendFeature(
       rule: "FE-032: Route-to-Submodule 1:1 Ownership",
       message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
       file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
-      contributingFiles: routeEntries.map(e => e.pagePath),
+      contributingFiles: Array.from(new Set(routeEntries.flatMap(e => e.pagePaths))),
       expected: "1 normalized base route per sub-module",
       actual: routeEntries.map(e => e.route).sort().join(", "),
       fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
@@ -4152,7 +4160,17 @@ export function scanFrontendNamingGovernance(
       const rel = norm.slice(resolve(srcDir).replace(/\\/g, "/").length + 1);
       const topSegment = rel.split("/")[0] || "frontend";
       if (opts?.modules?.length && !opts.modules.some(m => rel.toLowerCase().includes(m.toLowerCase()))) continue;
-      if (opts?.exclude?.some(e => topSegment.toLowerCase().includes(e.toLowerCase()))) continue;
+      if (
+        opts?.exclude?.some(e => {
+          const needle = e.toLowerCase();
+          return (
+            topSegment.toLowerCase().includes(needle) ||
+            (rel.toLowerCase().startsWith("modules/") && rel.toLowerCase().includes(needle))
+          );
+        })
+      ) {
+        continue;
+      }
       const area = topSegment === "core" ? "core" : topSegment === "app" ? "app" : topSegment;
       violations.push(...scanFrontendNamingFile(file, srcDir, area, vid));
     }
