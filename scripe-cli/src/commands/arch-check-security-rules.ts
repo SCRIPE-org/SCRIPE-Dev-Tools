@@ -1780,26 +1780,187 @@ function extractTopLevelJsxAttributes(
   return attrs;
 }
 
+function collectRealJsxIframeOffsets(stripped: string): number[] {
+  const offsets: number[] = [];
+  const len = stripped.length;
+  // Stack entries track whether we are currently inside JS ("js"), JSX opening tag ("tag"), or JSX children ("jsx")
+  const modeStack: Array<"js" | "jsx"> = ["js"];
+  let templateBraces: number[] = [];
+  let braceDepth = 0;
+  let i = 0;
+
+  const isJsxTagStart = (idx: number): boolean => {
+    const chNext = stripped[idx + 1] ?? "";
+    if (!/[A-Za-z_/>]/.test(chNext)) return false;
+    let k = idx - 1;
+    while (k >= 0 && /[ \t\r\n]/.test(stripped[k])) k--;
+    if (k < 0) return true;
+    const prev = stripped[k];
+    if ("([,{:?!&|=".includes(prev)) return true;
+    if (prev === ">" && k > 0 && stripped[k - 1] === "=") return true; // after `=>`
+    if (prev === ";" && modeStack[modeStack.length - 1] === "js") return true;
+    if (/[A-Za-z0-9_$]/.test(prev)) {
+      let wordStart = k;
+      while (wordStart > 0 && /[A-Za-z0-9_$]/.test(stripped[wordStart - 1])) wordStart--;
+      const word = stripped.slice(wordStart, k + 1);
+      return word === "return" || word === "yield" || word === "else" || word === "case" || word === "await";
+    }
+    return false;
+  };
+
+  while (i < len) {
+    const mode = modeStack[modeStack.length - 1];
+    const ch = stripped[i];
+
+    if (mode === "jsx") {
+      if (ch === "{") {
+        braceDepth++;
+        modeStack.push("js");
+        i++;
+        continue;
+      }
+      if (ch === "<") {
+        if (stripped.startsWith("</", i)) {
+          const closeGt = stripped.indexOf(">", i + 2);
+          i = closeGt >= 0 ? closeGt + 1 : len;
+          if (modeStack.length > 1) modeStack.pop();
+          continue;
+        }
+        if (stripped.startsWith("<>", i)) {
+          modeStack.push("jsx");
+          i += 2;
+          continue;
+        }
+        if (/[A-Za-z_]/.test(stripped[i + 1] ?? "")) {
+          if (/^<iframe\b/i.test(stripped.slice(i))) {
+            offsets.push(i);
+          }
+          const tag = extractJsxOpeningTag(stripped, i);
+          if (tag) {
+            const selfClosing = tag.tagText.trimEnd().endsWith("/>");
+            if (!selfClosing) modeStack.push("jsx");
+            i = tag.endIdx;
+            continue;
+          }
+        }
+      }
+      i++;
+      continue;
+    }
+
+    // JS / TS expression mode
+    if (ch === "}" && templateBraces.length > 0 && braceDepth === templateBraces[templateBraces.length - 1]) {
+      templateBraces.pop();
+      braceDepth--;
+      i++;
+      while (i < len) {
+        if (stripped[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (stripped[i] === "$" && stripped[i + 1] === "{") {
+          i += 2;
+          braceDepth++;
+          templateBraces.push(braceDepth);
+          break;
+        }
+        if (stripped[i] === "`") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      i = advancePastStringLiteral(stripped, i);
+      continue;
+    }
+
+    if (ch === "`") {
+      i++;
+      while (i < len) {
+        if (stripped[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (stripped[i] === "$" && stripped[i + 1] === "{") {
+          i += 2;
+          braceDepth++;
+          templateBraces.push(braceDepth);
+          break;
+        }
+        if (stripped[i] === "`") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === "{") {
+      braceDepth++;
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      if (modeStack.length > 1) {
+        modeStack.pop();
+        if (braceDepth > 0) braceDepth--;
+      } else if (braceDepth > 0) {
+        braceDepth--;
+      }
+      i++;
+      continue;
+    }
+
+    if (ch === "<" && isJsxTagStart(i)) {
+      if (stripped.startsWith("<>", i)) {
+        modeStack.push("jsx");
+        i += 2;
+        continue;
+      }
+      if (!stripped.startsWith("</", i) && /[A-Za-z_]/.test(stripped[i + 1] ?? "")) {
+        if (/^<iframe\b/i.test(stripped.slice(i))) {
+          offsets.push(i);
+        }
+        const tag = extractJsxOpeningTag(stripped, i);
+        if (tag) {
+          const selfClosing = tag.tagText.trimEnd().endsWith("/>");
+          if (!selfClosing) modeStack.push("jsx");
+          i = tag.endIdx;
+          continue;
+        }
+      }
+    }
+
+    i++;
+  }
+
+  return offsets;
+}
+
 function findUnsafeIframeSandboxes(
   stripped: string
 ): Array<{ lineNum: number; snippet: string }> {
   const hits: Array<{ lineNum: number; snippet: string }> = [];
-  const iframeRe = /<iframe\b/gi;
-  let m: RegExpExecArray | null;
-  while ((m = iframeRe.exec(stripped)) !== null) {
-    const tag = extractJsxOpeningTag(stripped, m.index);
+  for (const offset of collectRealJsxIframeOffsets(stripped)) {
+    const tag = extractJsxOpeningTag(stripped, offset);
     if (!tag) continue;
     const attrs = extractTopLevelJsxAttributes(tag.tagText);
     const sandboxAttr = attrs.find((a) => a.name.toLowerCase() === "sandbox");
     if (sandboxAttr && sandboxAttr.value && hasUnsafeIframeSandboxValue(sandboxAttr.value)) {
       hits.push({
-        lineNum: stripped.slice(0, m.index).split("\n").length,
+        lineNum: stripped.slice(0, offset).split("\n").length,
         snippet: tag.tagText,
       });
     }
   }
 
   const setAttrRe = /\.setAttribute\s*\(\s*["']sandbox["']\s*,/gi;
+  let m: RegExpExecArray | null;
   while ((m = setAttrRe.exec(stripped)) !== null) {
     const openIdx = stripped.indexOf("(", m.index);
     if (openIdx < 0) continue;
@@ -1890,7 +2051,7 @@ function extractTopLevelObjectPropertyExpr(argsText: string, propName: string): 
       continue;
     }
 
-    const keyMatch = /^(?:async\s+)?(?:(["'])([^"']+)\1|([A-Za-z_$][\w$]*))\b/.exec(body.slice(cursor));
+    const keyMatch = /^(?:async\s+)?(?:(["'])([^"']+)\1|([A-Za-z_$][\w$]*)\b)/.exec(body.slice(cursor));
     if (!keyMatch) {
       skipToComma();
       continue;
@@ -2332,7 +2493,7 @@ export function scanFrontendCoreBoundaryGates(
         const fallbackPropMatch =
           extractedKeyExpr !== null
             ? null
-            : /(?:\bqueryKey\s*:\s*|\bqueryKey(?=\s*(?:,|\}|$)))/.exec(argsText);
+            : /(?:(?:\bqueryKey|(["'])queryKey\1)\s*:\s*|\bqueryKey(?=\s*(?:,|\}|$)))/.exec(argsText);
         let keyScoped = false;
         let unsafeFallbackDetail: string | null = null;
 
@@ -2734,12 +2895,60 @@ function collectDeferredEventCallbackSpans(argsText: string): Array<[number, num
   while ((am = addListenerRe.exec(argsText)) !== null) {
     const openIdx = argsText.indexOf("(", am.index);
     const callArgs = extractJsCallArgs(argsText, openIdx);
-    const callEnd = openIdx + 1 + callArgs.length + 1;
-    spans.push([am.index, callEnd]);
-    const commaIdx = callArgs.indexOf(",");
-    if (commaIdx >= 0) {
-      const rest = callArgs.slice(commaIdx + 1);
-      const argName = /^\s*([A-Za-z_$][\w$]*)\s*(?:,|$)/.exec(rest)?.[1];
+    const callArgsStart = openIdx + 1;
+    let firstComma = -1;
+    let pDepth = 0;
+    let bDepth = 0;
+    let kDepth = 0;
+    for (let i = 0; i < callArgs.length; i++) {
+      const ch = callArgs[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(callArgs, i) - 1;
+        continue;
+      }
+      if (ch === "(") pDepth++;
+      else if (ch === ")" && pDepth > 0) pDepth--;
+      else if (ch === "{") bDepth++;
+      else if (ch === "}" && bDepth > 0) bDepth--;
+      else if (ch === "[") kDepth++;
+      else if (ch === "]" && kDepth > 0) kDepth--;
+      else if (ch === "," && pDepth === 0 && bDepth === 0 && kDepth === 0) {
+        firstComma = i;
+        break;
+      }
+    }
+    if (firstComma < 0) continue;
+
+    let arg2Start = firstComma + 1;
+    while (arg2Start < callArgs.length && /\s/.test(callArgs[arg2Start])) arg2Start++;
+    let arg2End = arg2Start;
+    pDepth = 0;
+    bDepth = 0;
+    kDepth = 0;
+    while (arg2End < callArgs.length) {
+      const ch = callArgs[arg2End];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        arg2End = advancePastStringLiteral(callArgs, arg2End);
+        continue;
+      }
+      if (ch === "(") pDepth++;
+      else if (ch === ")" && pDepth > 0) pDepth--;
+      else if (ch === "{") bDepth++;
+      else if (ch === "}" && bDepth > 0) bDepth--;
+      else if (ch === "[") kDepth++;
+      else if (ch === "]" && kDepth > 0) kDepth--;
+      else if (ch === "," && pDepth === 0 && bDepth === 0 && kDepth === 0) break;
+      arg2End++;
+    }
+    const listenerExpr = callArgs.slice(arg2Start, arg2End).trimEnd();
+    const arrowHead = /^(?:async\s*)?(?:\([^)]*\)(?:\s*:[^=>{]+)?|[A-Za-z_$][\w$]*)\s*=>\s*/.exec(listenerExpr);
+    const fnExprHead = /^(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^)]*\)(?:\s*:[^=>{]+)?\s*\{/.exec(listenerExpr);
+    if (arrowHead) {
+      spans.push([callArgsStart + arg2Start + arrowHead[0].length, callArgsStart + arg2End]);
+    } else if (fnExprHead) {
+      spans.push([callArgsStart + arg2Start + fnExprHead[0].length - 1, callArgsStart + arg2End]);
+    } else {
+      const argName = /^([A-Za-z_$][\w$]*)$/.exec(listenerExpr)?.[1];
       if (argName) registeredListenerNames.add(argName);
     }
   }
@@ -3480,6 +3689,7 @@ function collectObjectDefsInSource(source: string): Map<string, string> {
 
 interface ParsedTsModuleMeta {
   defs: Map<string, string>;
+  exportedDefs: Set<string>;
   imports: Map<string, { spec: string; origName: string }>;
   namedReexports: Map<string, { spec: string; origName: string }>;
   localExports: Map<string, string>;
@@ -3505,6 +3715,12 @@ function parseBracedSpecifierList(
 
 function parseTsModuleMeta(strippedSource: string): ParsedTsModuleMeta {
   const defs = collectObjectDefsInSource(strippedSource);
+  const exportedDefs = new Set<string>();
+  const exportConstRe = /\bexport\s+const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*\{/g;
+  let ecMatch: RegExpExecArray | null;
+  while ((ecMatch = exportConstRe.exec(strippedSource)) !== null) {
+    exportedDefs.add(ecMatch[1]);
+  }
   const imports = new Map<string, { spec: string; origName: string }>();
   const namedReexports = new Map<string, { spec: string; origName: string }>();
   const localExports = new Map<string, string>();
@@ -3537,7 +3753,7 @@ function parseTsModuleMeta(strippedSource: string): ParsedTsModuleMeta {
     starReexports.push(starMatch[1]);
   }
 
-  return { defs, imports, namedReexports, localExports, starReexports };
+  return { defs, exportedDefs, imports, namedReexports, localExports, starReexports };
 }
 
 function resolveImportToExistingTsFile(
@@ -3568,6 +3784,35 @@ function resolveImportToExistingTsFile(
   return null;
 }
 
+function expandInRootLinkedTargets(paths: readonly string[], frontendRoot: string): string[] {
+  let realRoot: string;
+  let realRootNorm: string;
+  try {
+    realRoot = realpathSync(frontendRoot);
+    realRootNorm = normalizeContainmentPath(realRoot);
+  } catch {
+    return Array.from(new Set(paths));
+  }
+  const out = new Set<string>();
+  for (const p of paths) {
+    out.add(p);
+    if (!existsSync(p)) continue;
+    try {
+      const realP = realpathSync(p);
+      const realPNorm = normalizeContainmentPath(realP);
+      if (realPNorm === realRootNorm || realPNorm.startsWith(`${realRootNorm}/`)) {
+        const relFromRealRoot = relative(realRoot, realP);
+        if (relFromRealRoot && !relFromRealRoot.startsWith("..")) {
+          out.add(join(frontendRoot, relFromRealRoot));
+        }
+      }
+    } catch {
+      // Ignore unreadable link targets
+    }
+  }
+  return Array.from(out);
+}
+
 function scanLocaleRegistryAndPermissionCollisions(
   frontendRoot: string,
   srcDir: string,
@@ -3577,13 +3822,14 @@ function scanLocaleRegistryAndPermissionCollisions(
   const violations: Violation[] = [];
   const aliases = loadFrontendPathAliases(frontendRoot);
   const tsconfigPath = join(frontendRoot, "tsconfig.json");
-  const hasTsconfig = existsSync(tsconfigPath);
+  const hasTsconfig = existsSync(tsconfigPath) && isPathWithinFrontendRoot(tsconfigPath, frontendRoot);
 
   // FE-047(a): Alias-aware eager locale registry completeness
   const registryPath = join(srcDir, "core", "locales", "module-registry.ts");
   const modulesDir = join(srcDir, "modules");
   if (
     existsSync(registryPath) &&
+    isPathWithinFrontendRoot(registryPath, frontendRoot) &&
     existsSync(modulesDir) &&
     !opts?.exclude?.some((e) => e.toLowerCase() === "core")
   ) {
@@ -3595,7 +3841,11 @@ function scanLocaleRegistryAndPermissionCollisions(
       const importSpecRe = /(?:\bfrom\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g;
       let im: RegExpExecArray | null;
       while ((im = importSpecRe.exec(registryStripped)) !== null) {
-        const res = resolveFrontendSpecifierWithAlias(im[1], registryPath, frontendRoot, aliases);
+        const spec = im[1];
+        if (!spec.startsWith(".") && aliases.some((a) => spec.startsWith(a.prefix))) {
+          registryUsesAlias = true;
+        }
+        const res = resolveFrontendSpecifierWithAlias(spec, registryPath, frontendRoot, aliases);
         if (!res) continue;
         if (res.viaAlias) registryUsesAlias = true;
         const cleanResolved = res.resolved.replace(/\.(?:tsx?|js)$/, "");
@@ -3626,10 +3876,10 @@ function scanLocaleRegistryAndPermissionCollisions(
             rule: "FE-047: Eager Locale Registry & Permission Key Integrity",
             message: `Locale barrel ${rel} is not imported in src/core/locales/module-registry.ts.`,
             file: localeFile,
-            contributingFiles: [
-              registryPath,
-              ...(hasTsconfig && registryUsesAlias ? [tsconfigPath] : []),
-            ],
+            contributingFiles: expandInRootLinkedTargets(
+              [registryPath, ...(hasTsconfig && registryUsesAlias ? [tsconfigPath] : [])],
+              frontendRoot
+            ),
             expected: "Eager or explicitly imported entry in src/core/locales/module-registry.ts",
             fix: `Register ${rel} in src/core/locales/module-registry.ts (resolving via @modules/* tsconfig alias).`,
           });
@@ -3640,7 +3890,11 @@ function scanLocaleRegistryAndPermissionCollisions(
 
   // FE-047(b): Static SYSTEM_PERMISSIONS collision guard
   const permPath = join(srcDir, "core", "common", "types", "permissions.ts");
-  if (existsSync(permPath) && !opts?.exclude?.some((e) => e.toLowerCase() === "core")) {
+  if (
+    existsSync(permPath) &&
+    isPathWithinFrontendRoot(permPath, frontendRoot) &&
+    !opts?.exclude?.some((e) => e.toLowerCase() === "core")
+  ) {
     const permRaw = readFileSync(permPath, "utf-8");
     const permStripped = stripTsComments(permRaw);
     const sysMatch = /\bexport\s+const\s+SYSTEM_PERMISSIONS\b[^=]*=\s*\{/.exec(permStripped);
@@ -3671,16 +3925,7 @@ function scanLocaleRegistryAndPermissionCollisions(
         if (!mod) return null;
         const nextTrail = [...trailFiles, filePath];
 
-        if (mod.defs.has(exportName)) {
-          return {
-            file: filePath,
-            exportName,
-            body: mod.defs.get(exportName)!,
-            trailFiles: nextTrail,
-            usedAlias: viaAlias,
-          };
-        }
-
+        // Public re-exports / local export clauses take precedence over unexported private locals
         const directReexport = mod.namedReexports.get(exportName);
         if (directReexport) {
           const resolvedSpec = resolveFrontendSpecifierWithAlias(directReexport.spec, filePath, frontendRoot, aliases);
@@ -3729,6 +3974,16 @@ function scanLocaleRegistryAndPermissionCollisions(
           }
         }
 
+        if (mod.exportedDefs.has(exportName) && mod.defs.has(exportName)) {
+          return {
+            file: filePath,
+            exportName,
+            body: mod.defs.get(exportName)!,
+            trailFiles: nextTrail,
+            usedAlias: viaAlias,
+          };
+        }
+
         for (const starSpec of mod.starReexports) {
           const resolvedSpec = resolveFrontendSpecifierWithAlias(starSpec, filePath, frontendRoot, aliases);
           const nextResolved = resolvedSpec
@@ -3754,9 +4009,9 @@ function scanLocaleRegistryAndPermissionCollisions(
         "{",
         "}"
       );
-      const seenKeys = new Map<
+      const contributorsByKey = new Map<
         string,
-        { valueText: string; source: string; sourceFiles: string[]; usesAlias: boolean }
+        Array<{ valueText: string; source: string; sourceFiles: string[]; usesAlias: boolean }>
       >();
 
       const inspectObject = (
@@ -3817,55 +4072,58 @@ function scanLocaleRegistryAndPermissionCollisions(
           }
         }
         for (const entry of parsed.entries) {
-          const prev = seenKeys.get(entry.key);
-          if (prev) {
-            if (prev.valueText !== entry.valueText) {
-              const usesAlias = prev.usesAlias || viaAlias;
-              const contributingFiles = Array.from(
-                new Set([
-                  permPath,
-                  ...prev.sourceFiles,
-                  ...viaFiles,
-                  currentFile,
-                  ...(hasTsconfig && usesAlias ? [tsconfigPath] : []),
-                ])
-              );
-              if (
-                opts?.modules?.length &&
-                !contributingFiles.some((cf) =>
-                  shouldIncludeFrontendFile(toNormalizedRelPath(srcDir, cf), opts)
-                )
-              ) {
-                continue;
-              }
-              const sysLine = permStripped.slice(0, sysMatch.index).split("\n").length;
-              violations.push({
-                id: nextId("FE047"),
-                severity: "critical",
-                module: "CorePermissions",
-                rule: "FE-047: Eager Locale Registry & Permission Key Integrity",
-                message: `SYSTEM_PERMISSIONS key '${entry.key}' collides with conflicting values across ${prev.source} ("${prev.valueText}") and ${sourceName} ("${entry.valueText}").`,
-                file: permPath,
-                contributingFiles,
-                line: sysLine,
-                actual: `${entry.key}: "${entry.valueText}" (overwrites "${prev.valueText}" from ${prev.source})`,
-                expected: "Unique permission keys (or identical aliased values) across spreads merged into SYSTEM_PERMISSIONS",
-                fix: "Namespace permission constant keys cleanly by module/resource before spreading into SYSTEM_PERMISSIONS.",
-              });
-            }
-          } else {
-            seenKeys.set(entry.key, {
-              valueText: entry.valueText,
-              source: sourceName,
-              sourceFiles: [...viaFiles, currentFile],
-              usesAlias: viaAlias,
-            });
-          }
+          const list = contributorsByKey.get(entry.key) ?? [];
+          list.push({
+            valueText: entry.valueText,
+            source: sourceName,
+            sourceFiles: [...viaFiles, currentFile],
+            usesAlias: viaAlias,
+          });
+          contributorsByKey.set(entry.key, list);
         }
       };
 
       const initialActive = new Set<string>([`${normalizeComparisonPath(permPath)}::SYSTEM_PERMISSIONS`]);
       inspectObject(sysBody, "SYSTEM_PERMISSIONS", permPath, [], false, initialActive);
+
+      const sysLine = permStripped.slice(0, sysMatch.index).split("\n").length;
+      for (const [key, contributors] of contributorsByKey.entries()) {
+        const distinctValues = new Set(contributors.map((c) => c.valueText));
+        if (distinctValues.size <= 1) continue;
+
+        const first = contributors[0];
+        const firstConflict = contributors.find((c) => c.valueText !== first.valueText)!;
+        const usesAlias = contributors.some((c) => c.usesAlias);
+        const contributingFiles = expandInRootLinkedTargets(
+          [
+            permPath,
+            ...contributors.flatMap((c) => c.sourceFiles),
+            ...(hasTsconfig && usesAlias ? [tsconfigPath] : []),
+          ],
+          frontendRoot
+        );
+        if (
+          opts?.modules?.length &&
+          !contributingFiles.some((cf) =>
+            shouldIncludeFrontendFile(toNormalizedRelPath(srcDir, cf), opts)
+          )
+        ) {
+          continue;
+        }
+        violations.push({
+          id: nextId("FE047"),
+          severity: "critical",
+          module: "CorePermissions",
+          rule: "FE-047: Eager Locale Registry & Permission Key Integrity",
+          message: `SYSTEM_PERMISSIONS key '${key}' collides with conflicting values across ${first.source} ("${first.valueText}") and ${firstConflict.source} ("${firstConflict.valueText}").`,
+          file: permPath,
+          contributingFiles,
+          line: sysLine,
+          actual: `${key}: "${firstConflict.valueText}" (overwrites "${first.valueText}" from ${first.source})`,
+          expected: "Unique permission keys (or identical aliased values) across spreads merged into SYSTEM_PERMISSIONS",
+          fix: "Namespace permission constant keys cleanly by module/resource before spreading into SYSTEM_PERMISSIONS.",
+        });
+      }
     }
   }
 
