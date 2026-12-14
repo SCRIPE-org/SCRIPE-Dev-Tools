@@ -151,13 +151,10 @@ export function resolveBaseRef(cwd: string, explicitBase?: string): string {
   return "UNBORN";
 }
 
-function collectGitLines(cwd: string, args: string[]): string[] {
+function collectGitNulPaths(cwd: string, args: string[]): string[] {
   try {
-    const raw = runGit(cwd, ["-c", "core.quotepath=false", ...args]);
-    return raw
-      .split(/\r?\n/)
-      .map((line) => line.trim().replace(/\\/g, "/"))
-      .filter(Boolean);
+    const raw = runGit(cwd, ["-c", "core.quotepath=false", ...args, "-z"]);
+    return raw.split("\0").filter((entry) => entry.length > 0);
   } catch (err: unknown) {
     const stderr =
       err && typeof err === "object" && "stderr" in err && (err as { stderr?: unknown }).stderr
@@ -171,9 +168,10 @@ function collectGitLines(cwd: string, args: string[]): string[] {
 }
 
 /**
- * Resolve all added, copied, modified, renamed, or untracked files under `cwd`
+ * Resolve all added, copied, modified, renamed, type-changed, or untracked files under `cwd`
  * relative to `base` (auto-detected if omitted), scoped strictly to `cwd` even inside
- * a shared parent git worktree. Optionally retains deleted files for directory-level checks.
+ * a shared parent git worktree. When `includeDeleted` is set (for architecture checks),
+ * keeps deleted files and emits both sides of renames (`--no-renames`).
  */
 export function resolveChangedFiles(opts: {
   cwd: string;
@@ -183,28 +181,56 @@ export function resolveChangedFiles(opts: {
 }): { baseRef: string; files: string[] } {
   const baseRef = resolveBaseRef(opts.cwd, opts.base);
   const candidates = new Set<string>();
-  const diffFilter = opts.includeDeleted ? "--diff-filter=ACMRD" : "--diff-filter=ACMR";
+  const diffFilter = opts.includeDeleted ? "--diff-filter=ACMRDT" : "--diff-filter=ACMRT";
+  const renameFlags = opts.includeDeleted ? ["--no-renames"] : [];
 
   if (baseRef !== "HEAD" && baseRef !== "UNBORN") {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--relative", "--name-only", diffFilter, `${baseRef}...HEAD`])) {
+    for (const f of collectGitNulPaths(opts.cwd, [
+      "diff",
+      "--relative",
+      "--name-only",
+      ...renameFlags,
+      diffFilter,
+      `${baseRef}...HEAD`,
+    ])) {
       candidates.add(f);
     }
   }
 
   if (baseRef !== "UNBORN") {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--relative", "--name-only", diffFilter])) {
+    for (const f of collectGitNulPaths(opts.cwd, [
+      "diff",
+      "--cached",
+      "--relative",
+      "--name-only",
+      ...renameFlags,
+      diffFilter,
+    ])) {
       candidates.add(f);
     }
-    for (const f of collectGitLines(opts.cwd, ["diff", "--relative", "--name-only", diffFilter])) {
+    for (const f of collectGitNulPaths(opts.cwd, [
+      "diff",
+      "--relative",
+      "--name-only",
+      ...renameFlags,
+      diffFilter,
+    ])) {
       candidates.add(f);
     }
   } else {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--relative", "--name-only", diffFilter])) {
+    for (const f of collectGitNulPaths(opts.cwd, [
+      "diff",
+      "--cached",
+      "--relative",
+      "--name-only",
+      ...renameFlags,
+      diffFilter,
+    ])) {
       candidates.add(f);
     }
   }
 
-  for (const f of collectGitLines(opts.cwd, ["ls-files", "--others", "--exclude-standard"])) {
+  for (const f of collectGitNulPaths(opts.cwd, ["ls-files", "--others", "--exclude-standard"])) {
     candidates.add(f);
   }
 
