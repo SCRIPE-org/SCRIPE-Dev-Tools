@@ -56,13 +56,13 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038", "FE-039", "FE-040",
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038", "FE-039", "FE-040", "FE-042", "FE-043", "FE-046", "FE-047",
     "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042", "BE-043", "BE-044", "BE-045", "BE-046", "BE-047", "BE-048", "BE-049", "BE-050", "BE-051",
     "MO-001", "MO-002", "MO-004", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
-    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "FE-030", "FE-033", "FE-041", "MO-003"
+    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "FE-030", "FE-033", "FE-041", "FE-044", "FE-045", "MO-003"
   ];
 
   let archScore = 100, patternScore = 100, orgScore = 100;
@@ -382,6 +382,33 @@ export function hasArchException(rawContent: string, startLine?: number, endLine
   return marker.test(lines.slice(from, to).join("\n"));
 }
 
+/**
+ * Checks either generic `ARCH-EXCEPTION` or rule-scoped `@arch-exception <RULE-ID>`
+ * annotations so a scoped exemption on one rule never suppresses unrelated rules in the same file.
+ */
+export function hasScopedArchException(
+  rawContent: string,
+  ruleId: string,
+  startLine?: number,
+  endLine?: number
+): boolean {
+  if (hasArchException(rawContent, startLine, endLine)) return true;
+  const escapedRule = ruleId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const scopedMarker = new RegExp(
+    `(?://|/\\*)\\s*@?arch-exception\\s+${escapedRule}\\b`,
+    "i"
+  );
+  if (startLine === undefined || endLine === undefined) {
+    return scopedMarker.test(rawContent);
+  }
+  const lines = rawContent.split(/\r?\n/);
+  const head = lines.slice(0, 5).join("\n");
+  if (scopedMarker.test(head)) return true;
+  const from = Math.max(0, startLine - 2);
+  const to = Math.min(lines.length, endLine + 1);
+  return scopedMarker.test(lines.slice(from, to).join("\n"));
+}
+
 function resolveFrontendRootFromSrcPath(srcPath: string, moduleRootDir: string): string {
   let cur = resolve(srcPath);
   while (true) {
@@ -418,7 +445,7 @@ function normalizeAppBaseRoute(relPagePath: string): string {
   return "/" + segments.join("/");
 }
 
-function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; targetDir: string }> {
+export function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; targetDir: string }> {
   const aliases: Array<{ prefix: string; targetDir: string }> = [];
   const tsconfigPath = join(frontendRoot, "tsconfig.json");
   if (existsSync(tsconfigPath)) {
