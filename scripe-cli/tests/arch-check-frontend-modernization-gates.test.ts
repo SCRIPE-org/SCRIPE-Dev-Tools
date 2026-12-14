@@ -687,6 +687,29 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       }
       `
     );
+    // ES6 shorthand `queryKey,` with canonical SCRIPE-810 tokens must pass, while unsafe shorthand fallback must still fail
+    writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/viewmodels/useShorthandCanonicalScope.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useShorthandCanonicalScope(cacheScope: string, scopeState: { scopeKey: string }) {
+        const queryKey = ["crm", "leads", cacheScope, scopeState.scopeKey] as const;
+        return useQuery({ queryKey, queryFn: async () => [] });
+      }
+      `
+    );
+    const badShorthandFallbackHook = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/viewmodels/useBadShorthandFallback.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useBadShorthandFallback(t?: string) {
+        const queryKey = ["crm", "leads", t ?? "platform"] as const;
+        return useQuery({ queryKey, queryFn: async () => [] });
+      }
+      `
+    );
     const effectFile = writeProjectFile(
       feRoot,
       "src/modules/crm/leads/EffectEventsView.tsx",
@@ -752,7 +775,9 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
     const fe035Hits = gateRes.violations.filter((v) => v.rule.startsWith("FE-035:") && v.file === frameFile);
     expect(fe035Hits).toHaveLength(1);
     const fe041Hits = gateRes.violations.filter((v) => v.rule.startsWith("FE-041:"));
-    expect(fe041Hits.map((v) => v.file)).toEqual([badReassignHook]);
+    expect(fe041Hits.map((v) => v.file).sort()).toEqual(
+      [badReassignHook, badShorthandFallbackHook].sort()
+    );
     const fe042Hits = gateRes.violations.filter((v) => v.rule.startsWith("FE-042:"));
     expect(fe042Hits.some((v) => v.file?.endsWith("globals.css"))).toBe(false);
     expect(fe042Hits.filter((v) => v.file === effectFile)).toHaveLength(1);
