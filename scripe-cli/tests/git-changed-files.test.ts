@@ -201,5 +201,52 @@ describe("git-changed-files utility", () => {
       tempDirs.push(nonGit);
       expect(() => resolveBaseRef(nonGit)).toThrow(/not a git repository/);
     });
+
+    it("supports includeDeleted for boundary deletion checks and resolves nested scan roots under a shared parent git repo", () => {
+      const monoRoot = createTempGitRepo("development");
+      writeRel(monoRoot, "frontend/src/app/loading.tsx", "export default () => null;\n");
+      writeRel(monoRoot, "backend/src/Base.cs", "class Base {}\n");
+      runGit(monoRoot, ["add", "."]);
+      runGit(monoRoot, ["commit", "-m", "base"]);
+
+      runGit(monoRoot, ["checkout", "-b", "feat/nested"]);
+      writeRel(monoRoot, "frontend/src/core/NewFrame.tsx", "<iframe />\n");
+      runGit(monoRoot, ["rm", "frontend/src/app/loading.tsx"]);
+      runGit(monoRoot, ["add", "."]);
+      runGit(monoRoot, ["commit", "-m", "frontend nested commit"]);
+
+      const feDir = path.join(monoRoot, "frontend");
+      const beDir = path.join(monoRoot, "backend");
+
+      // Committed files under nested scan root must NOT be prefixed with 'frontend/'
+      const feStandard = resolveChangedFiles({ cwd: feDir, base: "development" });
+      expect(feStandard.files).toEqual(["src/core/NewFrame.tsx"]);
+
+      const feWithDeleted = resolveChangedFiles({
+        cwd: feDir,
+        base: "development",
+        includeDeleted: true,
+      });
+      expect(feWithDeleted.files).toEqual(["src/app/loading.tsx", "src/core/NewFrame.tsx"]);
+
+      const beScoped = resolveChangedFiles({ cwd: beDir, base: "development" });
+      expect(beScoped.files).toEqual([]);
+    });
+
+    it("fails loudly when git diff cannot compare against base ref (e.g. orphan branch with no common history)", () => {
+      const repo = createTempGitRepo("development");
+      writeRel(repo, "a.ts", "export const a = 1;\n");
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-m", "dev base"]);
+
+      runGit(repo, ["checkout", "--orphan", "orphan-branch"]);
+      writeRel(repo, "b.ts", "export const b = 2;\n");
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-m", "orphan root"]);
+
+      expect(() => resolveChangedFiles({ cwd: repo, base: "development" })).toThrow(
+        /Git comparison failed/
+      );
+    });
   });
 });

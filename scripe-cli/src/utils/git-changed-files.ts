@@ -158,38 +158,48 @@ function collectGitLines(cwd: string, args: string[]): string[] {
       .split(/\r?\n/)
       .map((line) => line.trim().replace(/\\/g, "/"))
       .filter(Boolean);
-  } catch {
-    return [];
+  } catch (err: unknown) {
+    const stderr =
+      err && typeof err === "object" && "stderr" in err && (err as { stderr?: unknown }).stderr
+        ? String((err as { stderr?: unknown }).stderr).trim()
+        : "";
+    const detail = stderr || (err instanceof Error ? err.message : String(err));
+    throw new Error(
+      `Git comparison failed in "${cwd}" for 'git ${args.join(" ")}': ${detail}. Ensure commit history for the base ref is available (e.g. fetch unshallow history).`
+    );
   }
 }
 
 /**
  * Resolve all added, copied, modified, renamed, or untracked files under `cwd`
- * relative to `base` (auto-detected if omitted), filtered to existing source files.
+ * relative to `base` (auto-detected if omitted), scoped strictly to `cwd` even inside
+ * a shared parent git worktree. Optionally retains deleted files for directory-level checks.
  */
 export function resolveChangedFiles(opts: {
   cwd: string;
   base?: string;
   extensions?: readonly string[];
+  includeDeleted?: boolean;
 }): { baseRef: string; files: string[] } {
   const baseRef = resolveBaseRef(opts.cwd, opts.base);
   const candidates = new Set<string>();
+  const diffFilter = opts.includeDeleted ? "--diff-filter=ACMRD" : "--diff-filter=ACMR";
 
   if (baseRef !== "HEAD" && baseRef !== "UNBORN") {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--name-only", "--diff-filter=ACMR", `${baseRef}...HEAD`])) {
+    for (const f of collectGitLines(opts.cwd, ["diff", "--relative", "--name-only", diffFilter, `${baseRef}...HEAD`])) {
       candidates.add(f);
     }
   }
 
   if (baseRef !== "UNBORN") {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--name-only", "--diff-filter=ACMR"])) {
+    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--relative", "--name-only", diffFilter])) {
       candidates.add(f);
     }
-    for (const f of collectGitLines(opts.cwd, ["diff", "--name-only", "--diff-filter=ACMR"])) {
+    for (const f of collectGitLines(opts.cwd, ["diff", "--relative", "--name-only", diffFilter])) {
       candidates.add(f);
     }
   } else {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--name-only", "--diff-filter=ACMR"])) {
+    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--relative", "--name-only", diffFilter])) {
       candidates.add(f);
     }
   }
@@ -206,7 +216,7 @@ export function resolveChangedFiles(opts: {
   for (const relPath of candidates) {
     if (IGNORED_SEGMENT_RE.test(relPath)) continue;
     if (extSet && !extSet.has(extname(relPath).toLowerCase())) continue;
-    if (!existsSync(join(opts.cwd, relPath))) continue;
+    if (!opts.includeDeleted && !existsSync(join(opts.cwd, relPath))) continue;
     filtered.push(relPath);
   }
 
