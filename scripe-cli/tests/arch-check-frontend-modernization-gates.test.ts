@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { execSync } from "child_process";
@@ -10,8 +10,14 @@ import {
   scanFrontendModernizationGates,
   scanFrontendSecurityGates,
 } from "../src/commands/arch-check-security-rules.js";
-import { applyArchitectureFixes } from "../src/commands/arch-check.js";
-import { hasArchException, hasScopedArchException } from "../src/commands/arch-check-scanner.js";
+import { applyArchitectureFixes, archCheckCommand } from "../src/commands/arch-check.js";
+import {
+  hasArchException,
+  hasScopedArchException,
+  scanBackendModule,
+  scanFrontendFeature,
+  scanMobileApp,
+} from "../src/commands/arch-check-scanner.js";
 import {
   CHECK_FRONTEND_ARCH_RULES,
   runFrontendArchSecurityGate,
@@ -791,10 +797,11 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
     expect(wsMissingHits.some((v) => v.message.includes("loading.tsx"))).toBe(true);
     expect(wsMissingHits.some((v) => v.message.includes("error.tsx"))).toBe(true);
 
-    // 3. FE-047 directory barrel (no EISDIR crash), aliased import + nested spread, root containment, and --changed contributingFiles
-    const outsideRoot = createTempWorkspace("scripe-outside-secret-");
-    writeProjectFile(outsideRoot, "leak.ts", `export const OUTSIDE = { DUP: "bad" } as const;`);
-    const fe047Root = createTempWorkspace("scripe-fe047-adv-");
+    // 3. FE-047 directory barrel (no EISDIR crash), aliased import + nested spread, root containment (via imported outside file), and --changed contributingFiles
+    const sharedParent = createTempWorkspace("scripe-fe047-containment-");
+    const outsideDir = join(sharedParent, "outside-secret");
+    writeProjectFile(outsideDir, "leak.ts", `export const OUTSIDE = { COLLIDE: "leaked", EXTRA: "bad" } as const;`);
+    const fe047Root = join(sharedParent, "frontend");
     writeProjectFile(
       fe047Root,
       "tsconfig.json",
@@ -803,7 +810,7 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
           paths: {
             "@modules/*": ["src/modules/*"],
             "@core/*": ["src/core/*"],
-            "@escape/*": ["../scripe-outside-nonexistent/*"],
+            "@escape/*": ["../outside-secret/*"],
           },
         },
       })
@@ -831,6 +838,20 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       "src/core/locales/module-registry.ts",
       `export {};`
     );
+    // Dedicated outside-root containment probe: relative import targeting outside-secret/leak.ts
+    // MUST NOT resolve or cause a collision even if it shares COLLIDE with a local key.
+    const containmentRoot = join(sharedParent, "frontend-containment-only");
+    writeProjectFile(
+      containmentRoot,
+      "src/core/common/types/permissions.ts",
+      `
+      import { OUTSIDE } from "../../../../outside-secret/leak";
+      export const SYSTEM_PERMISSIONS = { COLLIDE: "local", ...OUTSIDE } as const;
+      `
+    );
+    const containmentRes = runFrontendArchSecurityGate(containmentRoot, ["FE-047"]);
+    expect(containmentRes.criticalCount).toBe(0);
+
     writeProjectFile(
       fe047Root,
       "src/core/common/types/permissions.ts",
@@ -892,5 +913,414 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
     expect(fixResult.fixedCount).toBe(0);
     expect(fixResult.actions).toEqual([]);
     expect(fixResult.advisories).toHaveLength(1);
+  });
+
+  it("enforces Round 2 hardening regressions (exception parsing, JSX sandbox, structural deletion paths, ASI scope, FE-042/044/047, FE-034 helpers, realpath containment, scoped banner)", async () => {
+    // R2-1 & Arch #4: reason text must not register rule IDs; string literals cannot grant policy waivers
+    const waiverProbe = [
+      `// ARCH-EXCEPTION FE-041: reviewed alongside FE-039`,
+      `const fake = "// @arch-exception FE-035: string literal is not a comment";`,
+      `const fakeBlock = \`/* ARCH-EXCEPTION FE-047: template literal is not a comment */\`;`,
+      `export const ok = true;`,
+    ].join("\n");
+    expect(hasScopedArchException(waiverProbe, "FE-041")).toBe(true);
+    expect(hasScopedArchException(waiverProbe, "FE-039")).toBe(false);
+    expect(hasScopedArchException(waiverProbe, "FE-035")).toBe(false);
+    expect(hasScopedArchException(waiverProbe, "FE-047")).toBe(false);
+    expect(hasArchException(waiverProbe)).toBe(false);
+
+    const feRoot = createTempWorkspace("scripe-r2-gates-");
+
+    // R2-2 + Arch #4: JSX attribute parsing for sandbox (ignore sandbox= text inside other attrs) & fake string waiver
+    const safeIframeWithExampleAttr = writeProjectFile(
+      feRoot,
+      "src/core/ui/SafeIframeExampleAttr.tsx",
+      `
+      export function SafeIframeExampleAttr() {
+        return <iframe title='Example: sandbox="allow-scripts allow-same-origin"' sandbox="" />;
+      }
+      `
+    );
+    const dataSandboxIframe = writeProjectFile(
+      feRoot,
+      "src/core/ui/DataSandboxIframe.tsx",
+      `
+      export function DataSandboxIframe() {
+        return <iframe data-sandbox="allow-scripts allow-same-origin" />;
+      }
+      `
+    );
+    const unsafeIframeAfterFakeWaiver = writeProjectFile(
+      feRoot,
+      "src/core/ui/UnsafeIframeFakeWaiver.tsx",
+      `
+      const doc = "// @arch-exception FE-035: string literal waiver must not suppress critical hit";
+      export function UnsafeIframeFakeWaiver() {
+        return <iframe title={doc} sandbox="allow-scripts allow-same-origin" />;
+      }
+      `
+    );
+
+    // R2-4: Semicolon-free initializer boundary vs genuine multiline array initializer in FE-041
+    const badSemicolonFreeHook = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/viewmodels/useSemicolonFreeBad.ts",
+      [
+        `import { useQuery } from "@tanstack/react-query";`,
+        `export function useSemicolonFreeBad() {`,
+        `  const key = "items"`,
+        `  const tenantId = useCurrentTenantId()`,
+        `  return useQuery({ queryKey: [key], queryFn: async () => [] })`,
+        `}`,
+      ].join("\n")
+    );
+    const goodMultilineHook = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/viewmodels/useMultilineGood.ts",
+      [
+        `import { useQuery } from "@tanstack/react-query";`,
+        `export function useMultilineGood(tenantId: string) {`,
+        `  const key = [`,
+        `    "items",`,
+        `    tenantId,`,
+        `  ]`,
+        `  return useQuery({ queryKey: key, queryFn: async () => [] })`,
+        `}`,
+      ].join("\n")
+    );
+
+    // R2-5: FE-042 continues past deferred match to flag later direct setActiveWorkflow()
+    const fe042AfterDeferred = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/DirectWorkflowAfterDeferred.tsx",
+      `
+      import { useEffect } from "react";
+      export function DirectWorkflowAfterDeferred() {
+        useEffect(() => {
+          window.addEventListener("click", () => setActiveWorkflow("deferred"));
+          setActiveWorkflow("mount-write");
+        }, []);
+        return <div />;
+      }
+      `
+    );
+
+    // R2-6: FE-044 resolves state reads to the current hook's binding even when two hooks use `const q`
+    const sameVarTwoHooks = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/UseTwoHooksSameVar.ts",
+      `
+      export function useFirstHook(tenantId: string, ready: boolean) {
+        const q = useQuery({ queryKey: ["first", tenantId], enabled: ready, queryFn: async () => [] });
+        return q.isPending;
+      }
+      export function useSecondHook(tenantId: string, ready: boolean) {
+        const q = useQuery({ queryKey: ["second", tenantId], enabled: ready, queryFn: async () => [] });
+        return q.isLoading;
+      }
+      `
+    );
+
+    // R2-10: FE-034 still catches crm/leads/helpers/src/Wave1Service.ts even when crm/leads/src/ exists
+    writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/src/domain/entities/Lead.ts",
+      `export class Lead {}`
+    );
+    const uncoveredHelperWave = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/helpers/src/Wave1Service.ts",
+      `export class Wave1Service {}`
+    );
+
+    const gateRes = runFrontendArchSecurityGate(feRoot, CHECK_FRONTEND_ARCH_RULES);
+    const fe035Hits = gateRes.violations.filter((v) => v.rule.startsWith("FE-035:"));
+    expect(fe035Hits.some((v) => v.file === safeIframeWithExampleAttr)).toBe(false);
+    expect(fe035Hits.some((v) => v.file === dataSandboxIframe)).toBe(false);
+    expect(fe035Hits.filter((v) => v.file === unsafeIframeAfterFakeWaiver)).toHaveLength(1);
+
+    const fe041Files = gateRes.violations.filter((v) => v.rule.startsWith("FE-041:")).map((v) => v.file);
+    expect(fe041Files).toContain(badSemicolonFreeHook);
+    expect(fe041Files).not.toContain(goodMultilineHook);
+
+    expect(
+      gateRes.violations.filter((v) => v.rule.startsWith("FE-042:") && v.file === fe042AfterDeferred)
+    ).toHaveLength(1);
+
+    const fe044TwoHookHits = gateRes.violations.filter(
+      (v) => v.rule.startsWith("FE-044:") && v.file === sameVarTwoHooks
+    );
+    expect(fe044TwoHookHits).toHaveLength(1);
+    expect(fe044TwoHookHits[0].line).toBe(8);
+    expect(fe044TwoHookHits[0].actual).toContain("q.isLoading");
+
+    const fe034HelperHits = gateRes.violations.filter(
+      (v) => v.rule.startsWith("FE-034:") && v.file === uncoveredHelperWave
+    );
+    expect(fe034HelperHits).toHaveLength(1);
+
+    // R2-3: Fileless structural checks (FE-001, BE-001, MO-005) attach expected paths so deletions stay in --changed scope
+    const feStructRoot = createTempWorkspace("scripe-r2-fe-struct-");
+    const feStructFeat = join(feStructRoot, "src/modules/crm/deals/src");
+    writeProjectFile(feStructRoot, "src/modules/crm/deals/src/data/models/DealDto.ts", `export interface DealDto {}`);
+    const feStructViolations = scanFrontendFeature(
+      feStructFeat,
+      "deals",
+      "crm",
+      "quick",
+      join(feStructRoot, "src/modules/crm/deals")
+    );
+    const fe001 = feStructViolations.find((v) => v.rule.startsWith("FE-001:"));
+    expect(fe001?.file).toBeTruthy();
+    expect(
+      filterViolationsByChangedFiles(
+        feStructViolations,
+        ["src/modules/crm/deals/src/domain/entities/Deal.ts"],
+        feStructRoot
+      ).some((v) => v.rule.startsWith("FE-001:"))
+    ).toBe(true);
+    expect(
+      filterViolationsByChangedFiles(feStructViolations, ["src/unrelated/Other.ts"], feStructRoot)
+    ).toEqual([]);
+
+    const beStructRoot = createTempWorkspace("scripe-r2-be-struct-");
+    const ghostModDir = join(beStructRoot, "src/Modules/Ghost");
+    mkdirSync(ghostModDir, { recursive: true });
+    const beStructViolations = scanBackendModule(
+      join(beStructRoot, "src/Modules"),
+      "Ghost",
+      "quick",
+      beStructRoot
+    );
+    const be001 = beStructViolations.filter((v) => v.rule.startsWith("BE-001:"));
+    expect(be001.length).toBeGreaterThanOrEqual(3);
+    expect(
+      filterViolationsByChangedFiles(
+        be001,
+        ["src/Modules/Ghost/Ghost.Domain/GhostEntity.cs"],
+        beStructRoot
+      ).length
+    ).toBeGreaterThanOrEqual(1);
+
+    const mobStructRoot = createTempWorkspace("scripe-r2-mob-struct-");
+    writeProjectFile(mobStructRoot, "lib/features/matches/domain/match.dart", "class Match {}");
+    const mobViolations = scanMobileApp(mobStructRoot);
+    expect(mobViolations.some((v) => v.rule.startsWith("MO-005:"))).toBe(true);
+    expect(
+      filterViolationsByChangedFiles(
+        mobViolations,
+        ["lib/features/matches/presentation/match_view.dart"],
+        mobStructRoot
+      ).some((v) => v.rule.startsWith("MO-005:"))
+    ).toBe(true);
+
+    // R2-7, R2-8, R2-9, Arch #1, Arch #2: tsconfig contributingFiles, barrel re-exports + cycles, local wrapper spreads, and symlink realpath guard
+    const fe047Parent = createTempWorkspace("scripe-r2-fe047-");
+    const extSecretDir = join(fe047Parent, "external-secret");
+    writeProjectFile(extSecretDir, "evil.ts", `export const EVIL = { SHARED: "evil" } as const;`);
+    const feAdvRoot = join(fe047Parent, "frontend");
+    writeProjectFile(
+      feAdvRoot,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: {
+          paths: {
+            "@modules/*": ["src/modules/*"],
+          },
+        },
+      })
+    );
+    const crmDefiningFile = writeProjectFile(
+      feAdvRoot,
+      "src/modules/crm/permissions/crm.ts",
+      `export const CRM_PERMS = { SHARED: "crm.val" } as const;`
+    );
+    const crmCycleFile = writeProjectFile(
+      feAdvRoot,
+      "src/modules/crm/permissions/cycle.ts",
+      `export * from "./index";`
+    );
+    expect(crmCycleFile).toBeTruthy();
+    const crmBarrelFile = writeProjectFile(
+      feAdvRoot,
+      "src/modules/crm/permissions/index.ts",
+      `
+      export * from "./cycle";
+      export { CRM_PERMS } from "./crm";
+      `
+    );
+    writeProjectFile(
+      feAdvRoot,
+      "src/modules/venue/permissions.ts",
+      `export const VENUE_PERMS = { SHARED: "venue.val" } as const;`
+    );
+    writeProjectFile(
+      feAdvRoot,
+      "src/modules/billing/locales/index.ts",
+      `export const en = {};`
+    );
+    writeProjectFile(
+      feAdvRoot,
+      "src/core/locales/module-registry.ts",
+      `import { crmEn } from "@modules/crm/locales";\nexport const reg = [crmEn];`
+    );
+    writeProjectFile(
+      feAdvRoot,
+      "src/core/common/types/permissions.ts",
+      `
+      import { CRM_PERMS } from "@modules/crm/permissions";
+      import { VENUE_PERMS } from "@modules/venue/permissions";
+      const combined = { ...CRM_PERMS };
+      export const SYSTEM_PERMISSIONS = { ...combined, ...VENUE_PERMS } as const;
+      `
+    );
+
+    const advFullRes = runFrontendArchSecurityGate(feAdvRoot, ["FE-047"]);
+    expect(advFullRes.criticalCount).toBe(1);
+    expect(advFullRes.warningCount).toBe(1);
+
+    // Changed-scope attribution for defining file, barrel index, AND tsconfig.json alias edits
+    expect(runFrontendArchSecurityGate(feAdvRoot, ["FE-047"], [crmDefiningFile]).criticalCount).toBe(1);
+    expect(runFrontendArchSecurityGate(feAdvRoot, ["FE-047"], [crmBarrelFile]).criticalCount).toBe(1);
+    const tsconfigOnly = runFrontendArchSecurityGate(feAdvRoot, ["FE-047"], ["tsconfig.json"]);
+    expect(tsconfigOnly.criticalCount).toBe(1);
+    expect(tsconfigOnly.warningCount).toBe(1);
+
+    // Arch #1: Symlink / junction escape inside frontend root must NOT resolve or read external files
+    const symlinkDir = join(feAdvRoot, "src/modules/evil-link");
+    mkdirSync(join(symlinkDir, ".."), { recursive: true });
+    let linkCreated = false;
+    try {
+      symlinkSync(extSecretDir, symlinkDir, process.platform === "win32" ? "junction" : "dir");
+      linkCreated = true;
+    } catch {
+      linkCreated = false;
+    }
+    if (linkCreated) {
+      const symlinkTestRoot = join(fe047Parent, "frontend-symlink");
+      const linkTargetInTest = join(symlinkTestRoot, "src/modules/evil-link");
+      mkdirSync(join(linkTargetInTest, ".."), { recursive: true });
+      symlinkSync(extSecretDir, linkTargetInTest, process.platform === "win32" ? "junction" : "dir");
+      writeProjectFile(
+        symlinkTestRoot,
+        "src/core/common/types/permissions.ts",
+        `
+        import { EVIL } from "../../modules/evil-link/evil";
+        export const SYSTEM_PERMISSIONS = { SHARED: "local", ...EVIL } as const;
+        `
+      );
+      expect(runFrontendArchSecurityGate(symlinkTestRoot, ["FE-047"]).criticalCount).toBe(0);
+    }
+
+    // R2-O1: arch-check --changed reporting distinguishes empty scope, non-empty scoped clean, and unscoped clean
+    const cliRepo = createTempWorkspace("scripe-r2-arch-cmd-");
+    execSync("git init -b development", { cwd: cliRepo, stdio: "ignore" });
+    execSync('git config user.email "test@example.com"', { cwd: cliRepo, stdio: "ignore" });
+    execSync('git config user.name "Test"', { cwd: cliRepo, stdio: "ignore" });
+    writeProjectFile(
+      cliRepo,
+      "scripe.config.json",
+      JSON.stringify({
+        backend: {
+          root: "./SCRIPE-Backend",
+          solutionFile: "SCRIPE.slnx",
+          modulesDir: "src/Modules",
+          hostDir: "src/Host",
+          coreDir: "src/Core",
+        },
+        frontend: {
+          root: "./SCRIPE-Frontend",
+          modulesDir: "src/modules",
+          appDir: "src/app",
+          coreDir: "src/core",
+          localesDir: "src/core/locales",
+        },
+        defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+      })
+    );
+    writeProjectFile(cliRepo, "SCRIPE-Frontend/src/core/ok.ts", `export const ok = 1;\n`);
+    writeProjectFile(cliRepo, "README.md", "base\n");
+    execSync("git add .", { cwd: cliRepo, stdio: "ignore" });
+    execSync('git commit -m "base"', { cwd: cliRepo, stdio: "ignore" });
+
+    const origCwd = process.cwd();
+    const origLog = console.log;
+    const origExitCode = process.exitCode;
+    const captured: string[] = [];
+    try {
+      process.chdir(cliRepo);
+      console.log = (...args: unknown[]) => {
+        captured.push(args.map((a) => String(a)).join(" "));
+      };
+
+      await archCheckCommand({ target: "frontend", changed: true, depth: "quick" });
+      const emptyOut = captured.join("\n");
+      expect(emptyOut).toContain("No changed files matched the requested scope");
+      expect(emptyOut).not.toContain("architecture is fully compliant");
+
+      captured.length = 0;
+      writeProjectFile(cliRepo, "SCRIPE-Frontend/src/core/ok.ts", `export const ok = 2;\n`);
+      await archCheckCommand({ target: "frontend", changed: true, depth: "quick" });
+      const scopedOut = captured.join("\n");
+      expect(scopedOut).toContain("No violations found in changed scope (1 file(s) scanned).");
+      expect(scopedOut).not.toContain("architecture is fully compliant");
+
+      captured.length = 0;
+      await archCheckCommand({ target: "frontend", depth: "quick" });
+      const unscopedOut = captured.join("\n");
+      expect(unscopedOut).toContain("No violations found -- architecture is fully compliant!");
+    } finally {
+      console.log = origLog;
+      process.chdir(origCwd);
+      process.exitCode = origExitCode;
+    }
+
+    // Round 3 hardening regressions (#4912600069, #4912600081, FE-047 deleted fallback candidate, pre-filter --rules skip)
+    const r3Root = createTempWorkspace("scripe-r3-gates-");
+    const destructuredQueryFnHook = writeProjectFile(
+      r3Root,
+      "src/modules/crm/leads/presentation/viewmodels/useDestructuredQueryFnOk.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useDestructuredQueryFnOk(tenantId: string) {
+        return useQuery({
+          queryFn: ({ queryKey }) => fetchItems(queryKey),
+          queryKey: ["items", tenantId],
+        });
+      }
+      `
+    );
+    const shadowedHooksFile = writeProjectFile(
+      r3Root,
+      "src/modules/crm/leads/presentation/viewmodels/useShadowedQueryKeyBad.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useFirstHook(tenantId: string) {
+        const queryKey = ["first", tenantId];
+        return useQuery({ queryKey, queryFn: async () => [] });
+      }
+      export function useSecondHook(queryKey: string[]) {
+        return useQuery({ queryKey, queryFn: async () => [] });
+      }
+      export function useThirdHook(props: { queryKey: string[] }) {
+        const { queryKey } = props;
+        return useQuery({ queryKey, queryFn: async () => [] });
+      }
+      `
+    );
+    const r3Fe041 = scanFrontendSecurityGates(r3Root, { rules: ["FE-041"] });
+    expect(r3Fe041.some((v) => v.file === destructuredQueryFnHook)).toBe(false);
+    expect(r3Fe041.filter((v) => v.file === shadowedHooksFile)).toHaveLength(2);
+
+    // FE-047 deleted fallback candidate (e.g. deleting crm/permissions.ts falls back to crm/permissions/index.ts)
+    const deletedFallbackScoped = runFrontendArchSecurityGate(
+      feAdvRoot,
+      ["FE-047"],
+      ["src/modules/crm/permissions.ts"]
+    );
+    expect(deletedFallbackScoped.criticalCount).toBe(1);
+
+    // scanFrontendSecurityGates respects --rules BEFORE running unrelated FE-047 permission scans
+    expect(scanFrontendSecurityGates(feAdvRoot, { rules: ["FE-041"] })).toEqual([]);
   });
 });

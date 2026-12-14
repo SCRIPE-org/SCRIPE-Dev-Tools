@@ -248,5 +248,53 @@ describe("git-changed-files utility", () => {
         /Git comparison failed/
       );
     });
+
+    it("uses NUL-delimited literal paths (-z) and retains both sides of renames and T type-changes in includeDeleted mode", () => {
+      const repo = createTempGitRepo("development");
+      writeRel(repo, "src/app/(workspace-a)/loading.tsx", "export default () => null;\n");
+      writeRel(repo, "src/keep.ts", "export const k = 1;\n");
+      const targetBlob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: repo,
+        input: "src/keep.ts",
+        encoding: "utf-8",
+      }).trim();
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["update-index", "--add", "--cacheinfo", "120000", targetBlob, "src/type-changed.ts"]);
+      runGit(repo, ["commit", "-m", "base"]);
+
+      runGit(repo, ["checkout", "-b", "feat/round2-git"]);
+      fs.mkdirSync(path.join(repo, "src/app/(workspace-b)"), { recursive: true });
+      runGit(repo, ["mv", "src/app/(workspace-a)/loading.tsx", "src/app/(workspace-b)/loading.tsx"]);
+      // Simulate tracked symlink (120000) replaced by a regular source file (100644) -> git status 'T'
+      writeRel(repo, "src/type-changed.ts", "export const realSource = true;\n");
+      const regularBlob = runGit(repo, ["hash-object", "-w", "src/type-changed.ts"]);
+      runGit(repo, ["update-index", "--cacheinfo", "100644", regularBlob, "src/type-changed.ts"]);
+      runGit(repo, ["commit", "-m", "move loading boundary and write regular file"]);
+      expect(
+        runGit(repo, ["diff", "--name-status", "development..HEAD", "--", "src/type-changed.ts"])
+      ).toMatch(/^T\t/);
+
+      // Also verify non-ASCII untracked filename stays literal (not C-escaped quotes) even with core.quotePath=true
+      writeRel(repo, "src/café-widget.tsx", "export const Cafe = () => null;\n");
+
+      const standard = resolveChangedFiles({ cwd: repo, base: "development" });
+      expect(standard.files).toEqual([
+        "src/app/(workspace-b)/loading.tsx",
+        "src/café-widget.tsx",
+        "src/type-changed.ts",
+      ]);
+
+      const withDeleted = resolveChangedFiles({
+        cwd: repo,
+        base: "development",
+        includeDeleted: true,
+      });
+      expect(withDeleted.files).toEqual([
+        "src/app/(workspace-a)/loading.tsx",
+        "src/app/(workspace-b)/loading.tsx",
+        "src/café-widget.tsx",
+        "src/type-changed.ts",
+      ]);
+    });
   });
 });
