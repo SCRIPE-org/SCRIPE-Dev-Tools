@@ -385,11 +385,97 @@ const ARCH_EXCEPTION_MARKER_RE = /(?:\/\/|\/\*)\s*@?arch-exception\b(.*)$/i;
 const ARCH_EXCEPTION_RULE_TOKEN_RE = /\b([A-Z]{2}-\d+)\b/g;
 const ARCH_EXCEPTION_INDEX_CACHE = new Map<string, ArchExceptionLineRecord[]>();
 
+function blankStringsKeepComments(source: string): string {
+  if (!source.includes('"') && !source.includes("'") && !source.includes("`")) {
+    return source;
+  }
+  const parts: string[] = [];
+  let chunkStart = 0;
+  let i = 0;
+  const len = source.length;
+
+  const isRegexStart = (idx: number): boolean => {
+    let j = idx - 1;
+    while (j >= 0 && (source[j] === " " || source[j] === "\t" || source[j] === "\r")) j--;
+    if (j < 0) return true;
+    const prev = source[j];
+    if ("=([,:;!&|?{}\n".includes(prev)) return true;
+    if (/[A-Za-z_$]/.test(prev)) {
+      let k = j;
+      while (k > 0 && /[A-Za-z0-9_$]/.test(source[k - 1])) k--;
+      return TS_REGEX_PRECEDING_KEYWORDS.has(source.slice(k, j + 1));
+    }
+    return false;
+  };
+
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : "";
+
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < len && source[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i++;
+      if (i < len) i += 2;
+      continue;
+    }
+    if (ch === "/" && isRegexStart(i)) {
+      i++;
+      let inClass = false;
+      while (i < len && source[i] !== "\n") {
+        if (source[i] === "\\" && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (source[i] === "[") inClass = true;
+        else if (source[i] === "]") inClass = false;
+        else if (source[i] === "/" && !inClass) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      parts.push(source.slice(chunkStart, i + 1));
+      const quote = ch;
+      i++;
+      while (i < len) {
+        if (source[i] === "\\" && i + 1 < len) {
+          parts.push(" ", source[i + 1] === "\n" ? "\n" : " ");
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          parts.push(quote);
+          i++;
+          break;
+        }
+        parts.push(source[i] === "\n" ? "\n" : " ");
+        i++;
+      }
+      chunkStart = i;
+      continue;
+    }
+    i++;
+  }
+
+  if (chunkStart === 0) return source;
+  parts.push(source.slice(chunkStart));
+  return parts.join("");
+}
+
 function getArchExceptionIndex(rawContent: string): ArchExceptionLineRecord[] {
   const cached = ARCH_EXCEPTION_INDEX_CACHE.get(rawContent);
   if (cached) return cached;
 
-  const lines = rawContent.split(/\r?\n/);
+  const commentOnlySource = blankStringsKeepComments(rawContent);
+  const lines = commentOnlySource.split(/\r?\n/);
   const records: ArchExceptionLineRecord[] = new Array(lines.length);
   for (let i = 0; i < lines.length; i++) {
     const m = ARCH_EXCEPTION_MARKER_RE.exec(lines[i]);
@@ -398,14 +484,16 @@ function getArchExceptionIndex(rawContent: string): ArchExceptionLineRecord[] {
       continue;
     }
     const tail = m[1] ?? "";
+    const colonIdx = tail.indexOf(":");
+    const qualifierPart = colonIdx >= 0 ? tail.slice(0, colonIdx) : tail;
     const ruleIds = new Set<string>();
     let rm: RegExpExecArray | null;
     ARCH_EXCEPTION_RULE_TOKEN_RE.lastIndex = 0;
-    while ((rm = ARCH_EXCEPTION_RULE_TOKEN_RE.exec(tail.toUpperCase())) !== null) {
+    while ((rm = ARCH_EXCEPTION_RULE_TOKEN_RE.exec(qualifierPart.toUpperCase())) !== null) {
       ruleIds.add(rm[1]);
     }
     if (ruleIds.size > 0) {
-      // Explicit rule ID(s) never grant generic suppression to unrelated rules.
+      // Explicit rule ID(s) before ':' never grant generic suppression to unrelated rules.
       records[i] = { generic: false, rules: ruleIds };
     } else {
       // Unqualified `// ARCH-EXCEPTION` (or bare `@arch-exception`) grants generic exemption.
@@ -762,23 +850,43 @@ export function scanFrontendFeature(
 
   // ── Quick checks (structure) ──
   if (!isUtility) {
-    if (!checkDir("domain/entities"))               violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-001: Entity", message: "No entity class in domain/entities/", fix: "Create a domain entity class in src/domain/entities/" });
-    if (!checkFile("domain/interfaces", /^I.*Service/)) violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-002: IService", message: "No IService interface in domain/interfaces/", fix: "Create IService interface in src/domain/interfaces/" });
-    if (!checkFile("domain/interfaces", /^I.*Repository/)) violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-003: IRepository", message: "No IRepository interface in domain/interfaces/", fix: "Create IRepository interface in src/domain/interfaces/" });
-    if (!checkDir("data/models"))                   violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-004: Models", message: "No data models in data/models/", fix: "Create DTO models in src/data/models/" });
-    if (!checkDir("data/mappers"))                  violations.push({ id: vid(), severity: "warning", module: moduleName, feature: featureName, rule: "FE-005: Mapper", message: "No mapper in data/mappers/", fix: "Create mapper with static toEntity() in src/data/mappers/" });
-    if (!checkDir("data/services"))                 violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-006: Service", message: "No service implementation in data/services/", fix: "Create service class in src/data/services/" });
-    if (!checkDir("data/repositories"))             violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-007: Repository", message: "No repository implementation in data/repositories/", fix: "Create repository class in src/data/repositories/" });
+    if (!checkDir("domain/entities"))               violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-001: Entity", file: join(srcPath, "domain", "entities"), message: "No entity class in domain/entities/", fix: "Create a domain entity class in src/domain/entities/" });
+    if (!checkFile("domain/interfaces", /^I.*Service/)) violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-002: IService", file: join(srcPath, "domain", "interfaces"), message: "No IService interface in domain/interfaces/", fix: "Create IService interface in src/domain/interfaces/" });
+    if (!checkFile("domain/interfaces", /^I.*Repository/)) violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-003: IRepository", file: join(srcPath, "domain", "interfaces"), message: "No IRepository interface in domain/interfaces/", fix: "Create IRepository interface in src/domain/interfaces/" });
+    if (!checkDir("data/models"))                   violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-004: Models", file: join(srcPath, "data", "models"), message: "No data models in data/models/", fix: "Create DTO models in src/data/models/" });
+    if (!checkDir("data/mappers"))                  violations.push({ id: vid(), severity: "warning", module: moduleName, feature: featureName, rule: "FE-005: Mapper", file: join(srcPath, "data", "mappers"), message: "No mapper in data/mappers/", fix: "Create mapper with static toEntity() in src/data/mappers/" });
+    if (!checkDir("data/services"))                 violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-006: Service", file: join(srcPath, "data", "services"), message: "No service implementation in data/services/", fix: "Create service class in src/data/services/" });
+    if (!checkDir("data/repositories"))             violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-007: Repository", file: join(srcPath, "data", "repositories"), message: "No repository implementation in data/repositories/", fix: "Create repository class in src/data/repositories/" });
 
     const hasModuleLevelViews = existsSync(join(moduleRootDir, "presentation", "views")) || existsSync(join(moduleRootDir, "presentation", "components"));
     const hasModuleLevelViewModels = existsSync(join(moduleRootDir, "presentation", "viewmodels")) || existsSync(join(moduleRootDir, "presentation", "hooks"));
     const hasHooksOnly = checkDir("presentation/hooks") && !checkDir("presentation/views") && !checkDir("presentation/components");
 
     if (!checkDir("presentation/viewmodels") && !checkDir("presentation/hooks") && !hasModuleLevelViewModels) {
-      violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-008: ViewModel", message: "No viewmodel hook in presentation/viewmodels/ or presentation/hooks/", fix: "Create useXxxViewModel hook in src/presentation/viewmodels/" });
+      violations.push({
+        id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-008: ViewModel",
+        file: join(srcPath, "presentation", "viewmodels"),
+        contributingFiles: [
+          join(srcPath, "presentation", "hooks"),
+          join(moduleRootDir, "presentation", "viewmodels"),
+          join(moduleRootDir, "presentation", "hooks"),
+        ],
+        message: "No viewmodel hook in presentation/viewmodels/ or presentation/hooks/",
+        fix: "Create useXxxViewModel hook in src/presentation/viewmodels/",
+      });
     }
     if (!checkDir("presentation/views") && !checkDir("presentation/components") && !hasModuleLevelViews && !hasHooksOnly) {
-      violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-009: View", message: "No view component in presentation/views/ or presentation/components/", fix: "Create view component in src/presentation/views/" });
+      violations.push({
+        id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-009: View",
+        file: join(srcPath, "presentation", "views"),
+        contributingFiles: [
+          join(srcPath, "presentation", "components"),
+          join(moduleRootDir, "presentation", "views"),
+          join(moduleRootDir, "presentation", "components"),
+        ],
+        message: "No view component in presentation/views/ or presentation/components/",
+        fix: "Create view component in src/presentation/views/",
+      });
     }
   }
 
@@ -1876,9 +1984,9 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const controllerDirs = resolveBackendModuleControllerDirs(backendRoot, moduleName);
   const controllersDir = controllerDirs[0] || "";
 
-  if (!existsSync(domain))         violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Domain Project", message: `Missing ${moduleName}.Domain project`, fix: "Create Domain project with Entities/, Enums/, Events/, Interfaces/" });
-  if (!existsSync(application))    violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Application Project", message: `Missing ${moduleName}.Application project`, fix: "Create Application project with Commands/, Queries/, DTOs/" });
-  if (!existsSync(infrastructure)) violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Infrastructure Project", message: `Missing ${moduleName}.Infrastructure project`, fix: "Create Infrastructure project with Persistence/, Migrations/" });
+  if (!existsSync(domain))         violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Domain Project", file: domain, message: `Missing ${moduleName}.Domain project`, fix: "Create Domain project with Entities/, Enums/, Events/, Interfaces/" });
+  if (!existsSync(application))    violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Application Project", file: application, message: `Missing ${moduleName}.Application project`, fix: "Create Application project with Commands/, Queries/, DTOs/" });
+  if (!existsSync(infrastructure)) violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Infrastructure Project", file: infrastructure, message: `Missing ${moduleName}.Infrastructure project`, fix: "Create Infrastructure project with Persistence/, Migrations/" });
 
   const expectedCsprojs = new Set([
     `${moduleName}.Domain.csproj`,
@@ -3645,6 +3753,7 @@ export function scanMobileApp(mobileRoot: string): Violation[] {
         module: `mobile/${feat}`,
         feature: feat,
         rule: "MO-005: Mobile Feature Structure",
+        file: presDir,
         message: `Mobile feature "${feat}" does not have a presentation/ directory`,
         fix: `Create lib/features/${feat}/presentation/ with views/ and blocs/`
       });
