@@ -6,8 +6,44 @@
  * Exported and consumed by arch-check.ts.
  */
 
-import { existsSync, readdirSync, statSync, readFileSync } from "fs";
-import { join, resolve, basename, dirname, relative } from "path";
+import { existsSync, readdirSync, statSync, readFileSync, realpathSync } from "fs";
+import { join, resolve, basename, dirname, relative, sep } from "path";
+
+/**
+ * Checks via `realpathSync` containment that `candidatePath` (or its nearest existing ancestor)
+ * resides inside `rootDir` so symlinks escaping the repository root are rejected.
+ */
+export function isPathWithinRoot(candidatePath: string, rootDir: string): boolean {
+  const absRoot = resolve(rootDir);
+  const absTarget = resolve(candidatePath);
+  let realRoot = absRoot;
+  try {
+    realRoot = realpathSync(absRoot);
+  } catch {
+    realRoot = absRoot;
+  }
+  let resolvedTarget: string | null = null;
+  try {
+    resolvedTarget = realpathSync(absTarget);
+  } catch {
+    let cur = dirname(absTarget);
+    const tail: string[] = [basename(absTarget)];
+    while (cur && cur !== dirname(cur)) {
+      try {
+        const realParent = realpathSync(cur);
+        resolvedTarget = join(realParent, ...tail.reverse());
+        break;
+      } catch {
+        tail.push(basename(cur));
+        cur = dirname(cur);
+      }
+    }
+  }
+  if (!resolvedTarget) return false;
+  const normRoot = process.platform === "win32" || process.platform === "darwin" ? realRoot.toLowerCase() : realRoot;
+  const normTarget = process.platform === "win32" || process.platform === "darwin" ? resolvedTarget.toLowerCase() : resolvedTarget;
+  return normTarget === normRoot || normTarget.startsWith(normRoot + sep);
+}
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -51,7 +87,10 @@ export interface ArchReport {
 }
 
 export interface FrontendScanContext {
-  routeOwnershipMap: Map<string, Array<{ route: string; pagePath: string; pagePaths: string[] }>>;
+  routeOwnershipMap: Map<
+    string,
+    Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
+  >;
 }
 
 // ── Score Calculation ─────────────────────────────────────────────
@@ -589,10 +628,12 @@ function normalizeAppBaseRoute(relPagePath: string): string {
   return "/" + segments.join("/");
 }
 
-export function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; targetDir: string }> {
-  const aliases: Array<{ prefix: string; targetDir: string }> = [];
+export function loadFrontendPathAliases(
+  frontendRoot: string
+): Array<{ prefix: string; targetDir: string; fromTsconfig?: boolean }> {
+  const aliases: Array<{ prefix: string; targetDir: string; fromTsconfig?: boolean }> = [];
   const tsconfigPath = join(frontendRoot, "tsconfig.json");
-  if (existsSync(tsconfigPath)) {
+  if (existsSync(tsconfigPath) && isPathWithinRoot(tsconfigPath, frontendRoot)) {
     try {
       const raw = stripTsComments(readFileSync(tsconfigPath, "utf-8"));
       const parsed = JSON.parse(raw) as { compilerOptions?: { paths?: Record<string, string[]> } };
@@ -606,6 +647,7 @@ export function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: s
         aliases.push({
           prefix,
           targetDir: resolve(frontendRoot, targetRel).replace(/\\/g, "/").replace(/\/$/, ""),
+          fromTsconfig: true,
         });
       }
     } catch {
@@ -613,8 +655,8 @@ export function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: s
     }
   }
   aliases.sort((a, b) => b.prefix.length - a.prefix.length);
-  aliases.push({ prefix: "@modules/", targetDir: join(frontendRoot, "src", "modules").replace(/\\/g, "/") });
-  aliases.push({ prefix: "@/", targetDir: join(frontendRoot, "src").replace(/\\/g, "/") });
+  aliases.push({ prefix: "@modules/", targetDir: join(frontendRoot, "src", "modules").replace(/\\/g, "/"), fromTsconfig: false });
+  aliases.push({ prefix: "@/", targetDir: join(frontendRoot, "src").replace(/\\/g, "/"), fromTsconfig: false });
   return aliases;
 }
 
@@ -625,8 +667,11 @@ export function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: s
 export function buildFrontendRouteOwnershipMap(
   frontendRoot: string,
   discoveredModules?: ReturnType<typeof discoverFrontendModules>
-): Map<string, Array<{ route: string; pagePath: string; pagePaths: string[] }>> {
-  const ownershipMap = new Map<string, Array<{ route: string; pagePath: string; pagePaths: string[] }>>();
+): Map<string, Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>> {
+  const ownershipMap = new Map<
+    string,
+    Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
+  >();
   const appDir = join(frontendRoot, "src", "app");
   if (!existsSync(appDir)) return ownershipMap;
 
@@ -657,7 +702,7 @@ export function buildFrontendRouteOwnershipMap(
 
   const seenPerFeature = new Map<
     string,
-    Map<string, { route: string; pagePath: string; pagePaths: string[] }>
+    Map<string, { route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
   >();
 
   for (const pagePath of pageFiles) {
@@ -673,12 +718,14 @@ export function buildFrontendRouteOwnershipMap(
       if (spec.startsWith("@/modules/") && !spec.slice("@/modules/".length).includes("/")) continue;
 
       let matchedKey: string | undefined;
+      let usedAlias = false;
       for (const alias of aliases) {
         if (!spec.startsWith(alias.prefix)) continue;
         const resolvedImp = `${alias.targetDir}/${spec.slice(alias.prefix.length)}`.replace(/\\/g, "/");
         const hit = featureRoots.find(fr => resolvedImp === fr.root || resolvedImp.startsWith(`${fr.root}/`));
         if (hit) {
           matchedKey = hit.key;
+          usedAlias = true;
           break;
         }
       }
@@ -690,6 +737,7 @@ export function buildFrontendRouteOwnershipMap(
             fr => fr.module.split("/").pop() === segs[0] && fr.feature === segs[1]
           );
           matchedKey = fallbackHit?.key;
+          if (matchedKey) usedAlias = true;
         }
       }
 
@@ -701,13 +749,18 @@ export function buildFrontendRouteOwnershipMap(
       }
       const existing = routeMap.get(route);
       if (!existing) {
-        const entry = { route, pagePath, pagePaths: [pagePath] };
+        const entry = { route, pagePath, pagePaths: [pagePath], usesAlias: usedAlias };
         routeMap.set(route, entry);
         const list = ownershipMap.get(matchedKey) ?? [];
         list.push(entry);
         ownershipMap.set(matchedKey, list);
-      } else if (!existing.pagePaths.includes(pagePath)) {
-        existing.pagePaths.push(pagePath);
+      } else {
+        if (!existing.pagePaths.includes(pagePath)) {
+          existing.pagePaths.push(pagePath);
+        }
+        if (usedAlias) {
+          existing.usesAlias = true;
+        }
       }
     }
   }
@@ -1147,7 +1200,7 @@ export function scanFrontendFeature(
   }
 
   if (!existsSync(join(moduleRootDir, "index.ts"))) {
-    violations.push({ id: vid(), severity: "info", module: moduleName, feature: featureName, rule: "FE-015: Barrel Export", message: "No index.ts barrel export at module root", fix: "Create index.ts re-exporting public API" });
+    violations.push({ id: vid(), severity: "info", module: moduleName, feature: featureName, rule: "FE-015: Barrel Export", message: "No index.ts barrel export at module root", file: join(moduleRootDir, "index.ts"), fix: "Create index.ts re-exporting public API" });
   }
 
   // moduleRootDir is resolved explicitly by discoverFrontendModules, which
@@ -1342,6 +1395,8 @@ export function scanFrontendFeature(
   const ownershipMap = context?.routeOwnershipMap ?? (existsSync(resolvedFrontendRoot) ? buildFrontendRouteOwnershipMap(resolvedFrontendRoot) : undefined);
   const routeEntries = ownershipMap?.get(`${moduleName}::${featureName}`);
   if (routeEntries && routeEntries.length >= 2) {
+    const usesTsconfigAlias = routeEntries.some(e => e.usesAlias);
+    const tsconfigPath = join(resolvedFrontendRoot, "tsconfig.json");
     violations.push({
       id: vid(),
       severity: "warning",
@@ -1350,7 +1405,12 @@ export function scanFrontendFeature(
       rule: "FE-032: Route-to-Submodule 1:1 Ownership",
       message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
       file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
-      contributingFiles: Array.from(new Set(routeEntries.flatMap(e => e.pagePaths))),
+      contributingFiles: Array.from(
+        new Set([
+          ...routeEntries.flatMap(e => e.pagePaths),
+          ...(usesTsconfigAlias ? [tsconfigPath] : []),
+        ])
+      ),
       expected: "1 normalized base route per sub-module",
       actual: routeEntries.map(e => e.route).sort().join(", "),
       fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
@@ -3132,7 +3192,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   // BE-006: DTOs exist
   const dtosDir = join(application, "DTOs");
   if (!existsSync(dtosDir) || readdirSync(dtosDir).length === 0) {
-    violations.push({ id: vid(), severity: "warning", module: moduleName, rule: "BE-006: DTOs", message: "No DTOs folder or empty DTOs", fix: "Create DTOs for each entity (Response, ListResponse, CreateRequest, UpdateRequest)" });
+    violations.push({ id: vid(), severity: "warning", module: moduleName, rule: "BE-006: DTOs", message: "No DTOs folder or empty DTOs", file: dtosDir, fix: "Create DTOs for each entity (Response, ListResponse, CreateRequest, UpdateRequest)" });
   }
 
   // BE-008: Application must not reference Infrastructure or other modules
@@ -3265,13 +3325,13 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const hasConfigs = (existsSync(configDir1) && readdirSync(configDir1).filter(f => f.endsWith(".cs")).length > 0) ||
                      (existsSync(configDir2) && readdirSync(configDir2).filter(f => f.endsWith(".cs")).length > 0);
   if (!hasConfigs) {
-    violations.push({ id: vid(), severity: "info", module: moduleName, rule: "BE-013: EF Configs", message: "No entity configurations in Persistence/EntityConfigurations/ or Configurations/", fix: "Add IEntityTypeConfiguration<T> for each entity" });
+    violations.push({ id: vid(), severity: "info", module: moduleName, rule: "BE-013: EF Configs", message: "No entity configurations in Persistence/EntityConfigurations/ or Configurations/", file: configDir1, contributingFiles: [configDir2], fix: "Add IEntityTypeConfiguration<T> for each entity" });
   }
 
   // BE-014: FluentValidation validators
   const hasValidators = existsSync(commandsDir) && findFiles(commandsDir, ".cs").some(f => readFileSync(f, "utf-8").includes("AbstractValidator"));
   if (!hasValidators) {
-    violations.push({ id: vid(), severity: "info", module: moduleName, rule: "BE-014: Validators", message: "No FluentValidation validators found for commands", fix: "Add AbstractValidator<T> for each command with input validation" });
+    violations.push({ id: vid(), severity: "info", module: moduleName, rule: "BE-014: Validators", message: "No FluentValidation validators found for commands", file: commandsDir, fix: "Add AbstractValidator<T> for each command with input validation" });
   }
 
   // BE-020: File length audit
@@ -4158,14 +4218,35 @@ export function scanFrontendNamingGovernance(
         continue;
       }
       const rel = norm.slice(resolve(srcDir).replace(/\\/g, "/").length + 1);
-      const topSegment = rel.split("/")[0] || "frontend";
+      const segments = rel.split("/");
+      const topSegment = segments[0] || "frontend";
+      const dirSegments = segments.slice(0, -1);
+      const ownerScope =
+        topSegment === "modules" && dirSegments.length >= 2
+          ? dirSegments.slice(1).join("/")
+          : dirSegments.join("/") || topSegment;
       if (opts?.modules?.length && !opts.modules.some(m => rel.toLowerCase().includes(m.toLowerCase()))) continue;
       if (
         opts?.exclude?.some(e => {
-          const needle = e.toLowerCase();
+          const needle = e.trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+          if (!needle) return false;
+          if (topSegment.toLowerCase() === needle) return true;
+          const dirLower = dirSegments.map(s => s.toLowerCase());
+          const ownerLower = ownerScope.toLowerCase();
+          const fullDirLower = dirLower.join("/");
+          if (dirLower[0] === "modules") {
+            return (
+              ownerLower === needle ||
+              ownerLower.startsWith(`${needle}/`) ||
+              dirLower.slice(1).some(seg => seg === needle) ||
+              fullDirLower === needle ||
+              fullDirLower.startsWith(`${needle}/`)
+            );
+          }
           return (
-            topSegment.toLowerCase().includes(needle) ||
-            (rel.toLowerCase().startsWith("modules/") && rel.toLowerCase().includes(needle))
+            dirLower.some(seg => seg === needle) ||
+            ownerLower === needle ||
+            ownerLower.startsWith(`${needle}/`)
           );
         })
       ) {
