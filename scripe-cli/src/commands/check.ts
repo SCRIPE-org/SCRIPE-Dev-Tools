@@ -9,7 +9,7 @@ import { loadConfig } from "../config/scripe-config.js";
 import { tryRun, tryRunFile } from "../utils/runner.js";
 import { log } from "../utils/logger.js";
 import { getActiveTheme, createStepTree } from "../ui/index.js";
-import { join, resolve } from "path";
+import { extname, join } from "path";
 import { existsSync, rmSync } from "fs";
 import { isDockerRunning, checkBackendCoverage } from "../utils/coverage-checker.js";
 import {
@@ -37,6 +37,7 @@ import {
 } from "./arch-check-scanner.js";
 import {
   filterViolationsByChangedFiles,
+  normalizeComparisonPath,
   scanBackendModularMonolithBoundaries,
   scanBackendSecurityGates,
   scanFrontendSecurityGates,
@@ -158,15 +159,16 @@ export function runFrontendArchSecurityGate(
   const pushRuleFiltered = (items: Violation[]) => {
     for (const v of items) {
       if (!ruleSet.has(v.rule.split(":")[0])) continue;
-      const normFile = v.file ? resolve(v.file).replace(/\\/g, "/").toLowerCase() : "";
-      const key = `${v.rule}|${normFile}|${v.line ?? 0}|${v.actual ?? ""}`;
+      const normFile = v.file ? normalizeComparisonPath(v.file) : "";
+      const key = `${v.rule}|${normFile}|${v.line ?? 0}|${v.actual ?? ""}|${v.message}`;
       if (seen.has(key)) continue;
       seen.add(key);
       collected.push(v);
     }
   };
 
-  if (ruleSet.has("FE-012") || ruleSet.has("FE-018")) {
+  const hasFeaturePass = ruleSet.has("FE-012") || ruleSet.has("FE-018");
+  if (hasFeaturePass) {
     const feModules = discoverFrontendModules(frontendRoot);
     const feContext: FrontendScanContext = {
       routeOwnershipMap: buildFrontendRouteOwnershipMap(frontendRoot, feModules),
@@ -181,7 +183,7 @@ export function runFrontendArchSecurityGate(
   }
 
   if (ruleSet.has("FE-034")) {
-    pushRuleFiltered(scanFrontendNamingGovernance(frontendRoot, { includeModuleSrc: false }));
+    pushRuleFiltered(scanFrontendNamingGovernance(frontendRoot, { includeModuleSrc: !hasFeaturePass }));
   }
 
   if (ruleSet.has("FE-037")) {
@@ -258,6 +260,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
 
   const isScoped = Boolean(opts?.changed || opts?.base);
   let changedFiles: Partial<Record<QualityRoot, string[]>> | undefined;
+  let frontendArchChangedFiles: string[] | undefined;
   const resolvedBases: Partial<Record<QualityRoot, string>> = {};
 
   if (isScoped) {
@@ -270,13 +273,28 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     };
     for (const root of ALL_TARGETS) {
       try {
-        const resolved = resolveChangedFiles({
-          cwd: rootMap[root],
-          base: opts?.base,
-          extensions: extensionsForRoot(root),
-        });
-        changedFiles[root] = resolved.files;
-        resolvedBases[root] = resolved.baseRef;
+        if (root === "frontend") {
+          // Resolve unfiltered architecture scope (including deleted boundary files) once inside preflight.
+          const resolvedArch = resolveChangedFiles({
+            cwd: rootMap[root],
+            base: opts?.base,
+            includeDeleted: true,
+          });
+          frontendArchChangedFiles = resolvedArch.files;
+          const feExts = new Set(extensionsForRoot("frontend").map((e) => e.toLowerCase()));
+          changedFiles[root] = resolvedArch.files.filter(
+            (rel) => feExts.has(extname(rel).toLowerCase()) && existsSync(join(rootMap[root], rel))
+          );
+          resolvedBases[root] = resolvedArch.baseRef;
+        } else {
+          const resolved = resolveChangedFiles({
+            cwd: rootMap[root],
+            base: opts?.base,
+            extensions: extensionsForRoot(root),
+          });
+          changedFiles[root] = resolved.files;
+          resolvedBases[root] = resolved.baseRef;
+        }
       } catch (err: any) {
         const message = err?.message || String(err);
         if (opts?.json) {
@@ -497,13 +515,10 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
   // Step 5c: Static Frontend Architecture, Security & Modernization Gates (FE-012..FE-047)
   {
     const s = Date.now();
-    const feChanged = isScoped
-      ? resolveChangedFiles({ cwd: config.paths.frontend.root, base: opts?.base }).files
-      : undefined;
     const feGate = runFrontendArchSecurityGate(
       config.paths.frontend.root,
       CHECK_FRONTEND_ARCH_RULES,
-      feChanged
+      isScoped ? frontendArchChangedFiles : undefined
     );
     const dur = Date.now() - s;
     const summarySnippet = feGate.violations
@@ -602,7 +617,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
           : f.name === "ArchCheck"
             ? `Run 'scripe arch-check --target backend --rules ${CHECK_ARCH_RULES.join(",")}' to inspect and resolve violations.`
             : f.name === "FrontendArchCheck"
-              ? `Run 'scripe arch-check --target frontend --rules ${CHECK_FRONTEND_ARCH_RULES.join(",")}' to inspect and resolve violations.`
+              ? `Run 'scripe arch-check --target frontend${isScoped ? ` --changed${opts?.base ? ` --base ${opts.base}` : ""}` : ""} --rules ${CHECK_FRONTEND_ARCH_RULES.join(",")}' to inspect and resolve violations.`
               : `Run 'scripe ${f.name.toLowerCase()}' individually to inspect and resolve violations.`;
       log.diagnostic({
         title: `Gate Failure in [${f.name}]`,

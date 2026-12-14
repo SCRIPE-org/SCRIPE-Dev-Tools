@@ -15,7 +15,7 @@
 
 import chalk from "chalk";
 import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "fs";
-import { isAbsolute, join, relative, resolve } from "path";
+import { join, relative, resolve } from "path";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
 import { resolveChangedFiles } from "../utils/git-changed-files.js";
@@ -29,11 +29,12 @@ import {
   buildFrontendRouteOwnershipMap,
   calculateScore,
   discoverFrontendModules, scanFrontendFeature, scanFrontendNamingGovernance, scanFrontendTailwindContrast,
-  discoverBackendModules,  scanBackendModule, scanBackendNamingGovernance, scanBackendMigrationAndConfigParity,
+  discoverBackendModules, resolveBackendModuleControllerDirs, scanBackendModule, scanBackendNamingGovernance, scanBackendMigrationAndConfigParity,
   scanMobileApp,
 } from "./arch-check-scanner.js";
 import {
   filterViolationsByChangedFiles,
+  normalizeComparisonPath,
   scanBackendSecurityGates,
   scanFrontendSecurityGates,
 } from "./arch-check-security-rules.js";
@@ -88,9 +89,10 @@ function printViolation(v: Violation): void {
 export function applyArchitectureFixes(
   violations: Violation[],
   frontendRoot: string
-): { fixedCount: number; actions: string[] } {
+): { fixedCount: number; actions: string[]; advisories: string[] } {
   let fixedCount = 0;
   const actions: string[] = [];
+  const advisories: string[] = [];
 
   for (const v of violations) {
     try {
@@ -219,15 +221,14 @@ export function applyArchitectureFixes(
       }
 
       if (v.fix) {
-        fixedCount++;
-        actions.push(`[${v.id}] ${v.message} -> ${v.fix}`);
+        advisories.push(`[${v.id}] ${v.message} -> ${v.fix}`);
       }
     } catch {
       // Ignore individual file write errors during auto-remediation
     }
   }
 
-  return { fixedCount, actions };
+  return { fixedCount, actions, advisories };
 }
 
 export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
@@ -260,8 +261,8 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
   const seenViolationKeys = new Set<string>();
   const pushDeduped = (bucket: Violation[], items: Violation[]) => {
     for (const v of items) {
-      const normFile = v.file ? resolve(v.file).replace(/\\/g, "/").toLowerCase() : "";
-      const key = `${v.rule}|${normFile}|${v.line ?? 0}|${v.actual ?? ""}`;
+      const normFile = v.file ? normalizeComparisonPath(v.file) : "";
+      const key = `${v.rule}|${normFile}|${v.line ?? 0}|${v.actual ?? ""}|${v.message}`;
       if (seenViolationKeys.has(key)) continue;
       seenViolationKeys.add(key);
       bucket.push(v);
@@ -294,6 +295,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
   const rulesFilter = opts.rules?.length ? opts.rules.flatMap(r => r.split(",")) : null;
   const isChangedScoped = Boolean(opts.changed || opts.base);
   const changedByTarget: Partial<Record<"frontend" | "backend" | "mobile", string[]>> = {};
+  const baseRefsByTarget: Partial<Record<"frontend" | "backend" | "mobile", string>> = {};
 
   if (isChangedScoped) {
     const scopeRoots: Array<{ key: "frontend" | "backend" | "mobile"; root: string }> = [];
@@ -309,7 +311,9 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
 
     for (const { key, root } of scopeRoots) {
       try {
-        changedByTarget[key] = resolveChangedFiles({ cwd: root, base: opts.base }).files;
+        const resolved = resolveChangedFiles({ cwd: root, base: opts.base, includeDeleted: true });
+        changedByTarget[key] = resolved.files;
+        baseRefsByTarget[key] = resolved.baseRef;
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         if (opts.json) {
@@ -354,11 +358,9 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     rootDir: string
   ): boolean => {
     if (!changedFiles || changedFiles.length === 0) return false;
-    const normDir = resolve(dirPath).replace(/\\/g, "/").toLowerCase();
+    const normDir = normalizeComparisonPath(dirPath, rootDir);
     return changedFiles.some((f) => {
-      const nf = (isAbsolute(f) ? resolve(f) : resolve(rootDir, f))
-        .replace(/\\/g, "/")
-        .toLowerCase();
+      const nf = normalizeComparisonPath(f, rootDir);
       return nf === normDir || nf.startsWith(`${normDir}/`);
     });
   };
@@ -376,12 +378,16 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       for (const mod of frontendModules) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => mod.module.toLowerCase().includes(e.toLowerCase()))) continue;
-        if (
-          isChangedScoped &&
-          !mod.features.some(feat =>
-            dirHasChangedFiles(feat.moduleRoot, changedByTarget.frontend, config.paths.frontend.root)
-          )
-        ) {
+        const featureHasChanges = (feat: (typeof mod.features)[number]) => {
+          if (dirHasChangedFiles(feat.moduleRoot, changedByTarget.frontend, config.paths.frontend.root)) {
+            return true;
+          }
+          const ownedRoutes = frontendContext.routeOwnershipMap.get(`${mod.module}::${feat.name}`) ?? [];
+          return ownedRoutes.some((entry) =>
+            dirHasChangedFiles(entry.pagePath, changedByTarget.frontend, config.paths.frontend.root)
+          );
+        };
+        if (isChangedScoped && !mod.features.some(featureHasChanges)) {
           continue;
         }
 
@@ -389,6 +395,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         const featureScores: ArchReport["modules"][0]["featureScores"] = [];
 
         for (const feat of mod.features) {
+          if (isChangedScoped && !featureHasChanges(feat)) continue;
           const fv = filterTargetList(
             scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth, feat.moduleRoot, frontendContext),
             "frontend"
@@ -440,17 +447,21 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
           modules: opts.module,
           exclude: opts.exclude,
         });
+        const matchesFrontendFilter = (v: Violation, needles: string[]): boolean => {
+          const paths = [
+            ...(v.file ? [v.file] : []),
+            ...(v.contributingFiles ?? []),
+          ];
+          const text = paths
+            .map((p) => relative(config.paths.frontend.root, p).replace(/\\/g, "/"))
+            .join(" ") + " " + v.module;
+          return needles.some((n) => text.toLowerCase().includes(n.toLowerCase()));
+        };
         if (opts.module?.length) {
-          feSec = feSec.filter(v => {
-            const relFile = v.file ? relative(config.paths.frontend.root, v.file).replace(/\\/g, "/") : "";
-            return opts.module!.some(m => (relFile + " " + v.module).toLowerCase().includes(m.toLowerCase()));
-          });
+          feSec = feSec.filter((v) => matchesFrontendFilter(v, opts.module!));
         }
         if (opts.exclude?.length) {
-          feSec = feSec.filter(v => {
-            const relFile = v.file ? relative(config.paths.frontend.root, v.file).replace(/\\/g, "/") : "";
-            return !opts.exclude!.some(e => (relFile + " " + v.module).toLowerCase().includes(e.toLowerCase()));
-          });
+          feSec = feSec.filter((v) => !matchesFrontendFilter(v, opts.exclude!));
         }
         feSec = filterTargetList(feSec, "frontend");
         pushDeduped(feExtra, feSec);
@@ -470,9 +481,15 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       for (const modName of backendModules) {
         if (opts.module?.length  && !opts.module.some(m => modName.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => modName.toLowerCase().includes(e.toLowerCase()))) continue;
+        const modScanDirs = [
+          join(modulesDir, modName),
+          ...resolveBackendModuleControllerDirs(config.paths.backend.root, modName),
+        ];
         if (
           isChangedScoped &&
-          !dirHasChangedFiles(join(modulesDir, modName), changedByTarget.backend, config.paths.backend.root)
+          !modScanDirs.some((dir) =>
+            dirHasChangedFiles(dir, changedByTarget.backend, config.paths.backend.root)
+          )
         ) {
           continue;
         }
@@ -515,17 +532,21 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       }
       if (depth !== "quick") {
         let beSec = scanBackendSecurityGates(config.paths.backend.root);
+        const matchesBackendFilter = (v: Violation, needles: string[]): boolean => {
+          const paths = [
+            ...(v.file ? [v.file] : []),
+            ...(v.contributingFiles ?? []),
+          ];
+          const text = paths
+            .map((p) => relative(config.paths.backend.root, p).replace(/\\/g, "/"))
+            .join(" ") + " " + v.module;
+          return needles.some((n) => text.toLowerCase().includes(n.toLowerCase()));
+        };
         if (opts.module?.length) {
-          beSec = beSec.filter(v => {
-            const relFile = v.file ? relative(config.paths.backend.root, v.file).replace(/\\/g, "/") : "";
-            return opts.module!.some(m => (relFile + " " + v.module).toLowerCase().includes(m.toLowerCase()));
-          });
+          beSec = beSec.filter((v) => matchesBackendFilter(v, opts.module!));
         }
         if (opts.exclude?.length) {
-          beSec = beSec.filter(v => {
-            const relFile = v.file ? relative(config.paths.backend.root, v.file).replace(/\\/g, "/") : "";
-            return !opts.exclude!.some(e => (relFile + " " + v.module).toLowerCase().includes(e.toLowerCase()));
-          });
+          beSec = beSec.filter((v) => !matchesBackendFilter(v, opts.exclude!));
         }
         beSec = filterTargetList(beSec, "backend");
         pushDeduped(beExtra, beSec);
@@ -568,10 +589,31 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     const scores = [feScore, beScore, moScore].filter((s): s is number => s !== null);
     const overallScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 100;
 
+    const totalChangedCount = Object.values(changedByTarget).reduce((acc, list) => acc + (list?.length ?? 0), 0);
+    const scopeTargets: NonNullable<ArchReport["scope"]>["targets"] = isChangedScoped
+      ? Object.fromEntries(
+          Object.entries(changedByTarget).map(([k, list]) => [
+            k,
+            {
+              baseRef: baseRefsByTarget[k as "frontend" | "backend" | "mobile"] ?? opts.base ?? "HEAD",
+              changedFiles: list?.length ?? 0,
+            },
+          ])
+        )
+      : undefined;
+
     const report: ArchReport = {
       timestamp: new Date().toISOString(),
       duration_ms: durationMs,
       options: { target, depth, modules: opts.module, exclude: opts.exclude },
+      scope: isChangedScoped
+        ? {
+            changed: true,
+            baseRef: opts.base ?? Object.values(baseRefsByTarget).find(Boolean),
+            scopedFileCount: totalChangedCount,
+            targets: scopeTargets,
+          }
+        : { changed: false, scopedFileCount: 0 },
       overallScore,
       frontendScore: feScore,
       backendScore:  beScore,
@@ -598,13 +640,22 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     // ── Themed Executive Scorecard ──
     const theme = getActiveTheme();
     renderScorecard({
-      command: `scripe arch-check --target ${target} --depth ${depth}`,
+      command: `scripe arch-check --target ${target} --depth ${depth}${isChangedScoped ? " --changed" : ""}`,
       durationMs: report.duration_ms,
       status: report.bySeverity.critical > 0 ? "error" : report.bySeverity.warning > 0 ? "warn" : "success",
       errorsCount: report.bySeverity.critical,
       warningsCount: report.bySeverity.warning,
       notes: [
         `Overall Compliance Score: ${report.overallScore}/100 (${scoreLabel(report.overallScore)})`,
+        ...(isChangedScoped
+          ? [
+              `Scoped (--changed): ${totalChangedCount} changed file(s)${
+                totalChangedCount === 0
+                  ? " (0 changed files in scope — not an unscoped full-repo certification)"
+                  : ""
+              }`,
+            ]
+          : []),
         ...(report.frontendScore !== null ? [`Frontend Score: ${report.frontendScore}/100`] : []),
         ...(report.backendScore !== null ? [`Backend Score: ${report.backendScore}/100`] : []),
         `Total Violations Flagged: ${report.totalViolations} (${report.bySeverity.info} informational)`,
@@ -615,12 +666,17 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     if (opts.fix && report.violations.length > 0) {
       console.log(chalk.cyan.bold("  ⚡ Architecture Auto-Remediation"));
       console.log(chalk.gray("  " + "─".repeat(50)));
-      const { fixedCount, actions } = applyArchitectureFixes(report.violations, config.paths.frontend.root);
+      const { fixedCount, actions, advisories } = applyArchitectureFixes(report.violations, config.paths.frontend.root);
       for (const action of actions) {
         console.log(chalk.green(`  ✔ Fixed: ${action}`));
       }
+      for (const advisory of advisories) {
+        console.log(chalk.yellow(`  ℹ Manual action required: ${advisory}`));
+      }
       if (fixedCount > 0) {
         console.log(chalk.cyan(`  ✨ Successfully remediated ${fixedCount} architecture violation(s).`));
+        console.log("");
+      } else if (advisories.length > 0) {
         console.log("");
       }
     }

@@ -19,6 +19,7 @@ export interface Violation {
   rule: string;
   message: string;
   file?: string;
+  contributingFiles?: string[];
   line?: number;
   expected?: string;
   actual?: string;
@@ -29,6 +30,12 @@ export interface ArchReport {
   timestamp: string;
   duration_ms: number;
   options: { target: string; depth: string; modules?: string[]; exclude?: string[] };
+  scope?: {
+    changed: boolean;
+    baseRef?: string;
+    scopedFileCount: number;
+    targets?: Partial<Record<"frontend" | "backend" | "mobile", { baseRef: string; changedFiles: number }>>;
+  };
   overallScore: number;
   frontendScore: number | null;
   backendScore: number | null;
@@ -369,22 +376,84 @@ export function skipBalancedGenerics(src: string, idx: number): number {
   return i;
 }
 
-export function hasArchException(rawContent: string, startLine?: number, endLine?: number): boolean {
-  const marker = /\/\/\s*ARCH-EXCEPTION\b|\/\*\s*ARCH-EXCEPTION\b/;
-  if (startLine === undefined || endLine === undefined) {
-    return marker.test(rawContent);
-  }
+interface ArchExceptionLineRecord {
+  generic: boolean;
+  rules: Set<string> | null;
+}
+
+const ARCH_EXCEPTION_MARKER_RE = /(?:\/\/|\/\*)\s*@?arch-exception\b(.*)$/i;
+const ARCH_EXCEPTION_RULE_TOKEN_RE = /\b([A-Z]{2}-\d+)\b/g;
+const ARCH_EXCEPTION_INDEX_CACHE = new Map<string, ArchExceptionLineRecord[]>();
+
+function getArchExceptionIndex(rawContent: string): ArchExceptionLineRecord[] {
+  const cached = ARCH_EXCEPTION_INDEX_CACHE.get(rawContent);
+  if (cached) return cached;
+
   const lines = rawContent.split(/\r?\n/);
-  const head = lines.slice(0, 5).join("\n");
-  if (marker.test(head)) return true;
+  const records: ArchExceptionLineRecord[] = new Array(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const m = ARCH_EXCEPTION_MARKER_RE.exec(lines[i]);
+    if (!m) {
+      records[i] = { generic: false, rules: null };
+      continue;
+    }
+    const tail = m[1] ?? "";
+    const ruleIds = new Set<string>();
+    let rm: RegExpExecArray | null;
+    ARCH_EXCEPTION_RULE_TOKEN_RE.lastIndex = 0;
+    while ((rm = ARCH_EXCEPTION_RULE_TOKEN_RE.exec(tail.toUpperCase())) !== null) {
+      ruleIds.add(rm[1]);
+    }
+    if (ruleIds.size > 0) {
+      // Explicit rule ID(s) never grant generic suppression to unrelated rules.
+      records[i] = { generic: false, rules: ruleIds };
+    } else {
+      // Unqualified `// ARCH-EXCEPTION` (or bare `@arch-exception`) grants generic exemption.
+      records[i] = { generic: true, rules: null };
+    }
+  }
+
+  if (ARCH_EXCEPTION_INDEX_CACHE.size >= 32) {
+    const oldest = ARCH_EXCEPTION_INDEX_CACHE.keys().next().value;
+    if (oldest !== undefined) ARCH_EXCEPTION_INDEX_CACHE.delete(oldest);
+  }
+  ARCH_EXCEPTION_INDEX_CACHE.set(rawContent, records);
+  return records;
+}
+
+function matchExceptionIndex(
+  records: ArchExceptionLineRecord[],
+  ruleUpper: string | null,
+  startLine?: number,
+  endLine?: number
+): boolean {
+  const matchesRecord = (rec: ArchExceptionLineRecord): boolean =>
+    rec.generic || (ruleUpper !== null && rec.rules !== null && rec.rules.has(ruleUpper));
+
+  if (startLine === undefined || endLine === undefined) {
+    return records.some(matchesRecord);
+  }
+  const headEnd = Math.min(5, records.length);
+  for (let i = 0; i < headEnd; i++) {
+    if (matchesRecord(records[i])) return true;
+  }
   const from = Math.max(0, startLine - 2);
-  const to = Math.min(lines.length, endLine + 1);
-  return marker.test(lines.slice(from, to).join("\n"));
+  const to = Math.min(records.length, endLine + 1);
+  for (let i = from; i < to; i++) {
+    if (matchesRecord(records[i])) return true;
+  }
+  return false;
+}
+
+export function hasArchException(rawContent: string, startLine?: number, endLine?: number): boolean {
+  if (!/arch-exception/i.test(rawContent)) return false;
+  return matchExceptionIndex(getArchExceptionIndex(rawContent), null, startLine, endLine);
 }
 
 /**
- * Checks either generic `ARCH-EXCEPTION` or rule-scoped `@arch-exception <RULE-ID>`
- * annotations so a scoped exemption on one rule never suppresses unrelated rules in the same file.
+ * Checks either unqualified `ARCH-EXCEPTION` or rule-scoped `@arch-exception <RULE-ID>`
+ * annotations (cached per file for O(1) lookups) so a scoped exemption on one rule
+ * never suppresses unrelated rules in the same file.
  */
 export function hasScopedArchException(
   rawContent: string,
@@ -392,21 +461,8 @@ export function hasScopedArchException(
   startLine?: number,
   endLine?: number
 ): boolean {
-  if (hasArchException(rawContent, startLine, endLine)) return true;
-  const escapedRule = ruleId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const scopedMarker = new RegExp(
-    `(?://|/\\*)\\s*@?arch-exception\\s+${escapedRule}\\b`,
-    "i"
-  );
-  if (startLine === undefined || endLine === undefined) {
-    return scopedMarker.test(rawContent);
-  }
-  const lines = rawContent.split(/\r?\n/);
-  const head = lines.slice(0, 5).join("\n");
-  if (scopedMarker.test(head)) return true;
-  const from = Math.max(0, startLine - 2);
-  const to = Math.min(lines.length, endLine + 1);
-  return scopedMarker.test(lines.slice(from, to).join("\n"));
+  if (!/arch-exception/i.test(rawContent)) return false;
+  return matchExceptionIndex(getArchExceptionIndex(rawContent), ruleId.toUpperCase(), startLine, endLine);
 }
 
 function resolveFrontendRootFromSrcPath(srcPath: string, moduleRootDir: string): string {
@@ -1178,6 +1234,7 @@ export function scanFrontendFeature(
       rule: "FE-032: Route-to-Submodule 1:1 Ownership",
       message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
       file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
+      contributingFiles: routeEntries.map(e => e.pagePath),
       expected: "1 normalized base route per sub-module",
       actual: routeEntries.map(e => e.route).sort().join(", "),
       fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
@@ -1786,6 +1843,23 @@ export function discoverAllEntityNames(backendRoot: string): string[] {
   return [...discoverAllEntityOwnership(backendRoot).keys()];
 }
 
+/** Resolves Host API controller directories associated with a backend module (including Identity's Auth & Tenancy folders). */
+export function resolveBackendModuleControllerDirs(backendRoot: string, moduleName: string): string[] {
+  const controllerFolderNames = moduleName === "Identity"
+    ? [moduleName, "Auth", "Tenancy"]
+    : [moduleName];
+  const controllerDirs: string[] = [];
+  for (const folderName of controllerFolderNames) {
+    for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
+      const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", folderName);
+      if (existsSync(p1)) { controllerDirs.push(p1); break; }
+      const p2 = join(backendRoot, "src", hostCandidate, "Controllers", folderName);
+      if (existsSync(p2)) { controllerDirs.push(p2); break; }
+    }
+  }
+  return controllerDirs;
+}
+
 export function scanBackendModule(modulesDir: string, moduleName: string, depth: string, scripeRoot: string): Violation[] {
   const violations: Violation[] = [];
   let idCounter = 0;
@@ -1799,18 +1873,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const backendRoot = resolve(modulesDir, "..", "..");
   const entityNames = discoverAllEntityNames(backendRoot);
   const entityOwnership = discoverAllEntityOwnership(backendRoot);
-  const controllerFolderNames = moduleName === "Identity"
-    ? [moduleName, "Auth", "Tenancy"]
-    : [moduleName];
-  const controllerDirs: string[] = [];
-  for (const folderName of controllerFolderNames) {
-    for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
-      const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", folderName);
-      if (existsSync(p1)) { controllerDirs.push(p1); break; }
-      const p2 = join(backendRoot, "src", hostCandidate, "Controllers", folderName);
-      if (existsSync(p2)) { controllerDirs.push(p2); break; }
-    }
-  }
+  const controllerDirs = resolveBackendModuleControllerDirs(backendRoot, moduleName);
   const controllersDir = controllerDirs[0] || "";
 
   if (!existsSync(domain))         violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Domain Project", message: `Missing ${moduleName}.Domain project`, fix: "Create Domain project with Entities/, Enums/, Events/, Interfaces/" });
