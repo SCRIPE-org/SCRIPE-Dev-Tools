@@ -10,6 +10,8 @@ import {
   scanFrontendModernizationGates,
   scanFrontendSecurityGates,
 } from "../src/commands/arch-check-security-rules.js";
+import { applyArchitectureFixes } from "../src/commands/arch-check.js";
+import { hasArchException, hasScopedArchException } from "../src/commands/arch-check-scanner.js";
 import {
   CHECK_FRONTEND_ARCH_RULES,
   runFrontendArchSecurityGate,
@@ -603,6 +605,7 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
     execSync("git add . && git commit -m base", { cwd: repo, stdio: "ignore" });
     execSync("git checkout -b feat/test", { cwd: repo, stdio: "ignore" });
     const changed = writeProjectFile(repo, "src/feature.ts", "export const b = 2;\n");
+    execSync("git add . && git commit -m feature", { cwd: repo, stdio: "ignore" });
 
     const resolved = resolveChangedFiles({ cwd: repo, base: "development" });
     expect(resolved.baseRef).toBe("development");
@@ -630,5 +633,239 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       repo
     );
     expect(filtered.map((v) => v.id)).toEqual(["1"]);
+  });
+
+  it("CodeRabbit & Verify regression suite: scoped exceptions, nested git roots, dedup boundaries, aliases, and cycle scoping", () => {
+    // 1. ARCH-EXCEPTION FE-041 without '@' must still remain scoped to FE-041
+    const upperScoped = `// ARCH-EXCEPTION FE-041: static table\nimport { x } from "@modules/crm";\n`;
+    expect(hasScopedArchException(upperScoped, "FE-041", 1, 2)).toBe(true);
+    expect(hasScopedArchException(upperScoped, "FE-039", 1, 2)).toBe(false);
+    expect(hasArchException(upperScoped, 1, 2)).toBe(false);
+    expect(hasArchException("// ARCH-EXCEPTION: broad legacy exemption\n", 1, 1)).toBe(true);
+
+    // 2. FE-035 data-sandbox attribute vs real sandbox, FE-041 unrelated fallback, FE-042 benign CSS & deferred addEventListener, FE-043 ltr depth across excepted close tag, FE-044 mixed queries, FE-045 inline={false}, FE-046 concise arrow & dual missing boundaries
+    const feRoot = createTempWorkspace("scripe-regression-");
+    writeProjectFile(
+      feRoot,
+      "src/app/globals.css",
+      `:root[data-animation="moderate"] .card { color: red; }\n`
+    );
+    const frameFile = writeProjectFile(
+      feRoot,
+      "src/core/ui/DataAttrFrame.tsx",
+      `
+      export function DataAttrFrame() {
+        return (
+          <>
+            <iframe data-sandbox="allow-scripts allow-same-origin" />
+            <iframe data-sandbox="safe" sandbox="allow-scripts allow-same-origin" />
+          </>
+        );
+      }
+      `
+    );
+    writeProjectFile(
+      feRoot,
+      "src/core/hooks/useBenignScopeVar.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useBenignScopeVar(tenantId: string, scopeName?: string) {
+        const scopeLabel = scopeName ?? "default";
+        return useQuery({ queryKey: ["items", tenantId], meta: { scopeLabel }, queryFn: async () => [] });
+      }
+      `
+    );
+    const badReassignHook = writeProjectFile(
+      feRoot,
+      "src/core/hooks/useReassignedScope.ts",
+      `
+      import { useQuery } from "@tanstack/react-query";
+      export function useReassignedScope(t?: string) {
+        let effectiveScope = "";
+        effectiveScope = t ?? "platform";
+        return useQuery({ queryKey: ["items", effectiveScope], queryFn: async () => [] });
+      }
+      `
+    );
+    const effectFile = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/EffectEventsView.tsx",
+      `
+      import { useEffect } from "react";
+      export function EffectEventsView() {
+        useEffect(() => {
+          const onSave = () => apiService.patch("/v1/deferred", {});
+          window.addEventListener("keydown", onSave);
+          window.addEventListener("click", () => apiService.put("/v1/inline-deferred", {}));
+          (async () => { await apiService.put("/v1/iife-mount", {}); })();
+        }, []);
+        return <div />;
+      }
+      `
+    );
+    const rtlFile = writeProjectFile(
+      feRoot,
+      "src/core/ui/ExceptedLtrClose.tsx",
+      `
+      export function ExceptedLtrClose() {
+        return (
+          <div>
+            <div dir="ltr">
+              <span>OK</span>
+            </div> // @arch-exception FE-043: end ltr container
+            <span className="gap-2">Outside LTR</span>
+            <span className="ml-4">Leaked physical margin</span>
+          </div>
+        );
+      }
+      `
+    );
+    const mixedQueryFile = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/UseMixedQueries.ts",
+      `
+      export function useMixedQueries(tenantId: string, ready: boolean) {
+        const q1 = useQuery({ queryKey: ["a", tenantId], queryFn: async () => [] });
+        const q2 = useQuery({ queryKey: ["b", tenantId], enabled: ready, queryFn: async () => [] });
+        return { p: q1.isPending, loading: q2.isLoading };
+      }
+      `
+    );
+    const falseInlineSpinnerView = writeProjectFile(
+      feRoot,
+      "src/modules/crm/leads/presentation/views/FalseInlineView.tsx",
+      `export function FalseInlineView() { return <LoadingSpinner inline = {false} />; }`
+    );
+    const arrowAuthLoading = writeProjectFile(
+      feRoot,
+      "src/app/(auth)/loading.tsx",
+      `export default () => <div aria-hidden="true"><span /></div>;`
+    );
+    const wsDir = join(feRoot, "src/app/(modules)/(workspace-crm)");
+    writeProjectFile(
+      feRoot,
+      "src/app/(modules)/(workspace-crm)/page.tsx",
+      `export default function CrmPage() { return <div />; }`
+    );
+
+    const gateRes = runFrontendArchSecurityGate(feRoot, CHECK_FRONTEND_ARCH_RULES);
+    const fe035Hits = gateRes.violations.filter((v) => v.rule.startsWith("FE-035:") && v.file === frameFile);
+    expect(fe035Hits).toHaveLength(1);
+    const fe041Hits = gateRes.violations.filter((v) => v.rule.startsWith("FE-041:"));
+    expect(fe041Hits.map((v) => v.file)).toEqual([badReassignHook]);
+    const fe042Hits = gateRes.violations.filter((v) => v.rule.startsWith("FE-042:"));
+    expect(fe042Hits.some((v) => v.file?.endsWith("globals.css"))).toBe(false);
+    expect(fe042Hits.filter((v) => v.file === effectFile)).toHaveLength(1);
+    expect(gateRes.violations.filter((v) => v.rule.startsWith("FE-043:") && v.file === rtlFile)).toHaveLength(1);
+    expect(gateRes.violations.filter((v) => v.rule.startsWith("FE-044:") && v.file === mixedQueryFile)).toHaveLength(1);
+    expect(gateRes.violations.filter((v) => v.rule.startsWith("FE-045:") && v.file === falseInlineSpinnerView)).toHaveLength(1);
+    expect(gateRes.violations.filter((v) => v.rule.startsWith("FE-046:") && v.file === arrowAuthLoading).length).toBeGreaterThanOrEqual(2);
+    // Both missing loading.tsx AND missing error.tsx survive runFrontendArchSecurityGate deduplication
+    const wsMissingHits = gateRes.violations.filter((v) => v.rule.startsWith("FE-046:") && v.file === wsDir);
+    expect(wsMissingHits).toHaveLength(2);
+    expect(wsMissingHits.some((v) => v.message.includes("loading.tsx"))).toBe(true);
+    expect(wsMissingHits.some((v) => v.message.includes("error.tsx"))).toBe(true);
+
+    // 3. FE-047 directory barrel (no EISDIR crash), aliased import + nested spread, root containment, and --changed contributingFiles
+    const outsideRoot = createTempWorkspace("scripe-outside-secret-");
+    writeProjectFile(outsideRoot, "leak.ts", `export const OUTSIDE = { DUP: "bad" } as const;`);
+    const fe047Root = createTempWorkspace("scripe-fe047-adv-");
+    writeProjectFile(
+      fe047Root,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: {
+          paths: {
+            "@modules/*": ["src/modules/*"],
+            "@core/*": ["src/core/*"],
+            "@escape/*": ["../scripe-outside-nonexistent/*"],
+          },
+        },
+      })
+    );
+    const crmPermIndex = writeProjectFile(
+      fe047Root,
+      "src/modules/crm/permissions/index.ts",
+      `
+      const CRM_NESTED = { COLLIDE: "crm.a" } as const;
+      export const CRM_PERMISSIONS = { ...CRM_NESTED } as const;
+      `
+    );
+    writeProjectFile(
+      fe047Root,
+      "src/modules/venue/permissions.ts",
+      `export const VENUE_PERMISSIONS = { COLLIDE: "venue.b" } as const;`
+    );
+    const missingCrmLocale = writeProjectFile(
+      fe047Root,
+      "src/modules/crm/leads/locales/index.ts",
+      `export const crmEn = {};`
+    );
+    const registryFile = writeProjectFile(
+      fe047Root,
+      "src/core/locales/module-registry.ts",
+      `export {};`
+    );
+    writeProjectFile(
+      fe047Root,
+      "src/core/common/types/permissions.ts",
+      `
+      import { CRM_PERMISSIONS as CRM } from "@modules/crm/permissions";
+      import { VENUE_PERMISSIONS } from "@modules/venue/permissions";
+      export const SYSTEM_PERMISSIONS = { ...CRM, ...VENUE_PERMISSIONS } as const;
+      `
+    );
+    const fe047OnlyCrm = scanFrontendSecurityGates(fe047Root, { modules: ["crm"] }).filter((v) =>
+      v.rule.startsWith("FE-047:")
+    );
+    expect(fe047OnlyCrm.some((v) => v.file === missingCrmLocale)).toBe(true);
+    expect(fe047OnlyCrm.some((v) => v.severity === "critical" && v.message.includes("COLLIDE"))).toBe(true);
+
+    const fe047ScopedByPerm = runFrontendArchSecurityGate(fe047Root, ["FE-047"], [crmPermIndex]);
+    expect(fe047ScopedByPerm.ok).toBe(false);
+    expect(fe047ScopedByPerm.criticalCount).toBe(1);
+
+    const fe047ScopedByRegistry = runFrontendArchSecurityGate(fe047Root, ["FE-047"], [registryFile]);
+    expect(fe047ScopedByRegistry.warningCount).toBe(1);
+
+    // 4. FE-034 standalone scans src/modules/*/src/
+    const fe034Root = createTempWorkspace("scripe-fe034-standalone-");
+    const badWaveFile = writeProjectFile(fe034Root, "src/modules/crm/leads/src/Wave1Service.ts", `export {};`);
+    const fe034Standalone = runFrontendArchSecurityGate(fe034Root, ["FE-034"]);
+    expect(fe034Standalone.violations.map((v) => v.file)).toContain(badWaveFile);
+
+    // 5. BE-008 cycle retains finding when only one cycle edge module changes; BE-051 --fix is advisory only
+    const beRoot = createTempWorkspace("scripe-be-cycle-");
+    const modACsproj = writeProjectFile(
+      beRoot,
+      "src/Modules/Alpha/Alpha.Domain/Alpha.Domain.csproj",
+      `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="..\\..\\Beta\\Beta.Domain\\Beta.Domain.csproj" /></ItemGroup></Project>`
+    );
+    writeProjectFile(
+      beRoot,
+      "src/Modules/Beta/Beta.Domain/Beta.Domain.csproj",
+      `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="..\\..\\Alpha\\Alpha.Domain\\Alpha.Domain.csproj" /></ItemGroup></Project>`
+    );
+    const beViolations = scanBackendModularMonolithBoundaries(beRoot);
+    const cycleOnly = beViolations.filter((v) => v.rule === "BE-008: Module Dependency Cycle");
+    expect(cycleOnly).toHaveLength(1);
+    expect(filterViolationsByChangedFiles(cycleOnly, [modACsproj], beRoot)).toHaveLength(1);
+
+    const fixResult = applyArchitectureFixes(
+      [
+        {
+          id: "BE051-1",
+          severity: "critical",
+          module: "Billing",
+          rule: "BE-051: Application AspNetCore Framework Boundary",
+          message: "manual only",
+          fix: "Remove FrameworkReference manually",
+        },
+      ],
+      feRoot
+    );
+    expect(fixResult.fixedCount).toBe(0);
+    expect(fixResult.actions).toEqual([]);
+    expect(fixResult.advisories).toHaveLength(1);
   });
 });
