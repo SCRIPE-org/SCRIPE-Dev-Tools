@@ -183,7 +183,7 @@ export function runFrontendArchSecurityGate(
   }
 
   if (ruleSet.has("FE-034")) {
-    pushRuleFiltered(scanFrontendNamingGovernance(frontendRoot, { includeModuleSrc: !hasFeaturePass }));
+    pushRuleFiltered(scanFrontendNamingGovernance(frontendRoot, { includeModuleSrc: true }));
   }
 
   if (ruleSet.has("FE-037")) {
@@ -206,7 +206,7 @@ export function runFrontendArchSecurityGate(
   ].some((r) => ruleSet.has(r));
 
   if (needsSecurityGates) {
-    pushRuleFiltered(scanFrontendSecurityGates(frontendRoot));
+    pushRuleFiltered(scanFrontendSecurityGates(frontendRoot, { rules }));
   }
 
   const finalViolations =
@@ -515,30 +515,46 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
   // Step 5c: Static Frontend Architecture, Security & Modernization Gates (FE-012..FE-047)
   {
     const s = Date.now();
-    const feGate = runFrontendArchSecurityGate(
-      config.paths.frontend.root,
-      CHECK_FRONTEND_ARCH_RULES,
-      isScoped ? frontendArchChangedFiles : undefined
-    );
-    const dur = Date.now() - s;
-    const summarySnippet = feGate.violations
-      .filter((v) => v.severity === "critical")
-      .slice(0, 5)
-      .map((v) => `[${v.rule.split(":")[0]}] ${v.message}${v.file ? ` (${v.file}${v.line ? `:${v.line}` : ""})` : ""}`)
-      .join("\n");
-    results.push({
-      name: "FrontendArchCheck",
-      ok: feGate.ok,
-      duration: dur,
-      error: feGate.ok
-        ? undefined
-        : `${feGate.criticalCount} critical violation(s) in ${CHECK_FRONTEND_ARCH_RULES.join(", ")}:\n${summarySnippet}`,
-    });
-    stepTree.addStep(
-      `Frontend Architecture & Security Gates (${CHECK_FRONTEND_ARCH_RULES.length} rules${feGate.warningCount > 0 ? `, ${feGate.warningCount} warn` : ""})`,
-      feGate.ok ? (feGate.warningCount > 0 ? "warn" : "success") : "error",
-      `${(dur / 1000).toFixed(1)}s`
-    );
+    try {
+      const feGate = runFrontendArchSecurityGate(
+        config.paths.frontend.root,
+        CHECK_FRONTEND_ARCH_RULES,
+        isScoped ? frontendArchChangedFiles : undefined
+      );
+      const dur = Date.now() - s;
+      const summarySnippet = feGate.violations
+        .filter((v) => v.severity === "critical")
+        .slice(0, 5)
+        .map((v) => `[${v.rule.split(":")[0]}] ${v.message}${v.file ? ` (${v.file}${v.line ? `:${v.line}` : ""})` : ""}`)
+        .join("\n");
+      results.push({
+        name: "FrontendArchCheck",
+        ok: feGate.ok,
+        duration: dur,
+        error: feGate.ok
+          ? undefined
+          : `${feGate.criticalCount} critical violation(s) in ${CHECK_FRONTEND_ARCH_RULES.join(", ")}:\n${summarySnippet}`,
+      });
+      stepTree.addStep(
+        `Frontend Architecture & Security Gates (${CHECK_FRONTEND_ARCH_RULES.length} rules${feGate.warningCount > 0 ? `, ${feGate.warningCount} warn` : ""})`,
+        feGate.ok ? (feGate.warningCount > 0 ? "warn" : "success") : "error",
+        `${(dur / 1000).toFixed(1)}s`
+      );
+    } catch (err: unknown) {
+      const dur = Date.now() - s;
+      const message = err instanceof Error ? err.message : String(err);
+      results.push({
+        name: "FrontendArchCheck",
+        ok: false,
+        duration: dur,
+        error: message,
+      });
+      stepTree.addStep(
+        `Frontend Architecture & Security Gates (${CHECK_FRONTEND_ARCH_RULES.length} rules)`,
+        "error",
+        `${(dur / 1000).toFixed(1)}s`
+      );
+    }
   }
 
   // Step 6: Dynamic EF Core pending model changes check across all 3 providers (Core + Modules)

@@ -423,7 +423,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
 
       const feNaming = filterTargetList(
         scanFrontendNamingGovernance(config.paths.frontend.root, {
-          includeModuleSrc: false,
+          includeModuleSrc: true,
           modules: opts.module,
           exclude: opts.exclude,
         }),
@@ -446,6 +446,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         let feSec = scanFrontendSecurityGates(config.paths.frontend.root, {
           modules: opts.module,
           exclude: opts.exclude,
+          rules: rulesFilter ?? undefined,
         });
         const matchesFrontendFilter = (v: Violation, needles: string[]): boolean => {
           const paths = [
@@ -718,8 +719,15 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         for (const v of infos) printViolation(v);
         console.log("");
       }
+    } else if (isChangedScoped) {
+      if (totalChangedCount === 0) {
+        console.log(chalk.yellow.bold(" ℹ No changed files matched the requested scope -- no files were scanned (not an unscoped full-compliance certification)."));
+      } else {
+        console.log(chalk.green.bold(` ✅ No violations found in changed scope (${totalChangedCount} file(s) scanned).`));
+      }
+      console.log("");
     } else {
- console.log(chalk.green.bold(" ✅ No violations found -- architecture is fully compliant!"));
+      console.log(chalk.green.bold(" ✅ No violations found -- architecture is fully compliant!"));
       console.log("");
     }
 
