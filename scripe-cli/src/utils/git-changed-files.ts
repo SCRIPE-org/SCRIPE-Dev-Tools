@@ -122,6 +122,10 @@ function tryRevParseVerify(cwd: string, ref: string): boolean {
   }
 }
 
+export type ResolvedBaseRef =
+  | { kind: "unborn"; ref: "UNBORN" }
+  | { kind: "resolved"; ref: string };
+
 /**
  * Verify that `cwd` is a git work tree and resolve either the validated
  * `explicitBase` or the first available default base ref (`origin/development`, etc.).
@@ -130,7 +134,7 @@ export function resolveBaseRef(
   cwd: string,
   explicitBase?: string,
   opts?: { allowHeadFallback?: boolean }
-): string {
+): ResolvedBaseRef {
   try {
     const inside = runGit(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
     if (inside !== "true") {
@@ -147,17 +151,17 @@ export function resolveBaseRef(
         `Base ref "${safeRef}" was not found in "${cwd}". Fetch it or pass --base <valid-ref>.`
       );
     }
-    return safeRef;
+    return { kind: "resolved", ref: safeRef };
   }
 
   for (const candidate of BRANCH_BASE_REF_CANDIDATES) {
     if (tryRevParseVerify(cwd, candidate)) {
-      return candidate;
+      return { kind: "resolved", ref: candidate };
     }
   }
 
   if (!tryRevParseVerify(cwd, "HEAD")) {
-    return "UNBORN";
+    return { kind: "unborn", ref: "UNBORN" };
   }
 
   if (opts?.allowHeadFallback === false) {
@@ -166,7 +170,7 @@ export function resolveBaseRef(
     );
   }
 
-  return "HEAD";
+  return { kind: "resolved", ref: "HEAD" };
 }
 
 function collectGitNulPaths(cwd: string, args: string[]): string[] {
@@ -197,15 +201,17 @@ export function resolveChangedFiles(opts: {
   extensions?: readonly string[];
   includeDeleted?: boolean;
   allowHeadFallback?: boolean;
-}): { baseRef: string; files: string[] } {
-  const baseRef = resolveBaseRef(opts.cwd, opts.base, {
+}): { baseRef: string; isUnborn: boolean; files: string[] } {
+  const baseResolution = resolveBaseRef(opts.cwd, opts.base, {
     allowHeadFallback: opts.allowHeadFallback,
   });
+  const baseRef = baseResolution.ref;
+  const isUnborn = baseResolution.kind === "unborn";
   const candidates = new Set<string>();
   const diffFilter = opts.includeDeleted ? "--diff-filter=ACMRDT" : "--diff-filter=ACMRT";
   const renameFlags = opts.includeDeleted ? ["--no-renames"] : [];
 
-  if (baseRef !== "HEAD" && baseRef !== "UNBORN") {
+  if (!isUnborn && baseRef !== "HEAD") {
     for (const f of collectGitNulPaths(opts.cwd, [
       "diff",
       "--relative",
@@ -218,7 +224,7 @@ export function resolveChangedFiles(opts: {
     }
   }
 
-  if (baseRef !== "UNBORN") {
+  if (!isUnborn) {
     for (const f of collectGitNulPaths(opts.cwd, [
       "diff",
       "--cached",
@@ -268,5 +274,5 @@ export function resolveChangedFiles(opts: {
   }
 
   filtered.sort();
-  return { baseRef, files: filtered };
+  return { baseRef, isUnborn, files: filtered };
 }

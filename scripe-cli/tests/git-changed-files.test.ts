@@ -186,8 +186,12 @@ describe("git-changed-files utility", () => {
         extensions: OXLINT_EXTENSIONS,
       });
       expect(resolved.baseRef).toBe("UNBORN");
+      expect(resolved.isUnborn).toBe(true);
       expect(resolved.files).toEqual(["src/a.ts", "src/b.tsx"]);
-      expect(resolveBaseRef(repo, undefined, { allowHeadFallback: false })).toBe("UNBORN");
+      expect(resolveBaseRef(repo, undefined, { allowHeadFallback: false })).toEqual({
+        kind: "unborn",
+        ref: "UNBORN",
+      });
     });
 
     it("throws clear diagnostics on missing explicit --base ref or non-git directory", () => {
@@ -206,14 +210,43 @@ describe("git-changed-files utility", () => {
       writeRel(topicRepo, "src/topic.ts", "export const topic = 1;\n");
       runGit(topicRepo, ["add", "."]);
       runGit(topicRepo, ["commit", "-m", "topic init"]);
-      expect(resolveBaseRef(topicRepo)).toBe("HEAD");
+      expect(resolveBaseRef(topicRepo)).toEqual({ kind: "resolved", ref: "HEAD" });
       expect(() => resolveBaseRef(topicRepo, undefined, { allowHeadFallback: false })).toThrow(
         /HEAD fallback is disabled/
       );
       expect(() => resolveChangedFiles({ cwd: topicRepo, allowHeadFallback: false })).toThrow(
         /HEAD fallback is disabled/
       );
-      expect(resolveBaseRef(topicRepo, "HEAD", { allowHeadFallback: false })).toBe("HEAD");
+      expect(resolveBaseRef(topicRepo, "HEAD", { allowHeadFallback: false })).toEqual({
+        kind: "resolved",
+        ref: "HEAD",
+      });
+
+      const unbornNamedBranchRepo = createTempGitRepo("UNBORN");
+      writeRel(unbornNamedBranchRepo, "src/base.ts", "export const b = 1;\n");
+      runGit(unbornNamedBranchRepo, ["add", "."]);
+      runGit(unbornNamedBranchRepo, ["commit", "-m", "base on branch UNBORN"]);
+      runGit(unbornNamedBranchRepo, ["checkout", "-b", "feat/work"]);
+      writeRel(unbornNamedBranchRepo, "src/committed-on-feat.ts", "export const c = 1;\n");
+      runGit(unbornNamedBranchRepo, ["add", "."]);
+      runGit(unbornNamedBranchRepo, ["commit", "-m", "feat work"]);
+      writeRel(unbornNamedBranchRepo, "src/unstaged.ts", "export const u = 1;\n");
+      runGit(unbornNamedBranchRepo, ["add", "src/unstaged.ts"]);
+      writeRel(unbornNamedBranchRepo, "src/unstaged.ts", "export const u = 2;\n");
+
+      expect(resolveBaseRef(unbornNamedBranchRepo, "UNBORN", { allowHeadFallback: false })).toEqual({
+        kind: "resolved",
+        ref: "UNBORN",
+      });
+      const unbornBranchDiff = resolveChangedFiles({
+        cwd: unbornNamedBranchRepo,
+        base: "UNBORN",
+        extensions: OXLINT_EXTENSIONS,
+        allowHeadFallback: false,
+      });
+      expect(unbornBranchDiff.isUnborn).toBe(false);
+      expect(unbornBranchDiff.baseRef).toBe("UNBORN");
+      expect(unbornBranchDiff.files).toEqual(["src/committed-on-feat.ts", "src/unstaged.ts"]);
     });
 
     it("supports includeDeleted for boundary deletion checks and resolves nested scan roots under a shared parent git repo", () => {
