@@ -8,15 +8,17 @@
  *   scripe arch-check --depth quick            # Structure-only scan
  *   scripe arch-check --exclude docs,home      # Exclude modules
  *   scripe arch-check --rules FE-001,BE-007    # Specific rules only
+ *   scripe arch-check --changed --base origin/development  # PR diff scope only
  *   scripe arch-check --export docx -o ./reports/   # Export DOCX
  *   scripe arch-check --json                   # Raw JSON output
  */
 
 import chalk from "chalk";
 import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "fs";
-import { join, relative, resolve } from "path";
+import { isAbsolute, join, relative, resolve } from "path";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
+import { resolveChangedFiles } from "../utils/git-changed-files.js";
 import { getActiveTheme } from "../ui/index.js";
 import { buildFramedCardString } from "../ui/engine/cards.js";
 import { renderScorecard } from "../ui/engine/scorecard.js";
@@ -31,6 +33,7 @@ import {
   scanMobileApp,
 } from "./arch-check-scanner.js";
 import {
+  filterViolationsByChangedFiles,
   scanBackendSecurityGates,
   scanFrontendSecurityGates,
 } from "./arch-check-security-rules.js";
@@ -41,6 +44,8 @@ interface ArchCheckCliOpts {
   module?: string[];
   exclude?: string[];
   rules?: string[];
+  changed?: boolean;
+  base?: string;
   export?: string;
   output?: string;
   json?: boolean;
@@ -287,10 +292,83 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     }
   };
   const rulesFilter = opts.rules?.length ? opts.rules.flatMap(r => r.split(",")) : null;
+  const isChangedScoped = Boolean(opts.changed || opts.base);
+  const changedByTarget: Partial<Record<"frontend" | "backend" | "mobile", string[]>> = {};
+
+  if (isChangedScoped) {
+    const scopeRoots: Array<{ key: "frontend" | "backend" | "mobile"; root: string }> = [];
+    if ((target === "all" || target === "frontend") && existsSync(config.paths.frontend.root)) {
+      scopeRoots.push({ key: "frontend", root: config.paths.frontend.root });
+    }
+    if ((target === "all" || target === "backend") && existsSync(config.paths.backend.root)) {
+      scopeRoots.push({ key: "backend", root: config.paths.backend.root });
+    }
+    if ((target === "all" || target === "mobile") && existsSync(config.paths.mobile.root)) {
+      scopeRoots.push({ key: "mobile", root: config.paths.mobile.root });
+    }
+
+    for (const { key, root } of scopeRoots) {
+      try {
+        changedByTarget[key] = resolveChangedFiles({ cwd: root, base: opts.base }).files;
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (opts.json) {
+          console.log(JSON.stringify({ error: message, totalViolations: 0, bySeverity: { critical: 0, warning: 0, info: 0 } }, null, 2));
+        } else {
+          print.error(`Architecture check --changed failed (${key}): ${message}`);
+        }
+        process.exitCode = 2;
+        return;
+      }
+    }
+
+    if (!opts.json) {
+      const totalChanged = Object.values(changedByTarget).reduce((acc, list) => acc + (list?.length ?? 0), 0);
+      console.log(chalk.gray(`  Changed Scope: ${chalk.white(`${totalChanged} file(s)`)} ${opts.base ? `(base: ${opts.base})` : ""}`));
+      console.log("");
+    }
+  }
+
+  const rootByTarget: Record<"frontend" | "backend" | "mobile", string> = {
+    frontend: config.paths.frontend.root,
+    backend: config.paths.backend.root,
+    mobile: config.paths.mobile.root,
+  };
+
+  const filterTargetList = (
+    items: Violation[],
+    targetKey: "frontend" | "backend" | "mobile"
+  ): Violation[] => {
+    const list = rulesFilter ? items.filter(v => rulesFilter.includes(v.rule.split(":")[0])) : items;
+    if (!isChangedScoped) return list;
+    return filterViolationsByChangedFiles(
+      list,
+      changedByTarget[targetKey] ?? [],
+      rootByTarget[targetKey]
+    );
+  };
+
+  const dirHasChangedFiles = (
+    dirPath: string,
+    changedFiles: string[] | undefined,
+    rootDir: string
+  ): boolean => {
+    if (!changedFiles || changedFiles.length === 0) return false;
+    const normDir = resolve(dirPath).replace(/\\/g, "/").toLowerCase();
+    return changedFiles.some((f) => {
+      const nf = (isAbsolute(f) ? resolve(f) : resolve(rootDir, f))
+        .replace(/\\/g, "/")
+        .toLowerCase();
+      return nf === normDir || nf.startsWith(`${normDir}/`);
+    });
+  };
 
   try {
     // ── Frontend Scan ──
-    if (target === "all" || target === "frontend") {
+    if (
+      (target === "all" || target === "frontend") &&
+      (!isChangedScoped || (changedByTarget.frontend?.length ?? 0) > 0)
+    ) {
       const frontendModules = discoverFrontendModules(config.paths.frontend.root);
       const frontendContext: FrontendScanContext = {
         routeOwnershipMap: buildFrontendRouteOwnershipMap(config.paths.frontend.root, frontendModules),
@@ -298,15 +376,23 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       for (const mod of frontendModules) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => mod.module.toLowerCase().includes(e.toLowerCase()))) continue;
+        if (
+          isChangedScoped &&
+          !mod.features.some(feat =>
+            dirHasChangedFiles(feat.moduleRoot, changedByTarget.frontend, config.paths.frontend.root)
+          )
+        ) {
+          continue;
+        }
 
         const modViolations: Violation[] = [];
         const featureScores: ArchReport["modules"][0]["featureScores"] = [];
 
         for (const feat of mod.features) {
-          let fv = scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth, feat.moduleRoot, frontendContext);
-          if (rulesFilter) {
-            fv = fv.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-          }
+          const fv = filterTargetList(
+            scanFrontendFeature(feat.srcPath, feat.name, mod.module, depth, feat.moduleRoot, frontendContext),
+            "frontend"
+          );
           pushDeduped(modViolations, fv);
           featureScores.push({
             feature: feat.name,
@@ -328,29 +414,32 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         });
       }
 
-      let feNaming = scanFrontendNamingGovernance(config.paths.frontend.root, {
-        includeModuleSrc: false,
-        modules: opts.module,
-        exclude: opts.exclude,
-      });
-      if (rulesFilter) {
-        feNaming = feNaming.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-      }
-      const feExtra: Violation[] = [];
-      pushDeduped(feExtra, feNaming);
-      if (depth !== "quick") {
-        let feTailwind = scanFrontendTailwindContrast(config.paths.frontend.root, {
+      const feNaming = filterTargetList(
+        scanFrontendNamingGovernance(config.paths.frontend.root, {
           includeModuleSrc: false,
           modules: opts.module,
           exclude: opts.exclude,
-        });
-        if (rulesFilter) {
-          feTailwind = feTailwind.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-        }
+        }),
+        "frontend"
+      );
+      const feExtra: Violation[] = [];
+      pushDeduped(feExtra, feNaming);
+      if (depth !== "quick") {
+        const feTailwind = filterTargetList(
+          scanFrontendTailwindContrast(config.paths.frontend.root, {
+            includeModuleSrc: false,
+            modules: opts.module,
+            exclude: opts.exclude,
+          }),
+          "frontend"
+        );
         pushDeduped(feExtra, feTailwind);
       }
       if (depth !== "quick") {
-        let feSec = scanFrontendSecurityGates(config.paths.frontend.root);
+        let feSec = scanFrontendSecurityGates(config.paths.frontend.root, {
+          modules: opts.module,
+          exclude: opts.exclude,
+        });
         if (opts.module?.length) {
           feSec = feSec.filter(v => {
             const relFile = v.file ? relative(config.paths.frontend.root, v.file).replace(/\\/g, "/") : "";
@@ -363,9 +452,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
             return !opts.exclude!.some(e => (relFile + " " + v.module).toLowerCase().includes(e.toLowerCase()));
           });
         }
-        if (rulesFilter) {
-          feSec = feSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-        }
+        feSec = filterTargetList(feSec, "frontend");
         pushDeduped(feExtra, feSec);
       }
       allViolations.push(...feExtra);
@@ -373,18 +460,24 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     }
 
     // ── Backend Scan ──
-    if (target === "all" || target === "backend") {
+    if (
+      (target === "all" || target === "backend") &&
+      (!isChangedScoped || (changedByTarget.backend?.length ?? 0) > 0)
+    ) {
       const backendModules = discoverBackendModules(config.paths.backend.root);
       const modulesDir = join(config.paths.backend.root, "src", "Modules");
 
       for (const modName of backendModules) {
         if (opts.module?.length  && !opts.module.some(m => modName.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => modName.toLowerCase().includes(e.toLowerCase()))) continue;
-
-        let mv = scanBackendModule(modulesDir, modName, depth, scripeRoot);
-        if (rulesFilter) {
-          mv = mv.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
+        if (
+          isChangedScoped &&
+          !dirHasChangedFiles(join(modulesDir, modName), changedByTarget.backend, config.paths.backend.root)
+        ) {
+          continue;
         }
+
+        const mv = filterTargetList(scanBackendModule(modulesDir, modName, depth, scripeRoot), "backend");
         const dedupedMv: Violation[] = [];
         pushDeduped(dedupedMv, mv);
         allViolations.push(...dedupedMv);
@@ -399,14 +492,14 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         });
       }
 
-      let beNaming = scanBackendNamingGovernance(config.paths.backend.root, {
-        includeModules: false,
-        modules: opts.module,
-        exclude: opts.exclude,
-      });
-      if (rulesFilter) {
-        beNaming = beNaming.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-      }
+      const beNaming = filterTargetList(
+        scanBackendNamingGovernance(config.paths.backend.root, {
+          includeModules: false,
+          modules: opts.module,
+          exclude: opts.exclude,
+        }),
+        "backend"
+      );
       const beExtra: Violation[] = [];
       pushDeduped(beExtra, beNaming);
       const coreInfraDir = join(config.paths.backend.coreDir, "Core.Infrastructure");
@@ -414,10 +507,10 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         (!opts.module?.length || opts.module.some(m => m.toLowerCase() === "core")) &&
         !opts.exclude?.some(e => e.toLowerCase() === "core");
       if (depth !== "quick" && includeCore && existsSync(coreInfraDir)) {
-        let coreBe043 = scanBackendMigrationAndConfigParity(coreInfraDir, "Core");
-        if (rulesFilter) {
-          coreBe043 = coreBe043.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-        }
+        const coreBe043 = filterTargetList(
+          scanBackendMigrationAndConfigParity(coreInfraDir, "Core"),
+          "backend"
+        );
         pushDeduped(beExtra, coreBe043);
       }
       if (depth !== "quick") {
@@ -434,9 +527,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
             return !opts.exclude!.some(e => (relFile + " " + v.module).toLowerCase().includes(e.toLowerCase()));
           });
         }
-        if (rulesFilter) {
-          beSec = beSec.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-        }
+        beSec = filterTargetList(beSec, "backend");
         pushDeduped(beExtra, beSec);
       }
       allViolations.push(...beExtra);
@@ -444,12 +535,12 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     }
 
     // ── Mobile Scan (SCRIPE-Coach-App) ──
-    if (target === "all" || target === "mobile") {
+    if (
+      (target === "all" || target === "mobile") &&
+      (!isChangedScoped || (changedByTarget.mobile?.length ?? 0) > 0)
+    ) {
       if (existsSync(config.paths.mobile.root)) {
-        let mobViolations = scanMobileApp(config.paths.mobile.root);
-        if (rulesFilter) {
-          mobViolations = mobViolations.filter(v => rulesFilter.includes(v.rule.split(":")[0]));
-        }
+        const mobViolations = filterTargetList(scanMobileApp(config.paths.mobile.root), "mobile");
         allViolations.push(...mobViolations);
         if (mobViolations.length > 0 || target === "mobile") {
           const ms = calculateScore(mobViolations);

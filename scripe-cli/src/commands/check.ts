@@ -9,7 +9,7 @@ import { loadConfig } from "../config/scripe-config.js";
 import { tryRun, tryRunFile } from "../utils/runner.js";
 import { log } from "../utils/logger.js";
 import { getActiveTheme, createStepTree } from "../ui/index.js";
-import { join } from "path";
+import { join, resolve } from "path";
 import { existsSync, rmSync } from "fs";
 import { isDockerRunning, checkBackendCoverage } from "../utils/coverage-checker.js";
 import {
@@ -24,17 +24,44 @@ import { checkPendingModelChanges } from "./db.js";
 import { runDbSeed } from "./db-lifecycle.js";
 import { resolveBackendTestFilter } from "./run-tests.js";
 import {
+  type FrontendScanContext,
+  buildFrontendRouteOwnershipMap,
   discoverBackendModules,
+  discoverFrontendModules,
   scanBackendMigrationAndConfigParity,
   scanBackendNamingGovernance,
+  scanFrontendFeature,
+  scanFrontendNamingGovernance,
+  scanFrontendTailwindContrast,
   type Violation,
 } from "./arch-check-scanner.js";
 import {
+  filterViolationsByChangedFiles,
   scanBackendModularMonolithBoundaries,
   scanBackendSecurityGates,
+  scanFrontendSecurityGates,
 } from "./arch-check-security-rules.js";
 
 export const CHECK_ARCH_RULES = ["BE-008", "BE-036", "BE-043", "BE-044", "BE-045", "BE-050", "BE-051"] as const;
+
+export const CHECK_FRONTEND_ARCH_RULES = [
+  "FE-012",
+  "FE-018",
+  "FE-034",
+  "FE-035",
+  "FE-036",
+  "FE-037",
+  "FE-038",
+  "FE-039",
+  "FE-040",
+  "FE-041",
+  "FE-042",
+  "FE-043",
+  "FE-044",
+  "FE-045",
+  "FE-046",
+  "FE-047",
+] as const;
 
 export interface BackendArchGateResult {
   ok: boolean;
@@ -42,9 +69,16 @@ export interface BackendArchGateResult {
   violations: Violation[];
 }
 
+export interface FrontendArchGateResult {
+  ok: boolean;
+  criticalCount: number;
+  warningCount: number;
+  violations: Violation[];
+}
+
 /**
  * Executes the mandatory static backend architecture & RLS security gates
- * (`BE-036`, `BE-043`, `BE-044`, `BE-045`) as part of `scripe check`.
+ * (`BE-008`, `BE-036`, `BE-043`, `BE-044`, `BE-045`, `BE-050`, `BE-051`) as part of `scripe check`.
  */
 export function runBackendArchSecurityGate(
   backendRoot: string,
@@ -102,6 +136,89 @@ export function runBackendArchSecurityGate(
     ok: criticalCount === 0,
     criticalCount,
     violations,
+  };
+}
+
+/**
+ * Executes the static frontend architecture, boundary, Tailwind v4, security, and
+ * modernization gates (`FE-012`, `FE-018`, `FE-034`–`FE-047`) as part of `scripe check`.
+ */
+export function runFrontendArchSecurityGate(
+  frontendRoot: string,
+  rules: readonly string[] = CHECK_FRONTEND_ARCH_RULES,
+  changedFiles?: readonly string[]
+): FrontendArchGateResult {
+  if (!existsSync(frontendRoot) || (changedFiles !== undefined && changedFiles.length === 0)) {
+    return { ok: true, criticalCount: 0, warningCount: 0, violations: [] };
+  }
+
+  const ruleSet = new Set(rules);
+  const collected: Violation[] = [];
+  const seen = new Set<string>();
+  const pushRuleFiltered = (items: Violation[]) => {
+    for (const v of items) {
+      if (!ruleSet.has(v.rule.split(":")[0])) continue;
+      const normFile = v.file ? resolve(v.file).replace(/\\/g, "/").toLowerCase() : "";
+      const key = `${v.rule}|${normFile}|${v.line ?? 0}|${v.actual ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      collected.push(v);
+    }
+  };
+
+  if (ruleSet.has("FE-012") || ruleSet.has("FE-018")) {
+    const feModules = discoverFrontendModules(frontendRoot);
+    const feContext: FrontendScanContext = {
+      routeOwnershipMap: buildFrontendRouteOwnershipMap(frontendRoot, feModules),
+    };
+    for (const mod of feModules) {
+      for (const feat of mod.features) {
+        pushRuleFiltered(
+          scanFrontendFeature(feat.srcPath, feat.name, mod.module, "deep", feat.moduleRoot, feContext)
+        );
+      }
+    }
+  }
+
+  if (ruleSet.has("FE-034")) {
+    pushRuleFiltered(scanFrontendNamingGovernance(frontendRoot, { includeModuleSrc: false }));
+  }
+
+  if (ruleSet.has("FE-037")) {
+    pushRuleFiltered(scanFrontendTailwindContrast(frontendRoot, { includeModuleSrc: true }));
+  }
+
+  const needsSecurityGates = [
+    "FE-035",
+    "FE-036",
+    "FE-038",
+    "FE-039",
+    "FE-040",
+    "FE-041",
+    "FE-042",
+    "FE-043",
+    "FE-044",
+    "FE-045",
+    "FE-046",
+    "FE-047",
+  ].some((r) => ruleSet.has(r));
+
+  if (needsSecurityGates) {
+    pushRuleFiltered(scanFrontendSecurityGates(frontendRoot));
+  }
+
+  const finalViolations =
+    changedFiles !== undefined
+      ? filterViolationsByChangedFiles(collected, changedFiles, frontendRoot)
+      : collected;
+  const criticalCount = finalViolations.filter((v) => v.severity === "critical").length;
+  const warningCount = finalViolations.filter((v) => v.severity === "warning").length;
+
+  return {
+    ok: criticalCount === 0,
+    criticalCount,
+    warningCount,
+    violations: finalViolations,
   };
 }
 
@@ -352,7 +469,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     }
   }
 
-  // Step 5b: Static Backend Architecture & RLS Security Gates (BE-036, BE-043, BE-044, BE-045)
+  // Step 5b: Static Backend Architecture & RLS Security Gates (BE-008, BE-036, BE-043, BE-044, BE-045, BE-050, BE-051)
   {
     const s = Date.now();
     const archGate = runBackendArchSecurityGate(config.paths.backend.root, CHECK_ARCH_RULES);
@@ -373,6 +490,38 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     stepTree.addStep(
       `Architecture & RLS Security Gates (${CHECK_ARCH_RULES.join(", ")})`,
       archGate.ok ? "success" : "error",
+      `${(dur / 1000).toFixed(1)}s`
+    );
+  }
+
+  // Step 5c: Static Frontend Architecture, Security & Modernization Gates (FE-012..FE-047)
+  {
+    const s = Date.now();
+    const feChanged = isScoped
+      ? resolveChangedFiles({ cwd: config.paths.frontend.root, base: opts?.base }).files
+      : undefined;
+    const feGate = runFrontendArchSecurityGate(
+      config.paths.frontend.root,
+      CHECK_FRONTEND_ARCH_RULES,
+      feChanged
+    );
+    const dur = Date.now() - s;
+    const summarySnippet = feGate.violations
+      .filter((v) => v.severity === "critical")
+      .slice(0, 5)
+      .map((v) => `[${v.rule.split(":")[0]}] ${v.message}${v.file ? ` (${v.file}${v.line ? `:${v.line}` : ""})` : ""}`)
+      .join("\n");
+    results.push({
+      name: "FrontendArchCheck",
+      ok: feGate.ok,
+      duration: dur,
+      error: feGate.ok
+        ? undefined
+        : `${feGate.criticalCount} critical violation(s) in ${CHECK_FRONTEND_ARCH_RULES.join(", ")}:\n${summarySnippet}`,
+    });
+    stepTree.addStep(
+      `Frontend Architecture & Security Gates (${CHECK_FRONTEND_ARCH_RULES.length} rules${feGate.warningCount > 0 ? `, ${feGate.warningCount} warn` : ""})`,
+      feGate.ok ? (feGate.warningCount > 0 ? "warn" : "success") : "error",
       `${(dur / 1000).toFixed(1)}s`
     );
   }
@@ -452,7 +601,9 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
           ? `Run 'scripe format backend --changed${opts?.base ? ` --base ${opts.base}` : ""}' to auto-format PR files.`
           : f.name === "ArchCheck"
             ? `Run 'scripe arch-check --target backend --rules ${CHECK_ARCH_RULES.join(",")}' to inspect and resolve violations.`
-            : `Run 'scripe ${f.name.toLowerCase()}' individually to inspect and resolve violations.`;
+            : f.name === "FrontendArchCheck"
+              ? `Run 'scripe arch-check --target frontend --rules ${CHECK_FRONTEND_ARCH_RULES.join(",")}' to inspect and resolve violations.`
+              : `Run 'scripe ${f.name.toLowerCase()}' individually to inspect and resolve violations.`;
       log.diagnostic({
         title: `Gate Failure in [${f.name}]`,
         offense: f.error || "Stage returned non-zero exit code",
