@@ -187,6 +187,7 @@ describe("git-changed-files utility", () => {
       });
       expect(resolved.baseRef).toBe("UNBORN");
       expect(resolved.files).toEqual(["src/a.ts", "src/b.tsx"]);
+      expect(resolveBaseRef(repo, undefined, { allowHeadFallback: false })).toBe("UNBORN");
     });
 
     it("throws clear diagnostics on missing explicit --base ref or non-git directory", () => {
@@ -200,6 +201,19 @@ describe("git-changed-files utility", () => {
       const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), "scripe-nongit-"));
       tempDirs.push(nonGit);
       expect(() => resolveBaseRef(nonGit)).toThrow(/not a git repository/);
+
+      const topicRepo = createTempGitRepo("topic-only");
+      writeRel(topicRepo, "src/topic.ts", "export const topic = 1;\n");
+      runGit(topicRepo, ["add", "."]);
+      runGit(topicRepo, ["commit", "-m", "topic init"]);
+      expect(resolveBaseRef(topicRepo)).toBe("HEAD");
+      expect(() => resolveBaseRef(topicRepo, undefined, { allowHeadFallback: false })).toThrow(
+        /HEAD fallback is disabled/
+      );
+      expect(() => resolveChangedFiles({ cwd: topicRepo, allowHeadFallback: false })).toThrow(
+        /HEAD fallback is disabled/
+      );
+      expect(resolveBaseRef(topicRepo, "HEAD", { allowHeadFallback: false })).toBe("HEAD");
     });
 
     it("supports includeDeleted for boundary deletion checks and resolves nested scan roots under a shared parent git repo", () => {

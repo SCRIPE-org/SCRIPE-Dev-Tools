@@ -13,11 +13,15 @@ import { extname, join } from "node:path";
 export const CSHARPIER_EXTENSIONS = [".cs", ".csx", ".csproj", ".props", ".targets"] as const;
 export const OXLINT_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"] as const;
 export const DART_EXTENSIONS = [".dart"] as const;
-export const DEFAULT_BASE_REF_CANDIDATES = [
+export const BRANCH_BASE_REF_CANDIDATES = [
   "origin/development",
   "development",
   "origin/main",
   "main",
+] as const;
+
+export const DEFAULT_BASE_REF_CANDIDATES = [
+  ...BRANCH_BASE_REF_CANDIDATES,
   "HEAD",
 ] as const;
 
@@ -122,7 +126,11 @@ function tryRevParseVerify(cwd: string, ref: string): boolean {
  * Verify that `cwd` is a git work tree and resolve either the validated
  * `explicitBase` or the first available default base ref (`origin/development`, etc.).
  */
-export function resolveBaseRef(cwd: string, explicitBase?: string): string {
+export function resolveBaseRef(
+  cwd: string,
+  explicitBase?: string,
+  opts?: { allowHeadFallback?: boolean }
+): string {
   try {
     const inside = runGit(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
     if (inside !== "true") {
@@ -142,13 +150,23 @@ export function resolveBaseRef(cwd: string, explicitBase?: string): string {
     return safeRef;
   }
 
-  for (const candidate of DEFAULT_BASE_REF_CANDIDATES) {
+  for (const candidate of BRANCH_BASE_REF_CANDIDATES) {
     if (tryRevParseVerify(cwd, candidate)) {
       return candidate;
     }
   }
 
-  return "UNBORN";
+  if (!tryRevParseVerify(cwd, "HEAD")) {
+    return "UNBORN";
+  }
+
+  if (opts?.allowHeadFallback === false) {
+    throw new Error(
+      `Cannot resolve a default base branch in "${cwd}" (none of ${BRANCH_BASE_REF_CANDIDATES.join(", ")} exist, and silent HEAD fallback is disabled for architecture scoping). Pass --base <ref> (e.g. --base main or --base HEAD for uncommitted-only checks).`
+    );
+  }
+
+  return "HEAD";
 }
 
 function collectGitNulPaths(cwd: string, args: string[]): string[] {
@@ -178,8 +196,11 @@ export function resolveChangedFiles(opts: {
   base?: string;
   extensions?: readonly string[];
   includeDeleted?: boolean;
+  allowHeadFallback?: boolean;
 }): { baseRef: string; files: string[] } {
-  const baseRef = resolveBaseRef(opts.cwd, opts.base);
+  const baseRef = resolveBaseRef(opts.cwd, opts.base, {
+    allowHeadFallback: opts.allowHeadFallback,
+  });
   const candidates = new Set<string>();
   const diffFilter = opts.includeDeleted ? "--diff-filter=ACMRDT" : "--diff-filter=ACMRT";
   const renameFlags = opts.includeDeleted ? ["--no-renames"] : [];
