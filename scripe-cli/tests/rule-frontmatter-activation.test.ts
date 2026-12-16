@@ -103,10 +103,9 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
 
     // Keep bundled standalone fallback rules/ in exact parity with .agents/rules/
     const bundledRulesDir = candidateDirs[1];
-    if (existsSync(bundledRulesDir)) {
-      const bundledFiles = readdirSync(bundledRulesDir).filter((f) => f.endsWith(".md")).sort();
-      expect(bundledFiles).toEqual([...ruleFiles].sort());
-    }
+    expect(existsSync(bundledRulesDir)).toBe(true);
+    const bundledFiles = readdirSync(bundledRulesDir).filter((f) => f.endsWith(".md")).sort();
+    expect(bundledFiles).toEqual([...expectedRules].sort());
   });
 
   it("guarantees no rule file contains a UTF-8 BOM", () => {
