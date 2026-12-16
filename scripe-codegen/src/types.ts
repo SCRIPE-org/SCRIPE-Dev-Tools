@@ -171,6 +171,17 @@ export type RateLimitPolicy =
   | "Login"
   | "webhook";
 
+export const SUPPORTED_ROW_FILTERS = [
+  "None",
+  "TenantOnly",
+  "OwnerOnly",
+  "Department",
+  "DepartmentScoped",
+  "TenantAndOwner",
+] as const;
+
+export type RowFilterScope = (typeof SUPPORTED_ROW_FILTERS)[number];
+
 export interface SecuritySpec {
   rbac?: Record<string, string[]>;
   defaultRoleGrants?: Record<string, string[]>;
@@ -178,7 +189,7 @@ export interface SecuritySpec {
   distributedLock?: boolean;
   idempotent?: boolean;
   adminOnly?: boolean;
-  rowFilter?: "None" | "TenantOnly" | "OwnerOnly" | "Department" | "DepartmentScoped" | "TenantAndOwner";
+  rowFilter?: RowFilterScope;
 }
 
 export interface GdprRetentionSpec {

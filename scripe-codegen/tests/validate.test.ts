@@ -741,6 +741,25 @@ describe("validateBlueprint", () => {
       expect(zodSchemaFile.content).not.toContain("z.record(z.unknown())");
     }
   });
+
+  it("rejects invalid security.rowFilter even when calling renderFeature directly with a valid lookup", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "Sales" },
+      entities: [
+        {
+          name: "Lead",
+          properties: [{ name: "Name", type: "string", required: true }],
+          lookup: { enabled: true, displayField: "Name", searchFields: ["Name"] },
+          security: { rowFilter: "CompanyOnly" as unknown as "TenantOnly" },
+        },
+      ],
+    };
+
+    const diagnostics = validateBlueprint(bp);
+    expect(diagnostics.some((d) => d.severity === "error")).toBe(true);
+    expect(() => renderFeature(bp, "Lead")).toThrow(/unsupported security\.rowFilter/i);
+  });
 });
 
 
