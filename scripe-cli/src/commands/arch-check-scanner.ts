@@ -6,7 +6,7 @@
  * Exported and consumed by arch-check.ts.
  */
 
-import { existsSync, readdirSync, statSync, readFileSync, realpathSync } from "fs";
+import { type Dirent, existsSync, readdirSync, statSync, readFileSync, realpathSync } from "fs";
 import { join, resolve, basename, dirname, relative, sep } from "path";
 
 /**
@@ -91,6 +91,7 @@ export interface FrontendScanContext {
     string,
     Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
   >;
+  skipRouteOwnership?: boolean;
 }
 
 // ── Score Calculation ─────────────────────────────────────────────
@@ -131,203 +132,203 @@ const TS_REGEX_PRECEDING_KEYWORDS = new Set([
   "delete", "await", "yield", "new", "else", "do",
 ]);
 
-/**
- * Strips TypeScript single-line and multi-line comments while preserving
- * string/template literals and all newline characters so 1-indexed lines stay exact.
- */
-export function stripTsComments(source: string): string {
-  let out = "";
-  let i = 0;
-  const len = source.length;
-  while (i < len) {
-    const ch = source[i];
-    const next = i + 1 < len ? source[i + 1] : "";
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch;
-      out += source[i++];
-      while (i < len) {
-        if (source[i] === "\\" && i + 1 < len) {
-          out += source[i] + source[i + 1];
-          i += 2;
-          continue;
-        }
-        if (source[i] === quote) {
-          out += source[i++];
-          break;
-        }
-        out += source[i++];
-      }
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      while (i < len && source[i] !== "\n") {
-        out += " ";
-        i++;
-      }
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      out += "  ";
-      i += 2;
-      while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
-        out += source[i] === "\n" ? "\n" : " ";
-        i++;
-      }
-      if (i < len) {
-        out += "  ";
-        i += 2;
-      }
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
-}
+type TsLexMode = "strip-comments" | "strip-comments-and-strings" | "collect-comment-lines";
 
-/**
- * Strips TypeScript comments, string/template literal contents, and regex
- * literals while preserving newlines and outer quotes/backticks.
- */
-export function stripTypeScriptCommentsAndStrings(source: string): string {
-  let out = "";
+function scanTypeScriptCommentsAndLiterals(
+  source: string,
+  mode: TsLexMode
+): { stripped: string; commentLines: string[] } {
+  const collectComments = mode === "collect-comment-lines";
+  const blankStrings = mode === "strip-comments-and-strings";
+  const lineCount = collectComments ? source.split(/\r?\n/).length : 0;
+  const commentLines: string[] = collectComments ? Array.from({ length: lineCount }, () => "") : [];
+  const outParts: string[] = [];
+  let chunkStart = 0;
+
   let i = 0;
   const len = source.length;
+  let lineIdx = 0;
   let canBeRegex = true;
+  let prevWasOperand = false;
+  let lastSignificantChar = "";
   const templateBraceStack: number[] = [];
   let braceDepth = 0;
 
+  const appendCommentLine = (idx: number, text: string) => {
+    if (idx < 0 || idx >= commentLines.length) return;
+    commentLines[idx] = commentLines[idx] ? `${commentLines[idx]} ${text}` : text;
+  };
+
+  const emitRawSlice = (end: number) => {
+    if (!collectComments && end > chunkStart) {
+      outParts.push(source.slice(chunkStart, end));
+    }
+    chunkStart = end;
+  };
+
+  const emitBlanked = (start: number, end: number) => {
+    if (collectComments) return;
+    emitRawSlice(start);
+    let masked = "";
+    for (let k = start; k < end; k++) {
+      masked += source[k] === "\n" ? "\n" : " ";
+    }
+    outParts.push(masked);
+    chunkStart = end;
+  };
+
+  const scanTemplateBody = () => {
+    while (i < len) {
+      if (source[i] === "\\" && i + 1 < len) {
+        if (source[i + 1] === "\r" && source[i + 2] === "\n") {
+          lineIdx++;
+          i += 3;
+          continue;
+        }
+        if (source[i + 1] === "\n") lineIdx++;
+        i += 2;
+        continue;
+      }
+      if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
+        if (blankStrings) {
+          emitBlanked(chunkStart, i);
+        }
+        i += 2;
+        braceDepth++;
+        templateBraceStack.push(braceDepth);
+        canBeRegex = true;
+        prevWasOperand = false;
+        lastSignificantChar = "{";
+        break;
+      }
+      if (source[i] === "`") {
+        if (blankStrings) {
+          emitBlanked(chunkStart, i);
+        }
+        i++;
+        canBeRegex = false;
+        prevWasOperand = true;
+        lastSignificantChar = "`";
+        break;
+      }
+      if (source[i] === "\n") lineIdx++;
+      i++;
+    }
+    if (blankStrings && i > chunkStart) {
+      emitBlanked(chunkStart, i);
+    }
+  };
+
   while (i < len) {
     const ch = source[i];
     const next = i + 1 < len ? source[i + 1] : "";
 
-    // Resume template literal when closing `${ ... }`
-    if (ch === "}" && templateBraceStack.length > 0 && braceDepth === templateBraceStack[templateBraceStack.length - 1]) {
+    if (
+      ch === "}" &&
+      templateBraceStack.length > 0 &&
+      braceDepth === templateBraceStack[templateBraceStack.length - 1]
+    ) {
       templateBraceStack.pop();
       braceDepth--;
-      out += "}";
       i++;
-      while (i < len) {
-        if (source[i] === "\\" && i + 1 < len) {
-          out += source[i + 1] === "\n" ? " \n" : "  ";
-          i += 2;
-          continue;
-        }
-        if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
-          out += "${";
-          i += 2;
-          braceDepth++;
-          templateBraceStack.push(braceDepth);
-          canBeRegex = true;
-          break;
-        }
-        if (source[i] === "`") {
-          out += "`";
-          i++;
-          canBeRegex = false;
-          break;
-        }
-        out += source[i] === "\n" ? "\n" : " ";
-        i++;
+      if (blankStrings) {
+        emitRawSlice(i);
+      }
+      scanTemplateBody();
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      const start = i;
+      while (i < len && source[i] !== "\n") i++;
+      if (collectComments) {
+        const endNoCr = i > start && source[i - 1] === "\r" ? i - 1 : i;
+        appendCommentLine(lineIdx, source.slice(start, endNoCr));
+      } else {
+        emitBlanked(start, i);
       }
       continue;
     }
 
-    // Comments
-    if (ch === "/" && next === "/") {
-      while (i < len && source[i] !== "\n") {
-        out += " ";
-        i++;
-      }
-      continue;
-    }
     if (ch === "/" && next === "*") {
-      out += "  ";
+      const startLine = lineIdx;
+      const start = i;
       i += 2;
       while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
-        out += source[i] === "\n" ? "\n" : " ";
+        if (source[i] === "\n") lineIdx++;
         i++;
       }
-      if (i < len) {
-        out += "  ";
-        i += 2;
+      if (i < len) i += 2;
+      if (collectComments) {
+        const parts = source.slice(start, i).split(/\r?\n/);
+        for (let off = 0; off < parts.length; off++) {
+          const normalized = off === 0 ? parts[off] : `/* ${parts[off].replace(/^\s*\*+\s?/, "")}`;
+          appendCommentLine(startLine + off, normalized);
+        }
+      } else {
+        emitBlanked(start, i);
       }
       continue;
     }
 
-    // Single or double-quoted strings
     if (ch === "'" || ch === '"') {
       const quote = ch;
-      out += quote;
       i++;
+      if (blankStrings) {
+        emitRawSlice(i);
+      }
+      const contentStart = i;
+      let closedCleanly = false;
       while (i < len) {
         if (source[i] === "\\" && i + 1 < len) {
-          out += source[i + 1] === "\n" ? " \n" : "  ";
+          if (source[i + 1] === "\n") lineIdx++;
           i += 2;
           continue;
         }
         if (source[i] === quote) {
-          out += quote;
+          closedCleanly = true;
+          if (blankStrings) emitBlanked(contentStart, i);
           i++;
           break;
         }
         if (source[i] === "\n") {
-          out += "\n";
+          if (blankStrings) emitBlanked(contentStart, i);
+          lineIdx++;
           i++;
           break;
         }
-        out += " ";
         i++;
+      }
+      if (!closedCleanly && i === len && blankStrings) {
+        emitBlanked(contentStart, i);
       }
       canBeRegex = false;
+      prevWasOperand = true;
+      lastSignificantChar = quote;
       continue;
     }
 
-    // Template literals
     if (ch === "`") {
-      out += "`";
       i++;
-      while (i < len) {
-        if (source[i] === "\\" && i + 1 < len) {
-          out += source[i + 1] === "\n" ? " \n" : "  ";
-          i += 2;
-          continue;
-        }
-        if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
-          out += "${";
-          i += 2;
-          braceDepth++;
-          templateBraceStack.push(braceDepth);
-          canBeRegex = true;
-          break;
-        }
-        if (source[i] === "`") {
-          out += "`";
-          i++;
-          canBeRegex = false;
-          break;
-        }
-        out += source[i] === "\n" ? "\n" : " ";
-        i++;
+      if (blankStrings) {
+        emitRawSlice(i);
       }
+      scanTemplateBody();
       continue;
     }
 
-    // Regex literals
-    if (ch === "/" && canBeRegex) {
+    if (ch === "/" && canBeRegex && !(lastSignificantChar === "}" && next === ">")) {
       let j = i + 1;
       let inClass = false;
       let closed = false;
-      while (j < len && source[j] !== "\n") {
-        if (source[j] === "\\" && j + 1 < len && source[j + 1] !== "\n") {
+      while (j < len && source[j] !== "\n" && source[j] !== "\r") {
+        if (source[j] === "\\" && j + 1 < len && source[j + 1] !== "\n" && source[j + 1] !== "\r") {
           j += 2;
           continue;
         }
-        if (source[j] === "[") {
-          inClass = true;
-        } else if (source[j] === "]" && inClass) {
-          inClass = false;
-        } else if (source[j] === "/" && !inClass) {
+        if (source[j] === "[") inClass = true;
+        else if (source[j] === "]" && inClass) inClass = false;
+        else if (source[j] === "/" && !inClass) {
           j++;
           while (j < len && /[a-zA-Z]/.test(source[j])) j++;
           closed = true;
@@ -336,17 +337,23 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
         j++;
       }
       if (closed) {
-        for (let k = i; k < j; k++) {
-          out += source[k] === "\n" ? "\n" : " ";
+        if (blankStrings) {
+          emitBlanked(i, j);
         }
         i = j;
         canBeRegex = false;
+        prevWasOperand = true;
+        lastSignificantChar = "/";
         continue;
       }
     }
 
+    if (ch === "\n") {
+      lineIdx++;
+      i++;
+      continue;
+    }
     if (/\s/.test(ch)) {
-      out += ch;
       i++;
       continue;
     }
@@ -355,18 +362,20 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
       let j = i + 1;
       while (j < len && /[a-zA-Z0-9_$]/.test(source[j])) j++;
       const word = source.slice(i, j);
-      out += word;
       i = j;
       canBeRegex = TS_REGEX_PRECEDING_KEYWORDS.has(word);
+      prevWasOperand = !canBeRegex;
+      lastSignificantChar = word[word.length - 1];
       continue;
     }
 
     if (/[0-9]/.test(ch)) {
       let j = i + 1;
       while (j < len && /[0-9a-fA-FxXbBoO_.]/.test(source[j])) j++;
-      out += source.slice(i, j);
+      lastSignificantChar = source[j - 1];
       i = j;
       canBeRegex = false;
+      prevWasOperand = true;
       continue;
     }
 
@@ -375,19 +384,49 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
 
     if (ch === ")" || ch === "]") {
       canBeRegex = false;
+      prevWasOperand = true;
+    } else if (ch === "!" && next !== "=") {
+      canBeRegex = !prevWasOperand;
     } else if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
-      out += ch + next;
+      lastSignificantChar = next;
       i += 2;
       canBeRegex = false;
       continue;
     } else {
       canBeRegex = true;
+      prevWasOperand = false;
     }
 
-    out += ch;
+    lastSignificantChar = ch;
     i++;
   }
-  return out;
+
+  if (!collectComments) {
+    emitRawSlice(len);
+  }
+  return {
+    stripped: collectComments ? "" : outParts.length === 1 ? outParts[0] : outParts.join(""),
+    commentLines,
+  };
+}
+
+/**
+ * Strips TypeScript single-line and multi-line comments while preserving
+ * string/template literals (including nested `${...}`) and exact line numbers.
+ */
+export function stripTsComments(source: string): string {
+  if (!source.includes("//") && !source.includes("/*")) {
+    return source;
+  }
+  return scanTypeScriptCommentsAndLiterals(source, "strip-comments").stripped;
+}
+
+/**
+ * Strips TypeScript comments, string/template literal contents, and regex
+ * literals while preserving newlines and outer quotes/backticks.
+ */
+export function stripTypeScriptCommentsAndStrings(source: string): string {
+  return scanTypeScriptCommentsAndLiterals(source, "strip-comments-and-strings").stripped;
 }
 
 /**
@@ -424,97 +463,11 @@ const ARCH_EXCEPTION_MARKER_RE = /(?:\/\/|\/\*)\s*@?arch-exception\b(.*)$/i;
 const ARCH_EXCEPTION_RULE_TOKEN_RE = /\b([A-Z]{2}-\d+)\b/g;
 const ARCH_EXCEPTION_INDEX_CACHE = new Map<string, ArchExceptionLineRecord[]>();
 
-function blankStringsKeepComments(source: string): string {
-  if (!source.includes('"') && !source.includes("'") && !source.includes("`")) {
-    return source;
-  }
-  const parts: string[] = [];
-  let chunkStart = 0;
-  let i = 0;
-  const len = source.length;
-
-  const isRegexStart = (idx: number): boolean => {
-    let j = idx - 1;
-    while (j >= 0 && (source[j] === " " || source[j] === "\t" || source[j] === "\r")) j--;
-    if (j < 0) return true;
-    const prev = source[j];
-    if ("=([,:;!&|?{}\n".includes(prev)) return true;
-    if (/[A-Za-z_$]/.test(prev)) {
-      let k = j;
-      while (k > 0 && /[A-Za-z0-9_$]/.test(source[k - 1])) k--;
-      return TS_REGEX_PRECEDING_KEYWORDS.has(source.slice(k, j + 1));
-    }
-    return false;
-  };
-
-  while (i < len) {
-    const ch = source[i];
-    const next = i + 1 < len ? source[i + 1] : "";
-
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < len && source[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i++;
-      if (i < len) i += 2;
-      continue;
-    }
-    if (ch === "/" && isRegexStart(i)) {
-      i++;
-      let inClass = false;
-      while (i < len && source[i] !== "\n") {
-        if (source[i] === "\\" && i + 1 < len) {
-          i += 2;
-          continue;
-        }
-        if (source[i] === "[") inClass = true;
-        else if (source[i] === "]") inClass = false;
-        else if (source[i] === "/" && !inClass) {
-          i++;
-          break;
-        }
-        i++;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      parts.push(source.slice(chunkStart, i + 1));
-      const quote = ch;
-      i++;
-      while (i < len) {
-        if (source[i] === "\\" && i + 1 < len) {
-          parts.push(" ", source[i + 1] === "\n" ? "\n" : " ");
-          i += 2;
-          continue;
-        }
-        if (source[i] === quote) {
-          parts.push(quote);
-          i++;
-          break;
-        }
-        parts.push(source[i] === "\n" ? "\n" : " ");
-        i++;
-      }
-      chunkStart = i;
-      continue;
-    }
-    i++;
-  }
-
-  if (chunkStart === 0) return source;
-  parts.push(source.slice(chunkStart));
-  return parts.join("");
-}
-
 function getArchExceptionIndex(rawContent: string): ArchExceptionLineRecord[] {
   const cached = ARCH_EXCEPTION_INDEX_CACHE.get(rawContent);
   if (cached) return cached;
 
-  const commentOnlySource = blankStringsKeepComments(rawContent);
-  const lines = commentOnlySource.split(/\r?\n/);
+  const lines = scanTypeScriptCommentsAndLiterals(rawContent, "collect-comment-lines").commentLines;
   const records: ArchExceptionLineRecord[] = new Array(lines.length);
   for (let i = 0; i < lines.length; i++) {
     const m = ARCH_EXCEPTION_MARKER_RE.exec(lines[i]);
@@ -673,7 +626,7 @@ export function buildFrontendRouteOwnershipMap(
     Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
   >();
   const appDir = join(frontendRoot, "src", "app");
-  if (!existsSync(appDir)) return ownershipMap;
+  if (!existsSync(appDir) || !isPathWithinRoot(appDir, frontendRoot)) return ownershipMap;
 
   const modules = discoveredModules ?? discoverFrontendModules(frontendRoot);
   const featureRoots: Array<{ key: string; module: string; feature: string; root: string }> = [];
@@ -692,10 +645,27 @@ export function buildFrontendRouteOwnershipMap(
   const aliases = loadFrontendPathAliases(frontendRoot);
   const pageFiles: string[] = [];
   const walkPages = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!isPathWithinRoot(dir, frontendRoot)) return;
+    let entries: Dirent[] = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) walkPages(full);
-      else if (entry.name === "page.tsx") pageFiles.push(full);
+      let isDir = entry.isDirectory();
+      if (!isDir && entry.isSymbolicLink()) {
+        try {
+          isDir = statSync(full).isDirectory();
+        } catch {
+          continue;
+        }
+      }
+      if (isDir) walkPages(full);
+      else if (entry.name === "page.tsx" && isPathWithinRoot(full, frontendRoot)) {
+        pageFiles.push(full);
+      }
     }
   };
   walkPages(appDir);
@@ -706,9 +676,16 @@ export function buildFrontendRouteOwnershipMap(
   >();
 
   for (const pagePath of pageFiles) {
+    if (!isPathWithinRoot(pagePath, frontendRoot)) continue;
     const rel = pagePath.slice(appDir.length + 1).replace(/\\/g, "/");
     const route = normalizeAppBaseRoute(rel);
-    const content = stripTsComments(readFileSync(pagePath, "utf-8"));
+    let rawPage: string;
+    try {
+      rawPage = readFileSync(pagePath, "utf-8");
+    } catch {
+      continue;
+    }
+    const content = stripTsComments(rawPage);
     const importRegex = /(?:from\s+|import\s*\(\s*)["'](@modules\/[^"']+|@\/modules\/[^"']+)["']/g;
     let m: RegExpExecArray | null;
     while ((m = importRegex.exec(content)) !== null) {
@@ -804,9 +781,24 @@ function extractPersistOptionsSlice(stripped: string, persistCallIdx: number): s
 export function discoverFrontendModules(frontendRoot: string): Array<{ module: string; features: Array<{ name: string; srcPath: string; moduleRoot: string }> }> {
   const results: Array<{ module: string; features: Array<{ name: string; srcPath: string; moduleRoot: string }> }> = [];
   const modulesDir = join(frontendRoot, "src", "modules");
-  if (!existsSync(modulesDir)) return results;
+  if (!existsSync(modulesDir) || !isPathWithinRoot(modulesDir, frontendRoot)) return results;
 
-  for (const category of readdirSync(modulesDir).filter(d => statSync(join(modulesDir, d)).isDirectory())) {
+  const isContainedDir = (p: string): boolean => {
+    try {
+      return existsSync(p) && statSync(p).isDirectory() && isPathWithinRoot(p, frontendRoot);
+    } catch {
+      return false;
+    }
+  };
+  const safeListDir = (p: string): string[] => {
+    try {
+      return readdirSync(p);
+    } catch {
+      return [];
+    }
+  };
+
+  for (const category of safeListDir(modulesDir).filter(d => isContainedDir(join(modulesDir, d)))) {
     // "_template" can appear either as a top-level category (modules/_template)
     // or nested one level in (modules/shared/_template) - skip both. Checking
     // only the outer loop variable here missed the nested case entirely, which
@@ -816,15 +808,15 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
     const catDir = join(modulesDir, category);
     const directSrcDir = join(catDir, "src");
 
-    if (existsSync(directSrcDir) && statSync(directSrcDir).isDirectory()) {
+    if (isContainedDir(directSrcDir)) {
       // Standalone module (e.g. profile, docs)
       results.push({ module: category, features: [{ name: category, srcPath: directSrcDir, moduleRoot: catDir }] });
-    } else if (existsSync(join(catDir, "di.ts"))) {
+    } else if (existsSync(join(catDir, "di.ts")) && isPathWithinRoot(join(catDir, "di.ts"), frontendRoot)) {
       // Direct category module with root di.ts (e.g. venue)
-      const subFeatures = readdirSync(catDir)
-        .filter(d => d !== "_template" && statSync(join(catDir, d)).isDirectory())
+      const subFeatures = safeListDir(catDir)
+        .filter(d => d !== "_template" && isContainedDir(join(catDir, d)))
         .map(name => ({ name, srcPath: join(catDir, name, "src") }))
-        .filter(f => existsSync(f.srcPath) && statSync(f.srcPath).isDirectory());
+        .filter(f => isContainedDir(f.srcPath));
 
       if (subFeatures.length > 0) {
         results.push({
@@ -834,12 +826,12 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
       }
     } else {
       // Category folder or modular setup (e.g. identity, monitoring, catalog)
-      for (const mod of readdirSync(catDir).filter(d => statSync(join(catDir, d)).isDirectory())) {
+      for (const mod of safeListDir(catDir).filter(d => isContainedDir(join(catDir, d)))) {
         if (mod === "_template") continue;
         const modDir = join(catDir, mod);
         const directModSrc = join(modDir, "src");
 
-        if (existsSync(directModSrc) && statSync(directModSrc).isDirectory()) {
+        if (isContainedDir(directModSrc)) {
           // Flat module (e.g. venue/facility -> venue/facility/src)
           results.push({ module: `${category}/${mod}`, features: [{ name: mod, srcPath: directModSrc, moduleRoot: modDir }] });
           continue;
@@ -854,10 +846,10 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
         // convention - "core" is just one subdirectory name among many here,
         // not a special case, so a mod with both a core/ and real sibling
         // features (e.g. shared/auth) no longer hides the siblings.
-        const subFeatures = readdirSync(modDir)
-          .filter(d => d !== "_template" && statSync(join(modDir, d)).isDirectory())
+        const subFeatures = safeListDir(modDir)
+          .filter(d => d !== "_template" && isContainedDir(join(modDir, d)))
           .map(name => ({ name, srcPath: join(modDir, name, "src") }))
-          .filter(f => existsSync(f.srcPath) && statSync(f.srcPath).isDirectory());
+          .filter(f => isContainedDir(f.srcPath));
 
         if (subFeatures.length > 0) {
           results.push({
@@ -883,11 +875,29 @@ export function scanFrontendFeature(
   let idCounter = 0;
   const vid = () => `FE-V${String(++idCounter).padStart(3, "0")}`;
 
-  const checkDir = (sub: string) => existsSync(join(srcPath, sub)) && readdirSync(join(srcPath, sub)).length > 0;
+  const resolvedFeatureRoot = resolveFrontendRootFromSrcPath(srcPath, moduleRootDir);
+  const containmentRoot = existsSync(resolvedFeatureRoot) ? resolvedFeatureRoot : moduleRootDir;
+  if (!isPathWithinRoot(srcPath, containmentRoot)) {
+    return violations;
+  }
+
+  const checkDir = (sub: string) => {
+    const dir = join(srcPath, sub);
+    if (!existsSync(dir) || !isPathWithinRoot(dir, containmentRoot)) return false;
+    try {
+      return readdirSync(dir).length > 0;
+    } catch {
+      return false;
+    }
+  };
   const checkFile = (sub: string, pattern: RegExp) => {
     const dir = join(srcPath, sub);
-    if (!existsSync(dir)) return false;
-    return readdirSync(dir).some(f => pattern.test(f));
+    if (!existsSync(dir) || !isPathWithinRoot(dir, containmentRoot)) return false;
+    try {
+      return readdirSync(dir).some(f => pattern.test(f));
+    } catch {
+      return false;
+    }
   };
 
   const hasDomain = existsSync(join(srcPath, "domain"));
@@ -901,8 +911,8 @@ export function scanFrontendFeature(
   // ── FE-034: Domain-First Naming Governance ──
   const featureBaseDir = resolve(srcPath, "..");
   const namingCandidateFiles = [
-    ...findFilesFiltered(srcPath, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS),
-    ...findFilesFiltered(join(featureBaseDir, "locales"), FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS),
+    ...findFilesFiltered(srcPath, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, containmentRoot),
+    ...findFilesFiltered(join(featureBaseDir, "locales"), FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, containmentRoot),
   ];
   for (const file of namingCandidateFiles) {
     violations.push(...scanFrontendNamingFile(file, featureBaseDir, moduleName, vid, featureName));
@@ -959,12 +969,18 @@ export function scanFrontendFeature(
     const hits: Array<{ file: string; line: number; text: string }> = [];
     const fullDir = join(srcPath, dir);
     if (!existsSync(fullDir)) return hits;
-    const files = findFilesFiltered(fullDir, [".ts", ".tsx"], FRONTEND_SKIP_DIRS).filter(
+    const files = findFilesFiltered(fullDir, [".ts", ".tsx"], FRONTEND_SKIP_DIRS, containmentRoot).filter(
       (f) => !f.includes("__tests__") && !f.includes(".test.") && !f.includes(".spec.")
     );
     const importStmtRe = /(?:^|\n)\s*import\s+(?:type\s+)?[\s\S]*?(?:\bfrom\s+["'][^"']+["']|["'][^"']+["'])\s*;?/g;
     for (const filePath of files) {
-      const raw = readFileSync(filePath, "utf-8");
+      if (!isPathWithinRoot(filePath, containmentRoot)) continue;
+      let raw: string;
+      try {
+        raw = readFileSync(filePath, "utf-8");
+      } catch {
+        continue;
+      }
       const stripped = stripTsComments(raw);
       const rawLines = raw.split(/\r?\n/);
       const matchedLines = new Set<number>();
@@ -1080,11 +1096,17 @@ export function scanFrontendFeature(
     inferredFrontendRoot = resolve(inferredFrontendRoot, "..", "..");
   }
 
-  const frontendFiles = [...findFilesFiltered(srcPath, [".ts", ".tsx"], FRONTEND_SKIP_DIRS)]
+  const frontendFiles = [...findFilesFiltered(srcPath, [".ts", ".tsx"], FRONTEND_SKIP_DIRS, containmentRoot)]
     .filter((f) => !f.includes("__tests__") && !f.includes(".test.") && !f.includes(".spec."));
   const multiLineFromRe = /\bimport\s+(?:type\s+)?[\s\S]*?\bfrom\s+["']([^"']+)["']/g;
   for (const filePath of frontendFiles) {
-    const content = readFileSync(filePath, "utf-8");
+    if (!isPathWithinRoot(filePath, containmentRoot)) continue;
+    let content: string;
+    try {
+      content = readFileSync(filePath, "utf-8");
+    } catch {
+      continue;
+    }
     const stripped = stripTsComments(content);
     const rawLines = content.split(/\r?\n/);
 
@@ -1391,30 +1413,31 @@ export function scanFrontendFeature(
   }
 
   // ── FE-032: Route-to-Submodule 1:1 Ownership ──
-  const resolvedFrontendRoot = resolveFrontendRootFromSrcPath(srcPath, moduleRootDir);
-  const ownershipMap = context?.routeOwnershipMap ?? (existsSync(resolvedFrontendRoot) ? buildFrontendRouteOwnershipMap(resolvedFrontendRoot) : undefined);
-  const routeEntries = ownershipMap?.get(`${moduleName}::${featureName}`);
-  if (routeEntries && routeEntries.length >= 2) {
-    const usesTsconfigAlias = routeEntries.some(e => e.usesAlias);
-    const tsconfigPath = join(resolvedFrontendRoot, "tsconfig.json");
-    violations.push({
-      id: vid(),
-      severity: "warning",
-      module: moduleName,
-      feature: featureName,
-      rule: "FE-032: Route-to-Submodule 1:1 Ownership",
-      message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
-      file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
-      contributingFiles: Array.from(
-        new Set([
-          ...routeEntries.flatMap(e => e.pagePaths),
-          ...(usesTsconfigAlias ? [tsconfigPath] : []),
-        ])
-      ),
-      expected: "1 normalized base route per sub-module",
-      actual: routeEntries.map(e => e.route).sort().join(", "),
-      fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
-    });
+  if (!context?.skipRouteOwnership) {
+    const ownershipMap = context?.routeOwnershipMap ?? (existsSync(resolvedFeatureRoot) ? buildFrontendRouteOwnershipMap(resolvedFeatureRoot) : undefined);
+    const routeEntries = ownershipMap?.get(`${moduleName}::${featureName}`);
+    if (routeEntries && routeEntries.length >= 2) {
+      const usesTsconfigAlias = routeEntries.some(e => e.usesAlias);
+      const tsconfigPath = join(resolvedFeatureRoot, "tsconfig.json");
+      violations.push({
+        id: vid(),
+        severity: "warning",
+        module: moduleName,
+        feature: featureName,
+        rule: "FE-032: Route-to-Submodule 1:1 Ownership",
+        message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
+        file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
+        contributingFiles: Array.from(
+          new Set([
+            ...routeEntries.flatMap(e => e.pagePaths),
+            ...(usesTsconfigAlias ? [tsconfigPath] : []),
+          ])
+        ),
+        expected: "1 normalized base route per sub-module",
+        actual: routeEntries.map(e => e.route).sort().join(", "),
+        fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
+      });
+    }
   }
 
   // ── FE-037: Tailwind v4 Compatibility & Light-Mode Contrast Guard ────────
@@ -4051,15 +4074,32 @@ function stripCSharpCommentsAndStrings(source: string): string {
   return out;
 }
 
-function findFilesFiltered(dir: string, exts: string[], skipDirs: Set<string>): string[] {
+function findFilesFiltered(dir: string, exts: string[], skipDirs: Set<string>, rootGuard?: string): string[] {
   const results: string[] = [];
   if (!existsSync(dir)) return results;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
+  if (rootGuard && !isPathWithinRoot(dir, rootGuard)) return results;
+  let entries: Dirent[] = [];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return results;
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    let isDir = entry.isDirectory();
+    if (!isDir && entry.isSymbolicLink()) {
+      try {
+        isDir = statSync(full).isDirectory();
+      } catch {
+        continue;
+      }
+    }
+    if (isDir) {
       if (skipDirs.has(entry.name)) continue;
-      results.push(...findFilesFiltered(join(dir, entry.name), exts, skipDirs));
+      results.push(...findFilesFiltered(full, exts, skipDirs, rootGuard));
     } else if (exts.some(ext => entry.name.endsWith(ext))) {
-      results.push(join(dir, entry.name));
+      if (rootGuard && !isPathWithinRoot(full, rootGuard)) continue;
+      results.push(full);
     }
   }
   return results;
@@ -4165,7 +4205,7 @@ export function scanBackendNamingGovernance(
   const srcDir = join(backendRoot, "src");
   if (existsSync(srcDir)) {
     const modulesRoot = resolve(srcDir, "Modules").replace(/\\/g, "/");
-    for (const file of findFilesFiltered(srcDir, [".cs"], BACKEND_SKIP_DIRS)) {
+    for (const file of findFilesFiltered(srcDir, [".cs"], BACKEND_SKIP_DIRS, backendRoot)) {
       if (shouldSkipCSharpScanFile(file)) continue;
       const norm = resolve(file).replace(/\\/g, "/");
       if (!includeModules && norm.startsWith(`${modulesRoot}/`)) continue;
@@ -4183,7 +4223,7 @@ export function scanBackendNamingGovernance(
         if (BACKEND_SKIP_DIRS.has(entry.name)) continue;
         if (opts?.modules?.length && !opts.modules.some(m => entry.name.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts?.exclude?.some(e => entry.name.toLowerCase().includes(e.toLowerCase()))) continue;
-        for (const file of findFilesFiltered(entryPath, [".cs"], BACKEND_SKIP_DIRS)) {
+        for (const file of findFilesFiltered(entryPath, [".cs"], BACKEND_SKIP_DIRS, backendRoot)) {
           if (shouldSkipCSharpScanFile(file)) continue;
           violations.push(...scanCSharpNamingFile(file, testsDir, entry.name, vid));
         }
@@ -4212,7 +4252,7 @@ export function scanFrontendNamingGovernance(
   const srcDir = join(frontendRoot, "src");
   if (existsSync(srcDir)) {
     const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
-    for (const file of findFilesFiltered(srcDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
+    for (const file of findFilesFiltered(srcDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, frontendRoot)) {
       const norm = resolve(file).replace(/\\/g, "/");
       if (!includeModuleSrc && norm.startsWith(`${modulesDirNorm}/`) && /\/src\//.test(norm.slice(modulesDirNorm.length))) {
         continue;
@@ -4259,7 +4299,7 @@ export function scanFrontendNamingGovernance(
 
   const e2eDir = join(frontendRoot, "e2e");
   if (existsSync(e2eDir) && !opts?.modules?.length && !opts?.exclude?.some(e => e.toLowerCase() === "e2e")) {
-    for (const file of findFilesFiltered(e2eDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
+    for (const file of findFilesFiltered(e2eDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, frontendRoot)) {
       violations.push(...scanFrontendNamingFile(file, e2eDir, "e2e", vid));
     }
   }
@@ -4397,7 +4437,7 @@ export function scanFrontendTailwindContrast(
 
   const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
   const skipDirs = new Set([...FRONTEND_SKIP_DIRS, "__tests__"]);
-  for (const file of findFilesFiltered(srcDir, [".ts", ".tsx"], skipDirs)) {
+  for (const file of findFilesFiltered(srcDir, [".ts", ".tsx"], skipDirs, frontendRoot)) {
     const norm = resolve(file).replace(/\\/g, "/");
     if (!includeModuleSrc && norm.startsWith(`${modulesDirNorm}/`) && /\/src\//.test(norm.slice(modulesDirNorm.length))) {
       continue;
