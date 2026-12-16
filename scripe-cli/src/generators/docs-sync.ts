@@ -177,7 +177,7 @@ async function main() {
         const prefix = isComm ? 'commercial-docs' : 'technical-docs';
         const catId = cat.id.replace(/^commercial-/,'');
         const catDir = path.join(rootOut, `${prefix}/${cat.order.toString().padStart(2,'0')}-${catId}`);
-        writeIfChanged(path.join(catDir, 'README.md'), generateCategoryReadme(cat, t, allPages), true);
+        writeIfChanged(path.join(catDir, 'README.md'), generateCategoryReadme(cat, t, allPages, slugMap), true);
       }
     }
   }
