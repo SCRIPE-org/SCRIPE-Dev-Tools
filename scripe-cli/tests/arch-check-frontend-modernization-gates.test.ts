@@ -18,7 +18,9 @@ import {
   hasScopedArchException,
   scanBackendModule,
   scanFrontendFeature,
+  scanFrontendNamingGovernance,
   scanMobileApp,
+  stripTsComments,
 } from "../src/commands/arch-check-scanner.js";
 import {
   CHECK_FRONTEND_ARCH_RULES,
@@ -2085,6 +2087,7 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         `import { BIN_P } from "../../../modules/bin/perms";\nimport { SAL_P } from "../../../modules/sales/perms";\nexport const SYSTEM_PERMISSIONS = { ...BIN_P, ...SAL_P } as const;`
       );
       execSync("git add .", { cwd: binRepo, stdio: "ignore" });
+      execSync('git add -f -- "SCRIPE-Frontend/src/modules/bin/perms.ts"', { cwd: binRepo, stdio: "ignore" });
       execSync('git commit -m "base bin"', { cwd: binRepo, stdio: "ignore" });
       writeProjectFile(binRepo, "SCRIPE-Frontend/src/modules/bin/perms.ts", `export const BIN_P = { KEY: "conflict" } as const;`);
 
@@ -2094,6 +2097,104 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       await archCheckCommand({ target: "frontend", changed: true, rules: ["FE-047"], json: true });
       const binReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number }; totalViolations: number };
       expect(binReport.bySeverity.critical).toBe(1);
+
+      // R8 Regressions: CRLF quoted continuations, ancestor symlink cycles, FE-046 real JSX <output>, and FE-017/FE-022 page-only --changed edits
+      const lfCont = 'const s = "a\\\\\n// keep";\nimport { LeadsView } from "@modules/crm/leads";\n';
+      const crlfCont = 'const s = "a\\\\\r\n// keep";\nimport { LeadsView } from "@modules/crm/leads";\n';
+      expect(stripTsComments(lfCont)).toContain("@modules/crm/leads");
+      expect(stripTsComments(crlfCont)).toContain("@modules/crm/leads");
+
+      // FE-046: string/generic "<output>" must NOT exempt, while actual JSX <output> is exempt
+      const fe046MixedRoot = createTempWorkspace("scripe-r8-fe046-");
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-crm)/loading.tsx",
+        `export default function Loading() {\n  const label = "<output>";\n  return <div>{label}</div>;\n}\n`
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-sales)/loading.tsx",
+        `export default function SalesLoading() {\n  return <output aria-live="polite">Loading</output>;\n}\n`
+      );
+      const fe046MixedGate = runFrontendArchSecurityGate(fe046MixedRoot, ["FE-046"]);
+      expect(fe046MixedGate.warningCount).toBe(1);
+      expect(fe046MixedGate.violations.map((v) => v.file?.replace(/\\/g, "/"))).toEqual([
+        join(fe046MixedRoot, "src/app/(workspace-crm)/loading.tsx").replace(/\\/g, "/"),
+      ]);
+
+      // Ancestor directory symlink cycle must not loop or fail in walkPages / naming scans while non-cyclic in-root links remain covered
+      const cycleRoot = createTempWorkspace("scripe-r8-dircycle-");
+      writeProjectFile(
+        cycleRoot,
+        "src/modules/crm/leads/src/domain/entities/Lead.ts",
+        `export interface Lead { id: string }\n`
+      );
+      writeProjectFile(
+        cycleRoot,
+        "src/app/leads/page.tsx",
+        `import { LeadsView } from "@modules/crm/leads/src/presentation/views/LeadsView";\nexport default function Page() { return <LeadsView />; }\n`
+      );
+      writeProjectFile(
+        cycleRoot,
+        "src/shared-dir/Wave1Helper.ts",
+        `export const x = 1;\n`
+      );
+      const loopLink = join(cycleRoot, "src/app/leads/back-to-app");
+      const namingLoopLink = join(cycleRoot, "src/modules/crm/leads/src/back-to-src");
+      const validSiblingLink = join(cycleRoot, "src/modules/crm/leads/src/linked-shared");
+      let createdDirLinks = false;
+      try {
+        symlinkSync(join(cycleRoot, "src/app"), loopLink, process.platform === "win32" ? "junction" : "dir");
+        symlinkSync(join(cycleRoot, "src/modules/crm/leads/src"), namingLoopLink, process.platform === "win32" ? "junction" : "dir");
+        symlinkSync(join(cycleRoot, "src/shared-dir"), validSiblingLink, process.platform === "win32" ? "junction" : "dir");
+        createdDirLinks = true;
+      } catch {
+        createdDirLinks = false;
+      }
+      if (createdDirLinks) {
+        const cycleOwnership = buildFrontendRouteOwnershipMap(cycleRoot);
+        expect(cycleOwnership.get("crm/leads::leads")?.length ?? 0).toBe(1);
+        const namingAfterCycle = scanFrontendNamingGovernance(cycleRoot, { includeModuleSrc: true });
+        expect(
+          namingAfterCycle.some((v) => v.file?.replace(/\\/g, "/").includes("/linked-shared/"))
+        ).toBe(true);
+      }
+
+      // Page-only edit triggers FE-017 / FE-022 in arch-check --changed without emitting FE-032
+      const pageOnlyRepo = createTempWorkspace("scripe-r8-pageonly-");
+      execSync("git init -b development", { cwd: pageOnlyRepo, stdio: "ignore" });
+      execSync('git config user.email "test@example.com"', { cwd: pageOnlyRepo, stdio: "ignore" });
+      execSync('git config user.name "Test"', { cwd: pageOnlyRepo, stdio: "ignore" });
+      writeProjectFile(
+        pageOnlyRepo,
+        "scripe.config.json",
+        JSON.stringify({
+          backend: { root: "./SCRIPE-Backend", solutionFile: "SCRIPE.slnx", modulesDir: "src/Modules", hostDir: "src/Host", coreDir: "src/Core" },
+          frontend: { root: "./SCRIPE-Frontend", modulesDir: "src/modules", appDir: "src/app", coreDir: "src/core", localesDir: "src/core/locales" },
+          defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+        })
+      );
+      writeProjectFile(pageOnlyRepo, "SCRIPE-Frontend/src/modules/crm/leads/src/domain/entities/Lead.ts", `export interface Lead {}\n`);
+      writeProjectFile(pageOnlyRepo, "SCRIPE-Frontend/src/modules/crm/leads/src/presentation/views/LeadsView.tsx", `export function LeadsView() { return null; }\n`);
+      writeProjectFile(pageOnlyRepo, "SCRIPE-Frontend/src/app/leads/page.tsx", `export default function LeadsPage() { return null; }\n`);
+      execSync("git add . && git commit -m base", { cwd: pageOnlyRepo, stdio: "ignore" });
+      writeProjectFile(
+        pageOnlyRepo,
+        "SCRIPE-Frontend/src/app/leads/page.tsx",
+        `import { LeadsView } from "@modules/crm/leads/src/presentation/views/LeadsView";\nimport { LeadRepo } from "@modules/crm/leads/src/data/repositories/LeadRepo";\nexport default function LeadsPage() { return LeadsRepo ? <LeadsView /> : null; }\n`
+      );
+      process.chdir(pageOnlyRepo);
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "frontend", changed: true, rules: ["FE-022", "FE-017"], json: true });
+      const pageOnlyReport = JSON.parse(outChunks.join("\n")) as {
+        violations: Array<{ rule: string }>;
+        bySeverity: { critical: number; warning: number };
+      };
+      const reportedRules = pageOnlyReport.violations.map((v) => v.rule.split(":")[0]);
+      expect(reportedRules).toContain("FE-022");
+      expect(reportedRules).toContain("FE-017");
+      expect(reportedRules).not.toContain("FE-032");
     } finally {
       console.log = origLog;
       console.error = origErr;

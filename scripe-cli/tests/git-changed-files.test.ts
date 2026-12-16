@@ -345,7 +345,7 @@ describe("git-changed-files utility", () => {
 
       // Architecture callers pass excludeBuildDirs: false so tracked definitions under bin/dist are preserved
       writeRel(repo, "src/modules/bin/permissions.ts", "export const BIN_PERMS = { K: 'v' };\n");
-      runGit(repo, ["add", "."]);
+      runGit(repo, ["add", "-f", "--", "src/modules/bin/permissions.ts"]);
       runGit(repo, ["commit", "-m", "add tracked bin module permissions"]);
       expect(
         resolveChangedFiles({ cwd: repo, base: "development", includeDeleted: true }).files
