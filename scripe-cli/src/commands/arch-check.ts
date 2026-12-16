@@ -317,6 +317,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
           base: opts.base,
           includeDeleted: true,
           allowHeadFallback: false,
+          excludeBuildDirs: false,
         });
         changedByTarget[key] = resolved.files;
         baseRefsByTarget[key] = resolved.baseRef;
@@ -378,8 +379,12 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       (!isChangedScoped || (changedByTarget.frontend?.length ?? 0) > 0)
     ) {
       const frontendModules = discoverFrontendModules(config.paths.frontend.root);
+      const needRouteOwnership = !rulesFilter || rulesFilter.includes("FE-032");
       const frontendContext: FrontendScanContext = {
-        routeOwnershipMap: buildFrontendRouteOwnershipMap(config.paths.frontend.root, frontendModules),
+        routeOwnershipMap: needRouteOwnership
+          ? buildFrontendRouteOwnershipMap(config.paths.frontend.root, frontendModules)
+          : new Map(),
+        skipRouteOwnership: !needRouteOwnership,
       };
       for (const mod of frontendModules) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;

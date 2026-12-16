@@ -201,6 +201,7 @@ export function resolveChangedFiles(opts: {
   extensions?: readonly string[];
   includeDeleted?: boolean;
   allowHeadFallback?: boolean;
+  excludeBuildDirs?: boolean;
 }): { baseRef: string; isUnborn: boolean; files: string[] } {
   const baseResolution = resolveBaseRef(opts.cwd, opts.base, {
     allowHeadFallback: opts.allowHeadFallback,
@@ -265,9 +266,11 @@ export function resolveChangedFiles(opts: {
     ? new Set(opts.extensions.map((ext) => ext.toLowerCase()))
     : null;
 
+  const excludeBuildDirs = opts.excludeBuildDirs ?? true;
   const filtered: string[] = [];
   for (const relPath of candidates) {
-    if (IGNORED_SEGMENT_RE.test(relPath)) continue;
+    if (/(^|\/)\.git\//i.test(relPath)) continue;
+    if (excludeBuildDirs && IGNORED_SEGMENT_RE.test(relPath)) continue;
     if (extSet && !extSet.has(extname(relPath).toLowerCase())) continue;
     if (!opts.includeDeleted && !existsSync(join(opts.cwd, relPath))) continue;
     filtered.push(relPath);

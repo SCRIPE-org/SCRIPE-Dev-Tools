@@ -170,8 +170,12 @@ export function runFrontendArchSecurityGate(
   const hasFeaturePass = ruleSet.has("FE-012") || ruleSet.has("FE-018");
   if (hasFeaturePass) {
     const feModules = discoverFrontendModules(frontendRoot);
+    const needRouteOwnership = ruleSet.has("FE-032");
     const feContext: FrontendScanContext = {
-      routeOwnershipMap: buildFrontendRouteOwnershipMap(frontendRoot, feModules),
+      routeOwnershipMap: needRouteOwnership
+        ? buildFrontendRouteOwnershipMap(frontendRoot, feModules)
+        : new Map(),
+      skipRouteOwnership: !needRouteOwnership,
     };
     for (const mod of feModules) {
       for (const feat of mod.features) {
@@ -274,17 +278,22 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     for (const root of ALL_TARGETS) {
       try {
         if (root === "frontend") {
-          // Resolve unfiltered architecture scope (including deleted boundary files) once inside preflight.
+          // Resolve unfiltered architecture scope (including deleted boundary files and tracked bin/* files) once inside preflight.
           const resolvedArch = resolveChangedFiles({
             cwd: rootMap[root],
             base: opts?.base,
             includeDeleted: true,
             allowHeadFallback: false,
+            excludeBuildDirs: false,
           });
           frontendArchChangedFiles = resolvedArch.files;
           const feExts = new Set(extensionsForRoot("frontend").map((e) => e.toLowerCase()));
+          const lintIgnoredSegmentRe = /(^|\/)(bin|obj|node_modules|\.next|dist|coverage)\//i;
           changedFiles[root] = resolvedArch.files.filter(
-            (rel) => feExts.has(extname(rel).toLowerCase()) && existsSync(join(rootMap[root], rel))
+            (rel) =>
+              !lintIgnoredSegmentRe.test(rel) &&
+              feExts.has(extname(rel).toLowerCase()) &&
+              existsSync(join(rootMap[root], rel))
           );
           resolvedBases[root] = resolvedArch.baseRef;
         } else {

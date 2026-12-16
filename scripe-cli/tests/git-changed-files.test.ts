@@ -342,6 +342,22 @@ describe("git-changed-files utility", () => {
         "src/café-widget.tsx",
         "src/type-changed.ts",
       ]);
+
+      // Architecture callers pass excludeBuildDirs: false so tracked definitions under bin/dist are preserved
+      writeRel(repo, "src/modules/bin/permissions.ts", "export const BIN_PERMS = { K: 'v' };\n");
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-m", "add tracked bin module permissions"]);
+      expect(
+        resolveChangedFiles({ cwd: repo, base: "development", includeDeleted: true }).files
+      ).not.toContain("src/modules/bin/permissions.ts");
+      expect(
+        resolveChangedFiles({
+          cwd: repo,
+          base: "development",
+          includeDeleted: true,
+          excludeBuildDirs: false,
+        }).files
+      ).toContain("src/modules/bin/permissions.ts");
     });
   });
 });
