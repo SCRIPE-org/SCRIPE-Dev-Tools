@@ -19,7 +19,7 @@ description: "Hard rule mandating scripe-git-pr and scripe-coderabbit-triage for
 
 1. **Commit Immediately After Each Compiling Slice:** As soon as a small, cohesive unit compiles (`0` errors) and its paired unit/regression test passes, stage ONLY its explicit files (`git add <paths>`) and commit before starting the next slice.
 2. **Conventional Commits (`pr-lint.yml`):** `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`).
-3. **PR Titles:** `<type>(<scope>): <imperative outcome> (<ISSUE-KEY>[ / <DEC-ID>])`. **NEVER** use `security(...)` as a PR title type (`pr-lint.yml` rejects it; use `feat(security):` or `fix(authz):`).
+3. **PR Titles:** `<type>(<scope>): <imperative outcome> (<ISSUE-KEY>[ / <DEC-ID>])` (un-ticketed hotfixes may omit `(<ISSUE-KEY>)`). **NEVER** use `security(...)` as a PR title type (`pr-lint.yml` rejects it; use `feat(security):` or `fix(authz):`).
 
 ## 3. 12-Part Gold-Standard PR & Validation Law
 

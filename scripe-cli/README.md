@@ -100,8 +100,8 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
 
 ### Safety Tiers
 1. **`READ_ONLY`**: `list`, `info`, `doctor`, `db status`, `db diff`, `db rls status`, `db rls verify`, `arch-check`, `test`, `audit`, `catalog discover/diff`, `docs validate/coverage/health/search`. Safe unconditionally.
-2. **`GENERATIVE_MUTATING`**: `new-module`, `new-feature`, `evolve-entity`, `new-*`, `db add-migration`, `locale add`. Automatically tracked by the Undo Journal.
-3. **`OPERATIONAL_MUTATING`**: `build`, `dev`, `start`, `db update`, `db seed`, `db rls apply`, `db rls setup-dev-role`, `crypto rotate/rewrap`, `astraflow install/update/baseline`, `studio build`. Production runs require explicit `--confirm` (and `db rls setup-dev-role` is permanently blocked in Production).
+2. **`GENERATIVE_MUTATING`**: `new-module`, `new-feature`, `evolve-entity`, `new-*`, `db add-migration`, `locale add`. Scaffolding/codegen prefix commands (`new-*`, `remove-*`, `evolve-*`, `add-bg-service`, `sync-api`, `rebrand`, `scaffold` when invoked directly) are tracked by the Undo Journal (`locale add`, `scaffold full`, and `db add-migration` are not journaled).
+3. **`OPERATIONAL_MUTATING`**: `build`, `dev`, `start`, `db update`, `db seed`, `db rls apply`, `db rls setup-dev-role`, `crypto rotate/rewrap`, `astraflow install/update/baseline`, `studio build`. Commands with production confirmation guards (such as `db rls apply --env Production`) require explicit `--confirm`, and `db rls setup-dev-role` is permanently blocked in Production; note that `crypto rotate` writes directly unless `--dry-run` is passed.
 4. **`DESTRUCTIVE`**: `remove-module`, `remove-feature`, `remove-bg-service`, `remove-pkg`, `db reset`, `db reseed`, `db outbox purge`, `db prune-backups`, `crypto revoke`. Requires explicit user authorization.
 
 ---
@@ -109,7 +109,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
 ## Shared Foundations & Undo Journal
 
 - **Shared Foundations Guide:** Read [docs/shared-foundations-generation.md](docs/shared-foundations-generation.md) before enabling opt-in or fail-closed capabilities (`--lookup-provider`, `--lookup-display-field`, `--lookup-search-fields`, `--idempotent`, `--from-blueprint`).
-- **Undo Journal (`src/utils/journal.ts`):** Every `new-*`, `remove-*`, `evolve-*`, `add-bg-service`, `sync-api`, `rebrand`, and `scaffold` run (when not `--dry-run`) snapshots pre-mutation SHA-256 digests and backup blobs into `.scripe/undo/<id>/manifest.json` and `.scripe/undo/<id>/blobs/`.
+- **Undo Journal (`src/utils/journal.ts`):** Supported scaffolding/mutating commands (`new-*`, `remove-*`, `evolve-*`, `add-bg-service`, `sync-api`, `rebrand`, and direct `scaffold`, excluding `locale add`, `scaffold full`, `db add-migration`, `gen-preview`, `undo`, and `--dry-run`) snapshot pre-mutation SHA-256 digests and backup blobs into `.scripe/undo/<id>/manifest.json` and `.scripe/undo/<id>/blobs/`.
   - `scripe undo --list` — Inspect journaled runs
   - `scripe undo --dry-run` — Preview rollback
   - `scripe undo [--id <id>] [--force]` — Restore previous file state (child-process writes from `dotnet`/`pnpm`/`git` are not journaled)

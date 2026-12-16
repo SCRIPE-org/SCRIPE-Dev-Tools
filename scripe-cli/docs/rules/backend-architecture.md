@@ -290,7 +290,7 @@ Migration exclusion hacks are prohibited. Every module context includes outbox i
 - Cross-module entity references must be stored as logical IDs (`Guid`).
 - Synchronous cross-module queries must use `Contracts` interfaces.
 - Asynchronous updates must dispatch domain events via the Transactional Outbox.
-- Enforced automatically by `scripe arch-check` (`BE-050`: no cross-module `DbContext` / `Domain` / `Infrastructure` references outside approved Contracts/Host composition; `BE-051`: no direct `Application` -> `Infrastructure` project references beyond the 4 explicitly tracked legacy DI composition exceptions `CatalogPricing`, `CustomFields`, `Entitlements`, and `Finance`) and by `ModularMonolithArchitectureTests` in `API.UnitTests` (including cycle-free `Modules.*` DAG verification).
+- Enforced automatically by `scripe arch-check` (`BE-008`: no `Application` -> `Infrastructure` dependencies, zero cross-module `ProjectReference`s, and acyclic `Modules.*` DAG; `BE-050`: no `IServiceProvider` service locator in Application `*Handler*.cs`; `BE-051`: no direct `Microsoft.EntityFrameworkCore*` `PackageReference` beyond the 4 tracked exceptions `CatalogPricing`, `CustomFields`, `Entitlements`, and `Finance`, and no `Microsoft.AspNetCore.App` `FrameworkReference` beyond `CRM` and `DataTransfer`) and by `ModularMonolithArchitectureTests` in `API.UnitTests`.
 
 ---
 

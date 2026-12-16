@@ -15,7 +15,7 @@ scripe arch-check --target backend -m Identity       # Single backend module
 scripe arch-check --target mobile                    # Flutter SCRIPE-Coach-App scan
 scripe arch-check --rules BE-043,BE-044,BE-045       # Specific rule IDs only
 scripe arch-check --changed --base origin/development # PR-scoped scan on changed files only
-scripe arch-check --export html -o ./reports/        # Export html, docx, or json report
+scripe arch-check --export json -o ./reports/        # Export JSON report (html/docx fall back to JSON; use Studio for HTML/DOCX)
 scripe arch-check --fix                              # Auto-remediate supported FE barrel/import issues
 scripe arch-check --json                             # Machine-readable JSON output (exits 1 on criticals)
 ```
@@ -29,7 +29,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `--rules <rules...>` | all | Comma/space-separated rule IDs (e.g. `FE-037 BE-043`) |
 | `--changed` | `false` | Scope violations to files modified in the current working tree / branch diff |
 | `--base <ref>` | auto | Git base ref for `--changed` scoping (e.g. `origin/development`) |
-| `--export <format>` | — | Export report as `docx`, `html`, or `json` |
+| `--export <format>` | — | Export report as `json` (`docx` and `html` emit a JSON fallback in CLI — use `scripe studio` for formatted HTML/DOCX reports) |
 | `-o, --output <path>` | `./reports` | Output directory for exported artifacts |
 | `--fix` | `false` | Apply deterministic auto-fixes where supported (e.g. `FE-015`) |
 | `--json` | `false` | Emit JSON report to stdout |
@@ -93,7 +93,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `BE-048` | Controller Binary/CSV Rendering Boundary | `critical` | Enforces `CsvFormulaGuard.Neutralize` and safe `Content-Disposition` headers on controller exports. |
 | `BE-049` | DataExchange & Reporting Provider Layering | `critical` | Enforces clean boundary isolation for DataExchange and reporting provider adapters. |
 | `BE-050` | Handler Service Locator Prohibited | `critical` | Prohibits `IServiceProvider.GetService`/`GetRequiredService` service-locator usage inside CQRS handlers. |
-| `BE-051` | Application EF Core Boundary | `critical` | Prohibits `Microsoft.EntityFrameworkCore` leakage (`DbContext`, `EntityEntry`, EF APIs) inside `{Module}.Application` where repository/port abstractions belong. |
+| `BE-051` | Application EF Core Boundary | `critical` | Prohibits direct `<PackageReference Include="Microsoft.EntityFrameworkCore*">` (outside `CatalogPricing`, `CustomFields`, `Entitlements`, `Finance`) and `<FrameworkReference Include="Microsoft.AspNetCore.App">` (outside `CRM`, `DataTransfer`) in `{Module}.Application.csproj` (does not scan C# source files). |
 
 ---
 
@@ -105,7 +105,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-002` | IService | `critical` | Sub-module defines `I*Service` interface in `src/domain/interfaces/`. |
 | `FE-003` | IRepository | `critical` | Sub-module defines `I*Repository` interface in `src/domain/interfaces/`. |
 | `FE-004` | Models | `critical` | Data layer defines wire DTO models in `src/data/models/`. |
-| `FE-005` | Mapper | `critical` | Data layer defines mapper transforming API models to domain entities in `src/data/mappers/`. |
+| `FE-005` | Mapper | `warning` | Data layer defines mapper transforming API models to domain entities in `src/data/mappers/`. |
 | `FE-006` | Service | `critical` | Data layer defines service implementation (`*Service.ts`) and endpoint constants. |
 | `FE-007` | Repository | `critical` | Data layer defines repository implementation (`*Repository.ts`). |
 | `FE-008` | ViewModel | `critical` | Presentation layer defines hook-based ViewModel (`use*ViewModel.ts`). |
@@ -134,7 +134,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-034` | Domain-First Naming | `critical` | Prohibits `Wave*`, `Phase*`, `Sprint*`, `Task1..N`, `Milestone*` in frontend/E2E filenames. |
 | `FE-035` | Client Bundle Secret & Raw HTML Guard | `critical` | Blocks secrets in `NEXT_PUBLIC_*` / client code, raw `dangerouslySetInnerHTML`, and unsafe JSX `<iframe sandbox>` attributes. |
 | `FE-036` | Cross-Origin postMessage Guard | `critical` | Prohibits `postMessage(..., "*")` wildcard origins and unvalidated `message` event listeners. |
-| `FE-037` | Tailwind v4 & Light-Mode Contrast | `critical` | Enforces Tailwind CSS 4.3.5 compliance (bans `nx-*/<alpha>`, removed v3 `*-opacity-*`, non-quarter-step spacing, and unbacked `text-white` on light/adaptive surfaces). |
+| `FE-037` | Tailwind v4 & Light-Mode Contrast | `critical` | Enforces Tailwind CSS 4.3.5 compliance (bans removed v3 `*-opacity-*`, non-quarter-step spacing, and unbacked `text-white` on light/adaptive surfaces; Tailwind v4 `nx-*/<alpha>` modifiers are valid). |
 | `FE-038` | Data Exchange & Download Hygiene | `critical` | Prohibits `window.open` unauthenticated exports and enforces safe authenticated blob downloads. |
 | `FE-039` | Core→Module Runtime Boundary | `critical` | Prohibits `src/core/` from importing concrete module internals (`@/modules/*` — must use Core contracts/registries). |
 | `FE-040` | Core UI Direct API Prohibited | `critical` | Prohibits `@core/ui/*` components from calling APIs or fetching data directly. |
@@ -144,7 +144,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-044` | TanStack Query v5 Conditional isLoading Trap Guard | `warning` | Flags TanStack Query v5 `isLoading` vs `isPending`/`fetchStatus` traps on conditionally disabled queries. |
 | `FE-045` | Bare LoadingSpinner View Hijack Prohibition | `warning` | Prevents full-view unlabelled `LoadingSpinner` replacement when skeleton/accessible region patterns are expected. |
 | `FE-046` | Accessible Loading Region & Workspace Boundary Hygiene | `warning` | Enforces `aria-busy` / `role="status"` loading regions and workspace boundary isolation. |
-| `FE-047` | Eager Locale Registry & Permission Key Integrity | `warning` | Verifies `module-registry.ts` / `tsconfig` containment, route attribution, and valid permission key references. |
+| `FE-047` | Eager Locale Registry & Permission Key Integrity | `warning` / `critical` | Emits `warning` when a module locale barrel is missing from `module-registry.ts`, and `critical` on `SYSTEM_PERMISSIONS` key collisions (or `tsconfig` containment issues). |
 
 ---
 

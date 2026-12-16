@@ -58,8 +58,8 @@ scripe studio --dev               # Dev mode with hot-reload for both engine (:4
 scripe studio                     # Production mode (requires prior build)
 scripe studio build               # Build @scripe/codegen + engine (tsc) + UI (next build)
 scripe studio --no-browser        # Start without auto-opening browser
-scripe studio --port 4300         # Custom UI port (default: 4200)
-scripe studio --engine-port 4301  # Custom Engine port (default: 4201)
+# Note: UI scripts bind :4200 and default client requests to http://127.0.0.1:4201;
+# --port <port> / --engine-port <port> override browser URL / Engine listen port (rebuild UI with NEXT_PUBLIC_ENGINE_URL for custom Engine ports)
 ```
 
 ---
@@ -157,9 +157,9 @@ All endpoints are mounted under `/api` by `engine/src/controllers/index.ts`. Onl
 
 ## WebSocket Protocol
 
-Socket.io connects on `:4201` with `auth: { token }` validated against `.studio/token`:
-- **Server → Client:** `command:output` (`{ id, line }`), `command:complete` (`{ id, exitCode }`), `command:error` (`{ id, error }`), `health:update` (`{ score, details }`).
-- **Client → Server:** `subscribe` (`{ commandId }`), `unsubscribe` (`{ commandId }`).
+Socket.io connects on `:4201` (or configured Engine port) with `auth: { token }` validated against `.studio/token`:
+- **Client → Server:** `command:execute` (`{ command, args }`, with ack callback `{ id?, error? }`).
+- **Server → Client:** `command:output` (`{ id, line, done?, exitCode? }`, where `done: true` and `exitCode` mark completion or failure).
 
 ---
 

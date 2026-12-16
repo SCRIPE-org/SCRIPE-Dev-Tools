@@ -65,7 +65,7 @@ ui/src/
 
 ## Engine Connection & Security
 
-- Connects to `@scripe/studio-engine` at `http://127.0.0.1:4201` (configurable via `NEXT_PUBLIC_ENGINE_URL` or `STUDIO_ENGINE_PORT`) over HTTP and Socket.io.
+- Connects to `@scripe/studio-engine` at `http://127.0.0.1:4201` (configurable at build/dev time via `NEXT_PUBLIC_ENGINE_URL`) over HTTP and Socket.io.
 - Reads the per-session engine token through `/api/token` (`src/app/api/token/route.ts`), protected by `request-guard.mjs` so only authorized loopback UI requests obtain `.studio/token`.
 
 ## Tech Stack

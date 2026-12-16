@@ -10,7 +10,7 @@
 
 1. **Zero Node.js I/O (`fs` / `path` / `child_process` free):** Runs natively in browsers (Next.js Studio UI) and Node.js (CLI & Studio Engine).
 2. **Bundled Templates (`scripts/bundle-templates.mjs`):** During `prebuild`, all **111 Handlebars templates** from `../scripe-cli/templates/` are compiled into an in-memory TypeScript registry (`src/generated/templates.ts`, gitignored build input) so consumers never touch the filesystem during rendering.
-3. **Fail-Closed Capability Enforcement:** `src/capabilities.ts` and `src/validate.ts` reject unsupported blueprint capabilities (such as `security.idempotent: true` or invalid `lookupProvider` scopes) deterministically before any file emission.
+3. **Fail-Closed Capability Enforcement:** `src/capabilities.ts` and `src/validate.ts` reject unsupported blueprint capabilities or misconfigured `lookupProvider` scopes deterministically before any file emission (while `security.idempotent: true` is supported via `concurrency.idempotentCommand` and `renderModule`/`renderFeature`).
 
 ---
 
@@ -62,7 +62,7 @@ scripe-codegen/
 | `blueprint-ops` | Blueprint creation, entity merging, and normalization helpers |
 | `erd/render-erd` | `renderErdMermaid()` — renders Mermaid Entity-Relationship diagrams |
 | `wiring-intents` | `getWiringIntentPath()`, `applyWiringIntentToContent()` |
-| `template-engine` | Handlebars initialization and `renderTemplate()` |
+| `template-engine` | Handlebars initialization and `renderBundledTemplate()` |
 | `renderers/*` | `renderModule()`, `renderFeature()`, `renderArtifact()` |
 | `utils/*` | `parseProperties()`, `toPascalCase()`, `toKebabCase()`, state machine parser, GUID & data-exchange helpers |
 

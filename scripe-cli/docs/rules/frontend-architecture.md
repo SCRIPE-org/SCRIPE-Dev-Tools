@@ -86,7 +86,7 @@ View → ViewModel (hook) → Repository → Service → IApiService → HTTP
 
 ## DI Container Pattern (`@modules/{module}/di`)
 
-Each module category owns its isolated DI container (`src/modules/{module}/di.ts`) wired through `getModuleApiService("<MODULE_KEY>")` and never imports another business module's `di.ts` (`FE-018` / `FE-041`):
+Each module category owns its isolated DI container (`src/modules/{module}/di.ts`) wired through `getModuleApiService("<MODULE_KEY>")` and never imports another business module's `di.ts` (`FE-018`):
 
 ```typescript
 // src/modules/{module}/di.ts
@@ -101,7 +101,7 @@ export interface ModuleContainer {
 
 let _container: ModuleContainer | null = null;
 
-export function getModuleContainer(): ModuleContainer {
+export function getMyModuleContainer(): ModuleContainer {
   if (!_container) {
     const apiService = getModuleApiService("MY_MODULE");
     const myService = new MyService(apiService);
@@ -114,8 +114,8 @@ export function getModuleContainer(): ModuleContainer {
 ```
 
 ### Consuming DI & Cross-Module Bridges in ViewModels
-- ViewModels consume their own module's container (`get{Module}Container()`) or `@core/services/module-bridges.ts` (`refreshSessionAccessToken()`, `getPermissionRepository()`).
-- **NEVER** import another module's `di.ts` container (`FE-041`), and **NEVER** import `@modules/*` from `@core/**` (`FE-039`).
+- ViewModels consume their own module's container (`getMyModuleContainer()` / `get{Module}Container()`) or `@core/services/module-bridges.ts` (`refreshSessionAccessToken()`, `getPermissionRepository()`).
+- **NEVER** import another module's `di.ts` container (`FE-018`), **NEVER** import `@modules/*` from `@core/**` (`FE-039`), and **NEVER** call `getModuleApiService`/`getCoreContainer` from `@core/ui/**` (`FE-040`).
 - Cross-cutting types shared across sub-modules inside a module category live in `@modules/{module}/shared`, `@modules/{module}/core`, or `@modules/{module}/types` (`FE-018`) with zero barrel cycles.
 
 ---
@@ -252,7 +252,7 @@ export function useMyViewModel() {
 4. Register in `src/modules/{module}/di.ts`
 5. Define endpoints in `{sub-module}/src/data/services/{sub-module}.endpoints.ts` (never global monolithic endpoint files)
 6. Add permissions to the module's `permission-constants.ts` and mirror in `@core/common/types/permissions.ts`
-7. Add thin route page in `src/app/(modules)/{route}/page.tsx` and update core/module boundary tests (`FE-039`–`FE-041`)
+7. Add thin route page in `src/app/(modules)/{route}/page.tsx` and update core/module boundary & query-scope checks (`FE-018`, `FE-039`–`FE-041`)
 
 ---
 
@@ -281,5 +281,5 @@ export function useMyViewModel() {
 - **NEVER create root-level `src/` or `locales/` folders** in a module — use sub-modules only
 - **EVERY sub-module owns its own `locales/`** — shared keys go in the primary sub-module
 - **Register sub-module locales individually** in `core/locales/module-registry.ts`
-- **NEVER import `@modules/*` from `src/core/**`** (`FE-039`), never import `src/data/services/*` from presentation layers (`FE-040`), and never import another business module's `di.ts` (`FE-041`)
+- **NEVER import `@modules/*` from `src/core/**`** (`FE-039`), never import `src/data/services/*` from presentation layers (`FE-012`) or `src/core/ui/*` (`FE-040`), never import another business module's `di.ts` (`FE-018`), and scope TanStack `queryKey`s by effective security/tenant scope (`FE-041`)
 - **Avoid manual `useMemo` for lightweight derived values and NEVER use nested/optional-chained property dependency mismatches** (preserves React Compiler auto-memoization)

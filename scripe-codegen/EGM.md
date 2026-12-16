@@ -18,7 +18,7 @@ Pure, browser-safe TypeScript code-generation kernel (`@scripe/codegen` v5.0.0, 
 
 ## Invariants
 1. **Zero Node.js Runtime Dependencies**: Code under `src/` MUST remain browser-safe (no `node:fs`, `node:path`, or `node:child_process`) so `scripe-studio/ui` can bundle and run live previews client-side.
-2. **Fail-Closed Capability Validation**: Unknown `security` or `enterprise` keys, `security.idempotent: true`, and `lookupProvider` configs lacking explicit non-PII `displayField` / `searchFields` or valid row scopes MUST emit blocking diagnostics even if a caller invokes renderers directly without `validateBlueprint()`.
+2. **Fail-Closed Capability Validation**: Unknown `security` or `enterprise` keys and `lookupProvider` configs lacking explicit non-PII `displayField` / `searchFields` or valid row scopes MUST emit blocking diagnostics even if a caller invokes renderers directly without `validateBlueprint()`. (`security.idempotent: true` is supported via `concurrency.idempotentCommand` and `renderModule()`.)
 3. **Template Bundle Synchronization**: `prebuild` (`bundle-templates.mjs`) MUST run before `tsc` so `dist/` always embeds the current `scripe-cli/templates/**/*.hbs` files.
 
 ## Side Effects
