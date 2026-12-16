@@ -1,78 +1,35 @@
 ---
 trigger: always_on
-description: "Permanent Git Branching, Atomic Sliced Commits, Push & Pull Request Governance across SCRIPE monorepo and all submodules."
+description: "Hard rule mandating scripe-git-pr and scripe-coderabbit-triage for domain-issue branching, commit-as-you-go micro-slicing, 12-part gold-standard PRs, and remote PR completion."
 ---
 
-# SCRIPE Git Branching, Atomic Sliced Commits & PR Governance
+# SCRIPE Git Branching, Micro-Commits & Gold-Standard PR Governance
 
-> **MANDATORY INVARIANT:** Never build features, security hardening, or fixes directly on `main` or `development`. Every piece of engineering work across the SCRIPE monorepo and its submodules MUST live on a properly named domain branch, be committed in **clean, atomic, logically sliced Conventional Commits** (never one giant monolithic commit), be pushed to `origin`, and culminate in verified Pull Requests targeting `development`.
+> **MANDATORY INVARIANT:** Agents MUST invoke **`.agents/skills/scripe-git-pr/SKILL.md`** for EVERY branch, commit, push, and PR, and **`.agents/skills/scripe-coderabbit-triage/SKILL.md`** whenever PR review threads or CI checks appear. Never edit or commit directly on `main` or `development`.
 
----
+## 1. Branch Naming Law (`<type>/<ISSUE-KEY>-<domain-slug>`)
 
-## 1. Mandatory Branch Naming Convention
+1. Before editing ANY repo (`SCRIPE`, `SCRIPE-Backend`, `SCRIPE-Frontend`, `SCRIPE-Dev-Tools`, `SCRIPE-Docs-Portal`, `SCRIPE-Coach-App`), branch from `origin/development` using `<type>/<ISSUE-KEY>-<domain-slug>` (e.g., `feat/SCRIPE-808-unified-query-state-contract`, `fix/SCRIPE-807-navigation-and-runtime-blockers`). Omit `<ISSUE-KEY>` ONLY for un-ticketed hotfixes (`fix/restore-csvhelper-package-parity`).
+2. Allowed prefixes: `feat/`, `fix/`, `security/`, `refactor/`, `perf/`, `docs/`, `chore/`.
+3. **Cross-Repo Symmetry & Domain-First Naming:** Use the exact same branch name across all touched repos. Never use `wave*`, `phase*`, `sprint*`, `task*`, or `milestone*`.
 
-Before starting implementation on ANY task, verify every touched repository (`SCRIPE`, `SCRIPE-Backend`, `SCRIPE-Frontend`, `SCRIPE-Dev-Tools`, `SCRIPE-Docs-Portal`, `SCRIPE-Coach-App`) is checked out on a fresh branch created from `development` using `<type>/<domain-slug>`:
+## 2. Commit-As-You-Go Micro-Slicing Law
 
-| Prefix | When to Use | Example |
-|---|---|---|
-| `feat/` | New domain feature or capability | `feat/venue-recurring-holds` |
-| `fix/` | Bug fix or runtime defect remediation | `fix/crm-pipeline-stage-sync` |
-| `security/` | Security hardening, RLS, auth, crypto, PBAC | `security/enterprise-multi-db-rls` |
-| `refactor/` | Structural refactor without behavior change | `refactor/identity-token-service` |
-| `perf/` | Query/rendering/runtime performance work | `perf/crm-lead-index-tuning` |
-| `docs/` | Architecture docs, Archify SSOT, `EGM.md`, runbooks | `docs/supabase-rls-cutover-runbook` |
-| `chore/` | Tooling, CI/CD, dependency or submodule sync | `chore/cli-arch-check-rules` |
+**STRICTLY PROHIBITED:** Accumulating a giant dirty tree and slicing retroactively, or dumping multi-layer changes into one monolithic commit.
 
-### Branch Rules
-1. **Cross-Repo Branch Symmetry:** When a single initiative spans multiple repositories (e.g., `SCRIPE-Backend`, `SCRIPE-Frontend`, `SCRIPE-Dev-Tools`, `SCRIPE-Docs-Portal`, and parent `SCRIPE`), use the **exact same branch name** across every touched repo so cross-repo PRs correlate 1:1.
-2. **Domain-First Branch Names:** Obey `naming-conventions.md` — never embed `wave1`, `phase2`, `sprint3`, or `task4` in branch names.
-3. **Never Commit Directly to `main` or `development`:** Always check `git branch --show-current` before staging or committing.
+1. **Commit Immediately After Each Compiling Slice:** As soon as a small, cohesive unit compiles (`0` errors) and its paired unit/regression test passes, stage ONLY its explicit files (`git add <paths>`) and commit before starting the next slice.
+2. **Conventional Commits (`pr-lint.yml`):** `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`).
+3. **PR Titles:** `<type>(<scope>): <imperative outcome> (<ISSUE-KEY>[ / <DEC-ID>])` (un-ticketed hotfixes may omit `(<ISSUE-KEY>)`). **NEVER** use `security(...)` as a PR title type (`pr-lint.yml` rejects it; use `feat(security):` or `fix(authz):`).
 
----
+## 3. 12-Part Gold-Standard PR & Validation Law
 
-## 2. Atomic Sliced Commits Law (Zero Monolithic Commits)
+Every PR targeting `development` MUST satisfy the 12-part blueprint in `scripe-git-pr` (Merge-First Banner if blocked, Executive Takeaway with HEAD SHA, Zero Scope Creep + Sibling Overlap Check, Before/After table, Mermaid when logic/state changes, Grouped Commit Walkthrough, Cross-Repo Stack table, Repo Checklist, Exact-HEAD Verification + Parity Disclosure, Honest CI/CodeRabbit status, Peer Verdicts, Rollback `git revert` + Founder Checklist).
 
-**STRICTLY PROHIBITED:** Dumping an entire multi-layer or multi-module task (e.g., 100+ mixed files across domain, migrations, provisioners, middleware, tests, and docs) into a single commit.
+Run validators before pushing / opening PRs:
+- `python .agents/skills/scripe-git-pr/scripts/validate_branch_and_commits.py --base origin/development --pr-title "<title>"`
+- `python .agents/skills/scripe-git-pr/scripts/validate_pr_body.py --file "<pr-body.md>"`
 
-### Required Commit Format (Conventional Commits)
-```text
-<type>(<scope>): <imperative domain summary>
-```
-Types: `feat`, `fix`, `security`, `refactor`, `perf`, `test`, `docs`, `ci`, `chore`.
+## 4. Submodule Order & Safety Boundaries
 
-### Mandatory Slicing Guidelines
-Slice commits along cohesive architectural layers and bounded capabilities so each commit is independently reviewable, bisectable, and revertable:
-1. **Core Domain & Contracts** — enums, exceptions, abstractions, options.
-2. **Core Infrastructure & Runtime** — interceptors, middleware, factories, startup wiring.
-3. **Multi-DB Provisioners & Registry** — policy registry, provider DDL generators, probes.
-4. **Domain Model & 3-DB Migrations** — entity changes, EF configurations, and matching `SqlServer`/`PostgreSql`/`Oracle` migrations grouped per bounded domain.
-5. **Module Security & Application Wiring** — scoped elevations, authorization guards, handlers (grouped logically by module or bounded concern).
-6. **Tests & Verification Suites** — unit tests, integration tests, live verification suites.
-7. **CI/CD & Tooling** — workflow pipelines, `scripe-cli` commands, `arch-check` rules.
-8. **Documentation & Knowledge** — `EGM.md` contracts, operational runbooks, Archify SSOT explainers.
-9. **Parent Monorepo Submodule Sync** — dedicated commit on `SCRIPE` root bumping submodule pointers + root `.agents/` rules after child PR branches are pushed.
-
-### Hygiene Checks Before Every Commit
-- Never stage untracked scratch files, `.tsbuildinfo`, `.archify/` temp build dirs (unless intentionally versioned), or local secret files (`appsettings.local.json`, `appsettings.Secrets.json`, `.env`).
-- Run targeted build/lint/test verification before committing; run the full quality gate (`scripe build`, `scripe arch-check`, tests) before pushing.
-
----
-
-## 3. Mandatory Push & Pull Request Completion Protocol
-
-No multi-file engineering deliverable is finished until:
-1. Every touched child repository has clean atomic commits on its feature branch (`git status` clean) and is pushed via `git push -u origin <branch>`.
-2. A GitHub Pull Request targeting `development` is opened for **every touched child repository** (`gh pr create --base development --head <branch> ...` or `scripe pr`) containing:
-   - Concise architectural summary & scope boundaries
-   - Commit slice breakdown
-   - Exact verification evidence (builds, tests, `arch-check`, live DB/E2E receipts)
-   - Cross-links to sibling repo PRs
-3. Once child branches are pushed, update submodule pointers (and any root `.agents/` governance/manifest updates) in the parent `SCRIPE` monorepo on the matching branch, push it, and open the parent umbrella PR targeting `development` linking all child PRs.
-
----
-
-## 4. Safety Boundaries
-
-- **Never** force-push (`git push --force`) to `main` or `development`.
-- **Never** auto-merge PRs without explicit founder authorization.
-- **Never** run destructive Git resets (`git reset --hard`, `git clean -fd`) on uncommitted user work without explicit approval.
+- Push child submodule branches to `origin` **before** committing submodule pointer bumps in parent `SCRIPE`.
+- Never force-push `main`/`development`, auto-merge PRs without founder approval, stage local secrets (`.env`, `appsettings.Secrets.json`), or reset uncommitted user work.

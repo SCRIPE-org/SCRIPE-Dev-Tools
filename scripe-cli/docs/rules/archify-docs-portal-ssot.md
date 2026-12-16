@@ -19,6 +19,6 @@ In the **SCRIPE** monorepo, standalone `.archify/` scratch outputs alone are nev
 - **Artifact Publication Path:** `SCRIPE-Docs-Portal/public/archify-hub/<slug>.html` (with source definitions preserved in `.archify/` and `SCRIPE-Docs-Portal/public/archify-hub/specs/`).
 - **3 Mandatory Architectural Pillars:**
   1. **Super Full-Stack (`fullstack`):** Unified end-to-end architecture uniting `SCRIPE-Frontend`, `SCRIPE-Backend`, `SCRIPE-Coach-App`, `SCRIPE-Docs-Portal`, and `SCRIPE-Dev-Tools`.
-  2. **Backend Deep Dive (`backend`):** `.NET 10`, `AstraFlow 2.3.0` CQRS pipeline, 18 sovereign modules, 5-layer PBAC & 29-stage middleware, 3-TX idempotency, transactional outbox, and dual-mode multi-DB persistence.
+  2. **Backend Deep Dive (`backend`):** `.NET 10`, `AstraFlow 2.4.7` CQRS pipeline, 21 sovereign modules, 5-layer PBAC & 29-stage middleware, 3-TX idempotency, transactional outbox, and dual-mode multi-DB persistence.
   3. **Frontend Deep Dive (`frontend`):** `Next.js 16`, `React 19`, strict 5-layer SOLID MVVM (`View -> ViewModel -> Repository -> Service -> IApiService`), sub-module isolation, `@core/ui/*` primitives, Nexus token system, and bilingual EN/AR parity.
 - **Catalog Registration:** Register every new or updated artifact in `SCRIPE-Docs-Portal/src/data/archify-catalog.ts` so it is immediately browsable, searchable, and split-screen comparable inside `/archify`.

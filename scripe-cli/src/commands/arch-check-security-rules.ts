@@ -1,15 +1,17 @@
 /**
  * SCRIPE Architecture Compliance -- Permanent Security & Privacy Gates
  *
- * Implements Section 8 regression-prevention rules across Backend (BE-040..BE-045, BE-048)
- * and Frontend (FE-035..FE-036, FE-038) so remediated vulnerability classes cannot regress.
+ * Implements Section 8 regression-prevention rules across Backend (BE-007..BE-008, BE-040..BE-051)
+ * and Frontend (FE-035..FE-036, FE-038..FE-047) so remediated vulnerability and modernization classes cannot regress.
  */
 
-import { existsSync, readdirSync, readFileSync } from "fs";
-import { basename, dirname, join, relative, resolve } from "path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from "path";
 import {
   type Violation,
   hasArchException,
+  hasScopedArchException,
+  loadFrontendPathAliases,
   stripTsComments,
   stripTypeScriptCommentsAndStrings,
   stripXmlCommentsPreserveLines,
@@ -997,6 +999,11 @@ const BE051_APPROVED_EF_APPLICATION_MODULES = new Set([
   "Finance",
 ]);
 
+const BE051_APPROVED_ASPNET_APPLICATION_MODULES = new Set([
+  "CRM",
+  "DataTransfer",
+]);
+
 /**
  * Enforces Modular Monolith Clean Architecture boundaries across SCRIPE-Backend:
  * - BE-008: Acyclic module project dependency graph
@@ -1065,11 +1072,14 @@ export function scanBackendModularMonolithBoundaries(
         }
       }
 
-      // BE-051: Application EF Core dependency ceiling
+      // BE-051: Application EF Core & AspNetCore framework dependency ceilings
       const appCsproj = join(modRoot, `${modName}.Application`, `${modName}.Application.csproj`);
-      if (existsSync(appCsproj) && !BE051_APPROVED_EF_APPLICATION_MODULES.has(modName)) {
+      if (existsSync(appCsproj)) {
         const xml = stripXmlCommentsPreserveLines(readFileSync(appCsproj, "utf-8"));
-        if (/<PackageReference\b[^>]*\bInclude\s*=\s*["']Microsoft\.EntityFrameworkCore(?:\.[^"']+)?["'][^>]*\/?>/i.test(xml)) {
+        if (
+          !BE051_APPROVED_EF_APPLICATION_MODULES.has(modName) &&
+          /<PackageReference\b[^>]*\bInclude\s*=\s*["']Microsoft\.EntityFrameworkCore(?:\.[^"']+)?["'][^>]*\/?>/i.test(xml)
+        ) {
           violations.push({
             id: nextId("BE051"),
             severity: "critical",
@@ -1079,6 +1089,21 @@ export function scanBackendModularMonolithBoundaries(
             file: appCsproj,
             expected: "Persistence-free Application layer using Domain repository/UoW abstractions",
             fix: `Move EF Core queries/DbUpdateException handling into ${modName}.Infrastructure.`,
+          });
+        }
+        if (
+          !BE051_APPROVED_ASPNET_APPLICATION_MODULES.has(modName) &&
+          /<FrameworkReference\b[^>]*\bInclude\s*=\s*["']Microsoft\.AspNetCore\.App["'][^>]*\/?>/i.test(xml)
+        ) {
+          violations.push({
+            id: nextId("BE051"),
+            severity: "critical",
+            module: modName,
+            rule: "BE-051: Application AspNetCore Framework Boundary",
+            message: `${modName}.Application.csproj declares FrameworkReference Microsoft.AspNetCore.App outside approved legacy exceptions.`,
+            file: appCsproj,
+            expected: "HTTP/Framework-free Application layer communicating via interfaces/DTOs",
+            fix: `Move ASP.NET Core HTTP abstractions into API controllers and remove Microsoft.AspNetCore.App from ${modName}.Application.csproj.`,
           });
         }
       }
@@ -1117,35 +1142,101 @@ export function scanBackendModularMonolithBoundaries(
       }
     }
 
-    // Detect cycles in moduleAdj (DFS 3-color)
-    const state = new Map<string, number>(); // 0=unvisited, 1=visiting, 2=done
-    const stack: string[] = [];
-    const dfs = (node: string) => {
-      state.set(node, 1);
-      stack.push(node);
-      for (const next of moduleAdj.get(node) ?? []) {
-        const st = state.get(next) ?? 0;
-        if (st === 1) {
-          const cycleStart = stack.indexOf(next);
-          const cyclePath = [...stack.slice(cycleStart), next].join(" -> ");
-          violations.push({
-            id: nextId("BE008"),
-            severity: "critical",
-            module: next,
-            rule: "BE-008: Module Dependency Cycle",
-            message: `Circular cross-module project reference cycle detected: ${cyclePath}`,
-            file: join(modulesDir, node),
-            fix: "Break cross-module references using Core contracts and domain events.",
-          });
-        } else if (st === 0) {
-          dfs(next);
+    // Detect cycles in moduleAdj using Tarjan's SCC so overlapping cycles and arbitrary
+    // traversal orders include every participating cycle module in contributingFiles.
+    const sortedModules = [...moduleAdj.keys()].sort();
+    const indexMap = new Map<string, number>();
+    const lowlinkMap = new Map<string, number>();
+    const onStack = new Set<string>();
+    const tarjanStack: string[] = [];
+    const sccs: string[][] = [];
+    let currentIndex = 0;
+
+    const strongConnect = (node: string) => {
+      indexMap.set(node, currentIndex);
+      lowlinkMap.set(node, currentIndex);
+      currentIndex++;
+      tarjanStack.push(node);
+      onStack.add(node);
+
+      const neighbors = [...(moduleAdj.get(node) ?? [])].sort();
+      for (const next of neighbors) {
+        if (!indexMap.has(next)) {
+          strongConnect(next);
+          lowlinkMap.set(node, Math.min(lowlinkMap.get(node)!, lowlinkMap.get(next)!));
+        } else if (onStack.has(next)) {
+          lowlinkMap.set(node, Math.min(lowlinkMap.get(node)!, indexMap.get(next)!));
         }
       }
-      stack.pop();
-      state.set(node, 2);
+
+      if (lowlinkMap.get(node) === indexMap.get(node)) {
+        const component: string[] = [];
+        while (tarjanStack.length > 0) {
+          const w = tarjanStack.pop()!;
+          onStack.delete(w);
+          component.push(w);
+          if (w === node) break;
+        }
+        if (component.length >= 2) {
+          sccs.push(component.sort());
+        }
+      }
     };
-    for (const modName of moduleAdj.keys()) {
-      if ((state.get(modName) ?? 0) === 0) dfs(modName);
+
+    for (const modName of sortedModules) {
+      if (!indexMap.has(modName)) strongConnect(modName);
+    }
+
+    const buildWitnessCyclePath = (scc: string[]): string => {
+      const sccSet = new Set(scc);
+      const start = scc[0];
+      const parent = new Map<string, string>();
+      const queue: string[] = [];
+      for (const nb of [...(moduleAdj.get(start) ?? [])].sort()) {
+        if (!sccSet.has(nb)) continue;
+        if (nb === start) return `${start} -> ${start}`;
+        parent.set(nb, start);
+        queue.push(nb);
+      }
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const nb of [...(moduleAdj.get(cur) ?? [])].sort()) {
+          if (!sccSet.has(nb)) continue;
+          if (nb === start) {
+            const path = [start];
+            let trace: string | undefined = cur;
+            const tail: string[] = [];
+            while (trace && trace !== start) {
+              tail.push(trace);
+              trace = parent.get(trace);
+            }
+            path.push(...tail.reverse(), start);
+            return path.join(" -> ");
+          }
+          if (!parent.has(nb)) {
+            parent.set(nb, cur);
+            queue.push(nb);
+          }
+        }
+      }
+      return scc.join(" <-> ");
+    };
+
+    for (const scc of sccs.sort((a, b) => a[0].localeCompare(b[0]))) {
+      const witnessPath = buildWitnessCyclePath(scc);
+      violations.push({
+        id: nextId("BE008"),
+        severity: "critical",
+        module: scc[0],
+        rule: "BE-008: Module Dependency Cycle",
+        message:
+          scc.length === 2
+            ? `Circular cross-module project reference cycle detected: ${witnessPath}`
+            : `Circular cross-module project reference cycle detected among [${scc.join(", ")}] (e.g., ${witnessPath})`,
+        file: join(modulesDir, scc[0]),
+        contributingFiles: scc.map((m) => join(modulesDir, m)),
+        fix: "Break cross-module references using Core contracts and domain events.",
+      });
     }
   }
 
@@ -1283,121 +1374,184 @@ const SECRET_PUBLIC_ENV_RE =
   /\bNEXT_PUBLIC_[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|DATABASE_URL|WEBHOOK_SECRET|HMAC|CLIENT_SECRET|API_SECRET|JWT_SECRET|SMTP_PASS|AUTH_TOKEN)\b/;
 
 /**
- * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, and postMessage security gates (FE-035, FE-036).
+ * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, postMessage, boundary, and modernization gates (`FE-035`..`FE-047`).
  */
-export function scanFrontendSecurityGates(frontendRoot: string): Violation[] {
+export function scanFrontendSecurityGates(
+  frontendRoot: string,
+  opts?: { modules?: string[]; exclude?: string[]; rules?: readonly string[] }
+): Violation[] {
   const violations: Violation[] = [];
   let seq = 0;
   const nextId = (prefix: string) => `${prefix}-SEC-${++seq}`;
   const skip = new Set(["node_modules", ".next", "dist", "coverage", ".git", "__tests__"]);
+  const ruleSet = opts?.rules?.length ? new Set(opts.rules) : null;
+  const wantFe035 = !ruleSet || ruleSet.has("FE-035");
+  const wantFe036 = !ruleSet || ruleSet.has("FE-036");
 
-  const nextConfigPath = join(frontendRoot, "next.config.ts");
-  if (existsSync(nextConfigPath)) {
-    const nextCfg = stripTsComments(readFileSync(nextConfigPath, "utf-8"));
-    if (/\bproductionBrowserSourceMaps\s*:\s*true\b/.test(nextCfg)) {
-      violations.push({
-        id: nextId("FE035"),
-        severity: "critical",
-        module: "SecurityGates",
-        rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-        message: "next.config.ts must never enable productionBrowserSourceMaps: true in production.",
-        file: nextConfigPath,
-        fix: "Set productionBrowserSourceMaps: false in next.config.ts.",
-      });
-    }
-  }
-
-  const srcFiles = walkFiles(join(frontendRoot, "src"), [".ts", ".tsx"], skip).filter(
-    (f) => !/\.(?:test|spec)\.tsx?$/.test(f)
-  );
-
-  for (const file of srcFiles) {
-    const raw = readFileSync(file, "utf-8");
-    if (
-      !raw.includes("NEXT_PUBLIC_") &&
-      !raw.includes("dangerouslySetInnerHTML") &&
-      !raw.includes("postMessage") &&
-      !raw.includes("addEventListener")
-    ) {
-      continue;
-    }
-    const stripped = stripTsComments(raw);
-    const lines = stripped.split(/\r?\n/);
-
-    // FE-036 file-level message listener origin check
-    if (/\baddEventListener\s*\(\s*["']message["']/.test(stripped)) {
-      const checksOrigin =
-        /\.origin\b/.test(stripped) ||
-        /\b(?:isTrustedSameOrigin|verifyOrigin|validateOrigin)\w*\s*\(/.test(stripped);
-      if (!checksOrigin) {
-        violations.push({
-          id: nextId("FE036"),
-          severity: "critical",
-          module: "SecurityGates",
-          rule: "FE-036: Cross-Origin postMessage Guard",
-          message: "window.addEventListener('message', ...) handler must verify MessageEvent.origin before trusting payload.",
-          file,
-          fix: "Validate event.origin against an explicit expected origin before reading event.data.",
-        });
-      }
-    }
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      const secretEnvMatch = line.match(SECRET_PUBLIC_ENV_RE);
-      if (secretEnvMatch) {
-        violations.push({
-          id: nextId("FE035"),
-          severity: "critical",
-          module: "SecurityGates",
-          rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-          message: `Secret-named env var '${secretEnvMatch[0]}' must never use NEXT_PUBLIC_ prefix (inlined into browser bundles).`,
-          file,
-          line: i + 1,
-          actual: secretEnvMatch[0],
-          fix: "Move server secrets to non-NEXT_PUBLIC_ server-only environment variables.",
-        });
-      }
-
-      if (/\bdangerouslySetInnerHTML\s*=/.test(line)) {
-        const snippet = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 5)).join(" ");
-        const isSafeSink =
-          /\b(?:sanitize\w*|DOMPurify\.sanitize)\s*\(/.test(snippet) ||
-          /__html\s*:\s*[A-Z][A-Z0-9_]{3,}\b/.test(snippet);
-        if (!isSafeSink) {
+  if (wantFe035 || wantFe036) {
+    const nextConfigPath = join(frontendRoot, "next.config.ts");
+    if (wantFe035 && existsSync(nextConfigPath) && isPathWithinFrontendRoot(nextConfigPath, frontendRoot)) {
+      const linkedTargets = expandInRootLinkedTargets([nextConfigPath], frontendRoot);
+      try {
+        const nextCfg = stripTsComments(readFileSync(nextConfigPath, "utf-8"));
+        if (/\bproductionBrowserSourceMaps\s*:\s*true\b/.test(nextCfg)) {
           violations.push({
             id: nextId("FE035"),
             severity: "critical",
             module: "SecurityGates",
             rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-            message: "Unsanitized dangerouslySetInnerHTML sink detected without DOMPurify/sanitize* wrapper.",
+            message: "next.config.ts must never enable productionBrowserSourceMaps: true in production.",
+            file: nextConfigPath,
+            contributingFiles: linkedTargets,
+            fix: "Set productionBrowserSourceMaps: false in next.config.ts.",
+          });
+        }
+      } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err);
+        violations.push({
+          id: nextId("FE035"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+          message: `Unable to read in-root next.config.ts to verify productionBrowserSourceMaps is disabled (${detail}).`,
+          file: nextConfigPath,
+          contributingFiles: linkedTargets,
+          fix: "Ensure next.config.ts is readable and sets productionBrowserSourceMaps: false.",
+        });
+      }
+    }
+
+    const srcDir = join(frontendRoot, "src");
+    const srcFiles = existsSync(srcDir)
+      ? walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
+          (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
+        )
+      : [];
+
+    for (const file of srcFiles) {
+      const raw = readFileSync(file, "utf-8");
+      const rawLower = raw.toLowerCase();
+      if (
+        !raw.includes("NEXT_PUBLIC_") &&
+        !raw.includes("dangerouslySetInnerHTML") &&
+        !raw.includes("postMessage") &&
+        !raw.includes("addEventListener") &&
+        !rawLower.includes("<iframe") &&
+        !rawLower.includes("sandbox")
+      ) {
+        continue;
+      }
+      const stripped = stripTsComments(raw);
+      const lines = stripped.split(/\r?\n/);
+      const rawLines = raw.split(/\r?\n/);
+
+      // FE-035 iframe sandbox guard (never combine allow-scripts with allow-same-origin)
+      if (wantFe035 && (rawLower.includes("<iframe") || rawLower.includes("sandbox"))) {
+        for (const hit of findUnsafeIframeSandboxes(stripped)) {
+          if (hasScopedArchException(raw, "FE-035", hit.lineNum, hit.lineNum)) continue;
+          violations.push({
+            id: nextId("FE035"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+            message:
+              "Iframe sandbox combines 'allow-scripts' and 'allow-same-origin', allowing embedded scripts to strip their own sandbox and access the parent origin.",
             file,
-            line: i + 1,
-            actual: line.trim(),
-            fix: "Wrap HTML/CSS in sanitizeRichHtml() / sanitizeCss() or use safe React JSX nodes.",
+            line: hit.lineNum,
+            actual: (rawLines[hit.lineNum - 1] ?? hit.snippet).trim(),
+            expected: "allow-scripts without allow-same-origin, or strict srcdoc/static allow-same-origin without scripts",
+            fix: "Remove 'allow-same-origin' when 'allow-scripts' is enabled on <iframe> sandbox attributes.",
           });
         }
       }
 
-      if (/\.postMessage\s*\([^)]*,\s*["']\*["']\s*\)/.test(line)) {
-        violations.push({
-          id: nextId("FE036"),
-          severity: "critical",
-          module: "SecurityGates",
-          rule: "FE-036: Cross-Origin postMessage Guard",
-          message: "postMessage wildcard targetOrigin '*' leaks messages to untrusted frames.",
-          file,
-          line: i + 1,
-          actual: line.trim(),
-          fix: "Pass an explicit targetOrigin (e.g., window.location.origin or validated pluginOrigin).",
-        });
+      // FE-036 file-level message listener origin check
+      if (wantFe036 && /\baddEventListener\s*\(\s*["']message["']/.test(stripped)) {
+        const checksOrigin =
+          /\.origin\b/.test(stripped) ||
+          /\b(?:isTrustedSameOrigin|verifyOrigin|validateOrigin)\w*\s*\(/.test(stripped);
+        if (!checksOrigin) {
+          violations.push({
+            id: nextId("FE036"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "FE-036: Cross-Origin postMessage Guard",
+            message: "window.addEventListener('message', ...) handler must verify MessageEvent.origin before trusting payload.",
+            file,
+            fix: "Validate event.origin against an explicit expected origin before reading event.data.",
+          });
+        }
+      }
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+
+        if (wantFe035) {
+          const secretEnvMatch = line.match(SECRET_PUBLIC_ENV_RE);
+          if (secretEnvMatch) {
+            violations.push({
+              id: nextId("FE035"),
+              severity: "critical",
+              module: "SecurityGates",
+              rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+              message: `Secret-named env var '${secretEnvMatch[0]}' must never use NEXT_PUBLIC_ prefix (inlined into browser bundles).`,
+              file,
+              line: i + 1,
+              actual: secretEnvMatch[0],
+              fix: "Move server secrets to non-NEXT_PUBLIC_ server-only environment variables.",
+            });
+          }
+
+          if (/\bdangerouslySetInnerHTML\s*=/.test(line)) {
+            const snippet = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 5)).join(" ");
+            const isSafeSink =
+              /\b(?:sanitize\w*|DOMPurify\.sanitize)\s*\(/.test(snippet) ||
+              /__html\s*:\s*[A-Z][A-Z0-9_]{3,}\b/.test(snippet);
+            if (!isSafeSink) {
+              violations.push({
+                id: nextId("FE035"),
+                severity: "critical",
+                module: "SecurityGates",
+                rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+                message: "Unsanitized dangerouslySetInnerHTML sink detected without DOMPurify/sanitize* wrapper.",
+                file,
+                line: i + 1,
+                actual: line.trim(),
+                fix: "Wrap HTML/CSS in sanitizeRichHtml() / sanitizeCss() or use safe React JSX nodes.",
+              });
+            }
+          }
+        }
+
+        if (wantFe036 && /\.postMessage\s*\([^)]*,\s*["']\*["']\s*\)/.test(line)) {
+          violations.push({
+            id: nextId("FE036"),
+            severity: "critical",
+            module: "SecurityGates",
+            rule: "FE-036: Cross-Origin postMessage Guard",
+            message: "postMessage wildcard targetOrigin '*' leaks messages to untrusted frames.",
+            file,
+            line: i + 1,
+            actual: line.trim(),
+            fix: "Pass an explicit targetOrigin (e.g., window.location.origin or validated pluginOrigin).",
+          });
+        }
       }
     }
   }
 
-  violations.push(...scanFrontendDataExchangeGates(frontendRoot, undefined, nextId));
-  violations.push(...scanFrontendCoreBoundaryGates(frontendRoot, nextId));
+  if (!ruleSet || ruleSet.has("FE-038")) {
+    violations.push(...scanFrontendDataExchangeGates(frontendRoot, opts, nextId));
+  }
+  if (!ruleSet || ruleSet.has("FE-039") || ruleSet.has("FE-040") || ruleSet.has("FE-041")) {
+    violations.push(...scanFrontendCoreBoundaryGates(frontendRoot, opts, nextId));
+  }
+  if (
+    !ruleSet ||
+    ["FE-042", "FE-043", "FE-044", "FE-045", "FE-046", "FE-047"].some((r) => ruleSet.has(r))
+  ) {
+    violations.push(...scanFrontendModernizationGates(frontendRoot, opts, nextId));
+  }
 
   return violations;
 }
@@ -1521,8 +1675,656 @@ function advancePastStringLiteral(source: string, startIdx: number): number {
   return source.length;
 }
 
+const JS_REGEX_PRECEDING_WORDS = new Set([
+  "return",
+  "yield",
+  "else",
+  "case",
+  "await",
+  "typeof",
+  "void",
+  "delete",
+  "throw",
+  "in",
+  "instanceof",
+  "of",
+  "new",
+  "do",
+]);
+
+function isRegexLiteralStart(source: string, idx: number): boolean {
+  const next = source[idx + 1] ?? "";
+  if (next === "/" || next === "*" || !next || next === "\n" || next === "\r") {
+    return false;
+  }
+  let k = idx - 1;
+  while (k >= 0 && /[ \t\r\n]/.test(source[k])) k--;
+  if (k < 0) return true;
+  const prev = source[k];
+  if (prev === "+" && k > 0 && source[k - 1] === "+") return false;
+  if (prev === "-" && k > 0 && source[k - 1] === "-") return false;
+  if (prev === "!") {
+    let bangIdx = k;
+    while (bangIdx > 0 && source[bangIdx - 1] === "!") bangIdx--;
+    let beforeBangIdx = bangIdx - 1;
+    while (beforeBangIdx >= 0 && /[ \t\r\n]/.test(source[beforeBangIdx])) beforeBangIdx--;
+    if (beforeBangIdx >= 0) {
+      const bb = source[beforeBangIdx];
+      if (/[A-Za-z0-9_$]/.test(bb)) {
+        let wordStart = beforeBangIdx;
+        while (wordStart > 0 && /[A-Za-z0-9_$]/.test(source[wordStart - 1])) wordStart--;
+        const word = source.slice(wordStart, beforeBangIdx + 1);
+        // Postfix non-null assertion `value! / 2` follows an operand identifier, never a prefix keyword
+        if (!JS_REGEX_PRECEDING_WORDS.has(word)) return false;
+      } else if (")]}\"'`".includes(bb)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if ("([,{:?&|=;~+-*%^<>".includes(prev)) return true;
+  if (/[A-Za-z0-9_$]/.test(prev)) {
+    let wordStart = k;
+    while (wordStart > 0 && /[A-Za-z0-9_$]/.test(source[wordStart - 1])) wordStart--;
+    const word = source.slice(wordStart, k + 1);
+    return JS_REGEX_PRECEDING_WORDS.has(word);
+  }
+  return false;
+}
+
+function advancePastRegexLiteral(source: string, startIdx: number): number {
+  let i = startIdx + 1;
+  let inCharClass = false;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "\\") {
+      if (i + 1 >= source.length || source[i + 1] === "\n" || source[i + 1] === "\r") {
+        return startIdx + 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "\n" || ch === "\r") {
+      return startIdx + 1;
+    }
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      i++;
+      continue;
+    }
+    if (ch === "/") {
+      i++;
+      while (i < source.length && /[a-z]/i.test(source[i])) i++;
+      return i;
+    }
+    i++;
+  }
+  return startIdx + 1;
+}
+
+function toNormalizedRelPath(srcDir: string, file: string): string {
+  const normSrcDir = resolve(srcDir).replace(/\\/g, "/");
+  const normFile = resolve(file).replace(/\\/g, "/");
+  return normFile.startsWith(`${normSrcDir}/`)
+    ? normFile.slice(normSrcDir.length + 1)
+    : relative(srcDir, file).replace(/\\/g, "/");
+}
+
+function shouldIncludeFrontendFile(
+  rel: string,
+  opts?: { modules?: string[]; exclude?: string[] }
+): boolean {
+  const topSegment = rel.split("/")[0] || "frontend";
+  if (opts?.modules?.length && !opts.modules.some((m) => rel.toLowerCase().includes(m.toLowerCase()))) {
+    return false;
+  }
+  if (opts?.exclude?.some((e) => topSegment.toLowerCase().includes(e.toLowerCase()))) {
+    return false;
+  }
+  return true;
+}
+
+function deriveModuleLabel(rel: string): string {
+  const topSegment = rel.split("/")[0] || "Frontend";
+  const moduleMatch = rel.match(/^modules\/([^/]+)/);
+  return moduleMatch ? moduleMatch[1] : topSegment === "core" ? "Core" : "Frontend";
+}
+
+function findUseQueryCalls(
+  stripped: string
+): Array<{ hookName: string; index: number; argsText: string }> {
+  const results: Array<{ hookName: string; index: number; argsText: string }> = [];
+  const queryCallRe = /\buse(?:Infinite)?Query\b/g;
+  let qm: RegExpExecArray | null;
+  while ((qm = queryCallRe.exec(stripped)) !== null) {
+    let cursor = qm.index + qm[0].length;
+    while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+    if (stripped[cursor] === "<") {
+      let angleDepth = 0;
+      while (cursor < stripped.length) {
+        const ch = stripped[cursor];
+        if (ch === "<") angleDepth++;
+        else if (ch === ">") {
+          angleDepth--;
+          if (angleDepth === 0) {
+            cursor++;
+            break;
+          }
+        }
+        cursor++;
+      }
+      while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+    }
+    if (stripped[cursor] !== "(") continue;
+    results.push({
+      hookName: qm[0],
+      index: qm.index,
+      argsText: extractJsCallArgs(stripped, cursor),
+    });
+  }
+  return results;
+}
+
+function extractJsxOpeningTag(
+  source: string,
+  tagStartIdx: number
+): { tagText: string; endIdx: number } | null {
+  if (source[tagStartIdx] !== "<") return null;
+  let braceDepth = 0;
+  let i = tagStartIdx + 1;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = advancePastStringLiteral(source, i);
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth++;
+    } else if (ch === "}") {
+      if (braceDepth > 0) braceDepth--;
+    } else if (ch === "/" && braceDepth > 0 && isRegexLiteralStart(source, i)) {
+      i = advancePastRegexLiteral(source, i);
+      continue;
+    } else if (ch === ">" && braceDepth === 0) {
+      return { tagText: source.slice(tagStartIdx, i + 1), endIdx: i + 1 };
+    }
+    i++;
+  }
+  return null;
+}
+
+function hasUnsafeIframeSandboxValue(rawValue: string): boolean {
+  const hasBothTokens = (text: string): boolean =>
+    /\ballow-scripts\b/i.test(text) && /\ballow-same-origin\b/i.test(text);
+
+  const withoutStrings = stripQuotedStringLiterals(rawValue);
+  if (withoutStrings.includes("?") && withoutStrings.includes(":")) {
+    const literals = rawValue.match(/"[^"]*"|'[^']*'|`[^`]*`/g) ?? [];
+    return literals.some((lit) => hasBothTokens(lit));
+  }
+  return hasBothTokens(rawValue);
+}
+
+function extractTopLevelJsxAttributes(
+  tagText: string
+): Array<{ name: string; value: string }> {
+  const attrs: Array<{ name: string; value: string }> = [];
+  const firstSpace = tagText.search(/\s/);
+  if (firstSpace < 0) return attrs;
+  const end = tagText.endsWith("/>") ? tagText.length - 2 : tagText.length - 1;
+  let i = firstSpace;
+
+  while (i < end) {
+    while (i < end && /\s/.test(tagText[i])) i++;
+    if (i >= end) break;
+
+    if (tagText[i] === "{") {
+      // Skip JSX spread attributes `{...props}` cleanly
+      let depth = 0;
+      while (i < end) {
+        const c = tagText[i];
+        if (c === "'" || c === '"' || c === "`") {
+          i = advancePastStringLiteral(tagText, i);
+          continue;
+        }
+        if (c === "{") depth++;
+        else if (c === "}") {
+          depth--;
+          i++;
+          if (depth === 0) break;
+          continue;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    const nameMatch = /^[A-Za-z_:][\w:.-]*/.exec(tagText.slice(i, end));
+    if (!nameMatch) {
+      i++;
+      continue;
+    }
+    const name = nameMatch[0];
+    i += name.length;
+    while (i < end && /\s/.test(tagText[i])) i++;
+
+    let value = "";
+    if (i < end && tagText[i] === "=") {
+      i++;
+      while (i < end && /\s/.test(tagText[i])) i++;
+      const ch = tagText[i];
+      if (ch === '"' || ch === "'" || ch === "`") {
+        const strEnd = advancePastStringLiteral(tagText, i);
+        value = tagText.slice(i, strEnd);
+        i = strEnd;
+      } else if (ch === "{") {
+        const valStart = i;
+        let depth = 0;
+        while (i < end) {
+          const c = tagText[i];
+          if (c === "'" || c === '"' || c === "`") {
+            i = advancePastStringLiteral(tagText, i);
+            continue;
+          }
+          if (c === "{") depth++;
+          else if (c === "}") {
+            depth--;
+            if (depth === 0) {
+              value = tagText.slice(valStart + 1, i);
+              i++;
+              break;
+            }
+          }
+          i++;
+        }
+      } else {
+        const start = i;
+        while (i < end && !/\s/.test(tagText[i])) i++;
+        value = tagText.slice(start, i);
+      }
+    }
+
+    attrs.push({ name, value });
+  }
+
+  return attrs;
+}
+
+function collectRealJsxElementMatches(
+  stripped: string,
+  tagMatcher?: (tagName: string) => boolean
+): Array<{ offset: number; tagName: string }> {
+  const matches: Array<{ offset: number; tagName: string }> = [];
+  const len = stripped.length;
+  // Stack entries track JS expressions (with brace depth at entry), JSX opening tags, or JSX children
+  type ModeFrame =
+    | { kind: "js"; braceDepthAtEntry: number }
+    | { kind: "tag" }
+    | { kind: "jsx" };
+  const modeStack: ModeFrame[] = [{ kind: "js", braceDepthAtEntry: 0 }];
+  let templateBraces: number[] = [];
+  let braceDepth = 0;
+  let i = 0;
+
+  const isJsxTagStart = (idx: number): boolean => {
+    const chNext = stripped[idx + 1] ?? "";
+    if (!/[A-Za-z_/>]/.test(chNext)) return false;
+    let k = idx - 1;
+    while (k >= 0 && /[ \t\r\n]/.test(stripped[k])) k--;
+    if (k < 0) return true;
+    const prev = stripped[k];
+    if ("([,{:?!&|=".includes(prev)) return true;
+    if (prev === ">" && k > 0 && stripped[k - 1] === "=") return true; // after `=>`
+    if (prev === ";" && modeStack[modeStack.length - 1].kind === "js") return true;
+    if (/[A-Za-z0-9_$]/.test(prev)) {
+      let wordStart = k;
+      while (wordStart > 0 && /[A-Za-z0-9_$]/.test(stripped[wordStart - 1])) wordStart--;
+      const word = stripped.slice(wordStart, k + 1);
+      return word === "return" || word === "yield" || word === "else" || word === "case" || word === "await";
+    }
+    return false;
+  };
+
+  const enterJsxOpeningTag = (tagIdx: number): number | null => {
+    const nameMatch = /^<([A-Za-z_][A-Za-z0-9_.:-]*)/.exec(stripped.slice(tagIdx));
+    if (!nameMatch) return null;
+    const tagName = nameMatch[1];
+    if (!tagMatcher || tagMatcher(tagName)) {
+      matches.push({ offset: tagIdx, tagName });
+    }
+    let cursor = tagIdx + 1 + tagName.length;
+    // Skip optional TSX explicit generic type argument list on JSX element (`<Modal<string> ... />`)
+    if (stripped[cursor] === "<") {
+      let angleDepth = 1;
+      cursor++;
+      while (cursor < len && angleDepth > 0) {
+        const tc = stripped[cursor];
+        if (tc === "'" || tc === '"' || tc === "`") {
+          cursor = advancePastStringLiteral(stripped, cursor);
+          continue;
+        }
+        if (tc === "<") angleDepth++;
+        else if (tc === ">") angleDepth--;
+        cursor++;
+      }
+    }
+    modeStack.push({ kind: "tag" });
+    return cursor;
+  };
+
+  while (i < len) {
+    const frame = modeStack[modeStack.length - 1];
+    const ch = stripped[i];
+
+    if (frame.kind === "tag") {
+      if (ch === "'" || ch === '"') {
+        i = advancePastStringLiteral(stripped, i);
+        continue;
+      }
+      if (ch === "{") {
+        braceDepth++;
+        modeStack.push({ kind: "js", braceDepthAtEntry: braceDepth });
+        i++;
+        continue;
+      }
+      if (ch === "/" && stripped[i + 1] === ">") {
+        modeStack.pop();
+        i += 2;
+        continue;
+      }
+      if (ch === ">") {
+        modeStack[modeStack.length - 1] = { kind: "jsx" };
+        i++;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    if (frame.kind === "jsx") {
+      if (ch === "{") {
+        braceDepth++;
+        modeStack.push({ kind: "js", braceDepthAtEntry: braceDepth });
+        i++;
+        continue;
+      }
+      if (ch === "<") {
+        if (stripped.startsWith("</", i)) {
+          const closeGt = stripped.indexOf(">", i + 2);
+          i = closeGt >= 0 ? closeGt + 1 : len;
+          if (modeStack.length > 1) modeStack.pop();
+          continue;
+        }
+        if (stripped.startsWith("<>", i)) {
+          modeStack.push({ kind: "jsx" });
+          i += 2;
+          continue;
+        }
+        if (/[A-Za-z_]/.test(stripped[i + 1] ?? "")) {
+          const nextCursor = enterJsxOpeningTag(i);
+          if (nextCursor !== null) {
+            i = nextCursor;
+            continue;
+          }
+        }
+      }
+      i++;
+      continue;
+    }
+
+    // JS / TS expression mode
+    if (ch === "}" && templateBraces.length > 0 && braceDepth === templateBraces[templateBraces.length - 1]) {
+      templateBraces.pop();
+      braceDepth--;
+      i++;
+      while (i < len) {
+        if (stripped[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (stripped[i] === "$" && stripped[i + 1] === "{") {
+          i += 2;
+          braceDepth++;
+          templateBraces.push(braceDepth);
+          break;
+        }
+        if (stripped[i] === "`") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      i = advancePastStringLiteral(stripped, i);
+      continue;
+    }
+
+    if (ch === "/" && isRegexLiteralStart(stripped, i)) {
+      i = advancePastRegexLiteral(stripped, i);
+      continue;
+    }
+
+    if (ch === "`") {
+      i++;
+      while (i < len) {
+        if (stripped[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (stripped[i] === "$" && stripped[i + 1] === "{") {
+          i += 2;
+          braceDepth++;
+          templateBraces.push(braceDepth);
+          break;
+        }
+        if (stripped[i] === "`") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === "{") {
+      braceDepth++;
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      if (modeStack.length > 1 && braceDepth === frame.braceDepthAtEntry) {
+        modeStack.pop();
+      }
+      if (braceDepth > 0) braceDepth--;
+      i++;
+      continue;
+    }
+
+    if (ch === "<" && isJsxTagStart(i)) {
+      if (stripped.startsWith("<>", i)) {
+        modeStack.push({ kind: "jsx" });
+        i += 2;
+        continue;
+      }
+      if (!stripped.startsWith("</", i) && /[A-Za-z_]/.test(stripped[i + 1] ?? "")) {
+        const nextCursor = enterJsxOpeningTag(i);
+        if (nextCursor !== null) {
+          i = nextCursor;
+          continue;
+        }
+      }
+    }
+
+    i++;
+  }
+
+  return matches;
+}
+
+function collectRealJsxIframeOffsets(stripped: string): number[] {
+  return collectRealJsxElementMatches(stripped, (tagName) => tagName.toLowerCase() === "iframe").map(
+    (m) => m.offset
+  );
+}
+
+function findUnsafeIframeSandboxes(
+  stripped: string
+): Array<{ lineNum: number; snippet: string }> {
+  const hits: Array<{ lineNum: number; snippet: string }> = [];
+  for (const offset of collectRealJsxIframeOffsets(stripped)) {
+    const tag = extractJsxOpeningTag(stripped, offset);
+    if (!tag) continue;
+    const attrs = extractTopLevelJsxAttributes(tag.tagText);
+    const sandboxAttr = attrs.find((a) => a.name.toLowerCase() === "sandbox");
+    if (sandboxAttr && sandboxAttr.value && hasUnsafeIframeSandboxValue(sandboxAttr.value)) {
+      hits.push({
+        lineNum: stripped.slice(0, offset).split("\n").length,
+        snippet: tag.tagText,
+      });
+    }
+  }
+
+  const setAttrRe = /\.setAttribute\s*\(\s*["']sandbox["']\s*,/gi;
+  let m: RegExpExecArray | null;
+  while ((m = setAttrRe.exec(stripped)) !== null) {
+    const openIdx = stripped.indexOf("(", m.index);
+    if (openIdx < 0) continue;
+    const args = extractJsCallArgs(stripped, openIdx);
+    const commaIdx = args.indexOf(",");
+    const valArg = commaIdx >= 0 ? args.slice(commaIdx + 1) : args;
+    if (hasUnsafeIframeSandboxValue(valArg)) {
+      hits.push({
+        lineNum: stripped.slice(0, m.index).split("\n").length,
+        snippet: m[0] + args + ")",
+      });
+    }
+  }
+
+  return hits;
+}
+
+/**
+ * Normalizes a filesystem path for comparison while preserving case sensitivity
+ * on POSIX systems (Linux) so distinct `Widget.tsx` vs `widget.tsx` never collide.
+ */
+export function normalizeComparisonPath(
+  filePath: string,
+  rootDir?: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const pathApi = platform === "win32" ? win32 : posix;
+  const rawAbs = pathApi.isAbsolute(filePath)
+    ? pathApi.resolve(filePath)
+    : pathApi.resolve(rootDir ?? process.cwd(), filePath);
+  const abs = platform === "win32" ? rawAbs.replace(/\\/g, "/") : rawAbs;
+  return platform === "win32" || platform === "darwin" ? abs.toLowerCase() : abs;
+}
+
+/**
+ * Filters architecture violations down to those touching the supplied changed file paths
+ * (matching `v.file`, any `v.contributingFiles`, or directory-level boundary alerts).
+ */
+export function filterViolationsByChangedFiles(
+  violations: Violation[],
+  changedFiles: readonly string[],
+  rootDir?: string
+): Violation[] {
+  if (changedFiles.length === 0) return [];
+  const normList = changedFiles.map((f) => normalizeComparisonPath(f, rootDir));
+  const changedSet = new Set(normList);
+  return violations.filter((v) => {
+    const paths = [
+      ...(v.file ? [v.file] : []),
+      ...(v.contributingFiles ?? []),
+    ];
+    if (paths.length === 0) return false;
+    return paths.some((p) => {
+      const normP = normalizeComparisonPath(p, rootDir);
+      return changedSet.has(normP) || normList.some((cf) => cf.startsWith(`${normP}/`));
+    });
+  });
+}
+
+function extractTopLevelObjectPropertyExpr(argsText: string, propName: string): string | null {
+  let i = 0;
+  while (i < argsText.length && /\s/.test(argsText[i])) i++;
+  if (argsText[i] !== "{") return null;
+  const body = extractBalancedBlock(argsText, i, "{", "}");
+  let cursor = 0;
+  const skipToComma = () => {
+    let bDepth = 0;
+    let kDepth = 0;
+    let pDepth = 0;
+    while (cursor < body.length) {
+      const ch = body[cursor];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        cursor = advancePastStringLiteral(body, cursor);
+        continue;
+      }
+      if (ch === "{") bDepth++;
+      else if (ch === "}" && bDepth > 0) bDepth--;
+      else if (ch === "[") kDepth++;
+      else if (ch === "]" && kDepth > 0) kDepth--;
+      else if (ch === "(") pDepth++;
+      else if (ch === ")" && pDepth > 0) pDepth--;
+      else if (ch === "," && bDepth === 0 && kDepth === 0 && pDepth === 0) break;
+      cursor++;
+    }
+  };
+
+  while (cursor < body.length) {
+    while (cursor < body.length && /[\s,]/.test(body[cursor])) cursor++;
+    if (cursor >= body.length) break;
+
+    if (body.startsWith("...", cursor)) {
+      cursor += 3;
+      skipToComma();
+      continue;
+    }
+
+    const keyMatch = /^(?:async\s+)?(?:(["'])([^"']+)\1|([A-Za-z_$][\w$]*)\b)/.exec(body.slice(cursor));
+    if (!keyMatch) {
+      skipToComma();
+      continue;
+    }
+
+    const keyName = keyMatch[2] ?? keyMatch[3];
+    const isAsyncMethod = keyMatch[0].startsWith("async");
+    cursor += keyMatch[0].length;
+    while (cursor < body.length && /\s/.test(body[cursor])) cursor++;
+
+    if (!isAsyncMethod && body[cursor] === ":") {
+      cursor++;
+      while (cursor < body.length && /\s/.test(body[cursor])) cursor++;
+      const valStart = cursor;
+      skipToComma();
+      if (keyName === propName) {
+        return body.slice(valStart, cursor).trim();
+      }
+      continue;
+    }
+
+    if (!isAsyncMethod && (cursor >= body.length || body[cursor] === ",")) {
+      if (keyName === propName) return propName;
+      continue;
+    }
+
+    skipToComma();
+  }
+  return null;
+}
+
 export function scanFrontendCoreBoundaryGates(
   frontendRoot: string,
+  opts?: { modules?: string[]; exclude?: string[]; rules?: readonly string[] },
   nextId: (prefix: string) => string = (() => {
     let seq = 0;
     return (prefix: string) => `${prefix}-CORE-${++seq}`;
@@ -1530,36 +2332,335 @@ export function scanFrontendCoreBoundaryGates(
 ): Violation[] {
   const violations: Violation[] = [];
   const srcDir = join(frontendRoot, "src");
-  const coreDir = join(srcDir, "core");
-  if (!existsSync(coreDir)) return violations;
+  if (!existsSync(srcDir)) return violations;
+
+  const ruleSet = opts?.rules?.length ? new Set(opts.rules) : null;
+  const wantFe039 = !ruleSet || ruleSet.has("FE-039");
+  const wantFe040 = !ruleSet || ruleSet.has("FE-040");
+  const wantFe041 = !ruleSet || ruleSet.has("FE-041");
+  if (!wantFe039 && !wantFe040 && !wantFe041) return violations;
 
   const skip = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git", "__tests__"]);
-  const coreFiles = walkFiles(coreDir, [".ts", ".tsx"], skip).filter(
-    (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
-  );
-  const normSrcDir = resolve(srcDir).replace(/\\/g, "/");
+  const coreDir = join(srcDir, "core");
+  const modulesDir = join(srcDir, "modules");
+  const targetFiles = [
+    ...(existsSync(coreDir) ? walkFiles(coreDir, [".ts", ".tsx"], skip) : []),
+    ...(wantFe041 && existsSync(modulesDir) ? walkFiles(modulesDir, [".ts", ".tsx"], skip) : []),
+  ].filter((f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts"));
+
   const staticValueImportRe =
     /(?:^|\n)\s*import\s+(?!type\b)(?:(?:(?!\bimport\b)[^;])*?\bfrom\s+)?["']((?:@modules\/|@\/modules\/)[^"']+)["']/g;
+  const unsafeScopeFallbackRe = /(?:\?\?|\|\|)\s*["'`](?:platform|host|default|global)["'`]/i;
+  const tenantIdentRe =
+    /\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope|effectiveScopeKey|effectiveSecurityScope|securityScopeKey|useEffectiveSecurityScope|resolveSecurityScopeKey|useEffectiveTenantId|useQueryScopeKey|effectiveTenant\w*|authScopeKey|sessionScopeKey|organizationId|orgId|cacheScope|scopeKey|scopeState|tenantSegment|scopeToken|queryContextKey|useEffectiveQueryScope|useModuleQueryScope|useActiveTenantScopeKey)\b/;
 
-  for (const file of coreFiles) {
-    const normFile = resolve(file).replace(/\\/g, "/");
-    const rel = normFile.startsWith(`${normSrcDir}/`)
-      ? normFile.slice(normSrcDir.length + 1)
-      : relative(srcDir, file).replace(/\\/g, "/");
+  const readInitializerFromEq = (source: string, eqIdx: number, limitOffset: number): { expr: string; end: number } => {
+    let cursor = eqIdx + 1;
+    const exprStart = cursor;
+    let pDepth = 0;
+    let bDepth = 0;
+    let kDepth = 0;
+    while (cursor < limitOffset) {
+      const c = source[cursor];
+      if (c === "'" || c === '"' || c === "`") {
+        cursor = advancePastStringLiteral(source, cursor);
+        continue;
+      }
+      if (c === "(") pDepth++;
+      else if (c === ")" && pDepth > 0) pDepth--;
+      else if (c === "{") bDepth++;
+      else if (c === "}" && bDepth > 0) bDepth--;
+      else if (c === "[") kDepth++;
+      else if (c === "]" && kDepth > 0) kDepth--;
+      else if (pDepth === 0 && bDepth === 0 && kDepth === 0) {
+        if (c === ";" || c === ",") break;
+        if (c === "\n") {
+          const soFar = source.slice(exprStart, cursor).trimEnd();
+          if (soFar.length > 0) {
+            const endsWithContinuation =
+              /(?:[+\-*/%&|^!<>=?:.,]|=>|\?\?|\|\||&&|\b(?:typeof|await|new|as|satisfies))\s*$/.test(soFar);
+            const nextToken = source.slice(cursor + 1).replace(/^[ \t]*(?:\r?\n[ \t]*)*/, "");
+            const startsWithContinuation =
+              /^(?:\?\.|\.\b|[?:,*/%]|\?\?|\|\||&&|=>|\.(?=[A-Za-z_$])|(?:as|satisfies)\b)/.test(nextToken);
+            if (!endsWithContinuation && !startsWithContinuation) {
+              break;
+            }
+          }
+        }
+      }
+      cursor++;
+    }
+    return { expr: source.slice(exprStart, cursor), end: cursor };
+  };
+
+  const scanDirectDeclarationsInSpan = (
+    source: string,
+    spanStart: number,
+    spanEnd: number,
+    ident: string
+  ): { initializers: string[]; shadowed: boolean } => {
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const identWordRe = new RegExp(`\\b${escaped}\\b`);
+    const initializers: string[] = [];
+    let shadowed = false;
+    let i = spanStart;
+
+    while (i < spanEnd) {
+      const ch = source[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(source, i);
+        continue;
+      }
+      if (ch === "{") {
+        // Skip child blocks (nested control-flow / sibling functions) so their locals cannot leak out
+        const body = extractBalancedBlock(source, i, "{", "}");
+        i += 1 + body.length + 1;
+        continue;
+      }
+
+      const kwMatch = /^(const|let|var)\b/.exec(source.slice(i, spanEnd));
+      if (kwMatch && (i === spanStart || !/[A-Za-z0-9_$]/.test(source[i - 1]))) {
+        let cursor = i + kwMatch[0].length;
+        while (cursor < spanEnd && /[ \t]/.test(source[cursor])) cursor++;
+
+        if (source[cursor] === "{" || source[cursor] === "[") {
+          const openPat = source[cursor];
+          const closePat = openPat === "{" ? "}" : "]";
+          const patBody = extractBalancedBlock(source, cursor, openPat, closePat);
+          cursor += 1 + patBody.length + 1;
+          while (cursor < spanEnd && /[ \t]/.test(source[cursor])) cursor++;
+          // Advance past optional `: TypeAnnotation` on destructuring
+          if (source[cursor] === ":") {
+            cursor++;
+            let tP = 0;
+            let tB = 0;
+            let tK = 0;
+            let tA = 0;
+            while (cursor < spanEnd) {
+              const tc = source[cursor];
+              if (tc === "'" || tc === '"' || tc === "`") {
+                cursor = advancePastStringLiteral(source, cursor);
+                continue;
+              }
+              if (tc === "(") tP++;
+              else if (tc === ")" && tP > 0) tP--;
+              else if (tc === "{") tB++;
+              else if (tc === "}" && tB > 0) tB--;
+              else if (tc === "[") tK++;
+              else if (tc === "]" && tK > 0) tK--;
+              else if (tc === "<") tA++;
+              else if (tc === ">" && tA > 0) tA--;
+              else if (tP === 0 && tB === 0 && tK === 0 && tA === 0 && tc === "=" && source[cursor + 1] !== ">") {
+                break;
+              }
+              cursor++;
+            }
+          }
+          if (source[cursor] === "=" && source[cursor + 1] !== "=" && source[cursor + 1] !== ">") {
+            const rhs = readInitializerFromEq(source, cursor, spanEnd);
+            if (identWordRe.test(patBody)) {
+              if (tenantIdentRe.test(stripQuotedStringLiterals(rhs.expr)) || tenantIdentRe.test(patBody)) {
+                initializers.push(rhs.expr);
+                shadowed = false;
+              } else {
+                initializers.length = 0;
+                shadowed = true;
+              }
+            }
+            i = rhs.end;
+            continue;
+          }
+          if (identWordRe.test(patBody)) {
+            initializers.length = 0;
+            shadowed = true;
+          }
+          i = cursor;
+          continue;
+        }
+
+        const declHeadRe = /^[A-Za-z_$][\w$]*/.exec(source.slice(cursor, spanEnd));
+        if (declHeadRe) {
+          const declName = declHeadRe[0];
+          cursor += declName.length;
+          while (cursor < spanEnd && /[ \t]/.test(source[cursor])) cursor++;
+          if (source[cursor] === ":") {
+            cursor++;
+            let tP = 0;
+            let tB = 0;
+            let tK = 0;
+            let tA = 0;
+            while (cursor < spanEnd) {
+              const tc = source[cursor];
+              if (tc === "'" || tc === '"' || tc === "`") {
+                cursor = advancePastStringLiteral(source, cursor);
+                continue;
+              }
+              if (tc === "(") tP++;
+              else if (tc === ")" && tP > 0) tP--;
+              else if (tc === "{") tB++;
+              else if (tc === "}" && tB > 0) tB--;
+              else if (tc === "[") tK++;
+              else if (tc === "]" && tK > 0) tK--;
+              else if (tc === "<") tA++;
+              else if (tc === ">" && tA > 0) tA--;
+              else if (tP === 0 && tB === 0 && tK === 0 && tA === 0) {
+                if (tc === "=" && source[cursor + 1] !== ">" && source[cursor + 1] !== "=") break;
+                if (tc === ";" || tc === "\n" || tc === ",") break;
+              }
+              cursor++;
+            }
+          }
+          if (source[cursor] === "=" && source[cursor + 1] !== "=" && source[cursor + 1] !== ">") {
+            const rhs = readInitializerFromEq(source, cursor, spanEnd);
+            if (declName === ident) {
+              initializers.push(rhs.expr);
+              shadowed = true;
+            }
+            i = rhs.end;
+            continue;
+          }
+          if (declName === ident) {
+            initializers.length = 0;
+            shadowed = true;
+          }
+          i = cursor;
+          continue;
+        }
+      }
+
+      i++;
+    }
+
+    return { initializers, shadowed };
+  };
+
+  const blockShadowsViaParams = (source: string, openBraceIdx: number, ident: string): boolean => {
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const identWordRe = new RegExp(`\\b${escaped}\\b`);
+    const prefix = source.slice(Math.max(0, openBraceIdx - 400), openBraceIdx);
+    const trimmed = prefix.trimEnd();
+    let closeParenIdx = -1;
+    if (trimmed.endsWith(")")) {
+      closeParenIdx = openBraceIdx - (prefix.length - trimmed.length) - 1;
+    } else if (trimmed.endsWith("=>")) {
+      const beforeArrow = trimmed.slice(0, -2).trimEnd();
+      if (beforeArrow.endsWith(")")) {
+        closeParenIdx = openBraceIdx - (prefix.length - beforeArrow.length) - 1;
+      } else {
+        const bareParamMatch = /\b([A-Za-z_$][\w$]*)$/.exec(beforeArrow);
+        return bareParamMatch?.[1] === ident;
+      }
+    } else {
+      // Handle `function foo(queryKey: string[]): ReturnType {`
+      const arrowMatch = /\)\s*(?::[^=>{]+)?(?:=>)?\s*$/.exec(prefix);
+      if (arrowMatch) {
+        closeParenIdx = openBraceIdx - (prefix.length - arrowMatch.index);
+      }
+    }
+    if (closeParenIdx < 0) return false;
+    let depth = 0;
+    let openParenIdx = closeParenIdx;
+    while (openParenIdx >= 0) {
+      const c = source[openParenIdx];
+      if (c === ")") depth++;
+      else if (c === "(") {
+        depth--;
+        if (depth === 0) break;
+      }
+      openParenIdx--;
+    }
+    if (openParenIdx < 0) return false;
+    const beforeParen = source.slice(Math.max(0, openParenIdx - 24), openParenIdx).trimEnd();
+    if (/\b(?:if|for|while|switch|with|typeof|return)$/.test(beforeParen)) return false;
+    const paramText = stripQuotedStringLiterals(source.slice(openParenIdx + 1, closeParenIdx));
+    return identWordRe.test(paramText);
+  };
+
+  const resolveLexicalInitializers = (source: string, callOffset: number, ident: string): string[] => {
+    // Collect open ancestor `{` blocks at callOffset (innermost last)
+    const stack: number[] = [];
+    let i = 0;
+    while (i < callOffset && i < source.length) {
+      const ch = source[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(source, i);
+        continue;
+      }
+      if (ch === "{") stack.push(i);
+      else if (ch === "}" && stack.length > 0) stack.pop();
+      i++;
+    }
+
+    // Climb innermost block -> outermost block -> module top-level
+    for (let sIdx = stack.length - 1; sIdx >= 0; sIdx--) {
+      const openIdx = stack[sIdx];
+      const { initializers, shadowed } = scanDirectDeclarationsInSpan(source, openIdx + 1, callOffset, ident);
+      if (initializers.length > 0) {
+        return [initializers[initializers.length - 1]];
+      }
+      if (shadowed || blockShadowsViaParams(source, openIdx, ident)) {
+        return [];
+      }
+    }
+
+    const moduleBefore = scanDirectDeclarationsInSpan(source, 0, callOffset, ident);
+    if (moduleBefore.initializers.length > 0) {
+      return [moduleBefore.initializers[moduleBefore.initializers.length - 1]];
+    }
+    if (moduleBefore.shadowed) return [];
+
+    // Hoisted module-level top-level declarations (excludes all function/hook brace bodies)
+    const moduleAfter = scanDirectDeclarationsInSpan(source, callOffset, source.length, ident);
+    return moduleAfter.initializers.length > 0 ? [moduleAfter.initializers[0]] : [];
+  };
+
+  const findIdentUnsafeFallback = (
+    source: string,
+    callOffset: number,
+    ident: string
+  ): string | null => {
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const initExpr of resolveLexicalInitializers(source, callOffset, ident)) {
+      const hit = initExpr.match(unsafeScopeFallbackRe);
+      if (hit) return `${ident} = ... ${hit[0]}`;
+    }
+    const assignRe = new RegExp(`(?<![.\\w$])${escaped}\\s*(?::\\s*[^=\\n]+)?=(?![=>])([^\\n;]+)`, "g");
+    let am: RegExpExecArray | null;
+    while ((am = assignRe.exec(source.slice(0, callOffset))) !== null) {
+      const hit = am[1].match(unsafeScopeFallbackRe);
+      if (hit) return `${ident} = ... ${hit[0]}`;
+    }
+    return null;
+  };
+
+  for (const file of targetFiles) {
+    const rel = toNormalizedRelPath(srcDir, file);
+    if (!shouldIncludeFrontendFile(rel, opts)) continue;
+
+    const isCoreFile = rel.startsWith("core/");
+    const inFe039Scope = wantFe039 && isCoreFile && !FE039_ALLOWED_CORE_MODULE_REFS.has(rel);
+    const inFe040Scope = wantFe040 && rel.startsWith("core/ui/");
+    const inFe041Scope =
+      wantFe041 &&
+      (rel.startsWith("core/crud/hooks/") ||
+        rel.startsWith("core/hooks/") ||
+        (rel.startsWith("modules/") && !rel.startsWith("modules/shared/auth/")));
+    if (!inFe039Scope && !inFe040Scope && !inFe041Scope) continue;
+
     const raw = readFileSync(file, "utf-8");
-    if (hasArchException(raw)) continue;
     const stripped = stripTsComments(raw);
     const strippedImports = stripTemplateLiteralsPreserveLines(stripped);
+    const strippedLines = stripped.split(/\r?\n/);
     const rawLines = raw.split(/\r?\n/);
 
     // FE-039: Core -> Module static runtime import guard
-    if (!FE039_ALLOWED_CORE_MODULE_REFS.has(rel)) {
+    if (inFe039Scope) {
       staticValueImportRe.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = staticValueImportRe.exec(strippedImports)) !== null) {
         const offset = m.index + (m[0].startsWith("\n") ? 1 : 0);
         const lineNum = strippedImports.slice(0, offset).split("\n").length;
-        if (hasArchException(raw, lineNum, lineNum)) continue;
+        if (hasScopedArchException(raw, "FE-039", lineNum, lineNum)) continue;
         violations.push({
           id: nextId("FE039"),
           severity: "critical",
@@ -1575,13 +2676,16 @@ export function scanFrontendCoreBoundaryGates(
       }
     }
 
-    // FE-040: Core UI primitives must never call API services directly
-    if (rel.startsWith("core/ui/")) {
+    // FE-040: Core UI primitives must never call API services or Core container directly
+    if (inFe040Scope) {
+      let flaggedDirectApi = false;
+      let flaggedContainer = false;
       for (let i = 0; i < rawLines.length; i++) {
         const lineNum = i + 1;
-        if (hasArchException(raw, lineNum, lineNum)) continue;
-        const strippedLine = stripped.split(/\r?\n/)[i] ?? "";
-        if (/\b(?:getModuleApiService|IApiService|apiService)\b/.test(strippedLine)) {
+        if (hasScopedArchException(raw, "FE-040", lineNum, lineNum)) continue;
+        const strippedLine = strippedLines[i] ?? "";
+        if (!flaggedDirectApi && /\b(?:getModuleApiService|IApiService|apiService)\b/.test(strippedLine)) {
+          flaggedDirectApi = true;
           violations.push({
             id: nextId("FE040"),
             severity: "critical",
@@ -1594,105 +2698,125 @@ export function scanFrontendCoreBoundaryGates(
             expected: "Pure UI primitive receiving callbacks/data via props or Core hooks",
             fix: "Inject callbacks or state via props / Core ViewModel hooks rather than importing API services into core/ui.",
           });
-          break;
         }
+        if (!flaggedContainer && /\bgetCoreContainer\b/.test(strippedLine)) {
+          flaggedContainer = true;
+          violations.push({
+            id: nextId("FE040"),
+            severity: "warning",
+            module: "CoreUI",
+            rule: "FE-040: Core UI Direct Container Prohibited",
+            message: `Core UI file ${rel} calls getCoreContainer() directly, bypassing Core hooks/ViewModel DI injection.`,
+            file,
+            line: lineNum,
+            actual: rawLines[i].trim(),
+            expected: "Pure UI primitive receiving callbacks/repositories via props or @core/hooks/*",
+            fix: "Move getCoreContainer() access out of src/core/ui into a Core hook or presentation ViewModel.",
+          });
+        }
+        if (flaggedDirectApi && flaggedContainer) break;
       }
     }
 
-    // FE-041: Core CRUD TanStack Query hooks must scope each queryKey by tenant ID
-    if (rel.startsWith("core/crud/hooks/")) {
-      const queryCallRe = /\buse(?:Infinite)?Query\b/g;
-      let qm: RegExpExecArray | null;
-      while ((qm = queryCallRe.exec(stripped)) !== null) {
-        let cursor = qm.index + qm[0].length;
-        while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
-        // Optional generic type parameters: useQuery<TData, TError>(...)
-        if (stripped[cursor] === "<") {
-          let angleDepth = 0;
-          while (cursor < stripped.length) {
-            const ch = stripped[cursor];
-            if (ch === "<") angleDepth++;
-            else if (ch === ">") {
-              angleDepth--;
-              if (angleDepth === 0) {
-                cursor++;
+    // FE-041: Effective Security-Scope Query Key Isolation across Core & Module hooks/viewmodels
+    if (inFe041Scope) {
+      const moduleLabel = rel.startsWith("core/crud/hooks/")
+        ? "CoreCRUD"
+        : rel.startsWith("core/hooks/")
+          ? "CoreHooks"
+          : deriveModuleLabel(rel);
+
+      for (const call of findUseQueryCalls(stripped)) {
+        const argsText = call.argsText;
+        const extractedKeyExpr = extractTopLevelObjectPropertyExpr(argsText, "queryKey");
+        const fallbackPropMatch =
+          extractedKeyExpr !== null
+            ? null
+            : /(?:(?:\bqueryKey|(["'])queryKey\1)\s*:\s*|\bqueryKey(?=\s*(?:,|\}|$)))/.exec(argsText);
+        let keyScoped = false;
+        let unsafeFallbackDetail: string | null = null;
+
+        if (extractedKeyExpr !== null || fallbackPropMatch) {
+          let keyExpr: string;
+          if (extractedKeyExpr !== null) {
+            keyExpr = extractedKeyExpr;
+          } else if (fallbackPropMatch![0].includes(":")) {
+            const kStart = fallbackPropMatch!.index + fallbackPropMatch![0].length;
+            let kEnd = kStart;
+            let depth = 0;
+            while (kEnd < argsText.length) {
+              const ch = argsText[kEnd];
+              if (ch === "'" || ch === '"' || ch === "`") {
+                kEnd = advancePastStringLiteral(argsText, kEnd);
+                continue;
+              }
+              if (ch === "[" || ch === "(" || ch === "{") depth++;
+              else if (ch === "]" || ch === ")" || ch === "}") {
+                if (depth === 0) break;
+                depth--;
+              } else if (ch === "," && depth === 0) {
+                break;
+              }
+              kEnd++;
+            }
+            keyExpr = argsText.slice(kStart, kEnd).trim();
+          } else {
+            keyExpr = "queryKey";
+          }
+
+          const unsafeInline = keyExpr.match(unsafeScopeFallbackRe);
+          if (unsafeInline) {
+            unsafeFallbackDetail = unsafeInline[0];
+          } else {
+            const identMatches = Array.from(
+              new Set(stripQuotedStringLiterals(keyExpr).match(/\b[A-Za-z_$][\w$]*\b/g) ?? [])
+            );
+            for (const ident of identMatches) {
+              const hit = findIdentUnsafeFallback(stripped, call.index, ident);
+              if (hit) {
+                unsafeFallbackDetail = hit;
                 break;
               }
             }
-            cursor++;
           }
-          while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
-        }
-        if (stripped[cursor] !== "(") continue;
 
-        // Extract balanced (...) call arguments, skipping string/template literals
-        const argStart = cursor + 1;
-        let parenDepth = 0;
-        let argEnd = argStart;
-        while (cursor < stripped.length) {
-          const ch = stripped[cursor];
-          if (ch === "'" || ch === '"' || ch === "`") {
-            cursor = advancePastStringLiteral(stripped, cursor);
-            continue;
-          }
-          if (ch === "(") parenDepth++;
-          else if (ch === ")") {
-            parenDepth--;
-            if (parenDepth === 0) {
-              argEnd = cursor;
-              break;
-            }
-          }
-          cursor++;
-        }
-        const argsText = stripped.slice(argStart, argEnd);
-        const keyPropMatch = /\bqueryKey\s*:\s*/.exec(argsText);
-        let keyScoped = false;
-        const tenantIdentRe = /\b(?:useCurrentTenantId|tenantId|activeTenantId|currentTenantId|tenantScope)\b/;
-        if (keyPropMatch) {
-          let kStart = keyPropMatch.index + keyPropMatch[0].length;
-          let kEnd = kStart;
-          let depth = 0;
-          while (kEnd < argsText.length) {
-            const ch = argsText[kEnd];
-            if (ch === "'" || ch === '"' || ch === "`") {
-              kEnd = advancePastStringLiteral(argsText, kEnd);
-              continue;
-            }
-            if (ch === "[" || ch === "(" || ch === "{") depth++;
-            else if (ch === "]" || ch === ")" || ch === "}") {
-              if (depth === 0) break;
-              depth--;
-            } else if (ch === "," && depth === 0) {
-              break;
-            }
-            kEnd++;
-          }
-          const keyExpr = argsText.slice(kStart, kEnd).trim();
-          const keyExprNoStrings = stripQuotedStringLiterals(keyExpr);
-          if (tenantIdentRe.test(keyExprNoStrings)) {
-            keyScoped = true;
-          } else if (/^[A-Za-z_$][\w$]*$/.test(keyExpr)) {
-            const declRe = new RegExp(`\\b(?:const|let|var)\\s+${keyExpr}\\b[^=]*=([\\s\\S]*?)(?:;|$)`);
-            const declMatch = declRe.exec(stripped);
-            if (declMatch && tenantIdentRe.test(stripQuotedStringLiterals(declMatch[1]))) {
+          if (!unsafeFallbackDetail) {
+            const keyExprNoStrings = stripQuotedStringLiterals(keyExpr);
+            if (tenantIdentRe.test(keyExprNoStrings)) {
               keyScoped = true;
+            } else {
+              const identMatches = Array.from(
+                new Set(keyExprNoStrings.match(/\b[A-Za-z_$][\w$]*\b/g) ?? [])
+              );
+              for (const ident of identMatches) {
+                const scopedInits = resolveLexicalInitializers(stripped, call.index, ident);
+                if (
+                  scopedInits.some((init) => tenantIdentRe.test(stripQuotedStringLiterals(init)))
+                ) {
+                  keyScoped = true;
+                  break;
+                }
+              }
             }
           }
         }
-        if (!keyScoped) {
-          const lineNum = stripped.slice(0, qm.index).split("\n").length;
-          if (hasArchException(raw, lineNum, lineNum)) continue;
+
+        if (unsafeFallbackDetail || !keyScoped) {
+          const lineNum = stripped.slice(0, call.index).split("\n").length;
+          if (hasScopedArchException(raw, "FE-041", lineNum, lineNum)) continue;
           violations.push({
             id: nextId("FE041"),
             severity: "warning",
-            module: "CoreCRUD",
-            rule: "FE-041: Core CRUD Hook Tenant Scoping",
-            message: `TanStack Query hook ${rel} executes ${qm[0]} without tenant ID cache key isolation in queryKey.`,
+            module: moduleLabel,
+            rule: "FE-041: Effective Security-Scope Query Key Isolation",
+            message: unsafeFallbackDetail
+              ? `TanStack Query hook ${rel} uses unsafe fallback '${unsafeFallbackDetail}' in ${call.hookName} queryKey, risking host/platform vs tenant cache collisions.`
+              : `TanStack Query hook ${rel} executes ${call.hookName} without effective security-scope / tenant cache key isolation in queryKey.`,
             file,
             line: lineNum,
-            expected: "Include useCurrentTenantId() or tenantId inside the queryKey array",
-            fix: "Scope queryKey with useCurrentTenantId() to prevent cross-tenant React Query cache leaks.",
+            actual: (rawLines[lineNum - 1] ?? call.hookName).trim(),
+            expected: "Scope queryKey by UX-DEC-04 effective security scope / useCurrentTenantId() with zero ?? \"host\" or ?? \"platform\" fallback",
+            fix: "Replace host/platform string fallbacks with UX-DEC-04 effective security-scope keys (or tenantId from useCurrentTenantId()).",
           });
         }
       }
@@ -1774,21 +2898,10 @@ export function scanFrontendDataExchangeGates(
   const srcFiles = walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
     (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
   );
-  const normSrcDir = resolve(srcDir).replace(/\\/g, "/");
 
   for (const file of srcFiles) {
-    const normFile = resolve(file).replace(/\\/g, "/");
-    const rel = normFile.startsWith(`${normSrcDir}/`)
-      ? normFile.slice(normSrcDir.length + 1)
-      : relative(srcDir, file).replace(/\\/g, "/");
-    const topSegment = rel.split("/")[0] || "frontend";
-
-    if (opts?.modules?.length && !opts.modules.some((m) => rel.toLowerCase().includes(m.toLowerCase()))) {
-      continue;
-    }
-    if (opts?.exclude?.some((e) => topSegment.toLowerCase().includes(e.toLowerCase()))) {
-      continue;
-    }
+    const rel = toNormalizedRelPath(srcDir, file);
+    if (!shouldIncludeFrontendFile(rel, opts)) continue;
 
     const raw = readFileSync(file, "utf-8");
     const hasWindowOpen = raw.includes("window") && raw.includes("open(");
@@ -1804,8 +2917,7 @@ export function scanFrontendDataExchangeGates(
     const rawLines = raw.split(/\r?\n/);
     const commentStripped = stripTsComments(raw);
     const commentLines = commentStripped.split(/\r?\n/);
-    const moduleMatch = rel.match(/^modules\/([^/]+)/);
-    const moduleLabel = moduleMatch ? moduleMatch[1] : topSegment === "core" ? "Core" : "Frontend";
+    const moduleLabel = deriveModuleLabel(rel);
 
     // 1. window.open targeting /api/ or /v1/
     if (hasWindowOpen) {
@@ -1930,6 +3042,1584 @@ export function scanFrontendDataExchangeGates(
         }
       }
     }
+  }
+
+  return violations;
+}
+
+const FE042_CLIENT_PARAMS_RECEIVER_RE =
+  /(?:^|[.\w$])(?:searchParams|hashParams|urlParams|nextParams|queryParams|params|headers|formData|cookies|storage|store|cache|map|set|timers|listeners|refs|errors)$/i;
+const FE042_API_DELETE_RECEIVER_RE =
+  /(?:apiService|httpClient|axios|fetch|Service|Client|Api|Repository|Repo)$/i;
+const FE043_SHORTCUT_KEY_RE =
+  /(?:\be|\bev|\bevent)\s*\.\s*key(?:\s*\.\s*toLowerCase\s*\(\s*\))?\s*===\s*["']([a-zA-Z])["']|["']([a-zA-Z])["']\s*===\s*(?:\be|\bev|\bevent)\s*\.\s*key(?:\s*\.\s*toLowerCase\s*\(\s*\))?/;
+const FE043_PHYSICAL_MARGIN_PAD_RE =
+  /(?<=[\s"'`])(?:ml|mr|pl|pr)-(?:\d+(?:\.\d+)?|px|\[[^\]]+\])\b/;
+const FE043_PHYSICAL_EDGE_RE =
+  /(?<=[\s"'`])(?:border-[lr]|rounded-[lr])(?=$|[\s"'`]|-(?:\d+|px|sm|md|lg|xl|2xl|full|\[[^\]]+\])\b)/;
+const FE043_STICKY_PHYSICAL_RE =
+  /(?<=[\s"'`])sticky\b[^\n"'`]*\b(?:left|right)-0\b|(?<=[\s"'`])(?:left|right)-0\b[^\n"'`]*\bsticky\b/;
+const FE043_SPACE_X_RE = /(?<=[\s"'`])space-x-(?:\d+|px|\[[^\]]+\])\b/;
+
+function scanGlobalsCssStagger(
+  frontendRoot: string,
+  srcDir: string,
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+  const globalsPath = join(srcDir, "app", "globals.css");
+  if (!existsSync(globalsPath) || !isPathWithinFrontendRoot(globalsPath, frontendRoot)) {
+    return violations;
+  }
+  const linkedTargets = expandInRootLinkedTargets([globalsPath], frontendRoot);
+  let raw: string;
+  try {
+    raw = readFileSync(globalsPath, "utf-8");
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    violations.push({
+      id: nextId("FE042"),
+      severity: "warning",
+      module: "Styling",
+      rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
+      message: `Unable to read in-root app/globals.css to verify stagger safety (${detail}).`,
+      file: globalsPath,
+      contributingFiles: linkedTargets,
+      expected: "Readable app/globals.css without global moderate/high opacity-0 stagger cascades",
+      fix: "Ensure app/globals.css is readable and contains no global moderate/high stagger cascades.",
+    });
+    return violations;
+  }
+  const rawLines = raw.split(/\r?\n/);
+  const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  const blockStack: Array<{ selector: string; startIdx: number; bodyStart: number }> = [];
+  let tokenStart = 0;
+
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (ch === "'" || ch === '"') {
+      i = advancePastStringLiteral(stripped, i) - 1;
+      continue;
+    }
+    if (ch === "{") {
+      const selector = stripped.slice(tokenStart, i).trim();
+      blockStack.push({ selector, startIdx: tokenStart, bodyStart: i + 1 });
+      tokenStart = i + 1;
+    } else if (ch === "}") {
+      const popped = blockStack.pop();
+      tokenStart = i + 1;
+      if (!popped) continue;
+      const body = stripped.slice(popped.bodyStart, i);
+      if (!/\[data-animation\s*=\s*["'](?:moderate|high)["']\]/i.test(popped.selector)) {
+        continue;
+      }
+      const targetsStaggerNode = /\.(?:card|grid|space-y-)|tbody\s+tr|ul\s*>\s*li/.test(popped.selector);
+      const hidesOrStaggers =
+        /(?:^|[;\s{])opacity\s*:\s*0(?:\s|;|!|$)/i.test(body) ||
+        /\b(?:nxFade\w*|nxScaleIn\w*|nxSlideIn\w*)\b/.test(body) ||
+        /animation-fill-mode\s*:\s*both\b/i.test(body) ||
+        (targetsStaggerNode && /\banimation(?:-delay)?\s*:/i.test(body));
+      if (hidesOrStaggers) {
+        const selNonWsOffset = stripped.slice(popped.startIdx, popped.bodyStart).search(/\S/);
+        const absOffset = popped.startIdx + Math.max(0, selNonWsOffset);
+        const lineNum = stripped.slice(0, absOffset).split("\n").length;
+        if (hasScopedArchException(raw, "FE-042", lineNum, lineNum)) continue;
+        violations.push({
+          id: nextId("FE042"),
+          severity: "warning",
+          module: "Styling",
+          rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
+          message:
+            "globals.css applies data-animation moderate/high opacity-0 stagger rule that can hide elements before paint or stall animations.",
+          file: globalsPath,
+          contributingFiles: linkedTargets,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] ?? popped.selector).trim(),
+          expected: "Zero :root[data-animation=\"moderate\"|\"high\"] global opacity-0 stagger cascades in globals.css",
+          fix: "Remove global moderate/high stagger rules from globals.css and opt specific motion primitives in explicitly without opacity: 0 traps.",
+        });
+      }
+    } else if (ch === ";" && blockStack.length === 0) {
+      tokenStart = i + 1;
+    }
+  }
+
+  return violations;
+}
+
+function collectDeferredEventCallbackSpans(argsText: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  const registeredListenerNames = new Set<string>();
+  const addListenerRe = /\.addEventListener\s*\(/g;
+  let am: RegExpExecArray | null;
+  while ((am = addListenerRe.exec(argsText)) !== null) {
+    const openIdx = argsText.indexOf("(", am.index);
+    const callArgs = extractJsCallArgs(argsText, openIdx);
+    const callArgsStart = openIdx + 1;
+    let firstComma = -1;
+    let pDepth = 0;
+    let bDepth = 0;
+    let kDepth = 0;
+    for (let i = 0; i < callArgs.length; i++) {
+      const ch = callArgs[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(callArgs, i) - 1;
+        continue;
+      }
+      if (ch === "(") pDepth++;
+      else if (ch === ")" && pDepth > 0) pDepth--;
+      else if (ch === "{") bDepth++;
+      else if (ch === "}" && bDepth > 0) bDepth--;
+      else if (ch === "[") kDepth++;
+      else if (ch === "]" && kDepth > 0) kDepth--;
+      else if (ch === "," && pDepth === 0 && bDepth === 0 && kDepth === 0) {
+        firstComma = i;
+        break;
+      }
+    }
+    if (firstComma < 0) continue;
+
+    let arg2Start = firstComma + 1;
+    while (arg2Start < callArgs.length && /\s/.test(callArgs[arg2Start])) arg2Start++;
+    let arg2End = arg2Start;
+    pDepth = 0;
+    bDepth = 0;
+    kDepth = 0;
+    while (arg2End < callArgs.length) {
+      const ch = callArgs[arg2End];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        arg2End = advancePastStringLiteral(callArgs, arg2End);
+        continue;
+      }
+      if (ch === "(") pDepth++;
+      else if (ch === ")" && pDepth > 0) pDepth--;
+      else if (ch === "{") bDepth++;
+      else if (ch === "}" && bDepth > 0) bDepth--;
+      else if (ch === "[") kDepth++;
+      else if (ch === "]" && kDepth > 0) kDepth--;
+      else if (ch === "," && pDepth === 0 && bDepth === 0 && kDepth === 0) break;
+      arg2End++;
+    }
+    const listenerExpr = callArgs.slice(arg2Start, arg2End).trimEnd();
+    const arrowHead = /^(?:async\s*)?(?:\([^)]*\)(?:\s*:[^=>{]+)?|[A-Za-z_$][\w$]*)\s*=>\s*/.exec(listenerExpr);
+    const fnExprHead = /^(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^)]*\)(?:\s*:[^=>{]+)?\s*\{/.exec(listenerExpr);
+    if (arrowHead) {
+      spans.push([callArgsStart + arg2Start + arrowHead[0].length, callArgsStart + arg2End]);
+    } else if (fnExprHead) {
+      spans.push([callArgsStart + arg2Start + fnExprHead[0].length - 1, callArgsStart + arg2End]);
+    } else {
+      const argName = /^([A-Za-z_$][\w$]*)$/.exec(listenerExpr)?.[1];
+      if (argName) registeredListenerNames.add(argName);
+    }
+  }
+
+  for (const fnName of registeredListenerNames) {
+    const escaped = fnName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Only exempt non-IIFE listener helper declarations when not directly invoked at mount.
+    const directInvokeRe = new RegExp(`\\b${escaped}\\s*\\(`);
+    const arrowDeclRe = new RegExp(
+      `\\b(?:const|let|var)\\s+${escaped}\\s*(?::[^=]+)?=\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>\\s*`,
+      "g"
+    );
+    let fnMatch: RegExpExecArray | null;
+    while ((fnMatch = arrowDeclRe.exec(argsText)) !== null) {
+      const bodyStart = fnMatch.index + fnMatch[0].length;
+      let bodyEnd = bodyStart;
+      if (argsText[bodyStart] === "{") {
+        const bodyText = extractBalancedBlock(argsText, bodyStart, "{", "}");
+        bodyEnd = bodyStart + 1 + bodyText.length + 1;
+      } else {
+        let pDepth = 0;
+        let bDepth = 0;
+        let kDepth = 0;
+        while (bodyEnd < argsText.length) {
+          const ch = argsText[bodyEnd];
+          if (ch === "'" || ch === '"' || ch === "`") {
+            bodyEnd = advancePastStringLiteral(argsText, bodyEnd);
+            continue;
+          }
+          if (ch === "(") pDepth++;
+          else if (ch === ")" && pDepth > 0) pDepth--;
+          else if (ch === "{") bDepth++;
+          else if (ch === "}" && bDepth > 0) bDepth--;
+          else if (ch === "[") kDepth++;
+          else if (ch === "]" && kDepth > 0) kDepth--;
+          else if (pDepth === 0 && bDepth === 0 && kDepth === 0 && (ch === ";" || ch === "\n")) {
+            break;
+          }
+          bodyEnd++;
+        }
+      }
+      const outsideSelf = argsText.slice(0, fnMatch.index) + argsText.slice(bodyEnd);
+      if (!directInvokeRe.test(outsideSelf)) {
+        spans.push([bodyStart, bodyEnd]);
+      }
+    }
+    const fnDeclRe = new RegExp(`\\b(?:async\\s+)?function\\s+${escaped}\\s*\\([^)]*\\)\\s*\\{`, "g");
+    while ((fnMatch = fnDeclRe.exec(argsText)) !== null) {
+      const braceStart = fnMatch.index + fnMatch[0].length - 1;
+      const bodyText = extractBalancedBlock(argsText, braceStart, "{", "}");
+      const bodyEnd = braceStart + 1 + bodyText.length + 1;
+      const outsideSelf = argsText.slice(0, fnMatch.index) + argsText.slice(bodyEnd);
+      if (!directInvokeRe.test(outsideSelf)) {
+        spans.push([braceStart, bodyEnd]);
+      }
+    }
+  }
+
+  return spans;
+}
+
+function scanUseEffectMountWrites(
+  file: string,
+  rel: string,
+  moduleLabel: string,
+  raw: string,
+  stripped: string,
+  rawLines: string[],
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+  if (!raw.includes("useEffect")) return violations;
+
+  const effectRe = /\buseEffect\s*\(/g;
+  let em: RegExpExecArray | null;
+  while ((em = effectRe.exec(stripped)) !== null) {
+    const openIdx = stripped.indexOf("(", em.index);
+    const argsText = extractJsCallArgs(stripped, openIdx);
+    const baseLine = stripped.slice(0, em.index).split("\n").length;
+    const deferredSpans = collectDeferredEventCallbackSpans(argsText);
+    const inDeferredEventCallback = (offset: number) =>
+      deferredSpans.some(([s, e]) => offset >= s && offset <= e);
+
+    const namedPatterns: Array<{ re: RegExp; desc: string }> = [
+      { re: /\bupdateCurrentAdminSettings\s*\(/g, desc: "updateCurrentAdminSettings(...)" },
+      { re: /\bsetActiveWorkflow\s*\(/g, desc: "setActiveWorkflow(...)" },
+      {
+        re: /\bdispatchEvent\s*\(\s*new\s+CustomEvent\s*\(\s*["']settings-changed["']/g,
+        desc: 'dispatchEvent(new CustomEvent("settings-changed", ...))',
+      },
+    ];
+    for (const pat of namedPatterns) {
+      pat.re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = pat.re.exec(argsText)) !== null) {
+        if (inDeferredEventCallback(m.index)) continue;
+        const lineNum = baseLine + argsText.slice(0, m.index).split("\n").length - 1;
+        if (hasScopedArchException(raw, "FE-042", lineNum, lineNum)) continue;
+        violations.push({
+          id: nextId("FE042"),
+          severity: "warning",
+          module: moduleLabel,
+          rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
+          message: `${rel} triggers unsolicited mount-time state mutation ${pat.desc} inside useEffect.`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] ?? pat.desc).trim(),
+          expected: "User-initiated action or event-driven mutation instead of mount-time useEffect write",
+          fix: "Move preference/workflow mutation into an explicit user handler or document justified initialization with // @arch-exception FE-042: <reason>.",
+        });
+      }
+    }
+
+    const putPatchRe = /\.(?:put|patch)\s*\(/g;
+    let wm: RegExpExecArray | null;
+    while ((wm = putPatchRe.exec(argsText)) !== null) {
+      if (inDeferredEventCallback(wm.index)) continue;
+      const lineNum = baseLine + argsText.slice(0, wm.index).split("\n").length - 1;
+      if (hasScopedArchException(raw, "FE-042", lineNum, lineNum)) continue;
+      violations.push({
+        id: nextId("FE042"),
+        severity: "warning",
+        module: moduleLabel,
+        rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
+        message: `${rel} executes HTTP write '${wm[0]}' inside useEffect on mount/render.`,
+        file,
+        line: lineNum,
+        actual: (rawLines[lineNum - 1] ?? wm[0]).trim(),
+        expected: "User-triggered mutation (TanStack useMutation) outside passive useEffect",
+        fix: "Move write operation to an explicit user event handler or add // @arch-exception FE-042: <reason> if a justified OAuth/invite callback.",
+      });
+    }
+
+    const deleteCallRe = /([A-Za-z_$][\w$.]*)\s*\.\s*delete\s*\(/g;
+    let dm: RegExpExecArray | null;
+    while ((dm = deleteCallRe.exec(argsText)) !== null) {
+      const receiver = dm[1];
+      if (FE042_CLIENT_PARAMS_RECEIVER_RE.test(receiver)) continue;
+      if (inDeferredEventCallback(dm.index)) continue;
+    const callArgs = extractJsCallArgs(argsText, dm.index + dm[0].length - 1);
+      const isUrlOrIdCall =
+        FE042_API_DELETE_RECEIVER_RE.test(receiver) || /["'`][^"'`]*\/[^"'`]*["'`]/.test(callArgs);
+      if (!isUrlOrIdCall) continue;
+      const lineNum = baseLine + argsText.slice(0, dm.index).split("\n").length - 1;
+      if (hasScopedArchException(raw, "FE-042", lineNum, lineNum)) continue;
+      violations.push({
+        id: nextId("FE042"),
+        severity: "warning",
+        module: moduleLabel,
+        rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
+        message: `${rel} calls API delete '${receiver}.delete(...)' inside useEffect.`,
+        file,
+        line: lineNum,
+        actual: (rawLines[lineNum - 1] ?? dm[0]).trim(),
+        expected: "User-triggered deletion outside passive useEffect",
+        fix: "Trigger delete operations from explicit user actions rather than useEffect mount hooks.",
+      });
+    }
+  }
+
+  return violations;
+}
+
+function scanRtlAndShortcutHygiene(
+  file: string,
+  rel: string,
+  moduleLabel: string,
+  raw: string,
+  stripped: string,
+  rawLines: string[],
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+  const strippedLines = stripped.split(/\r?\n/);
+  let ltrBlockDepth = 0;
+
+  for (let i = 0; i < strippedLines.length; i++) {
+    const lineNum = i + 1;
+    const line = strippedLines[i] ?? "";
+    const trimmed = line.trim();
+    if (!trimmed || /^\s*import\b/.test(line)) continue;
+
+    const isExcepted = hasScopedArchException(raw, "FE-043", lineNum, lineNum);
+
+    if (/\bdir\s*=\s*(?:"ltr"|'ltr'|\{\s*["']ltr["']\s*\})|<bdi\b/i.test(line)) {
+      if (!/\/>/.test(line) && !/<\/(?:div|span|p|section|code|pre|bdi|input|td|th)\s*>/.test(line)) {
+        ltrBlockDepth++;
+      }
+      continue;
+    }
+    if (ltrBlockDepth > 0) {
+      if (/<\/(?:div|span|p|section|code|pre|bdi|input|td|th)\s*>/.test(line)) {
+        ltrBlockDepth = Math.max(0, ltrBlockDepth - 1);
+      }
+      continue;
+    }
+    if (isExcepted) continue;
+
+    const keyMatch = FE043_SHORTCUT_KEY_RE.exec(line);
+    if (keyMatch) {
+      const ctxWindow = strippedLines
+        .slice(Math.max(0, i - 3), Math.min(strippedLines.length, i + 4))
+        .join("\n");
+      if (/\b(?:metaKey|ctrlKey)\b/.test(ctxWindow)) {
+        const letter = (keyMatch[1] ?? keyMatch[2] ?? "").toUpperCase();
+        violations.push({
+          id: nextId("FE043"),
+          severity: "warning",
+          module: moduleLabel,
+          rule: "FE-043: Arabic RTL Physical CSS & Physical-Key Shortcut Guard",
+          message: `${rel} matches physical keyboard shortcut via e.key ('${keyMatch[1] ?? keyMatch[2]}') which breaks on Arabic/non-Latin layouts.`,
+          file,
+          line: lineNum,
+          actual: (rawLines[i] ?? line).trim(),
+          expected: `Layout-independent e.code === "Key${letter}" check`,
+          fix: `Replace e.key check with e.code === "Key${letter}" so Cmd/Ctrl shortcuts work identically under Arabic and Latin IMEs.`,
+        });
+      }
+    }
+
+    if (/\brotate-90\b/.test(line) && /\brtl:-rotate-90\b/.test(line)) {
+      violations.push({
+        id: nextId("FE043"),
+        severity: "warning",
+        module: moduleLabel,
+        rule: "FE-043: Arabic RTL Physical CSS & Physical-Key Shortcut Guard",
+        message: `${rel} pairs 'rotate-90' with 'rtl:-rotate-90' without directional chevron parity.`,
+        file,
+        line: lineNum,
+        actual: (rawLines[i] ?? line).trim(),
+        expected: "Logical RTL icon orientation using rtl:rotate-180 or rotate-90 matching flipped base chevron",
+        fix: "Verify chevron base direction under RTL (rtl:rotate-180 when collapsed, uniform expanded orientation).",
+      });
+    }
+
+    const hasStringOrClassContext = /["'`]|\bclassName\b/.test(line);
+    if (!hasStringOrClassContext) continue;
+
+    const physicalHit =
+      FE043_STICKY_PHYSICAL_RE.exec(line) ??
+      FE043_PHYSICAL_MARGIN_PAD_RE.exec(line) ??
+      FE043_PHYSICAL_EDGE_RE.exec(line);
+    if (physicalHit) {
+      violations.push({
+        id: nextId("FE043"),
+        severity: "warning",
+        module: moduleLabel,
+        rule: "FE-043: Arabic RTL Physical CSS & Physical-Key Shortcut Guard",
+        message: `${rel} uses physical directional utility '${physicalHit[0].trim()}' instead of RTL-logical CSS utility.`,
+        file,
+        line: lineNum,
+        actual: (rawLines[i] ?? line).trim(),
+        expected: "Logical CSS properties (ms-*, me-*, ps-*, pe-*, border-s*, border-e*, rounded-s*, rounded-e*, sticky start-0/end-0)",
+        fix: "Replace physical left/right utilities with logical ms-/me-/ps-/pe-/start-/end-/border-s/border-e/rounded-s/rounded-e equivalents.",
+      });
+    }
+
+    const spaceXMatch = FE043_SPACE_X_RE.exec(line);
+    if (spaceXMatch) {
+      const ctxWindow = strippedLines
+        .slice(Math.max(0, i - 2), Math.min(strippedLines.length, i + 3))
+        .join(" ");
+      if (!/\brtl:space-x-reverse\b/.test(ctxWindow)) {
+        violations.push({
+          id: nextId("FE043"),
+          severity: "warning",
+          module: moduleLabel,
+          rule: "FE-043: Arabic RTL Physical CSS & Physical-Key Shortcut Guard",
+          message: `${rel} uses '${spaceXMatch[0].trim()}' without 'rtl:space-x-reverse' (or logical gap-*) for RTL layouts.`,
+          file,
+          line: lineNum,
+          actual: (rawLines[i] ?? line).trim(),
+          expected: "Flex/grid gap-* or space-x-* paired with rtl:space-x-reverse",
+          fix: "Prefer 'gap-*' over 'space-x-*', or add 'rtl:space-x-reverse' on the same element.",
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+function scanQueryLoadingAndSpinners(
+  file: string,
+  rel: string,
+  moduleLabel: string,
+  raw: string,
+  stripped: string,
+  rawLines: string[],
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+
+  // FE-044: TanStack Query v5 conditional `isLoading` trap (evaluated per query call)
+  if (raw.includes("useQuery") || raw.includes("useInfiniteQuery")) {
+    const resolveEnclosingBlockBounds = (offset: number): { start: number; end: number } => {
+      const stack: number[] = [];
+      let i = 0;
+      while (i < offset && i < stripped.length) {
+        const ch = stripped[i];
+        if (ch === "'" || ch === '"' || ch === "`") {
+          i = advancePastStringLiteral(stripped, i);
+          continue;
+        }
+        if (ch === "{") stack.push(i);
+        else if (ch === "}" && stack.length > 0) stack.pop();
+        i++;
+      }
+      if (stack.length > 0) {
+        const openIdx = stack[stack.length - 1];
+        const body = extractBalancedBlock(stripped, openIdx, "{", "}");
+        return { start: openIdx + 1, end: openIdx + 1 + body.length };
+      }
+      return { start: 0, end: stripped.length };
+    };
+
+    const conditionalCalls = findUseQueryCalls(stripped).filter((c) => /\benabled\s*:/.test(c.argsText));
+    if (conditionalCalls.length > 0) {
+      const emittedLines = new Set<number>();
+      for (const call of conditionalCalls) {
+        const prefixSlice = stripped.slice(Math.max(0, call.index - 240), call.index);
+        const destructuredMatch = /\b(?:const|let|var)\s*(\{[^}]*\})\s*(?::[^=]+)?=\s*(?:await\s+)?$/.exec(prefixSlice);
+        const identMatch = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:await\s+)?$/.exec(prefixSlice);
+        let hitLineNum: number | null = null;
+        let hitToken = "isLoading";
+
+        if (destructuredMatch) {
+          const lhs = destructuredMatch[1];
+          const hasUnifiedInLhs = /\b(?:isPending|resolveQueryUiState|useQueryUiState|useQueryLoadingState)\b/.test(lhs);
+          if (!hasUnifiedInLhs && /\bisLoading\b/.test(lhs)) {
+            const absOffset =
+              call.index - prefixSlice.length + destructuredMatch.index + destructuredMatch[0].indexOf(lhs);
+            hitLineNum = stripped.slice(0, absOffset).split("\n").length;
+            hitToken = lhs.trim();
+          }
+        } else if (identMatch) {
+          const qVar = identMatch[1];
+          const escapedVar = qVar.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const declOffset = call.index - prefixSlice.length + identMatch.index;
+          const block = resolveEnclosingBlockBounds(declOffset);
+          const scanStart = Math.max(block.start, call.index);
+          let scanEnd = block.end;
+          // Stop before any same-scope redeclaration of the same variable name
+          const redeclRe = new RegExp(`\\b(?:const|let|var)\\s+${escapedVar}\\b`);
+          const afterCallText = stripped.slice(scanStart, scanEnd);
+          const rm = redeclRe.exec(afterCallText);
+          if (rm) scanEnd = scanStart + rm.index;
+          const scopeSlice = stripped.slice(scanStart, scanEnd);
+
+          const varUnifiedRe = new RegExp(
+            `(?:\\b${escapedVar}\\s*\\.\\s*isPending\\b|\\b(?:resolveQueryUiState|useQueryUiState|useQueryLoadingState)\\s*\\([^)]*\\b${escapedVar}\\b)`
+          );
+          if (!varUnifiedRe.test(scopeSlice)) {
+            const varLoadingRe = new RegExp(`\\b${escapedVar}\\s*\\.\\s*isLoading\\b`);
+            const vm = varLoadingRe.exec(scopeSlice);
+            if (vm) {
+              hitLineNum = stripped.slice(0, scanStart + vm.index).split("\n").length;
+              hitToken = vm[0];
+            } else {
+              const varDestructRe = new RegExp(
+                `\\b(?:const|let|var)\\s*(\\{[^}]*\\bisLoading\\b[^}]*\\})\\s*=\\s*${escapedVar}\\b`
+              );
+              const dm = varDestructRe.exec(scopeSlice);
+              if (dm && !/\bisPending\b/.test(dm[1])) {
+                hitLineNum = stripped.slice(0, scanStart + dm.index).split("\n").length;
+                hitToken = dm[1];
+              }
+            }
+          }
+        } else {
+          const block = resolveEnclosingBlockBounds(call.index);
+          const scopeSlice = stripped.slice(block.start, block.end);
+          const hasUnifiedState = /\b(?:isPending|resolveQueryUiState|useQueryUiState|useQueryLoadingState)\b/.test(scopeSlice);
+          const isLoadingRefRe = /(?:\.\s*isLoading\b|\{\s*[^}]*\bisLoading\b[^}]*\})/;
+          const lm = isLoadingRefRe.exec(scopeSlice);
+          if (!hasUnifiedState && lm !== null) {
+            hitLineNum = stripped.slice(0, block.start + lm.index).split("\n").length;
+            hitToken = lm[0];
+          }
+        }
+
+        if (hitLineNum !== null && !emittedLines.has(hitLineNum) && !hasScopedArchException(raw, "FE-044", hitLineNum, hitLineNum)) {
+          emittedLines.add(hitLineNum);
+          violations.push({
+            id: nextId("FE044"),
+            severity: "warning",
+            module: moduleLabel,
+            rule: "FE-044: TanStack Query v5 Conditional isLoading Trap Guard",
+            message: `${rel} pairs conditional ${call.hookName} (enabled:) with raw 'isLoading' instead of unified query-state / isPending semantics.`,
+            file,
+            line: hitLineNum,
+            actual: (rawLines[hitLineNum - 1] ?? hitToken).trim(),
+            expected: "resolveQueryUiState / useQueryUiState or explicit isPending / isFetching handling",
+            fix: "Adopt UX-DEC-02 resolveQueryUiState / useQueryUiState (or check isPending vs disabled idle state).",
+          });
+        }
+      }
+    }
+  }
+
+  // FE-045: Bare <LoadingSpinner> view hijack
+  const isFe045Target =
+    /(?:^|\/)presentation\/views\/.*View\.tsx$/.test(rel) ||
+    /^app\/(?:.*\/)?loading\.tsx$/.test(rel) ||
+    rel === "core/crud/components/generic-crud-view.tsx";
+  if (isFe045Target && raw.includes("LoadingSpinner")) {
+    const spinnerRe = /<LoadingSpinner\b/g;
+    let sm: RegExpExecArray | null;
+    while ((sm = spinnerRe.exec(stripped)) !== null) {
+      const tag = extractJsxOpeningTag(stripped, sm.index);
+      if (!tag) continue;
+      const isInline =
+        /(?:^|\s)inline(?:\s*=\s*\{\s*true\s*\}|(?!\s*=)(?=\s|\/?>))/.test(tag.tagText) ||
+        /(?:^|\s)size\s*=\s*(?:["']inline["']|\{\s*["']inline["']\s*\})/.test(tag.tagText);
+      if (isInline) continue;
+      const lineNum = stripped.slice(0, sm.index).split("\n").length;
+      if (hasScopedArchException(raw, "FE-045", lineNum, lineNum)) continue;
+      violations.push({
+        id: nextId("FE045"),
+        severity: "warning",
+        module: moduleLabel,
+        rule: "FE-045: Bare LoadingSpinner View Hijack Prohibition",
+        message: `${rel} renders full-view <LoadingSpinner> without size="inline"/inline prop, hijacking the entire viewport.`,
+        file,
+        line: lineNum,
+        actual: (rawLines[lineNum - 1] ?? tag.tagText).trim(),
+        expected: "Structural PageSkeleton / TableSkeleton / LoadingRegion or inline LoadingSpinner (size=\"inline\")",
+        fix: "Replace full-view <LoadingSpinner> with a structural skeleton wrapped in <LoadingRegion>, or mark small control spinners with size=\"inline\".",
+      });
+    }
+  }
+
+  return violations;
+}
+
+const FE046_EXCLUDED_BASENAMES = new Set(["skeleton.tsx", "section-state.tsx", "loading-region.tsx"]);
+
+function scanLoadingAccessibilityAndBoundaries(
+  srcDir: string,
+  srcFiles: string[],
+  opts: { modules?: string[]; exclude?: string[] } | undefined,
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+
+  for (const file of srcFiles) {
+    const rel = toNormalizedRelPath(srcDir, file);
+    if (!shouldIncludeFrontendFile(rel, opts)) continue;
+    const base = basename(file);
+    if (FE046_EXCLUDED_BASENAMES.has(base)) continue;
+
+    const isLoadingFile = /(?:^|\/)loading\.tsx$/.test(rel);
+    const isSkeletonFile = /Skeleton[^/]*\.tsx$/.test(base);
+    if (!isLoadingFile && !isSkeletonFile) continue;
+
+    const raw = readFileSync(file, "utf-8");
+    const stripped = stripTsComments(raw);
+    const rawLines = raw.split(/\r?\n/);
+
+    const firstReturnMatch =
+      /\breturn\s*(?:\(\s*)?(<(?:[A-Za-z]|>))/.exec(stripped) ??
+      /=>\s*(?:\(\s*)?(<(?:[A-Za-z]|>))/.exec(stripped);
+    if (!firstReturnMatch) continue;
+
+    const rootTagOffset =
+      firstReturnMatch.index + firstReturnMatch[0].indexOf(firstReturnMatch[1]);
+    const rootTag = extractJsxOpeningTag(stripped, rootTagOffset);
+    const moduleLabel = rel.startsWith("app/") ? "AppRoutes" : deriveModuleLabel(rel);
+
+    if (rootTag && /\baria-hidden\s*(?:=\s*(?:"true"|'true'|\{\s*true\s*\})|(?=\s|>))/.test(rootTag.tagText)) {
+      const lineNum = stripped.slice(0, rootTagOffset).split("\n").length;
+      if (!hasScopedArchException(raw, "FE-046", lineNum, lineNum)) {
+        violations.push({
+          id: nextId("FE046"),
+          severity: "warning",
+          module: moduleLabel,
+          rule: "FE-046: Accessible Loading Region & Workspace Boundary Hygiene",
+          message: `${rel} sets aria-hidden="true" on its root loading/skeleton element, hiding loading feedback from screen readers.`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] ?? rootTag.tagText).trim(),
+          expected: "Accessible <LoadingRegion>, <PageSkeleton>, <output>, or role=\"status\" container",
+          fix: "Remove aria-hidden from the root wrapper and expose status via <LoadingRegion>, <PageSkeleton>, <output>, or role=\"status\".",
+        });
+      }
+    }
+
+    const jsxElements = collectRealJsxElementMatches(stripped);
+    const hasA11yStatus = jsxElements.some((el) => {
+      if (
+        el.tagName === "LoadingRegion" ||
+        el.tagName === "PageSkeleton" ||
+        el.tagName === "ModulesLoadingSkeleton" ||
+        el.tagName === "output"
+      ) {
+        return true;
+      }
+      const tag = extractJsxOpeningTag(stripped, el.offset);
+      if (!tag) return false;
+      const roleAttr = extractTopLevelJsxAttributes(tag.tagText).find((a) => a.name === "role");
+      return (
+        roleAttr?.value !== undefined &&
+        /^(?:["']status["']|\{\s*["']status["']\s*\})$/.test(roleAttr.value.trim())
+      );
+    });
+    if (!hasA11yStatus) {
+      const lineNum = stripped.slice(0, rootTagOffset).split("\n").length;
+      if (!hasScopedArchException(raw, "FE-046", lineNum, lineNum)) {
+        violations.push({
+          id: nextId("FE046"),
+          severity: "warning",
+          module: moduleLabel,
+          rule: "FE-046: Accessible Loading Region & Workspace Boundary Hygiene",
+          message: `${rel} lacks an accessible loading status landmark (<LoadingRegion>, <PageSkeleton>, <output>, or role="status").`,
+          file,
+          line: lineNum,
+          actual: (rawLines[lineNum - 1] ?? rel).trim(),
+          expected: "<LoadingRegion>, <PageSkeleton>, <output>, or role=\"status\"",
+          fix: "Wrap the skeleton view in <LoadingRegion> or <PageSkeleton> (or render <output aria-live=\"polite\"> / role=\"status\" without putting permanent aria-busy=\"true\" on a live-region announcement).",
+        });
+      }
+    }
+
+    if (/^app\/.*\(workspace-[^)]+\)\/loading\.tsx$/.test(rel) && rootTag) {
+      const hasOuterP6 = /\bclassName\s*=\s*(?:["'][^"']*\bp-6\b[^"']*["']|\{[^}]*["'`][^"'`]*\bp-6\b[^"'`]*["'`][^}]*\})/.test(
+        rootTag.tagText
+      );
+      if (hasOuterP6) {
+        const lineNum = stripped.slice(0, rootTagOffset).split("\n").length;
+        if (!hasScopedArchException(raw, "FE-046", lineNum, lineNum)) {
+          violations.push({
+            id: nextId("FE046"),
+            severity: "warning",
+            module: "AppRoutes",
+            rule: "FE-046: Accessible Loading Region & Workspace Boundary Hygiene",
+            message: `${rel} applies outer 'p-6' padding inside a workspace loading boundary that already receives shell padding.`,
+            file,
+            line: lineNum,
+            actual: (rawLines[lineNum - 1] ?? rootTag.tagText).trim(),
+            expected: "No redundant outer p-6 on (workspace-*)/loading.tsx root",
+            fix: "Remove outer p-6 from (workspace-*)/loading.tsx or delegate directly to <ModulesLoadingSkeleton />.",
+          });
+        }
+      }
+    }
+  }
+
+  const modulesAppDir = join(srcDir, "app", "(modules)");
+  if (existsSync(modulesAppDir)) {
+    for (const entry of readdirSync(modulesAppDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^\(workspace-[^)]+\)$/.test(entry.name)) continue;
+      const wsRel = `app/(modules)/${entry.name}`;
+      if (!shouldIncludeFrontendFile(wsRel, opts)) continue;
+      const wsDir = join(modulesAppDir, entry.name);
+      const loadingPath = join(wsDir, "loading.tsx");
+      const errorPath = join(wsDir, "error.tsx");
+
+      if (!existsSync(loadingPath)) {
+        violations.push({
+          id: nextId("FE046"),
+          severity: "warning",
+          module: "AppRoutes",
+          rule: "FE-046: Accessible Loading Region & Workspace Boundary Hygiene",
+          message: `Workspace route group ${entry.name} is missing loading.tsx boundary.`,
+          file: wsDir,
+          actual: `${wsRel}/loading.tsx (missing)`,
+          expected: `${wsRel}/loading.tsx with accessible <ModulesLoadingSkeleton /> or <LoadingRegion>`,
+          fix: `Add ${wsRel}/loading.tsx rendering an accessible workspace skeleton.`,
+        });
+      }
+      if (!existsSync(errorPath)) {
+        violations.push({
+          id: nextId("FE046"),
+          severity: "warning",
+          module: "AppRoutes",
+          rule: "FE-046: Accessible Loading Region & Workspace Boundary Hygiene",
+          message: `Workspace route group ${entry.name} is missing error.tsx boundary.`,
+          file: wsDir,
+          actual: `${wsRel}/error.tsx (missing)`,
+          expected: `${wsRel}/error.tsx ("use client") Next.js App Router error boundary`,
+          fix: `Add ${wsRel}/error.tsx to isolate runtime failures inside this workspace.`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+function normalizeContainmentPath(filePath: string): string {
+  const forward = process.platform === "win32" ? filePath.replace(/\\/g, "/") : filePath;
+  return process.platform === "win32" || process.platform === "darwin"
+    ? forward.toLowerCase()
+    : forward;
+}
+
+function isRealPathWithinRoot(targetPath: string, realRootNorm: string): boolean {
+  let cursor = resolve(targetPath);
+  while (true) {
+    if (existsSync(cursor)) {
+      try {
+        const realNorm = normalizeContainmentPath(realpathSync(cursor));
+        return realNorm === realRootNorm || realNorm.startsWith(`${realRootNorm}/`);
+      } catch {
+        return false;
+      }
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) return false;
+    cursor = parent;
+  }
+}
+
+function isPathWithinFrontendRoot(candidatePath: string, frontendRoot: string): boolean {
+  let realRootNorm: string;
+  try {
+    realRootNorm = normalizeContainmentPath(realpathSync(frontendRoot));
+  } catch {
+    return false;
+  }
+  const normRoot = normalizeContainmentPath(resolve(frontendRoot));
+  const normCandidate = normalizeContainmentPath(resolve(candidatePath));
+  if (normCandidate !== normRoot && !normCandidate.startsWith(`${normRoot}/`)) {
+    return false;
+  }
+  return isRealPathWithinRoot(candidatePath, realRootNorm);
+}
+
+function resolveFrontendSpecifierWithAlias(
+  specifier: string,
+  fromFile: string,
+  frontendRoot: string,
+  aliases: Array<{ prefix: string; targetDir: string }>
+): { resolved: string; viaAlias: boolean } | null {
+  let candidate: string | null = null;
+  let viaAlias = false;
+  if (specifier.startsWith(".")) {
+    candidate = resolve(dirname(fromFile), specifier);
+  } else {
+    for (const { prefix, targetDir } of aliases) {
+      if (specifier.startsWith(prefix)) {
+        candidate = resolve(targetDir, specifier.slice(prefix.length));
+        viaAlias = true;
+        break;
+      }
+    }
+    if (!candidate && specifier.startsWith("@core/")) {
+      candidate = resolve(join(frontendRoot, "src", "core"), specifier.slice("@core/".length));
+    }
+  }
+  if (!candidate || !isPathWithinFrontendRoot(candidate, frontendRoot)) {
+    return null;
+  }
+  return { resolved: candidate.replace(/\\/g, "/"), viaAlias };
+}
+
+function extractBalancedBlock(source: string, openIdx: number, openChar: string, closeChar: string): string {
+  let depth = 0;
+  let i = openIdx;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = advancePastStringLiteral(source, i);
+      continue;
+    }
+    if (ch === openChar) depth++;
+    else if (ch === closeChar) {
+      depth--;
+      if (depth === 0) return source.slice(openIdx + 1, i);
+    }
+    i++;
+  }
+  return source.slice(openIdx + 1);
+}
+
+function parseTopLevelObjectEntries(
+  objBody: string
+): { spreads: string[]; entries: Array<{ key: string; valueText: string; compareKey: string }> } {
+  const spreads: string[] = [];
+  const entries: Array<{ key: string; valueText: string; compareKey: string }> = [];
+  let i = 0;
+
+  while (i < objBody.length) {
+    while (i < objBody.length && /[\s,]/.test(objBody[i])) i++;
+    if (i >= objBody.length) break;
+
+    if (objBody.startsWith("...", i)) {
+      i += 3;
+      while (i < objBody.length && /\s/.test(objBody[i])) i++;
+      const m = /^[A-Za-z_$][\w$]*/.exec(objBody.slice(i));
+      if (m) {
+        spreads.push(m[0]);
+        i += m[0].length;
+      } else {
+        i++;
+      }
+      continue;
+    }
+
+    const keyMatch = /^(?:(["'])([^"']+)\1|([A-Za-z_$][\w$]*))\s*:/.exec(objBody.slice(i));
+    if (!keyMatch) {
+      i++;
+      continue;
+    }
+    const keyName = keyMatch[2] ?? keyMatch[3];
+    i += keyMatch[0].length;
+    while (i < objBody.length && /\s/.test(objBody[i])) i++;
+    const valStart = i;
+    let braceDepth = 0;
+    let bracketDepth = 0;
+    let parenDepth = 0;
+    while (i < objBody.length) {
+      const ch = objBody[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(objBody, i);
+        continue;
+      }
+      if (ch === "{") braceDepth++;
+      else if (ch === "}") {
+        if (braceDepth === 0) break;
+        braceDepth--;
+      } else if (ch === "[") bracketDepth++;
+      else if (ch === "]") {
+        if (bracketDepth > 0) bracketDepth--;
+      } else if (ch === "(") parenDepth++;
+      else if (ch === ")") {
+        if (parenDepth > 0) parenDepth--;
+      } else if (ch === "," && braceDepth === 0 && bracketDepth === 0 && parenDepth === 0) {
+        break;
+      }
+      i++;
+    }
+    const rawExpr = objBody.slice(valStart, i).trim();
+    const norm = normalizePermissionValue(rawExpr);
+    entries.push({ key: keyName, valueText: norm.valueText, compareKey: norm.compareKey });
+  }
+
+  return { spreads, entries };
+}
+
+function decodeJsStringEscape(source: string, slashIdx: number, quote: string): { char: string; nextIdx: number } {
+  const next = source[slashIdx + 1];
+  if (next === undefined) return { char: "\\", nextIdx: slashIdx + 1 };
+  if (next === "\r" && source[slashIdx + 2] === "\n") return { char: "", nextIdx: slashIdx + 3 };
+  if (next === "\n" || next === "\r" || next === "\u2028" || next === "\u2029") {
+    return { char: "", nextIdx: slashIdx + 2 };
+  }
+  switch (next) {
+    case "n": return { char: "\n", nextIdx: slashIdx + 2 };
+    case "r": return { char: "\r", nextIdx: slashIdx + 2 };
+    case "t": return { char: "\t", nextIdx: slashIdx + 2 };
+    case "b": return { char: "\b", nextIdx: slashIdx + 2 };
+    case "f": return { char: "\f", nextIdx: slashIdx + 2 };
+    case "v": return { char: "\v", nextIdx: slashIdx + 2 };
+    case "x": {
+      const hex = source.slice(slashIdx + 2, slashIdx + 4);
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        return { char: String.fromCharCode(parseInt(hex, 16)), nextIdx: slashIdx + 4 };
+      }
+      return { char: next, nextIdx: slashIdx + 2 };
+    }
+    case "u": {
+      if (source[slashIdx + 2] === "{") {
+        const closeBrace = source.indexOf("}", slashIdx + 3);
+        if (closeBrace > slashIdx + 3) {
+          const hex = source.slice(slashIdx + 3, closeBrace);
+          if (/^[0-9a-fA-F]+$/.test(hex)) {
+            const cp = parseInt(hex, 16);
+            if (cp <= 0x10ffff) {
+              return { char: String.fromCodePoint(cp), nextIdx: closeBrace + 1 };
+            }
+          }
+        }
+        return { char: next, nextIdx: slashIdx + 2 };
+      }
+      const hex4 = source.slice(slashIdx + 2, slashIdx + 6);
+      if (/^[0-9a-fA-F]{4}$/.test(hex4)) {
+        return { char: String.fromCharCode(parseInt(hex4, 16)), nextIdx: slashIdx + 6 };
+      }
+      return { char: next, nextIdx: slashIdx + 2 };
+    }
+    case "0":
+    case "1":
+    case "2":
+    case "3":
+    case "4":
+    case "5":
+    case "6":
+    case "7": {
+      if (next === "0" && !/[0-9]/.test(source[slashIdx + 2] ?? "")) {
+        return { char: "\0", nextIdx: slashIdx + 2 };
+      }
+      if (quote !== "`") {
+        const octMatch = /^[0-7]{1,3}/.exec(source.slice(slashIdx + 1, slashIdx + 4));
+        if (octMatch) {
+          let oct = octMatch[0];
+          if (parseInt(oct, 8) > 0xff && oct.length === 3) oct = oct.slice(0, 2);
+          return { char: String.fromCharCode(parseInt(oct, 8)), nextIdx: slashIdx + 1 + oct.length };
+        }
+      }
+      return { char: next, nextIdx: slashIdx + 2 };
+    }
+    default:
+      return { char: next, nextIdx: slashIdx + 2 };
+  }
+}
+
+function normalizePermissionValue(rawExpr: string): { valueText: string; compareKey: string } {
+  const trimmedOrig = rawExpr.trim();
+  const asConstMatch = /^(['"`][\s\S]*['"`])\s+as\s+const$/.exec(trimmedOrig);
+  const candidate = asConstMatch ? asConstMatch[1].trim() : trimmedOrig;
+  if (candidate.length >= 2) {
+    const q = candidate[0];
+    if ((q === '"' || q === "'" || q === "`") && candidate[candidate.length - 1] === q) {
+      let idx = 1;
+      let out = "";
+      let validClosedLiteral = true;
+      let hasInterpolation = false;
+      while (idx < candidate.length - 1) {
+        const ch = candidate[idx];
+        if (ch === "\\") {
+          if (idx + 1 >= candidate.length - 1) {
+            validClosedLiteral = false;
+            break;
+          }
+          const decoded = decodeJsStringEscape(candidate, idx, q);
+          out += decoded.char;
+          idx = decoded.nextIdx;
+          continue;
+        }
+        if (q === "`" && ch === "$" && candidate[idx + 1] === "{") {
+          hasInterpolation = true;
+          break;
+        }
+        if (ch === q) {
+          validClosedLiteral = false;
+          break;
+        }
+        out += ch;
+        idx++;
+      }
+      if (validClosedLiteral && !hasInterpolation) {
+        return { valueText: out, compareKey: `lit:${out}` };
+      }
+    }
+  }
+  const normalizedExpr = trimmedOrig.replace(/\s+/g, " ");
+  return { valueText: normalizedExpr, compareKey: `expr:${normalizedExpr}` };
+}
+
+function collectObjectDefsInSource(source: string): Map<string, string> {
+  const defs = new Map<string, string>();
+  const constRe = /\b(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*\{/g;
+  let m: RegExpExecArray | null;
+  while ((m = constRe.exec(source)) !== null) {
+    const openIdx = m.index + m[0].length - 1;
+    defs.set(m[1], extractBalancedBlock(source, openIdx, "{", "}"));
+  }
+  return defs;
+}
+
+interface ParsedTsModuleMeta {
+  defs: Map<string, string>;
+  exportedDefs: Set<string>;
+  imports: Map<string, { spec: string; origName: string }>;
+  namedReexports: Map<string, { spec: string; origName: string }>;
+  localExports: Map<string, string>;
+  starReexports: string[];
+}
+
+function parseBracedSpecifierList(
+  rawList: string
+): Array<{ origName: string; aliasName: string }> {
+  const pairs: Array<{ origName: string; aliasName: string }> = [];
+  for (const item of rawList.split(",")) {
+    const trimmed = item.trim();
+    if (!trimmed || /^type\s+/.test(trimmed)) continue;
+    const aliasPair = trimmed.split(/\s+as\s+/);
+    const origName = aliasPair[0]?.trim();
+    const aliasName = (aliasPair[1] ?? aliasPair[0])?.trim();
+    if (origName && aliasName) {
+      pairs.push({ origName, aliasName });
+    }
+  }
+  return pairs;
+}
+
+function parseTsModuleMeta(strippedSource: string): ParsedTsModuleMeta {
+  const defs = collectObjectDefsInSource(strippedSource);
+  const exportedDefs = new Set<string>();
+  const exportConstRe = /\bexport\s+const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*\{/g;
+  let ecMatch: RegExpExecArray | null;
+  while ((ecMatch = exportConstRe.exec(strippedSource)) !== null) {
+    exportedDefs.add(ecMatch[1]);
+  }
+  const imports = new Map<string, { spec: string; origName: string }>();
+  const namedReexports = new Map<string, { spec: string; origName: string }>();
+  const localExports = new Map<string, string>();
+  const starReexports: string[] = [];
+
+  const importDeclRe = /\bimport\s+(?!type\b)\{([^}]+)\}\s+from\s+["']([^"']+)["']/g;
+  let impMatch: RegExpExecArray | null;
+  while ((impMatch = importDeclRe.exec(strippedSource)) !== null) {
+    for (const { origName, aliasName } of parseBracedSpecifierList(impMatch[1])) {
+      imports.set(aliasName, { spec: impMatch[2], origName });
+    }
+  }
+
+  const exportBracedRe = /\bexport\s+(?!type\b)\{([^}]+)\}(?:\s+from\s+["']([^"']+)["'])?/g;
+  let expMatch: RegExpExecArray | null;
+  while ((expMatch = exportBracedRe.exec(strippedSource)) !== null) {
+    const fromSpec = expMatch[2];
+    for (const { origName, aliasName } of parseBracedSpecifierList(expMatch[1])) {
+      if (fromSpec) {
+        namedReexports.set(aliasName, { spec: fromSpec, origName });
+      } else {
+        localExports.set(aliasName, origName);
+      }
+    }
+  }
+
+  const starRe = /\bexport\s+\*\s+from\s+["']([^"']+)["']/g;
+  let starMatch: RegExpExecArray | null;
+  while ((starMatch = starRe.exec(strippedSource)) !== null) {
+    starReexports.push(starMatch[1]);
+  }
+
+  return { defs, exportedDefs, imports, namedReexports, localExports, starReexports };
+}
+
+function resolveImportToExistingTsFile(
+  baseResolved: string,
+  frontendRoot: string
+): { file: string; fallbackCandidates: string[] } | null {
+  const candidates = [
+    baseResolved,
+    `${baseResolved}.ts`,
+    `${baseResolved}.tsx`,
+    join(baseResolved, "index.ts").replace(/\\/g, "/"),
+    join(baseResolved, "index.tsx").replace(/\\/g, "/"),
+  ];
+  const fallbackCandidates: string[] = [];
+  for (const candidate of candidates) {
+    if (!isPathWithinFrontendRoot(candidate, frontendRoot)) continue;
+    try {
+      if (existsSync(candidate) && statSync(realpathSync(candidate)).isFile()) {
+        return { file: candidate, fallbackCandidates };
+      }
+    } catch {
+      // Ignore unreadable or dangling candidate paths
+    }
+    if (/\.(?:tsx?)$/.test(candidate)) {
+      fallbackCandidates.push(candidate);
+    }
+  }
+  return null;
+}
+
+function isParentTraversalRelPath(relPath: string): boolean {
+  return (
+    relPath === ".." ||
+    relPath.startsWith("../") ||
+    relPath.startsWith("..\\") ||
+    isAbsolute(relPath)
+  );
+}
+
+function expandInRootLinkedTargets(paths: readonly string[], frontendRoot: string): string[] {
+  let realRoot: string;
+  let realRootNorm: string;
+  try {
+    realRoot = realpathSync(frontendRoot);
+    realRootNorm = normalizeContainmentPath(realRoot);
+  } catch {
+    return Array.from(new Set(paths));
+  }
+  const out = new Set<string>();
+  const addIfContained = (realTarget: string) => {
+    const realTargetNorm = normalizeContainmentPath(realTarget);
+    if (realTargetNorm === realRootNorm || realTargetNorm.startsWith(`${realRootNorm}/`)) {
+      const relFromRealRoot = relative(realRoot, realTarget);
+      if (relFromRealRoot && !isParentTraversalRelPath(relFromRealRoot)) {
+        out.add(join(frontendRoot, relFromRealRoot));
+      }
+    }
+  };
+  for (const p of paths) {
+    out.add(p);
+    try {
+      if (existsSync(p)) {
+        addIfContained(realpathSync(p));
+        continue;
+      }
+      // Reconstruct the target path even when deleted behind an existing in-root symlink directory
+      let cursor = resolve(p);
+      const tail: string[] = [];
+      while (true) {
+        const parent = dirname(cursor);
+        if (parent === cursor) break;
+        tail.unshift(basename(cursor));
+        cursor = parent;
+        if (existsSync(cursor)) {
+          const realAncestor = realpathSync(cursor);
+          addIfContained(join(realAncestor, ...tail));
+          break;
+        }
+      }
+    } catch {
+      // Ignore unreadable link targets
+    }
+  }
+  return Array.from(out);
+}
+
+function scanLocaleRegistryAndPermissionCollisions(
+  frontendRoot: string,
+  srcDir: string,
+  opts: { modules?: string[]; exclude?: string[] } | undefined,
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+  const aliases = loadFrontendPathAliases(frontendRoot);
+  const tsconfigPath = join(frontendRoot, "tsconfig.json");
+  const isKnownAliasSpec = (spec: string): boolean =>
+    !spec.startsWith(".") &&
+    (spec.startsWith("@/") ||
+      spec.startsWith("@modules/") ||
+      spec.startsWith("@core/") ||
+      aliases.some((a) => spec.startsWith(a.prefix)));
+
+  // FE-047(a): Alias-aware eager locale registry completeness
+  const registryPath = join(srcDir, "core", "locales", "module-registry.ts");
+  const modulesDir = join(srcDir, "modules");
+  if (
+    existsSync(registryPath) &&
+    isPathWithinFrontendRoot(registryPath, frontendRoot) &&
+    existsSync(modulesDir) &&
+    !opts?.exclude?.some((e) => e.toLowerCase() === "core")
+  ) {
+    const registryRaw = readFileSync(registryPath, "utf-8");
+    const registryStripped = stripTemplateLiteralsPreserveLines(stripTsComments(registryRaw));
+    if (!hasScopedArchException(registryRaw, "FE-047")) {
+      const registeredLocaleDirs = new Set<string>();
+      let registryUsesAlias = false;
+      const importSpecRe = /(?:\bfrom\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g;
+      let im: RegExpExecArray | null;
+      while ((im = importSpecRe.exec(registryStripped)) !== null) {
+        const spec = im[1];
+        if (isKnownAliasSpec(spec)) {
+          registryUsesAlias = true;
+        }
+        const res = resolveFrontendSpecifierWithAlias(spec, registryPath, frontendRoot, aliases);
+        if (!res) continue;
+        if (res.viaAlias) registryUsesAlias = true;
+        const cleanResolved = res.resolved.replace(/\.(?:tsx?|js)$/, "");
+        const localesMatch = cleanResolved.match(/^(.*\/locales)(?:\/.*)?$/);
+        if (localesMatch) {
+          registeredLocaleDirs.add(localesMatch[1].toLowerCase());
+        } else {
+          const localesCandidate = join(cleanResolved, "locales");
+          if (existsSync(localesCandidate) && isPathWithinFrontendRoot(localesCandidate, frontendRoot)) {
+            registeredLocaleDirs.add(localesCandidate.replace(/\\/g, "/").toLowerCase());
+          }
+        }
+      }
+
+      const skip = new Set(["node_modules", ".next", "dist", "coverage", ".git", "__tests__"]);
+      const localeIndexFiles = walkFiles(modulesDir, [".ts"], skip).filter(
+        (f) => /(?:^|[\\/])locales[\\/]index\.ts$/.test(f) && isPathWithinFrontendRoot(f, frontendRoot)
+      );
+      for (const localeFile of localeIndexFiles) {
+        const rel = toNormalizedRelPath(srcDir, localeFile);
+        if (!shouldIncludeFrontendFile(rel, opts)) continue;
+        const localeDirNorm = dirname(resolve(localeFile)).replace(/\\/g, "/").toLowerCase();
+        if (!registeredLocaleDirs.has(localeDirNorm)) {
+          violations.push({
+            id: nextId("FE047"),
+            severity: "warning",
+            module: deriveModuleLabel(rel),
+            rule: "FE-047: Eager Locale Registry & Permission Key Integrity",
+            message: `Locale barrel ${rel} is not imported in src/core/locales/module-registry.ts.`,
+            file: localeFile,
+            contributingFiles: expandInRootLinkedTargets(
+              [registryPath, ...(registryUsesAlias ? [tsconfigPath] : [])],
+              frontendRoot
+            ),
+            expected: "Eager or explicitly imported entry in src/core/locales/module-registry.ts",
+            fix: `Register ${rel} in src/core/locales/module-registry.ts (resolving via @modules/* tsconfig alias).`,
+          });
+        }
+      }
+    }
+  }
+
+  // FE-047(b): Static SYSTEM_PERMISSIONS collision guard
+  const permPath = join(srcDir, "core", "common", "types", "permissions.ts");
+  if (
+    existsSync(permPath) &&
+    isPathWithinFrontendRoot(permPath, frontendRoot) &&
+    !opts?.exclude?.some((e) => e.toLowerCase() === "core")
+  ) {
+    const permRaw = readFileSync(permPath, "utf-8");
+    const permStripped = stripTsComments(permRaw);
+    const sysMatch = /\bexport\s+const\s+SYSTEM_PERMISSIONS\b[^=]*=\s*\{/.exec(permStripped);
+    if (sysMatch && !hasScopedArchException(permRaw, "FE-047")) {
+      const moduleCache = new Map<string, ParsedTsModuleMeta>();
+      const getModuleMeta = (filePath: string): ParsedTsModuleMeta | null => {
+        if (!isPathWithinFrontendRoot(filePath, frontendRoot)) return null;
+        const cacheKey = normalizeComparisonPath(filePath);
+        if (moduleCache.has(cacheKey)) return moduleCache.get(cacheKey)!;
+        const parsed = parseTsModuleMeta(stripTsComments(readFileSync(filePath, "utf-8")));
+        moduleCache.set(cacheKey, parsed);
+        return parsed;
+      };
+      moduleCache.set(normalizeComparisonPath(permPath), parseTsModuleMeta(permStripped));
+
+      const resolveExportedSymbol = (
+        filePath: string,
+        exportName: string,
+        trailFiles: string[],
+        viaAlias: boolean,
+        visitedPairs: Set<string>
+      ): { file: string; exportName: string; body: string; trailFiles: string[]; usedAlias: boolean } | null => {
+        const pairKey = `${normalizeComparisonPath(filePath)}::${exportName}`;
+        if (visitedPairs.has(pairKey)) return null;
+        visitedPairs.add(pairKey);
+
+        const mod = getModuleMeta(filePath);
+        if (!mod) return null;
+        const nextTrail = [...trailFiles, filePath];
+
+        // Public re-exports / local export clauses take precedence over unexported private locals
+        const directReexport = mod.namedReexports.get(exportName);
+        if (directReexport) {
+          const resolvedSpec = resolveFrontendSpecifierWithAlias(directReexport.spec, filePath, frontendRoot, aliases);
+          const nextResolved = resolvedSpec
+            ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
+            : null;
+          if (nextResolved) {
+            const target = resolveExportedSymbol(
+              nextResolved.file,
+              directReexport.origName,
+              [...nextTrail, ...nextResolved.fallbackCandidates],
+              viaAlias || resolvedSpec!.viaAlias,
+              visitedPairs
+            );
+            if (target) return target;
+          }
+        }
+
+        if (mod.localExports.has(exportName)) {
+          const localIdent = mod.localExports.get(exportName)!;
+          if (mod.defs.has(localIdent)) {
+            return {
+              file: filePath,
+              exportName,
+              body: mod.defs.get(localIdent)!,
+              trailFiles: nextTrail,
+              usedAlias: viaAlias,
+            };
+          }
+          const localImp = mod.imports.get(localIdent);
+          if (localImp) {
+            const resolvedSpec = resolveFrontendSpecifierWithAlias(localImp.spec, filePath, frontendRoot, aliases);
+            const nextResolved = resolvedSpec
+              ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
+              : null;
+            if (nextResolved) {
+              const target = resolveExportedSymbol(
+                nextResolved.file,
+                localImp.origName,
+                [...nextTrail, ...nextResolved.fallbackCandidates],
+                viaAlias || resolvedSpec!.viaAlias,
+                visitedPairs
+              );
+              if (target) return target;
+            }
+          }
+        }
+
+        if (mod.exportedDefs.has(exportName) && mod.defs.has(exportName)) {
+          return {
+            file: filePath,
+            exportName,
+            body: mod.defs.get(exportName)!,
+            trailFiles: nextTrail,
+            usedAlias: viaAlias,
+          };
+        }
+
+        for (const starSpec of mod.starReexports) {
+          const resolvedSpec = resolveFrontendSpecifierWithAlias(starSpec, filePath, frontendRoot, aliases);
+          const nextResolved = resolvedSpec
+            ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
+            : null;
+          if (!nextResolved) continue;
+          const target = resolveExportedSymbol(
+            nextResolved.file,
+            exportName,
+            [...nextTrail, ...nextResolved.fallbackCandidates],
+            viaAlias || resolvedSpec!.viaAlias,
+            visitedPairs
+          );
+          if (target) return target;
+        }
+
+        return null;
+      };
+
+      const sysBody = extractBalancedBlock(
+        permStripped,
+        sysMatch.index + sysMatch[0].length - 1,
+        "{",
+        "}"
+      );
+      const contributorsByKey = new Map<
+        string,
+        Array<{ valueText: string; compareKey: string; source: string; sourceFiles: string[]; usesAlias: boolean }>
+      >();
+
+      let sawAliasImport = false;
+      const inspectObject = (
+        body: string,
+        sourceName: string,
+        currentFile: string,
+        viaFiles: string[],
+        viaAlias: boolean,
+        activeSymbols: Set<string>,
+        depth = 0
+      ) => {
+        if (depth > 8) return;
+        const mod = getModuleMeta(currentFile);
+        const parsed = parseTopLevelObjectEntries(body);
+        for (const spreadIdent of parsed.spreads) {
+          if (mod?.defs.has(spreadIdent)) {
+            const localKey = `${normalizeComparisonPath(currentFile)}::${spreadIdent}`;
+            if (activeSymbols.has(localKey)) continue;
+            const nextActive = new Set(activeSymbols);
+            nextActive.add(localKey);
+            inspectObject(
+              mod.defs.get(spreadIdent)!,
+              `${sourceName}->${spreadIdent}`,
+              currentFile,
+              viaFiles,
+              viaAlias,
+              nextActive,
+              depth + 1
+            );
+          } else if (mod?.imports.has(spreadIdent)) {
+            const imp = mod.imports.get(spreadIdent)!;
+            if (isKnownAliasSpec(imp.spec)) sawAliasImport = true;
+            const resolvedSpec = resolveFrontendSpecifierWithAlias(imp.spec, currentFile, frontendRoot, aliases);
+            const resolvedImport = resolvedSpec
+              ? resolveImportToExistingTsFile(resolvedSpec.resolved, frontendRoot)
+              : null;
+            if (!resolvedImport) continue;
+            const resolvedSym = resolveExportedSymbol(
+              resolvedImport.file,
+              imp.origName,
+              [...viaFiles, currentFile, ...resolvedImport.fallbackCandidates],
+              viaAlias || resolvedSpec!.viaAlias,
+              new Set()
+            );
+            if (!resolvedSym) continue;
+            const symKey = `${normalizeComparisonPath(resolvedSym.file)}::${resolvedSym.exportName}`;
+            if (activeSymbols.has(symKey)) continue;
+            const nextActive = new Set(activeSymbols);
+            nextActive.add(symKey);
+            inspectObject(
+              resolvedSym.body,
+              `${basename(resolvedSym.file)}:${resolvedSym.exportName}`,
+              resolvedSym.file,
+              resolvedSym.trailFiles,
+              resolvedSym.usedAlias,
+              nextActive,
+              depth + 1
+            );
+          }
+        }
+        for (const entry of parsed.entries) {
+          const list = contributorsByKey.get(entry.key) ?? [];
+          list.push({
+            valueText: entry.valueText,
+            compareKey: entry.compareKey,
+            source: sourceName,
+            sourceFiles: [...viaFiles, currentFile],
+            usesAlias: viaAlias,
+          });
+          contributorsByKey.set(entry.key, list);
+        }
+      };
+
+      const initialActive = new Set<string>([`${normalizeComparisonPath(permPath)}::SYSTEM_PERMISSIONS`]);
+      inspectObject(sysBody, "SYSTEM_PERMISSIONS", permPath, [], false, initialActive);
+
+      const sysLine = permStripped.slice(0, sysMatch.index).split("\n").length;
+      for (const [key, contributors] of contributorsByKey.entries()) {
+        const distinctValues = new Set(contributors.map((c) => c.compareKey));
+        if (distinctValues.size <= 1) continue;
+
+        const first = contributors[0];
+        const firstConflict = contributors.find((c) => c.compareKey !== first.compareKey)!;
+        const usesAlias = sawAliasImport || contributors.some((c) => c.usesAlias);
+        const contributingFiles = expandInRootLinkedTargets(
+          [
+            permPath,
+            ...contributors.flatMap((c) => c.sourceFiles),
+            ...(usesAlias ? [tsconfigPath] : []),
+          ],
+          frontendRoot
+        );
+        if (
+          opts?.modules?.length &&
+          !contributingFiles.some((cf) =>
+            shouldIncludeFrontendFile(toNormalizedRelPath(srcDir, cf), opts)
+          )
+        ) {
+          continue;
+        }
+        violations.push({
+          id: nextId("FE047"),
+          severity: "critical",
+          module: "CorePermissions",
+          rule: "FE-047: Eager Locale Registry & Permission Key Integrity",
+          message: `SYSTEM_PERMISSIONS key '${key}' collides with conflicting values across ${first.source} ("${first.valueText}") and ${firstConflict.source} ("${firstConflict.valueText}").`,
+          file: permPath,
+          contributingFiles,
+          line: sysLine,
+          actual: `${key}: "${firstConflict.valueText}" (overwrites "${first.valueText}" from ${first.source})`,
+          expected: "Unique permission keys (or identical aliased values) across spreads merged into SYSTEM_PERMISSIONS",
+          fix: "Namespace permission constant keys cleanly by module/resource before spreading into SYSTEM_PERMISSIONS.",
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+/**
+ * Scans `SCRIPE-Frontend` for permanent UX, RTL/a11y, query-state, loading-boundary,
+ * and governance modernization gates (`FE-042`–`FE-047`).
+ */
+export function scanFrontendModernizationGates(
+  frontendRoot: string,
+  opts?: { modules?: string[]; exclude?: string[]; rules?: readonly string[] },
+  nextId: (prefix: string) => string = (() => {
+    let seq = 0;
+    return (prefix: string) => `${prefix}-MOD-${++seq}`;
+  })()
+): Violation[] {
+  const violations: Violation[] = [];
+  const srcDir = join(frontendRoot, "src");
+  if (!existsSync(srcDir)) return violations;
+
+  const ruleSet = opts?.rules?.length ? new Set(opts.rules) : null;
+  const wantFe042 = !ruleSet || ruleSet.has("FE-042");
+  const wantFe043 = !ruleSet || ruleSet.has("FE-043");
+  const wantFe044 = !ruleSet || ruleSet.has("FE-044");
+  const wantFe045 = !ruleSet || ruleSet.has("FE-045");
+  const wantFe046 = !ruleSet || ruleSet.has("FE-046");
+  const wantFe047 = !ruleSet || ruleSet.has("FE-047");
+  if (!wantFe042 && !wantFe043 && !wantFe044 && !wantFe045 && !wantFe046 && !wantFe047) {
+    return violations;
+  }
+
+  const skip = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git", "__tests__"]);
+  const needSrcFiles = wantFe042 || wantFe043 || wantFe044 || wantFe045 || wantFe046;
+  const srcFiles = needSrcFiles
+    ? walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
+        (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
+      )
+    : [];
+
+  if (wantFe042 && shouldIncludeFrontendFile("app/globals.css", opts)) {
+    violations.push(...scanGlobalsCssStagger(frontendRoot, srcDir, nextId));
+  }
+
+  if (wantFe042 || wantFe043 || wantFe044 || wantFe045) {
+    for (const file of srcFiles) {
+      const rel = toNormalizedRelPath(srcDir, file);
+      if (!shouldIncludeFrontendFile(rel, opts)) continue;
+
+      const raw = readFileSync(file, "utf-8");
+      const stripped = stripTsComments(raw);
+      const rawLines = raw.split(/\r?\n/);
+      const moduleLabel = deriveModuleLabel(rel);
+
+      if (wantFe042) {
+        violations.push(...scanUseEffectMountWrites(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
+      }
+      if (wantFe043) {
+        violations.push(...scanRtlAndShortcutHygiene(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
+      }
+      if (wantFe044 || wantFe045) {
+        const qsHits = scanQueryLoadingAndSpinners(file, rel, moduleLabel, raw, stripped, rawLines, nextId);
+        for (const hit of qsHits) {
+          const code = hit.rule.split(":")[0];
+          if ((code === "FE-044" && wantFe044) || (code === "FE-045" && wantFe045)) {
+            violations.push(hit);
+          }
+        }
+      }
+    }
+  }
+
+  if (wantFe046) {
+    violations.push(...scanLoadingAccessibilityAndBoundaries(srcDir, srcFiles, opts, nextId));
+  }
+  if (wantFe047) {
+    violations.push(...scanLocaleRegistryAndPermissionCollisions(frontendRoot, srcDir, opts, nextId));
   }
 
   return violations;

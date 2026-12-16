@@ -186,7 +186,12 @@ describe("git-changed-files utility", () => {
         extensions: OXLINT_EXTENSIONS,
       });
       expect(resolved.baseRef).toBe("UNBORN");
+      expect(resolved.isUnborn).toBe(true);
       expect(resolved.files).toEqual(["src/a.ts", "src/b.tsx"]);
+      expect(resolveBaseRef(repo, undefined, { allowHeadFallback: false })).toEqual({
+        kind: "unborn",
+        ref: "UNBORN",
+      });
     });
 
     it("throws clear diagnostics on missing explicit --base ref or non-git directory", () => {
@@ -200,6 +205,159 @@ describe("git-changed-files utility", () => {
       const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), "scripe-nongit-"));
       tempDirs.push(nonGit);
       expect(() => resolveBaseRef(nonGit)).toThrow(/not a git repository/);
+
+      const topicRepo = createTempGitRepo("topic-only");
+      writeRel(topicRepo, "src/topic.ts", "export const topic = 1;\n");
+      runGit(topicRepo, ["add", "."]);
+      runGit(topicRepo, ["commit", "-m", "topic init"]);
+      expect(resolveBaseRef(topicRepo)).toEqual({ kind: "resolved", ref: "HEAD" });
+      expect(() => resolveBaseRef(topicRepo, undefined, { allowHeadFallback: false })).toThrow(
+        /HEAD fallback is disabled/
+      );
+      expect(() => resolveChangedFiles({ cwd: topicRepo, allowHeadFallback: false })).toThrow(
+        /HEAD fallback is disabled/
+      );
+      expect(resolveBaseRef(topicRepo, "HEAD", { allowHeadFallback: false })).toEqual({
+        kind: "resolved",
+        ref: "HEAD",
+      });
+
+      const unbornNamedBranchRepo = createTempGitRepo("UNBORN");
+      writeRel(unbornNamedBranchRepo, "src/base.ts", "export const b = 1;\n");
+      runGit(unbornNamedBranchRepo, ["add", "."]);
+      runGit(unbornNamedBranchRepo, ["commit", "-m", "base on branch UNBORN"]);
+      runGit(unbornNamedBranchRepo, ["checkout", "-b", "feat/work"]);
+      writeRel(unbornNamedBranchRepo, "src/committed-on-feat.ts", "export const c = 1;\n");
+      runGit(unbornNamedBranchRepo, ["add", "."]);
+      runGit(unbornNamedBranchRepo, ["commit", "-m", "feat work"]);
+      writeRel(unbornNamedBranchRepo, "src/unstaged.ts", "export const u = 1;\n");
+      runGit(unbornNamedBranchRepo, ["add", "src/unstaged.ts"]);
+      writeRel(unbornNamedBranchRepo, "src/unstaged.ts", "export const u = 2;\n");
+
+      expect(resolveBaseRef(unbornNamedBranchRepo, "UNBORN", { allowHeadFallback: false })).toEqual({
+        kind: "resolved",
+        ref: "UNBORN",
+      });
+      const unbornBranchDiff = resolveChangedFiles({
+        cwd: unbornNamedBranchRepo,
+        base: "UNBORN",
+        extensions: OXLINT_EXTENSIONS,
+        allowHeadFallback: false,
+      });
+      expect(unbornBranchDiff.isUnborn).toBe(false);
+      expect(unbornBranchDiff.baseRef).toBe("UNBORN");
+      expect(unbornBranchDiff.files).toEqual(["src/committed-on-feat.ts", "src/unstaged.ts"]);
+    });
+
+    it("supports includeDeleted for boundary deletion checks and resolves nested scan roots under a shared parent git repo", () => {
+      const monoRoot = createTempGitRepo("development");
+      writeRel(monoRoot, "frontend/src/app/loading.tsx", "export default () => null;\n");
+      writeRel(monoRoot, "backend/src/Base.cs", "class Base {}\n");
+      runGit(monoRoot, ["add", "."]);
+      runGit(monoRoot, ["commit", "-m", "base"]);
+
+      runGit(monoRoot, ["checkout", "-b", "feat/nested"]);
+      writeRel(monoRoot, "frontend/src/core/NewFrame.tsx", "<iframe />\n");
+      runGit(monoRoot, ["rm", "frontend/src/app/loading.tsx"]);
+      runGit(monoRoot, ["add", "."]);
+      runGit(monoRoot, ["commit", "-m", "frontend nested commit"]);
+
+      const feDir = path.join(monoRoot, "frontend");
+      const beDir = path.join(monoRoot, "backend");
+
+      // Committed files under nested scan root must NOT be prefixed with 'frontend/'
+      const feStandard = resolveChangedFiles({ cwd: feDir, base: "development" });
+      expect(feStandard.files).toEqual(["src/core/NewFrame.tsx"]);
+
+      const feWithDeleted = resolveChangedFiles({
+        cwd: feDir,
+        base: "development",
+        includeDeleted: true,
+      });
+      expect(feWithDeleted.files).toEqual(["src/app/loading.tsx", "src/core/NewFrame.tsx"]);
+
+      const beScoped = resolveChangedFiles({ cwd: beDir, base: "development" });
+      expect(beScoped.files).toEqual([]);
+    });
+
+    it("fails loudly when git diff cannot compare against base ref (e.g. orphan branch with no common history)", () => {
+      const repo = createTempGitRepo("development");
+      writeRel(repo, "a.ts", "export const a = 1;\n");
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-m", "dev base"]);
+
+      runGit(repo, ["checkout", "--orphan", "orphan-branch"]);
+      writeRel(repo, "b.ts", "export const b = 2;\n");
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-m", "orphan root"]);
+
+      expect(() => resolveChangedFiles({ cwd: repo, base: "development" })).toThrow(
+        /Git comparison failed/
+      );
+    });
+
+    it("uses NUL-delimited literal paths (-z) and retains both sides of renames and T type-changes in includeDeleted mode", () => {
+      const repo = createTempGitRepo("development");
+      writeRel(repo, "src/app/(workspace-a)/loading.tsx", "export default () => null;\n");
+      writeRel(repo, "src/keep.ts", "export const k = 1;\n");
+      const targetBlob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: repo,
+        input: "src/keep.ts",
+        encoding: "utf-8",
+      }).trim();
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["update-index", "--add", "--cacheinfo", "120000", targetBlob, "src/type-changed.ts"]);
+      runGit(repo, ["commit", "-m", "base"]);
+
+      runGit(repo, ["checkout", "-b", "feat/round2-git"]);
+      fs.mkdirSync(path.join(repo, "src/app/(workspace-b)"), { recursive: true });
+      runGit(repo, ["mv", "src/app/(workspace-a)/loading.tsx", "src/app/(workspace-b)/loading.tsx"]);
+      // Simulate tracked symlink (120000) replaced by a regular source file (100644) -> git status 'T'
+      writeRel(repo, "src/type-changed.ts", "export const realSource = true;\n");
+      const regularBlob = runGit(repo, ["hash-object", "-w", "src/type-changed.ts"]);
+      runGit(repo, ["update-index", "--cacheinfo", "100644", regularBlob, "src/type-changed.ts"]);
+      runGit(repo, ["commit", "-m", "move loading boundary and write regular file"]);
+      expect(
+        runGit(repo, ["diff", "--name-status", "development..HEAD", "--", "src/type-changed.ts"])
+      ).toMatch(/^T\t/);
+
+      // Also verify non-ASCII untracked filename stays literal (not C-escaped quotes) even with core.quotePath=true
+      writeRel(repo, "src/café-widget.tsx", "export const Cafe = () => null;\n");
+
+      const standard = resolveChangedFiles({ cwd: repo, base: "development" });
+      expect(standard.files).toEqual([
+        "src/app/(workspace-b)/loading.tsx",
+        "src/café-widget.tsx",
+        "src/type-changed.ts",
+      ]);
+
+      const withDeleted = resolveChangedFiles({
+        cwd: repo,
+        base: "development",
+        includeDeleted: true,
+      });
+      expect(withDeleted.files).toEqual([
+        "src/app/(workspace-a)/loading.tsx",
+        "src/app/(workspace-b)/loading.tsx",
+        "src/café-widget.tsx",
+        "src/type-changed.ts",
+      ]);
+
+      // Architecture callers pass excludeBuildDirs: false so tracked definitions under bin/dist are preserved
+      writeRel(repo, "src/modules/bin/permissions.ts", "export const BIN_PERMS = { K: 'v' };\n");
+      runGit(repo, ["add", "-f", "--", "src/modules/bin/permissions.ts"]);
+      runGit(repo, ["commit", "-m", "add tracked bin module permissions"]);
+      expect(
+        resolveChangedFiles({ cwd: repo, base: "development", includeDeleted: true }).files
+      ).not.toContain("src/modules/bin/permissions.ts");
+      expect(
+        resolveChangedFiles({
+          cwd: repo,
+          base: "development",
+          includeDeleted: true,
+          excludeBuildDirs: false,
+        }).files
+      ).toContain("src/modules/bin/permissions.ts");
     });
   });
 });

@@ -84,51 +84,39 @@ View → ViewModel (hook) → Repository → Service → IApiService → HTTP
 
 ---
 
-## DI Container Pattern
+## DI Container Pattern (`@modules/{module}/di`)
 
-### System Container (`src/modules/system/di.ts`)
-
-All system submodules register their services and repositories here:
+Each module category owns its isolated DI container (`src/modules/{module}/di.ts`) wired through `getModuleApiService("<MODULE_KEY>")` and never imports another business module's `di.ts` (`FE-018`):
 
 ```typescript
-// 1. Import service and repository
-import { MyService } from "./my-module/src/data/services/MyService";
-import { MyRepository } from "./my-module/src/data/repositories/MyRepository";
+// src/modules/{module}/di.ts
+import { getModuleApiService } from "@core/services/api-factory";
+import { MyService } from "./my-sub-module/src/data/services/MyService";
+import { MyRepository } from "./my-sub-module/src/data/repositories/MyRepository";
+import type { IMyRepository } from "./my-sub-module/src/domain/interfaces/IMyRepository";
 
-// 2. Import interface types
-import type { IMyRepository } from "./my-module/src/domain/interfaces/IMyRepository";
-
-// 3. Add to SystemContainer interface
-export interface SystemContainer {
+export interface ModuleContainer {
   myRepository: IMyRepository;
 }
 
-// 4. Wire in getSystemContainer()
-const myService = new MyService(apiService);
-_container = {
-  myRepository: new MyRepository(myService),
-};
+let _container: ModuleContainer | null = null;
 
-// 5. Add lazy getter
-export const systemContainer = {
-  get myRepository() {
-    return getSystemContainer().myRepository;
-  },
-};
-```
-
-### Consuming DI in ViewModels
-```typescript
-import { systemContainer } from "@modules/system/di";
-
-export function useMyViewModel() {
-  const { myRepository } = systemContainer;
-  // Use repository methods...
+export function getMyModuleContainer(): ModuleContainer {
+  if (!_container) {
+    const apiService = getModuleApiService("MY_MODULE");
+    const myService = new MyService(apiService);
+    _container = {
+      myRepository: new MyRepository(myService),
+    };
+  }
+  return _container;
 }
 ```
 
-### Non-System Modules (standalone DI)
-Non-system modules (e.g., `products`) have their own `di.ts` that creates a standalone container using `getModuleApiService("MODULE_KEY")`.
+### Consuming DI & Cross-Module Bridges in ViewModels
+- ViewModels consume their own module's container (`getMyModuleContainer()` / `get{Module}Container()`) or `@core/services/module-bridges.ts` (`refreshSessionAccessToken()`, `getPermissionRepository()`).
+- **NEVER** import another module's `di.ts` container (`FE-018`), **NEVER** import `@modules/*` from `@core/**` (`FE-039`), and **NEVER** call `getModuleApiService`/`getCoreContainer` from `@core/ui/**` (`FE-040`).
+- Cross-cutting types shared across sub-modules inside a module category live in `@modules/{module}/shared`, `@modules/{module}/core`, or `@modules/{module}/types` (`FE-018`) with zero barrel cycles.
 
 ---
 
@@ -238,7 +226,7 @@ Uses `useCrudViewModel` from `@core/crud/hooks/useCrudViewModel` for standard CR
 
 ```typescript
 export function useMyViewModel() {
-  const { myRepository } = systemContainer;
+  const { myRepository } = getMyModuleContainer();
   
   const vm = useCrudViewModel<MyEntity, CreateReq, UpdateReq>(["my-entities"], {
     getAll: async (params) => {
@@ -256,15 +244,15 @@ export function useMyViewModel() {
 
 ---
 
-## Adding a New Submodule to System
+## Adding a New Sub-Module to a Module Category
 
-1. Create folder: `src/modules/system/{module-name}/`
+1. Create folder: `src/modules/{module}/{sub-module}/`
 2. Create layers: `src/domain/entities/`, `src/domain/interfaces/`, `src/data/services/`, `src/data/repositories/`, `src/data/mappers/`, `src/data/models/`, `src/presentation/viewmodels/`, `src/presentation/views/`
-3. Create `index.ts` barrel file at module root
-4. Register in `src/modules/system/di.ts`
-5. Add API endpoints to `src/core/config/api-endpoints.ts`
-6. Add permissions to `src/core/common/types/permissions.ts`
-7. Add route page in `src/app/(modules)/{route}/page.tsx`
+3. Create `index.ts` and `locales/` inside `{sub-module}/`, and route intra-module sibling contracts through `@modules/{module}/{shared,core,types}`
+4. Register in `src/modules/{module}/di.ts`
+5. Define endpoints in `{sub-module}/src/data/services/{sub-module}.endpoints.ts` (never global monolithic endpoint files)
+6. Add permissions to the module's `permission-constants.ts` and mirror in `@core/common/types/permissions.ts`
+7. Add thin route page in `src/app/(modules)/{route}/page.tsx` and update core/module boundary & query-scope checks (`FE-018`, `FE-039`–`FE-041`)
 
 ---
 
@@ -293,5 +281,5 @@ export function useMyViewModel() {
 - **NEVER create root-level `src/` or `locales/` folders** in a module — use sub-modules only
 - **EVERY sub-module owns its own `locales/`** — shared keys go in the primary sub-module
 - **Register sub-module locales individually** in `core/locales/module-registry.ts`
+- **NEVER import `@modules/*` from `src/core/**`** (`FE-039`), never import `src/data/services/*` from presentation layers (`FE-012`) or `src/core/ui/*` (`FE-040`), never import another business module's `di.ts` (`FE-018`), and scope TanStack `queryKey`s by effective security/tenant scope (`FE-041`)
 - **Avoid manual `useMemo` for lightweight derived values and NEVER use nested/optional-chained property dependency mismatches** (preserves React Compiler auto-memoization)
-- **`FE-038` (Data Exchange & Download Hygiene):** Never use `window.open(` targeting `/api/` or `/v1/` downloads, raw `fetch(` in `src/modules/` (outside first-party Next.js `/api/auth/` BFF helpers), `URL.createObjectURL(` outside `src/core/common/file-download.ts` (image previews `image-upload-field.tsx` and `useAvatarViewModel.ts` excepted), or legacy SpreadsheetML `.xls` XML builders (`schemas-microsoft-com:office:spreadsheet`).

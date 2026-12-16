@@ -6,8 +6,44 @@
  * Exported and consumed by arch-check.ts.
  */
 
-import { existsSync, readdirSync, statSync, readFileSync } from "fs";
-import { join, resolve, basename, dirname, relative } from "path";
+import { type Dirent, existsSync, readdirSync, statSync, readFileSync, realpathSync } from "fs";
+import { join, resolve, basename, dirname, relative, sep } from "path";
+
+/**
+ * Checks via `realpathSync` containment that `candidatePath` (or its nearest existing ancestor)
+ * resides inside `rootDir` so symlinks escaping the repository root are rejected.
+ */
+export function isPathWithinRoot(candidatePath: string, rootDir: string): boolean {
+  const absRoot = resolve(rootDir);
+  const absTarget = resolve(candidatePath);
+  let realRoot = absRoot;
+  try {
+    realRoot = realpathSync(absRoot);
+  } catch {
+    realRoot = absRoot;
+  }
+  let resolvedTarget: string | null = null;
+  try {
+    resolvedTarget = realpathSync(absTarget);
+  } catch {
+    let cur = dirname(absTarget);
+    const tail: string[] = [basename(absTarget)];
+    while (cur && cur !== dirname(cur)) {
+      try {
+        const realParent = realpathSync(cur);
+        resolvedTarget = join(realParent, ...tail.reverse());
+        break;
+      } catch {
+        tail.push(basename(cur));
+        cur = dirname(cur);
+      }
+    }
+  }
+  if (!resolvedTarget) return false;
+  const normRoot = process.platform === "win32" || process.platform === "darwin" ? realRoot.toLowerCase() : realRoot;
+  const normTarget = process.platform === "win32" || process.platform === "darwin" ? resolvedTarget.toLowerCase() : resolvedTarget;
+  return normTarget === normRoot || normTarget.startsWith(normRoot + sep);
+}
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -19,6 +55,7 @@ export interface Violation {
   rule: string;
   message: string;
   file?: string;
+  contributingFiles?: string[];
   line?: number;
   expected?: string;
   actual?: string;
@@ -29,6 +66,12 @@ export interface ArchReport {
   timestamp: string;
   duration_ms: number;
   options: { target: string; depth: string; modules?: string[]; exclude?: string[] };
+  scope?: {
+    changed: boolean;
+    baseRef?: string;
+    scopedFileCount: number;
+    targets?: Partial<Record<"frontend" | "backend" | "mobile", { baseRef: string; changedFiles: number }>>;
+  };
   overallScore: number;
   frontendScore: number | null;
   backendScore: number | null;
@@ -44,7 +87,11 @@ export interface ArchReport {
 }
 
 export interface FrontendScanContext {
-  routeOwnershipMap: Map<string, Array<{ route: string; pagePath: string }>>;
+  routeOwnershipMap: Map<
+    string,
+    Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
+  >;
+  skipRouteOwnership?: boolean;
 }
 
 // ── Score Calculation ─────────────────────────────────────────────
@@ -56,13 +103,13 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038", "FE-039", "FE-040",
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038", "FE-039", "FE-040", "FE-042", "FE-043", "FE-046", "FE-047",
     "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042", "BE-043", "BE-044", "BE-045", "BE-046", "BE-047", "BE-048", "BE-049", "BE-050", "BE-051",
     "MO-001", "MO-002", "MO-004", "MO-005"
   ];
   const patternRules = [
     "BE-003", "BE-004", "BE-005", "BE-007", "BE-010", "BE-011", "BE-012", "BE-016", "BE-017", "BE-018", "BE-019", "BE-022", "BE-023", "BE-024", "BE-025", "BE-026", "BE-027", "BE-029", "BE-031",
-    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "FE-030", "FE-033", "FE-041", "MO-003"
+    "FE-010", "FE-013", "FE-021", "FE-025", "FE-026", "FE-030", "FE-033", "FE-041", "FE-044", "FE-045", "MO-003"
   ];
 
   let archScore = 100, patternScore = 100, orgScore = 100;
@@ -85,203 +132,208 @@ const TS_REGEX_PRECEDING_KEYWORDS = new Set([
   "delete", "await", "yield", "new", "else", "do",
 ]);
 
-/**
- * Strips TypeScript single-line and multi-line comments while preserving
- * string/template literals and all newline characters so 1-indexed lines stay exact.
- */
-export function stripTsComments(source: string): string {
-  let out = "";
-  let i = 0;
-  const len = source.length;
-  while (i < len) {
-    const ch = source[i];
-    const next = i + 1 < len ? source[i + 1] : "";
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch;
-      out += source[i++];
-      while (i < len) {
-        if (source[i] === "\\" && i + 1 < len) {
-          out += source[i] + source[i + 1];
-          i += 2;
-          continue;
-        }
-        if (source[i] === quote) {
-          out += source[i++];
-          break;
-        }
-        out += source[i++];
-      }
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      while (i < len && source[i] !== "\n") {
-        out += " ";
-        i++;
-      }
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      out += "  ";
-      i += 2;
-      while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
-        out += source[i] === "\n" ? "\n" : " ";
-        i++;
-      }
-      if (i < len) {
-        out += "  ";
-        i += 2;
-      }
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
-}
+type TsLexMode = "strip-comments" | "strip-comments-and-strings" | "collect-comment-lines";
 
-/**
- * Strips TypeScript comments, string/template literal contents, and regex
- * literals while preserving newlines and outer quotes/backticks.
- */
-export function stripTypeScriptCommentsAndStrings(source: string): string {
-  let out = "";
+function scanTypeScriptCommentsAndLiterals(
+  source: string,
+  mode: TsLexMode
+): { stripped: string; commentLines: string[] } {
+  const collectComments = mode === "collect-comment-lines";
+  const blankStrings = mode === "strip-comments-and-strings";
+  const lineCount = collectComments ? source.split(/\r?\n/).length : 0;
+  const commentLines: string[] = collectComments ? Array.from({ length: lineCount }, () => "") : [];
+  const outParts: string[] = [];
+  let chunkStart = 0;
+
   let i = 0;
   const len = source.length;
+  let lineIdx = 0;
   let canBeRegex = true;
+  let prevWasOperand = false;
+  let lastSignificantChar = "";
   const templateBraceStack: number[] = [];
   let braceDepth = 0;
 
+  const appendCommentLine = (idx: number, text: string) => {
+    if (idx < 0 || idx >= commentLines.length) return;
+    commentLines[idx] = commentLines[idx] ? `${commentLines[idx]} ${text}` : text;
+  };
+
+  const emitRawSlice = (end: number) => {
+    if (!collectComments && end > chunkStart) {
+      outParts.push(source.slice(chunkStart, end));
+    }
+    chunkStart = end;
+  };
+
+  const emitBlanked = (start: number, end: number) => {
+    if (collectComments) return;
+    emitRawSlice(start);
+    let masked = "";
+    for (let k = start; k < end; k++) {
+      masked += source[k] === "\n" ? "\n" : " ";
+    }
+    outParts.push(masked);
+    chunkStart = end;
+  };
+
+  const scanTemplateBody = () => {
+    while (i < len) {
+      if (source[i] === "\\" && i + 1 < len) {
+        if (source[i + 1] === "\r" && source[i + 2] === "\n") {
+          lineIdx++;
+          i += 3;
+          continue;
+        }
+        if (source[i + 1] === "\n") lineIdx++;
+        i += 2;
+        continue;
+      }
+      if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
+        if (blankStrings) {
+          emitBlanked(chunkStart, i);
+        }
+        i += 2;
+        braceDepth++;
+        templateBraceStack.push(braceDepth);
+        canBeRegex = true;
+        prevWasOperand = false;
+        lastSignificantChar = "{";
+        break;
+      }
+      if (source[i] === "`") {
+        if (blankStrings) {
+          emitBlanked(chunkStart, i);
+        }
+        i++;
+        canBeRegex = false;
+        prevWasOperand = true;
+        lastSignificantChar = "`";
+        break;
+      }
+      if (source[i] === "\n") lineIdx++;
+      i++;
+    }
+    if (blankStrings && i > chunkStart) {
+      emitBlanked(chunkStart, i);
+    }
+  };
+
   while (i < len) {
     const ch = source[i];
     const next = i + 1 < len ? source[i + 1] : "";
 
-    // Resume template literal when closing `${ ... }`
-    if (ch === "}" && templateBraceStack.length > 0 && braceDepth === templateBraceStack[templateBraceStack.length - 1]) {
+    if (
+      ch === "}" &&
+      templateBraceStack.length > 0 &&
+      braceDepth === templateBraceStack[templateBraceStack.length - 1]
+    ) {
       templateBraceStack.pop();
       braceDepth--;
-      out += "}";
       i++;
-      while (i < len) {
-        if (source[i] === "\\" && i + 1 < len) {
-          out += source[i + 1] === "\n" ? " \n" : "  ";
-          i += 2;
-          continue;
-        }
-        if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
-          out += "${";
-          i += 2;
-          braceDepth++;
-          templateBraceStack.push(braceDepth);
-          canBeRegex = true;
-          break;
-        }
-        if (source[i] === "`") {
-          out += "`";
-          i++;
-          canBeRegex = false;
-          break;
-        }
-        out += source[i] === "\n" ? "\n" : " ";
-        i++;
+      if (blankStrings) {
+        emitRawSlice(i);
+      }
+      scanTemplateBody();
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      const start = i;
+      while (i < len && source[i] !== "\n") i++;
+      if (collectComments) {
+        const endNoCr = i > start && source[i - 1] === "\r" ? i - 1 : i;
+        appendCommentLine(lineIdx, source.slice(start, endNoCr));
+      } else {
+        emitBlanked(start, i);
       }
       continue;
     }
 
-    // Comments
-    if (ch === "/" && next === "/") {
-      while (i < len && source[i] !== "\n") {
-        out += " ";
-        i++;
-      }
-      continue;
-    }
     if (ch === "/" && next === "*") {
-      out += "  ";
+      const startLine = lineIdx;
+      const start = i;
       i += 2;
       while (i < len && !(source[i] === "*" && i + 1 < len && source[i + 1] === "/")) {
-        out += source[i] === "\n" ? "\n" : " ";
+        if (source[i] === "\n") lineIdx++;
         i++;
       }
-      if (i < len) {
-        out += "  ";
-        i += 2;
+      if (i < len) i += 2;
+      if (collectComments) {
+        const parts = source.slice(start, i).split(/\r?\n/);
+        for (let off = 0; off < parts.length; off++) {
+          const normalized = off === 0 ? parts[off] : `/* ${parts[off].replace(/^\s*\*+\s?/, "")}`;
+          appendCommentLine(startLine + off, normalized);
+        }
+      } else {
+        emitBlanked(start, i);
       }
       continue;
     }
 
-    // Single or double-quoted strings
     if (ch === "'" || ch === '"') {
       const quote = ch;
-      out += quote;
       i++;
+      if (blankStrings) {
+        emitRawSlice(i);
+      }
+      const contentStart = i;
+      let closedCleanly = false;
       while (i < len) {
         if (source[i] === "\\" && i + 1 < len) {
-          out += source[i + 1] === "\n" ? " \n" : "  ";
+          if (source[i + 1] === "\r" && source[i + 2] === "\n") {
+            lineIdx++;
+            i += 3;
+            continue;
+          }
+          if (source[i + 1] === "\n") lineIdx++;
           i += 2;
           continue;
         }
         if (source[i] === quote) {
-          out += quote;
+          closedCleanly = true;
+          if (blankStrings) emitBlanked(contentStart, i);
           i++;
           break;
         }
         if (source[i] === "\n") {
-          out += "\n";
+          if (blankStrings) emitBlanked(contentStart, i);
+          lineIdx++;
           i++;
           break;
         }
-        out += " ";
         i++;
+      }
+      if (!closedCleanly && i === len && blankStrings) {
+        emitBlanked(contentStart, i);
       }
       canBeRegex = false;
+      prevWasOperand = true;
+      lastSignificantChar = quote;
       continue;
     }
 
-    // Template literals
     if (ch === "`") {
-      out += "`";
       i++;
-      while (i < len) {
-        if (source[i] === "\\" && i + 1 < len) {
-          out += source[i + 1] === "\n" ? " \n" : "  ";
-          i += 2;
-          continue;
-        }
-        if (source[i] === "$" && i + 1 < len && source[i + 1] === "{") {
-          out += "${";
-          i += 2;
-          braceDepth++;
-          templateBraceStack.push(braceDepth);
-          canBeRegex = true;
-          break;
-        }
-        if (source[i] === "`") {
-          out += "`";
-          i++;
-          canBeRegex = false;
-          break;
-        }
-        out += source[i] === "\n" ? "\n" : " ";
-        i++;
+      if (blankStrings) {
+        emitRawSlice(i);
       }
+      scanTemplateBody();
       continue;
     }
 
-    // Regex literals
-    if (ch === "/" && canBeRegex) {
+    if (ch === "/" && canBeRegex && !(lastSignificantChar === "}" && next === ">")) {
       let j = i + 1;
       let inClass = false;
       let closed = false;
-      while (j < len && source[j] !== "\n") {
-        if (source[j] === "\\" && j + 1 < len && source[j + 1] !== "\n") {
+      while (j < len && source[j] !== "\n" && source[j] !== "\r") {
+        if (source[j] === "\\" && j + 1 < len && source[j + 1] !== "\n" && source[j + 1] !== "\r") {
           j += 2;
           continue;
         }
-        if (source[j] === "[") {
-          inClass = true;
-        } else if (source[j] === "]" && inClass) {
-          inClass = false;
-        } else if (source[j] === "/" && !inClass) {
+        if (source[j] === "[") inClass = true;
+        else if (source[j] === "]" && inClass) inClass = false;
+        else if (source[j] === "/" && !inClass) {
           j++;
           while (j < len && /[a-zA-Z]/.test(source[j])) j++;
           closed = true;
@@ -290,17 +342,23 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
         j++;
       }
       if (closed) {
-        for (let k = i; k < j; k++) {
-          out += source[k] === "\n" ? "\n" : " ";
+        if (blankStrings) {
+          emitBlanked(i, j);
         }
         i = j;
         canBeRegex = false;
+        prevWasOperand = true;
+        lastSignificantChar = "/";
         continue;
       }
     }
 
+    if (ch === "\n") {
+      lineIdx++;
+      i++;
+      continue;
+    }
     if (/\s/.test(ch)) {
-      out += ch;
       i++;
       continue;
     }
@@ -309,18 +367,20 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
       let j = i + 1;
       while (j < len && /[a-zA-Z0-9_$]/.test(source[j])) j++;
       const word = source.slice(i, j);
-      out += word;
       i = j;
       canBeRegex = TS_REGEX_PRECEDING_KEYWORDS.has(word);
+      prevWasOperand = !canBeRegex;
+      lastSignificantChar = word[word.length - 1];
       continue;
     }
 
     if (/[0-9]/.test(ch)) {
       let j = i + 1;
       while (j < len && /[0-9a-fA-FxXbBoO_.]/.test(source[j])) j++;
-      out += source.slice(i, j);
+      lastSignificantChar = source[j - 1];
       i = j;
       canBeRegex = false;
+      prevWasOperand = true;
       continue;
     }
 
@@ -329,19 +389,49 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
 
     if (ch === ")" || ch === "]") {
       canBeRegex = false;
+      prevWasOperand = true;
+    } else if (ch === "!" && next !== "=") {
+      canBeRegex = !prevWasOperand;
     } else if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
-      out += ch + next;
+      lastSignificantChar = next;
       i += 2;
       canBeRegex = false;
       continue;
     } else {
       canBeRegex = true;
+      prevWasOperand = false;
     }
 
-    out += ch;
+    lastSignificantChar = ch;
     i++;
   }
-  return out;
+
+  if (!collectComments) {
+    emitRawSlice(len);
+  }
+  return {
+    stripped: collectComments ? "" : outParts.length === 1 ? outParts[0] : outParts.join(""),
+    commentLines,
+  };
+}
+
+/**
+ * Strips TypeScript single-line and multi-line comments while preserving
+ * string/template literals (including nested `${...}`) and exact line numbers.
+ */
+export function stripTsComments(source: string): string {
+  if (!source.includes("//") && !source.includes("/*")) {
+    return source;
+  }
+  return scanTypeScriptCommentsAndLiterals(source, "strip-comments").stripped;
+}
+
+/**
+ * Strips TypeScript comments, string/template literal contents, and regex
+ * literals while preserving newlines and outer quotes/backticks.
+ */
+export function stripTypeScriptCommentsAndStrings(source: string): string {
+  return scanTypeScriptCommentsAndLiterals(source, "strip-comments-and-strings").stripped;
 }
 
 /**
@@ -369,17 +459,95 @@ export function skipBalancedGenerics(src: string, idx: number): number {
   return i;
 }
 
-export function hasArchException(rawContent: string, startLine?: number, endLine?: number): boolean {
-  const marker = /\/\/\s*ARCH-EXCEPTION\b|\/\*\s*ARCH-EXCEPTION\b/;
-  if (startLine === undefined || endLine === undefined) {
-    return marker.test(rawContent);
+interface ArchExceptionLineRecord {
+  generic: boolean;
+  rules: Set<string> | null;
+}
+
+const ARCH_EXCEPTION_MARKER_RE = /(?:\/\/|\/\*)\s*@?arch-exception\b(.*)$/i;
+const ARCH_EXCEPTION_RULE_TOKEN_RE = /\b([A-Z]{2}-\d+)\b/g;
+const ARCH_EXCEPTION_INDEX_CACHE = new Map<string, ArchExceptionLineRecord[]>();
+
+function getArchExceptionIndex(rawContent: string): ArchExceptionLineRecord[] {
+  const cached = ARCH_EXCEPTION_INDEX_CACHE.get(rawContent);
+  if (cached) return cached;
+
+  const lines = scanTypeScriptCommentsAndLiterals(rawContent, "collect-comment-lines").commentLines;
+  const records: ArchExceptionLineRecord[] = new Array(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const m = ARCH_EXCEPTION_MARKER_RE.exec(lines[i]);
+    if (!m) {
+      records[i] = { generic: false, rules: null };
+      continue;
+    }
+    const tail = m[1] ?? "";
+    const colonIdx = tail.indexOf(":");
+    const qualifierPart = colonIdx >= 0 ? tail.slice(0, colonIdx) : tail;
+    const ruleIds = new Set<string>();
+    let rm: RegExpExecArray | null;
+    ARCH_EXCEPTION_RULE_TOKEN_RE.lastIndex = 0;
+    while ((rm = ARCH_EXCEPTION_RULE_TOKEN_RE.exec(qualifierPart.toUpperCase())) !== null) {
+      ruleIds.add(rm[1]);
+    }
+    if (ruleIds.size > 0) {
+      // Explicit rule ID(s) before ':' never grant generic suppression to unrelated rules.
+      records[i] = { generic: false, rules: ruleIds };
+    } else {
+      // Unqualified `// ARCH-EXCEPTION` (or bare `@arch-exception`) grants generic exemption.
+      records[i] = { generic: true, rules: null };
+    }
   }
-  const lines = rawContent.split(/\r?\n/);
-  const head = lines.slice(0, 5).join("\n");
-  if (marker.test(head)) return true;
+
+  if (ARCH_EXCEPTION_INDEX_CACHE.size >= 32) {
+    const oldest = ARCH_EXCEPTION_INDEX_CACHE.keys().next().value;
+    if (oldest !== undefined) ARCH_EXCEPTION_INDEX_CACHE.delete(oldest);
+  }
+  ARCH_EXCEPTION_INDEX_CACHE.set(rawContent, records);
+  return records;
+}
+
+function matchExceptionIndex(
+  records: ArchExceptionLineRecord[],
+  ruleUpper: string | null,
+  startLine?: number,
+  endLine?: number
+): boolean {
+  const matchesRecord = (rec: ArchExceptionLineRecord): boolean =>
+    rec.generic || (ruleUpper !== null && rec.rules !== null && rec.rules.has(ruleUpper));
+
+  if (startLine === undefined || endLine === undefined) {
+    return records.some(matchesRecord);
+  }
+  const headEnd = Math.min(5, records.length);
+  for (let i = 0; i < headEnd; i++) {
+    if (matchesRecord(records[i])) return true;
+  }
   const from = Math.max(0, startLine - 2);
-  const to = Math.min(lines.length, endLine + 1);
-  return marker.test(lines.slice(from, to).join("\n"));
+  const to = Math.min(records.length, endLine + 1);
+  for (let i = from; i < to; i++) {
+    if (matchesRecord(records[i])) return true;
+  }
+  return false;
+}
+
+export function hasArchException(rawContent: string, startLine?: number, endLine?: number): boolean {
+  if (!/arch-exception/i.test(rawContent)) return false;
+  return matchExceptionIndex(getArchExceptionIndex(rawContent), null, startLine, endLine);
+}
+
+/**
+ * Checks either unqualified `ARCH-EXCEPTION` or rule-scoped `@arch-exception <RULE-ID>`
+ * annotations (cached per file for O(1) lookups) so a scoped exemption on one rule
+ * never suppresses unrelated rules in the same file.
+ */
+export function hasScopedArchException(
+  rawContent: string,
+  ruleId: string,
+  startLine?: number,
+  endLine?: number
+): boolean {
+  if (!/arch-exception/i.test(rawContent)) return false;
+  return matchExceptionIndex(getArchExceptionIndex(rawContent), ruleId.toUpperCase(), startLine, endLine);
 }
 
 function resolveFrontendRootFromSrcPath(srcPath: string, moduleRootDir: string): string {
@@ -418,10 +586,12 @@ function normalizeAppBaseRoute(relPagePath: string): string {
   return "/" + segments.join("/");
 }
 
-function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; targetDir: string }> {
-  const aliases: Array<{ prefix: string; targetDir: string }> = [];
+export function loadFrontendPathAliases(
+  frontendRoot: string
+): Array<{ prefix: string; targetDir: string; fromTsconfig?: boolean }> {
+  const aliases: Array<{ prefix: string; targetDir: string; fromTsconfig?: boolean }> = [];
   const tsconfigPath = join(frontendRoot, "tsconfig.json");
-  if (existsSync(tsconfigPath)) {
+  if (existsSync(tsconfigPath) && isPathWithinRoot(tsconfigPath, frontendRoot)) {
     try {
       const raw = stripTsComments(readFileSync(tsconfigPath, "utf-8"));
       const parsed = JSON.parse(raw) as { compilerOptions?: { paths?: Record<string, string[]> } };
@@ -435,6 +605,7 @@ function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; 
         aliases.push({
           prefix,
           targetDir: resolve(frontendRoot, targetRel).replace(/\\/g, "/").replace(/\/$/, ""),
+          fromTsconfig: true,
         });
       }
     } catch {
@@ -442,8 +613,8 @@ function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; 
     }
   }
   aliases.sort((a, b) => b.prefix.length - a.prefix.length);
-  aliases.push({ prefix: "@modules/", targetDir: join(frontendRoot, "src", "modules").replace(/\\/g, "/") });
-  aliases.push({ prefix: "@/", targetDir: join(frontendRoot, "src").replace(/\\/g, "/") });
+  aliases.push({ prefix: "@modules/", targetDir: join(frontendRoot, "src", "modules").replace(/\\/g, "/"), fromTsconfig: false });
+  aliases.push({ prefix: "@/", targetDir: join(frontendRoot, "src").replace(/\\/g, "/"), fromTsconfig: false });
   return aliases;
 }
 
@@ -451,13 +622,25 @@ function loadFrontendPathAliases(frontendRoot: string): Array<{ prefix: string; 
  * Walks `src/app/**\/page.tsx` once per frontend root and maps each discovered
  * feature (`module::feature`) to the distinct normalized base routes importing it.
  */
+function resolveDirectoryCycleKey(dir: string): string | null {
+  try {
+    const real = realpathSync(dir);
+    return process.platform === "win32" || process.platform === "darwin" ? real.toLowerCase() : real;
+  } catch {
+    return null;
+  }
+}
+
 export function buildFrontendRouteOwnershipMap(
   frontendRoot: string,
   discoveredModules?: ReturnType<typeof discoverFrontendModules>
-): Map<string, Array<{ route: string; pagePath: string }>> {
-  const ownershipMap = new Map<string, Array<{ route: string; pagePath: string }>>();
+): Map<string, Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>> {
+  const ownershipMap = new Map<
+    string,
+    Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
+  >();
   const appDir = join(frontendRoot, "src", "app");
-  if (!existsSync(appDir)) return ownershipMap;
+  if (!existsSync(appDir) || !isPathWithinRoot(appDir, frontendRoot)) return ownershipMap;
 
   const modules = discoveredModules ?? discoverFrontendModules(frontendRoot);
   const featureRoots: Array<{ key: string; module: string; feature: string; root: string }> = [];
@@ -475,21 +658,55 @@ export function buildFrontendRouteOwnershipMap(
 
   const aliases = loadFrontendPathAliases(frontendRoot);
   const pageFiles: string[] = [];
-  const walkPages = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) walkPages(full);
-      else if (entry.name === "page.tsx") pageFiles.push(full);
+  const walkPages = (dir: string, activeAncestors = new Set<string>()) => {
+    if (!isPathWithinRoot(dir, frontendRoot)) return;
+    const cycleKey = resolveDirectoryCycleKey(dir);
+    if (!cycleKey || activeAncestors.has(cycleKey)) return;
+    activeAncestors.add(cycleKey);
+    try {
+      let entries: Dirent[] = [];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const full = join(dir, entry.name);
+        let isDir = entry.isDirectory();
+        if (!isDir && entry.isSymbolicLink()) {
+          try {
+            isDir = statSync(full).isDirectory();
+          } catch {
+            continue;
+          }
+        }
+        if (isDir) walkPages(full, activeAncestors);
+        else if (entry.name === "page.tsx" && isPathWithinRoot(full, frontendRoot)) {
+          pageFiles.push(full);
+        }
+      }
+    } finally {
+      activeAncestors.delete(cycleKey);
     }
   };
   walkPages(appDir);
 
-  const seenPerFeature = new Map<string, Set<string>>();
+  const seenPerFeature = new Map<
+    string,
+    Map<string, { route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
+  >();
 
   for (const pagePath of pageFiles) {
+    if (!isPathWithinRoot(pagePath, frontendRoot)) continue;
     const rel = pagePath.slice(appDir.length + 1).replace(/\\/g, "/");
     const route = normalizeAppBaseRoute(rel);
-    const content = stripTsComments(readFileSync(pagePath, "utf-8"));
+    let rawPage: string;
+    try {
+      rawPage = readFileSync(pagePath, "utf-8");
+    } catch {
+      continue;
+    }
+    const content = stripTsComments(rawPage);
     const importRegex = /(?:from\s+|import\s*\(\s*)["'](@modules\/[^"']+|@\/modules\/[^"']+)["']/g;
     let m: RegExpExecArray | null;
     while ((m = importRegex.exec(content)) !== null) {
@@ -499,37 +716,62 @@ export function buildFrontendRouteOwnershipMap(
       if (spec.startsWith("@/modules/") && !spec.slice("@/modules/".length).includes("/")) continue;
 
       let matchedKey: string | undefined;
+      let usedAlias = false;
       for (const alias of aliases) {
         if (!spec.startsWith(alias.prefix)) continue;
         const resolvedImp = `${alias.targetDir}/${spec.slice(alias.prefix.length)}`.replace(/\\/g, "/");
         const hit = featureRoots.find(fr => resolvedImp === fr.root || resolvedImp.startsWith(`${fr.root}/`));
         if (hit) {
           matchedKey = hit.key;
+          usedAlias = true;
           break;
         }
       }
 
-      if (!matchedKey && spec.startsWith("@modules/")) {
-        const segs = spec.slice("@modules/".length).split("/");
-        if (segs.length >= 2) {
-          const fallbackHit = featureRoots.find(
-            fr => fr.module.split("/").pop() === segs[0] && fr.feature === segs[1]
-          );
-          matchedKey = fallbackHit?.key;
+      if (!matchedKey && (spec.startsWith("@modules/") || spec.startsWith("@/modules/"))) {
+        const prefix = spec.startsWith("@modules/") ? "@modules/" : "@/modules/";
+        const tail = spec.slice(prefix.length);
+        const fallbackResolved = resolve(join(frontendRoot, "src", "modules"), tail).replace(/\\/g, "/");
+        const directHit = isPathWithinRoot(fallbackResolved, join(frontendRoot, "src", "modules"))
+          ? featureRoots.find(
+              fr => fallbackResolved === fr.root || fallbackResolved.startsWith(`${fr.root}/`)
+            )
+          : undefined;
+        if (directHit) {
+          matchedKey = directHit.key;
+          usedAlias = true;
+        } else if (spec.startsWith("@modules/")) {
+          const segs = tail.split("/");
+          if (segs.length >= 2) {
+            const fallbackHit = featureRoots.find(
+              fr => fr.module.split("/").pop() === segs[0] && fr.feature === segs[1]
+            );
+            matchedKey = fallbackHit?.key;
+            if (matchedKey) usedAlias = true;
+          }
         }
       }
 
       if (!matchedKey) continue;
-      let routeSet = seenPerFeature.get(matchedKey);
-      if (!routeSet) {
-        routeSet = new Set<string>();
-        seenPerFeature.set(matchedKey, routeSet);
+      let routeMap = seenPerFeature.get(matchedKey);
+      if (!routeMap) {
+        routeMap = new Map();
+        seenPerFeature.set(matchedKey, routeMap);
       }
-      if (!routeSet.has(route)) {
-        routeSet.add(route);
+      const existing = routeMap.get(route);
+      if (!existing) {
+        const entry = { route, pagePath, pagePaths: [pagePath], usesAlias: usedAlias };
+        routeMap.set(route, entry);
         const list = ownershipMap.get(matchedKey) ?? [];
-        list.push({ route, pagePath });
+        list.push(entry);
         ownershipMap.set(matchedKey, list);
+      } else {
+        if (!existing.pagePaths.includes(pagePath)) {
+          existing.pagePaths.push(pagePath);
+        }
+        if (usedAlias) {
+          existing.usesAlias = true;
+        }
       }
     }
   }
@@ -573,9 +815,24 @@ function extractPersistOptionsSlice(stripped: string, persistCallIdx: number): s
 export function discoverFrontendModules(frontendRoot: string): Array<{ module: string; features: Array<{ name: string; srcPath: string; moduleRoot: string }> }> {
   const results: Array<{ module: string; features: Array<{ name: string; srcPath: string; moduleRoot: string }> }> = [];
   const modulesDir = join(frontendRoot, "src", "modules");
-  if (!existsSync(modulesDir)) return results;
+  if (!existsSync(modulesDir) || !isPathWithinRoot(modulesDir, frontendRoot)) return results;
 
-  for (const category of readdirSync(modulesDir).filter(d => statSync(join(modulesDir, d)).isDirectory())) {
+  const isContainedDir = (p: string): boolean => {
+    try {
+      return existsSync(p) && statSync(p).isDirectory() && isPathWithinRoot(p, frontendRoot);
+    } catch {
+      return false;
+    }
+  };
+  const safeListDir = (p: string): string[] => {
+    try {
+      return readdirSync(p);
+    } catch {
+      return [];
+    }
+  };
+
+  for (const category of safeListDir(modulesDir).filter(d => isContainedDir(join(modulesDir, d)))) {
     // "_template" can appear either as a top-level category (modules/_template)
     // or nested one level in (modules/shared/_template) - skip both. Checking
     // only the outer loop variable here missed the nested case entirely, which
@@ -585,15 +842,15 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
     const catDir = join(modulesDir, category);
     const directSrcDir = join(catDir, "src");
 
-    if (existsSync(directSrcDir) && statSync(directSrcDir).isDirectory()) {
+    if (isContainedDir(directSrcDir)) {
       // Standalone module (e.g. profile, docs)
       results.push({ module: category, features: [{ name: category, srcPath: directSrcDir, moduleRoot: catDir }] });
-    } else if (existsSync(join(catDir, "di.ts"))) {
+    } else if (existsSync(join(catDir, "di.ts")) && isPathWithinRoot(join(catDir, "di.ts"), frontendRoot)) {
       // Direct category module with root di.ts (e.g. venue)
-      const subFeatures = readdirSync(catDir)
-        .filter(d => d !== "_template" && statSync(join(catDir, d)).isDirectory())
+      const subFeatures = safeListDir(catDir)
+        .filter(d => d !== "_template" && isContainedDir(join(catDir, d)))
         .map(name => ({ name, srcPath: join(catDir, name, "src") }))
-        .filter(f => existsSync(f.srcPath) && statSync(f.srcPath).isDirectory());
+        .filter(f => isContainedDir(f.srcPath));
 
       if (subFeatures.length > 0) {
         results.push({
@@ -603,12 +860,12 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
       }
     } else {
       // Category folder or modular setup (e.g. identity, monitoring, catalog)
-      for (const mod of readdirSync(catDir).filter(d => statSync(join(catDir, d)).isDirectory())) {
+      for (const mod of safeListDir(catDir).filter(d => isContainedDir(join(catDir, d)))) {
         if (mod === "_template") continue;
         const modDir = join(catDir, mod);
         const directModSrc = join(modDir, "src");
 
-        if (existsSync(directModSrc) && statSync(directModSrc).isDirectory()) {
+        if (isContainedDir(directModSrc)) {
           // Flat module (e.g. venue/facility -> venue/facility/src)
           results.push({ module: `${category}/${mod}`, features: [{ name: mod, srcPath: directModSrc, moduleRoot: modDir }] });
           continue;
@@ -623,10 +880,10 @@ export function discoverFrontendModules(frontendRoot: string): Array<{ module: s
         // convention - "core" is just one subdirectory name among many here,
         // not a special case, so a mod with both a core/ and real sibling
         // features (e.g. shared/auth) no longer hides the siblings.
-        const subFeatures = readdirSync(modDir)
-          .filter(d => d !== "_template" && statSync(join(modDir, d)).isDirectory())
+        const subFeatures = safeListDir(modDir)
+          .filter(d => d !== "_template" && isContainedDir(join(modDir, d)))
           .map(name => ({ name, srcPath: join(modDir, name, "src") }))
-          .filter(f => existsSync(f.srcPath) && statSync(f.srcPath).isDirectory());
+          .filter(f => isContainedDir(f.srcPath));
 
         if (subFeatures.length > 0) {
           results.push({
@@ -652,11 +909,29 @@ export function scanFrontendFeature(
   let idCounter = 0;
   const vid = () => `FE-V${String(++idCounter).padStart(3, "0")}`;
 
-  const checkDir = (sub: string) => existsSync(join(srcPath, sub)) && readdirSync(join(srcPath, sub)).length > 0;
+  const resolvedFeatureRoot = resolveFrontendRootFromSrcPath(srcPath, moduleRootDir);
+  const containmentRoot = existsSync(resolvedFeatureRoot) ? resolvedFeatureRoot : moduleRootDir;
+  if (!isPathWithinRoot(srcPath, containmentRoot)) {
+    return violations;
+  }
+
+  const checkDir = (sub: string) => {
+    const dir = join(srcPath, sub);
+    if (!existsSync(dir) || !isPathWithinRoot(dir, containmentRoot)) return false;
+    try {
+      return readdirSync(dir).length > 0;
+    } catch {
+      return false;
+    }
+  };
   const checkFile = (sub: string, pattern: RegExp) => {
     const dir = join(srcPath, sub);
-    if (!existsSync(dir)) return false;
-    return readdirSync(dir).some(f => pattern.test(f));
+    if (!existsSync(dir) || !isPathWithinRoot(dir, containmentRoot)) return false;
+    try {
+      return readdirSync(dir).some(f => pattern.test(f));
+    } catch {
+      return false;
+    }
   };
 
   const hasDomain = existsSync(join(srcPath, "domain"));
@@ -670,8 +945,8 @@ export function scanFrontendFeature(
   // ── FE-034: Domain-First Naming Governance ──
   const featureBaseDir = resolve(srcPath, "..");
   const namingCandidateFiles = [
-    ...findFilesFiltered(srcPath, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS),
-    ...findFilesFiltered(join(featureBaseDir, "locales"), FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS),
+    ...findFilesFiltered(srcPath, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, containmentRoot),
+    ...findFilesFiltered(join(featureBaseDir, "locales"), FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, containmentRoot),
   ];
   for (const file of namingCandidateFiles) {
     violations.push(...scanFrontendNamingFile(file, featureBaseDir, moduleName, vid, featureName));
@@ -679,23 +954,44 @@ export function scanFrontendFeature(
 
   // ── Quick checks (structure) ──
   if (!isUtility) {
-    if (!checkDir("domain/entities"))               violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-001: Entity", message: "No entity class in domain/entities/", fix: "Create a domain entity class in src/domain/entities/" });
-    if (!checkFile("domain/interfaces", /^I.*Service/)) violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-002: IService", message: "No IService interface in domain/interfaces/", fix: "Create IService interface in src/domain/interfaces/" });
-    if (!checkFile("domain/interfaces", /^I.*Repository/)) violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-003: IRepository", message: "No IRepository interface in domain/interfaces/", fix: "Create IRepository interface in src/domain/interfaces/" });
-    if (!checkDir("data/models"))                   violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-004: Models", message: "No data models in data/models/", fix: "Create DTO models in src/data/models/" });
-    if (!checkDir("data/mappers"))                  violations.push({ id: vid(), severity: "warning", module: moduleName, feature: featureName, rule: "FE-005: Mapper", message: "No mapper in data/mappers/", fix: "Create mapper with static toEntity() in src/data/mappers/" });
-    if (!checkDir("data/services"))                 violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-006: Service", message: "No service implementation in data/services/", fix: "Create service class in src/data/services/" });
-    if (!checkDir("data/repositories"))             violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-007: Repository", message: "No repository implementation in data/repositories/", fix: "Create repository class in src/data/repositories/" });
+    if (!checkDir("domain/entities"))               violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-001: Entity", file: join(srcPath, "domain", "entities"), message: "No entity class in domain/entities/", fix: "Create a domain entity class in src/domain/entities/" });
+    if (!checkFile("domain/interfaces", /^I.*Service/)) violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-002: IService", file: join(srcPath, "domain", "interfaces"), message: "No IService interface in domain/interfaces/", fix: "Create IService interface in src/domain/interfaces/" });
+    if (!checkFile("domain/interfaces", /^I.*Repository/)) violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-003: IRepository", file: join(srcPath, "domain", "interfaces"), message: "No IRepository interface in domain/interfaces/", fix: "Create IRepository interface in src/domain/interfaces/" });
+    if (!checkDir("data/models"))                   violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-004: Models", file: join(srcPath, "data", "models"), message: "No data models in data/models/", fix: "Create DTO models in src/data/models/" });
+    if (!checkDir("data/mappers"))                  violations.push({ id: vid(), severity: "warning", module: moduleName, feature: featureName, rule: "FE-005: Mapper", file: join(srcPath, "data", "mappers"), message: "No mapper in data/mappers/", fix: "Create mapper with static toEntity() in src/data/mappers/" });
+    if (!checkDir("data/services"))                 violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-006: Service", file: join(srcPath, "data", "services"), message: "No service implementation in data/services/", fix: "Create service class in src/data/services/" });
+    if (!checkDir("data/repositories"))             violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-007: Repository", file: join(srcPath, "data", "repositories"), message: "No repository implementation in data/repositories/", fix: "Create repository class in src/data/repositories/" });
 
     const hasModuleLevelViews = existsSync(join(moduleRootDir, "presentation", "views")) || existsSync(join(moduleRootDir, "presentation", "components"));
     const hasModuleLevelViewModels = existsSync(join(moduleRootDir, "presentation", "viewmodels")) || existsSync(join(moduleRootDir, "presentation", "hooks"));
     const hasHooksOnly = checkDir("presentation/hooks") && !checkDir("presentation/views") && !checkDir("presentation/components");
 
     if (!checkDir("presentation/viewmodels") && !checkDir("presentation/hooks") && !hasModuleLevelViewModels) {
-      violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-008: ViewModel", message: "No viewmodel hook in presentation/viewmodels/ or presentation/hooks/", fix: "Create useXxxViewModel hook in src/presentation/viewmodels/" });
+      violations.push({
+        id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-008: ViewModel",
+        file: join(srcPath, "presentation", "viewmodels"),
+        contributingFiles: [
+          join(srcPath, "presentation", "hooks"),
+          join(moduleRootDir, "presentation", "viewmodels"),
+          join(moduleRootDir, "presentation", "hooks"),
+        ],
+        message: "No viewmodel hook in presentation/viewmodels/ or presentation/hooks/",
+        fix: "Create useXxxViewModel hook in src/presentation/viewmodels/",
+      });
     }
     if (!checkDir("presentation/views") && !checkDir("presentation/components") && !hasModuleLevelViews && !hasHooksOnly) {
-      violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-009: View", message: "No view component in presentation/views/ or presentation/components/", fix: "Create view component in src/presentation/views/" });
+      violations.push({
+        id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-009: View",
+        file: join(srcPath, "presentation", "views"),
+        contributingFiles: [
+          join(srcPath, "presentation", "components"),
+          join(srcPath, "presentation", "hooks"),
+          join(moduleRootDir, "presentation", "views"),
+          join(moduleRootDir, "presentation", "components"),
+        ],
+        message: "No view component in presentation/views/ or presentation/components/",
+        fix: "Create view component in src/presentation/views/",
+      });
     }
   }
 
@@ -707,12 +1003,18 @@ export function scanFrontendFeature(
     const hits: Array<{ file: string; line: number; text: string }> = [];
     const fullDir = join(srcPath, dir);
     if (!existsSync(fullDir)) return hits;
-    const files = findFilesFiltered(fullDir, [".ts", ".tsx"], FRONTEND_SKIP_DIRS).filter(
+    const files = findFilesFiltered(fullDir, [".ts", ".tsx"], FRONTEND_SKIP_DIRS, containmentRoot).filter(
       (f) => !f.includes("__tests__") && !f.includes(".test.") && !f.includes(".spec.")
     );
     const importStmtRe = /(?:^|\n)\s*import\s+(?:type\s+)?[\s\S]*?(?:\bfrom\s+["'][^"']+["']|["'][^"']+["'])\s*;?/g;
     for (const filePath of files) {
-      const raw = readFileSync(filePath, "utf-8");
+      if (!isPathWithinRoot(filePath, containmentRoot)) continue;
+      let raw: string;
+      try {
+        raw = readFileSync(filePath, "utf-8");
+      } catch {
+        continue;
+      }
       const stripped = stripTsComments(raw);
       const rawLines = raw.split(/\r?\n/);
       const matchedLines = new Set<number>();
@@ -828,11 +1130,17 @@ export function scanFrontendFeature(
     inferredFrontendRoot = resolve(inferredFrontendRoot, "..", "..");
   }
 
-  const frontendFiles = [...findFilesFiltered(srcPath, [".ts", ".tsx"], FRONTEND_SKIP_DIRS)]
+  const frontendFiles = [...findFilesFiltered(srcPath, [".ts", ".tsx"], FRONTEND_SKIP_DIRS, containmentRoot)]
     .filter((f) => !f.includes("__tests__") && !f.includes(".test.") && !f.includes(".spec."));
   const multiLineFromRe = /\bimport\s+(?:type\s+)?[\s\S]*?\bfrom\s+["']([^"']+)["']/g;
   for (const filePath of frontendFiles) {
-    const content = readFileSync(filePath, "utf-8");
+    if (!isPathWithinRoot(filePath, containmentRoot)) continue;
+    let content: string;
+    try {
+      content = readFileSync(filePath, "utf-8");
+    } catch {
+      continue;
+    }
     const stripped = stripTsComments(content);
     const rawLines = content.split(/\r?\n/);
 
@@ -948,7 +1256,7 @@ export function scanFrontendFeature(
   }
 
   if (!existsSync(join(moduleRootDir, "index.ts"))) {
-    violations.push({ id: vid(), severity: "info", module: moduleName, feature: featureName, rule: "FE-015: Barrel Export", message: "No index.ts barrel export at module root", fix: "Create index.ts re-exporting public API" });
+    violations.push({ id: vid(), severity: "info", module: moduleName, feature: featureName, rule: "FE-015: Barrel Export", message: "No index.ts barrel export at module root", file: join(moduleRootDir, "index.ts"), fix: "Create index.ts re-exporting public API" });
   }
 
   // moduleRootDir is resolved explicitly by discoverFrontendModules, which
@@ -962,39 +1270,62 @@ export function scanFrontendFeature(
   }
 
   // ── Next.js Page Route Audit (Page -> View split) ──
-  let frontendRoot = srcPath;
-  while (frontendRoot && basename(frontendRoot) !== "src" && frontendRoot !== resolve(frontendRoot, "..")) {
-    frontendRoot = resolve(frontendRoot, "..");
-  }
-  if (basename(frontendRoot) === "src") {
-    frontendRoot = resolve(frontendRoot, "..");
-  }
+  const frontendRoot = resolvedFeatureRoot;
 
   if (existsSync(frontendRoot)) {
-    const pageCandidates: string[] = [];
+    const pageCandidateSet = new Set<string>();
     const appDir = join(frontendRoot, "src", "app");
     const nameLower = featureName.toLowerCase();
     const pluralLower = `${nameLower}s`;
-    
-    const findPages = (dir: string) => {
-      if (!existsSync(dir)) return;
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const fullPath = join(dir, entry.name);
-        if (entry.isDirectory()) {
-          findPages(fullPath);
-        } else if (entry.name === "page.tsx") {
-          const folderName = basename(dir).toLowerCase();
-          if (folderName === nameLower || folderName === pluralLower) {
-            pageCandidates.push(fullPath);
+
+    const findPages = (dir: string, activeAncestors = new Set<string>()) => {
+      if (!existsSync(dir) || !isPathWithinRoot(dir, containmentRoot)) return;
+      const cycleKey = resolveDirectoryCycleKey(dir);
+      if (!cycleKey || activeAncestors.has(cycleKey)) return;
+      activeAncestors.add(cycleKey);
+      try {
+        let entries: Dirent[] = [];
+        try {
+          entries = readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const fullPath = join(dir, entry.name);
+          let isDir = entry.isDirectory();
+          if (!isDir && entry.isSymbolicLink()) {
+            try {
+              isDir = statSync(fullPath).isDirectory();
+            } catch {
+              continue;
+            }
+          }
+          if (isDir) {
+            findPages(fullPath, activeAncestors);
+          } else if (entry.name === "page.tsx" && isPathWithinRoot(fullPath, containmentRoot)) {
+            const folderName = basename(dir).toLowerCase();
+            if (folderName === nameLower || folderName === pluralLower) {
+              pageCandidateSet.add(fullPath);
+            }
           }
         }
+      } finally {
+        activeAncestors.delete(cycleKey);
       }
     };
     findPages(appDir);
 
-    for (const pagePath of pageCandidates) {
-      if (existsSync(pagePath)) {
-        const content = readFileSync(pagePath, "utf-8");
+    for (const entry of context?.routeOwnershipMap?.get(`${moduleName}::${featureName}`) ?? []) {
+      for (const ownedPagePath of entry.pagePaths) {
+        if (isPathWithinRoot(ownedPagePath, containmentRoot)) {
+          pageCandidateSet.add(ownedPagePath);
+        }
+      }
+    }
+
+    for (const pagePath of pageCandidateSet) {
+      if (existsSync(pagePath) && isPathWithinRoot(pagePath, containmentRoot)) {
+        const content = stripTsComments(readFileSync(pagePath, "utf-8"));
         if (content.includes("import ") && /import.*(?:\/data\/|\/services\/|\/repositories\/|\/models\/|\/viewmodels\/)/.test(content)) {
           violations.push({
             id: vid(),
@@ -1139,22 +1470,31 @@ export function scanFrontendFeature(
   }
 
   // ── FE-032: Route-to-Submodule 1:1 Ownership ──
-  const resolvedFrontendRoot = resolveFrontendRootFromSrcPath(srcPath, moduleRootDir);
-  const ownershipMap = context?.routeOwnershipMap ?? (existsSync(resolvedFrontendRoot) ? buildFrontendRouteOwnershipMap(resolvedFrontendRoot) : undefined);
-  const routeEntries = ownershipMap?.get(`${moduleName}::${featureName}`);
-  if (routeEntries && routeEntries.length >= 2) {
-    violations.push({
-      id: vid(),
-      severity: "warning",
-      module: moduleName,
-      feature: featureName,
-      rule: "FE-032: Route-to-Submodule 1:1 Ownership",
-      message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
-      file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
-      expected: "1 normalized base route per sub-module",
-      actual: routeEntries.map(e => e.route).sort().join(", "),
-      fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
-    });
+  if (!context?.skipRouteOwnership) {
+    const ownershipMap = context?.routeOwnershipMap ?? (existsSync(resolvedFeatureRoot) ? buildFrontendRouteOwnershipMap(resolvedFeatureRoot) : undefined);
+    const routeEntries = ownershipMap?.get(`${moduleName}::${featureName}`);
+    if (routeEntries && routeEntries.length >= 2) {
+      const usesTsconfigAlias = routeEntries.some(e => e.usesAlias);
+      const tsconfigPath = join(resolvedFeatureRoot, "tsconfig.json");
+      violations.push({
+        id: vid(),
+        severity: "warning",
+        module: moduleName,
+        feature: featureName,
+        rule: "FE-032: Route-to-Submodule 1:1 Ownership",
+        message: `Sub-module '${moduleName}/${featureName}' is directly imported by ${routeEntries.length} distinct base routes (${routeEntries.map(e => e.route).sort().join(", ")})`,
+        file: routeEntries[1]?.pagePath ?? routeEntries[0]?.pagePath,
+        contributingFiles: Array.from(
+          new Set([
+            ...routeEntries.flatMap(e => e.pagePaths),
+            ...(usesTsconfigAlias ? [tsconfigPath] : []),
+          ])
+        ),
+        expected: "1 normalized base route per sub-module",
+        actual: routeEntries.map(e => e.route).sort().join(", "),
+        fix: "Extract each secondary route's domain/data/presentation into its own dedicated sub-module."
+      });
+    }
   }
 
   // ── FE-037: Tailwind v4 Compatibility & Light-Mode Contrast Guard ────────
@@ -1759,6 +2099,23 @@ export function discoverAllEntityNames(backendRoot: string): string[] {
   return [...discoverAllEntityOwnership(backendRoot).keys()];
 }
 
+/** Resolves Host API controller directories associated with a backend module (including Identity's Auth & Tenancy folders). */
+export function resolveBackendModuleControllerDirs(backendRoot: string, moduleName: string): string[] {
+  const controllerFolderNames = moduleName === "Identity"
+    ? [moduleName, "Auth", "Tenancy"]
+    : [moduleName];
+  const controllerDirs: string[] = [];
+  for (const folderName of controllerFolderNames) {
+    for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
+      const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", folderName);
+      if (existsSync(p1)) { controllerDirs.push(p1); break; }
+      const p2 = join(backendRoot, "src", hostCandidate, "Controllers", folderName);
+      if (existsSync(p2)) { controllerDirs.push(p2); break; }
+    }
+  }
+  return controllerDirs;
+}
+
 export function scanBackendModule(modulesDir: string, moduleName: string, depth: string, scripeRoot: string): Violation[] {
   const violations: Violation[] = [];
   let idCounter = 0;
@@ -1772,23 +2129,12 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const backendRoot = resolve(modulesDir, "..", "..");
   const entityNames = discoverAllEntityNames(backendRoot);
   const entityOwnership = discoverAllEntityOwnership(backendRoot);
-  const controllerFolderNames = moduleName === "Identity"
-    ? [moduleName, "Auth", "Tenancy"]
-    : [moduleName];
-  const controllerDirs: string[] = [];
-  for (const folderName of controllerFolderNames) {
-    for (const hostCandidate of ["Host", "SCRIPE-API", "API"]) {
-      const p1 = join(backendRoot, "src", hostCandidate, "API", "Controllers", folderName);
-      if (existsSync(p1)) { controllerDirs.push(p1); break; }
-      const p2 = join(backendRoot, "src", hostCandidate, "Controllers", folderName);
-      if (existsSync(p2)) { controllerDirs.push(p2); break; }
-    }
-  }
+  const controllerDirs = resolveBackendModuleControllerDirs(backendRoot, moduleName);
   const controllersDir = controllerDirs[0] || "";
 
-  if (!existsSync(domain))         violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Domain Project", message: `Missing ${moduleName}.Domain project`, fix: "Create Domain project with Entities/, Enums/, Events/, Interfaces/" });
-  if (!existsSync(application))    violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Application Project", message: `Missing ${moduleName}.Application project`, fix: "Create Application project with Commands/, Queries/, DTOs/" });
-  if (!existsSync(infrastructure)) violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Infrastructure Project", message: `Missing ${moduleName}.Infrastructure project`, fix: "Create Infrastructure project with Persistence/, Migrations/" });
+  if (!existsSync(domain))         violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Domain Project", file: domain, message: `Missing ${moduleName}.Domain project`, fix: "Create Domain project with Entities/, Enums/, Events/, Interfaces/" });
+  if (!existsSync(application))    violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Application Project", file: application, message: `Missing ${moduleName}.Application project`, fix: "Create Application project with Commands/, Queries/, DTOs/" });
+  if (!existsSync(infrastructure)) violations.push({ id: vid(), severity: "critical", module: moduleName, rule: "BE-001: Infrastructure Project", file: infrastructure, message: `Missing ${moduleName}.Infrastructure project`, fix: "Create Infrastructure project with Persistence/, Migrations/" });
 
   const expectedCsprojs = new Set([
     `${moduleName}.Domain.csproj`,
@@ -2926,7 +3272,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   // BE-006: DTOs exist
   const dtosDir = join(application, "DTOs");
   if (!existsSync(dtosDir) || readdirSync(dtosDir).length === 0) {
-    violations.push({ id: vid(), severity: "warning", module: moduleName, rule: "BE-006: DTOs", message: "No DTOs folder or empty DTOs", fix: "Create DTOs for each entity (Response, ListResponse, CreateRequest, UpdateRequest)" });
+    violations.push({ id: vid(), severity: "warning", module: moduleName, rule: "BE-006: DTOs", message: "No DTOs folder or empty DTOs", file: dtosDir, fix: "Create DTOs for each entity (Response, ListResponse, CreateRequest, UpdateRequest)" });
   }
 
   // BE-008: Application must not reference Infrastructure or other modules
@@ -3059,13 +3405,13 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
   const hasConfigs = (existsSync(configDir1) && readdirSync(configDir1).filter(f => f.endsWith(".cs")).length > 0) ||
                      (existsSync(configDir2) && readdirSync(configDir2).filter(f => f.endsWith(".cs")).length > 0);
   if (!hasConfigs) {
-    violations.push({ id: vid(), severity: "info", module: moduleName, rule: "BE-013: EF Configs", message: "No entity configurations in Persistence/EntityConfigurations/ or Configurations/", fix: "Add IEntityTypeConfiguration<T> for each entity" });
+    violations.push({ id: vid(), severity: "info", module: moduleName, rule: "BE-013: EF Configs", message: "No entity configurations in Persistence/EntityConfigurations/ or Configurations/", file: configDir1, contributingFiles: [configDir2], fix: "Add IEntityTypeConfiguration<T> for each entity" });
   }
 
   // BE-014: FluentValidation validators
   const hasValidators = existsSync(commandsDir) && findFiles(commandsDir, ".cs").some(f => readFileSync(f, "utf-8").includes("AbstractValidator"));
   if (!hasValidators) {
-    violations.push({ id: vid(), severity: "info", module: moduleName, rule: "BE-014: Validators", message: "No FluentValidation validators found for commands", fix: "Add AbstractValidator<T> for each command with input validation" });
+    violations.push({ id: vid(), severity: "info", module: moduleName, rule: "BE-014: Validators", message: "No FluentValidation validators found for commands", file: commandsDir, fix: "Add AbstractValidator<T> for each command with input validation" });
   }
 
   // BE-020: File length audit
@@ -3555,6 +3901,7 @@ export function scanMobileApp(mobileRoot: string): Violation[] {
         module: `mobile/${feat}`,
         feature: feat,
         rule: "MO-005: Mobile Feature Structure",
+        file: presDir,
         message: `Mobile feature "${feat}" does not have a presentation/ directory`,
         fix: `Create lib/features/${feat}/presentation/ with views/ and blocs/`
       });
@@ -3784,16 +4131,46 @@ function stripCSharpCommentsAndStrings(source: string): string {
   return out;
 }
 
-function findFilesFiltered(dir: string, exts: string[], skipDirs: Set<string>): string[] {
+function findFilesFiltered(
+  dir: string,
+  exts: string[],
+  skipDirs: Set<string>,
+  rootGuard?: string,
+  activeAncestors = new Set<string>()
+): string[] {
   const results: string[] = [];
   if (!existsSync(dir)) return results;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (skipDirs.has(entry.name)) continue;
-      results.push(...findFilesFiltered(join(dir, entry.name), exts, skipDirs));
-    } else if (exts.some(ext => entry.name.endsWith(ext))) {
-      results.push(join(dir, entry.name));
+  if (rootGuard && !isPathWithinRoot(dir, rootGuard)) return results;
+  const cycleKey = resolveDirectoryCycleKey(dir);
+  if (!cycleKey || activeAncestors.has(cycleKey)) return results;
+  activeAncestors.add(cycleKey);
+  try {
+    let entries: Dirent[] = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return results;
     }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      let isDir = entry.isDirectory();
+      if (!isDir && entry.isSymbolicLink()) {
+        try {
+          isDir = statSync(full).isDirectory();
+        } catch {
+          continue;
+        }
+      }
+      if (isDir) {
+        if (skipDirs.has(entry.name)) continue;
+        results.push(...findFilesFiltered(full, exts, skipDirs, rootGuard, activeAncestors));
+      } else if (exts.some(ext => entry.name.endsWith(ext))) {
+        if (rootGuard && !isPathWithinRoot(full, rootGuard)) continue;
+        results.push(full);
+      }
+    }
+  } finally {
+    activeAncestors.delete(cycleKey);
   }
   return results;
 }
@@ -3898,7 +4275,7 @@ export function scanBackendNamingGovernance(
   const srcDir = join(backendRoot, "src");
   if (existsSync(srcDir)) {
     const modulesRoot = resolve(srcDir, "Modules").replace(/\\/g, "/");
-    for (const file of findFilesFiltered(srcDir, [".cs"], BACKEND_SKIP_DIRS)) {
+    for (const file of findFilesFiltered(srcDir, [".cs"], BACKEND_SKIP_DIRS, backendRoot)) {
       if (shouldSkipCSharpScanFile(file)) continue;
       const norm = resolve(file).replace(/\\/g, "/");
       if (!includeModules && norm.startsWith(`${modulesRoot}/`)) continue;
@@ -3916,7 +4293,7 @@ export function scanBackendNamingGovernance(
         if (BACKEND_SKIP_DIRS.has(entry.name)) continue;
         if (opts?.modules?.length && !opts.modules.some(m => entry.name.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts?.exclude?.some(e => entry.name.toLowerCase().includes(e.toLowerCase()))) continue;
-        for (const file of findFilesFiltered(entryPath, [".cs"], BACKEND_SKIP_DIRS)) {
+        for (const file of findFilesFiltered(entryPath, [".cs"], BACKEND_SKIP_DIRS, backendRoot)) {
           if (shouldSkipCSharpScanFile(file)) continue;
           violations.push(...scanCSharpNamingFile(file, testsDir, entry.name, vid));
         }
@@ -3945,15 +4322,46 @@ export function scanFrontendNamingGovernance(
   const srcDir = join(frontendRoot, "src");
   if (existsSync(srcDir)) {
     const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
-    for (const file of findFilesFiltered(srcDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
+    for (const file of findFilesFiltered(srcDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, frontendRoot)) {
       const norm = resolve(file).replace(/\\/g, "/");
       if (!includeModuleSrc && norm.startsWith(`${modulesDirNorm}/`) && /\/src\//.test(norm.slice(modulesDirNorm.length))) {
         continue;
       }
       const rel = norm.slice(resolve(srcDir).replace(/\\/g, "/").length + 1);
-      const topSegment = rel.split("/")[0] || "frontend";
+      const segments = rel.split("/");
+      const topSegment = segments[0] || "frontend";
+      const dirSegments = segments.slice(0, -1);
+      const ownerScope =
+        topSegment === "modules" && dirSegments.length >= 2
+          ? dirSegments.slice(1).join("/")
+          : dirSegments.join("/") || topSegment;
       if (opts?.modules?.length && !opts.modules.some(m => rel.toLowerCase().includes(m.toLowerCase()))) continue;
-      if (opts?.exclude?.some(e => topSegment.toLowerCase().includes(e.toLowerCase()))) continue;
+      if (
+        opts?.exclude?.some(e => {
+          const needle = e.trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+          if (!needle) return false;
+          if (topSegment.toLowerCase() === needle) return true;
+          const dirLower = dirSegments.map(s => s.toLowerCase());
+          const ownerLower = ownerScope.toLowerCase();
+          const fullDirLower = dirLower.join("/");
+          if (dirLower[0] === "modules") {
+            return (
+              ownerLower === needle ||
+              ownerLower.startsWith(`${needle}/`) ||
+              dirLower.slice(1).some(seg => seg === needle) ||
+              fullDirLower === needle ||
+              fullDirLower.startsWith(`${needle}/`)
+            );
+          }
+          return (
+            dirLower.some(seg => seg === needle) ||
+            ownerLower === needle ||
+            ownerLower.startsWith(`${needle}/`)
+          );
+        })
+      ) {
+        continue;
+      }
       const area = topSegment === "core" ? "core" : topSegment === "app" ? "app" : topSegment;
       violations.push(...scanFrontendNamingFile(file, srcDir, area, vid));
     }
@@ -3961,7 +4369,7 @@ export function scanFrontendNamingGovernance(
 
   const e2eDir = join(frontendRoot, "e2e");
   if (existsSync(e2eDir) && !opts?.modules?.length && !opts?.exclude?.some(e => e.toLowerCase() === "e2e")) {
-    for (const file of findFilesFiltered(e2eDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS)) {
+    for (const file of findFilesFiltered(e2eDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, frontendRoot)) {
       violations.push(...scanFrontendNamingFile(file, e2eDir, "e2e", vid));
     }
   }
@@ -4099,7 +4507,7 @@ export function scanFrontendTailwindContrast(
 
   const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
   const skipDirs = new Set([...FRONTEND_SKIP_DIRS, "__tests__"]);
-  for (const file of findFilesFiltered(srcDir, [".ts", ".tsx"], skipDirs)) {
+  for (const file of findFilesFiltered(srcDir, [".ts", ".tsx"], skipDirs, frontendRoot)) {
     const norm = resolve(file).replace(/\\/g, "/");
     if (!includeModuleSrc && norm.startsWith(`${modulesDirNorm}/`) && /\/src\//.test(norm.slice(modulesDirNorm.length))) {
       continue;

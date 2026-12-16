@@ -252,6 +252,8 @@ export function registerInfraCommands(program: Command): void {
     .option("-m, --module <modules...>", "Scan specific module(s)")
     .option("--exclude <modules...>", "Exclude module(s) from scan")
     .option("--rules <rules...>", "Run specific rule IDs only (e.g., FE-001 BE-007)")
+    .option("--changed", "Restrict scan findings to files changed against git base ref")
+    .option("--base <ref>", "Compare changed files against specified git base ref (implies --changed)")
     .option("--export <format>", "Export report: docx, html, json")
     .option("-o, --output <path>", "Export output directory", "./reports")
     .option("--json", "Output raw JSON to stdout")

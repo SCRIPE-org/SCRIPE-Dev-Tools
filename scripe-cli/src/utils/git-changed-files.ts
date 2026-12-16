@@ -13,11 +13,15 @@ import { extname, join } from "node:path";
 export const CSHARPIER_EXTENSIONS = [".cs", ".csx", ".csproj", ".props", ".targets"] as const;
 export const OXLINT_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"] as const;
 export const DART_EXTENSIONS = [".dart"] as const;
-export const DEFAULT_BASE_REF_CANDIDATES = [
+export const BRANCH_BASE_REF_CANDIDATES = [
   "origin/development",
   "development",
   "origin/main",
   "main",
+] as const;
+
+export const DEFAULT_BASE_REF_CANDIDATES = [
+  ...BRANCH_BASE_REF_CANDIDATES,
   "HEAD",
 ] as const;
 
@@ -118,11 +122,19 @@ function tryRevParseVerify(cwd: string, ref: string): boolean {
   }
 }
 
+export type ResolvedBaseRef =
+  | { kind: "unborn"; ref: "UNBORN" }
+  | { kind: "resolved"; ref: string };
+
 /**
  * Verify that `cwd` is a git work tree and resolve either the validated
  * `explicitBase` or the first available default base ref (`origin/development`, etc.).
  */
-export function resolveBaseRef(cwd: string, explicitBase?: string): string {
+export function resolveBaseRef(
+  cwd: string,
+  explicitBase?: string,
+  opts?: { allowHeadFallback?: boolean }
+): ResolvedBaseRef {
   try {
     const inside = runGit(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
     if (inside !== "true") {
@@ -139,62 +151,114 @@ export function resolveBaseRef(cwd: string, explicitBase?: string): string {
         `Base ref "${safeRef}" was not found in "${cwd}". Fetch it or pass --base <valid-ref>.`
       );
     }
-    return safeRef;
+    return { kind: "resolved", ref: safeRef };
   }
 
-  for (const candidate of DEFAULT_BASE_REF_CANDIDATES) {
+  for (const candidate of BRANCH_BASE_REF_CANDIDATES) {
     if (tryRevParseVerify(cwd, candidate)) {
-      return candidate;
+      return { kind: "resolved", ref: candidate };
     }
   }
 
-  return "UNBORN";
+  if (!tryRevParseVerify(cwd, "HEAD")) {
+    return { kind: "unborn", ref: "UNBORN" };
+  }
+
+  if (opts?.allowHeadFallback === false) {
+    throw new Error(
+      `Cannot resolve a default base branch in "${cwd}" (none of ${BRANCH_BASE_REF_CANDIDATES.join(", ")} exist, and silent HEAD fallback is disabled for architecture scoping). Pass --base <ref> (e.g. --base main or --base HEAD for uncommitted-only checks).`
+    );
+  }
+
+  return { kind: "resolved", ref: "HEAD" };
 }
 
-function collectGitLines(cwd: string, args: string[]): string[] {
+function collectGitNulPaths(cwd: string, args: string[]): string[] {
   try {
-    const raw = runGit(cwd, ["-c", "core.quotepath=false", ...args]);
-    return raw
-      .split(/\r?\n/)
-      .map((line) => line.trim().replace(/\\/g, "/"))
-      .filter(Boolean);
-  } catch {
-    return [];
+    const raw = runGit(cwd, ["-c", "core.quotepath=false", ...args, "-z"]);
+    return raw.split("\0").filter((entry) => entry.length > 0);
+  } catch (err: unknown) {
+    const stderr =
+      err && typeof err === "object" && "stderr" in err && (err as { stderr?: unknown }).stderr
+        ? String((err as { stderr?: unknown }).stderr).trim()
+        : "";
+    const detail = stderr || (err instanceof Error ? err.message : String(err));
+    throw new Error(
+      `Git comparison failed in "${cwd}" for 'git ${args.join(" ")}': ${detail}. Ensure commit history for the base ref is available (e.g. fetch unshallow history).`
+    );
   }
 }
 
 /**
- * Resolve all added, copied, modified, renamed, or untracked files under `cwd`
- * relative to `base` (auto-detected if omitted), filtered to existing source files.
+ * Resolve all added, copied, modified, renamed, type-changed, or untracked files under `cwd`
+ * relative to `base` (auto-detected if omitted), scoped strictly to `cwd` even inside
+ * a shared parent git worktree. When `includeDeleted` is set (for architecture checks),
+ * keeps deleted files and emits both sides of renames (`--no-renames`).
  */
 export function resolveChangedFiles(opts: {
   cwd: string;
   base?: string;
   extensions?: readonly string[];
-}): { baseRef: string; files: string[] } {
-  const baseRef = resolveBaseRef(opts.cwd, opts.base);
+  includeDeleted?: boolean;
+  allowHeadFallback?: boolean;
+  excludeBuildDirs?: boolean;
+}): { baseRef: string; isUnborn: boolean; files: string[] } {
+  const baseResolution = resolveBaseRef(opts.cwd, opts.base, {
+    allowHeadFallback: opts.allowHeadFallback,
+  });
+  const baseRef = baseResolution.ref;
+  const isUnborn = baseResolution.kind === "unborn";
   const candidates = new Set<string>();
+  const diffFilter = opts.includeDeleted ? "--diff-filter=ACMRDT" : "--diff-filter=ACMRT";
+  const renameFlags = opts.includeDeleted ? ["--no-renames"] : [];
 
-  if (baseRef !== "HEAD" && baseRef !== "UNBORN") {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--name-only", "--diff-filter=ACMR", `${baseRef}...HEAD`])) {
+  if (!isUnborn && baseRef !== "HEAD") {
+    for (const f of collectGitNulPaths(opts.cwd, [
+      "diff",
+      "--relative",
+      "--name-only",
+      ...renameFlags,
+      diffFilter,
+      `${baseRef}...HEAD`,
+    ])) {
       candidates.add(f);
     }
   }
 
-  if (baseRef !== "UNBORN") {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--name-only", "--diff-filter=ACMR"])) {
+  if (!isUnborn) {
+    for (const f of collectGitNulPaths(opts.cwd, [
+      "diff",
+      "--cached",
+      "--relative",
+      "--name-only",
+      ...renameFlags,
+      diffFilter,
+    ])) {
       candidates.add(f);
     }
-    for (const f of collectGitLines(opts.cwd, ["diff", "--name-only", "--diff-filter=ACMR"])) {
+    for (const f of collectGitNulPaths(opts.cwd, [
+      "diff",
+      "--relative",
+      "--name-only",
+      ...renameFlags,
+      diffFilter,
+    ])) {
       candidates.add(f);
     }
   } else {
-    for (const f of collectGitLines(opts.cwd, ["diff", "--cached", "--name-only", "--diff-filter=ACMR"])) {
+    for (const f of collectGitNulPaths(opts.cwd, [
+      "diff",
+      "--cached",
+      "--relative",
+      "--name-only",
+      ...renameFlags,
+      diffFilter,
+    ])) {
       candidates.add(f);
     }
   }
 
-  for (const f of collectGitLines(opts.cwd, ["ls-files", "--others", "--exclude-standard"])) {
+  for (const f of collectGitNulPaths(opts.cwd, ["ls-files", "--others", "--exclude-standard"])) {
     candidates.add(f);
   }
 
@@ -202,14 +266,16 @@ export function resolveChangedFiles(opts: {
     ? new Set(opts.extensions.map((ext) => ext.toLowerCase()))
     : null;
 
+  const excludeBuildDirs = opts.excludeBuildDirs ?? true;
   const filtered: string[] = [];
   for (const relPath of candidates) {
-    if (IGNORED_SEGMENT_RE.test(relPath)) continue;
+    if (/(^|\/)\.git\//i.test(relPath)) continue;
+    if (excludeBuildDirs && IGNORED_SEGMENT_RE.test(relPath)) continue;
     if (extSet && !extSet.has(extname(relPath).toLowerCase())) continue;
-    if (!existsSync(join(opts.cwd, relPath))) continue;
+    if (!opts.includeDeleted && !existsSync(join(opts.cwd, relPath))) continue;
     filtered.push(relPath);
   }
 
   filtered.sort();
-  return { baseRef, files: filtered };
+  return { baseRef, isUnborn, files: filtered };
 }
