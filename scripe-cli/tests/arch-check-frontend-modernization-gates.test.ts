@@ -901,6 +901,51 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
     expect(cycleOnly).toHaveLength(1);
     expect(filterViolationsByChangedFiles(cycleOnly, [modACsproj], beRoot)).toHaveLength(1);
 
+    // 5b. Overlapping BE-008 cycles (A->B, B->A, A->C, C->B) retain finding when only C changes, regardless of traversal order
+    for (const [nameA, nameB, nameC, nameOutside] of [
+      ["ModA", "ModB", "ModC", "ModD"],
+      ["ModZ", "ModM", "ModA", "ModY"],
+    ] as const) {
+      const overlapRoot = createTempWorkspace("scripe-be-overlap-cycle-");
+      const csA = writeProjectFile(
+        overlapRoot,
+        `src/Modules/${nameA}/${nameA}.Domain/${nameA}.Domain.csproj`,
+        `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>` +
+          `<ProjectReference Include="..\\..\\${nameB}\\${nameB}.Domain\\${nameB}.Domain.csproj" />` +
+          `<ProjectReference Include="..\\..\\${nameC}\\${nameC}.Domain\\${nameC}.Domain.csproj" />` +
+          `</ItemGroup></Project>`
+      );
+      const csB = writeProjectFile(
+        overlapRoot,
+        `src/Modules/${nameB}/${nameB}.Domain/${nameB}.Domain.csproj`,
+        `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>` +
+          `<ProjectReference Include="..\\..\\${nameA}\\${nameA}.Domain\\${nameA}.Domain.csproj" />` +
+          `</ItemGroup></Project>`
+      );
+      const csC = writeProjectFile(
+        overlapRoot,
+        `src/Modules/${nameC}/${nameC}.Domain/${nameC}.Domain.csproj`,
+        `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>` +
+          `<ProjectReference Include="..\\..\\${nameB}\\${nameB}.Domain\\${nameB}.Domain.csproj" />` +
+          `</ItemGroup></Project>`
+      );
+      const csOutside = writeProjectFile(
+        overlapRoot,
+        `src/Modules/${nameOutside}/${nameOutside}.Domain/${nameOutside}.Domain.csproj`,
+        `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>` +
+          `<ProjectReference Include="..\\..\\${nameA}\\${nameA}.Domain\\${nameA}.Domain.csproj" />` +
+          `</ItemGroup></Project>`
+      );
+      const overlapCycles = scanBackendModularMonolithBoundaries(overlapRoot).filter(
+        (v) => v.rule === "BE-008: Module Dependency Cycle"
+      );
+      expect(overlapCycles).toHaveLength(1);
+      expect(filterViolationsByChangedFiles(overlapCycles, [csA], overlapRoot)).toHaveLength(1);
+      expect(filterViolationsByChangedFiles(overlapCycles, [csB], overlapRoot)).toHaveLength(1);
+      expect(filterViolationsByChangedFiles(overlapCycles, [csC], overlapRoot)).toHaveLength(1);
+      expect(filterViolationsByChangedFiles(overlapCycles, [csOutside], overlapRoot)).toHaveLength(0);
+    }
+
     const fixResult = applyArchitectureFixes(
       [
         {

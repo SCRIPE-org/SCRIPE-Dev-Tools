@@ -1142,37 +1142,101 @@ export function scanBackendModularMonolithBoundaries(
       }
     }
 
-    // Detect cycles in moduleAdj (DFS 3-color)
-    const state = new Map<string, number>(); // 0=unvisited, 1=visiting, 2=done
-    const stack: string[] = [];
-    const dfs = (node: string) => {
-      state.set(node, 1);
-      stack.push(node);
-      for (const next of moduleAdj.get(node) ?? []) {
-        const st = state.get(next) ?? 0;
-        if (st === 1) {
-          const cycleStart = stack.indexOf(next);
-          const cycleModules = stack.slice(cycleStart);
-          const cyclePath = [...cycleModules, next].join(" -> ");
-          violations.push({
-            id: nextId("BE008"),
-            severity: "critical",
-            module: next,
-            rule: "BE-008: Module Dependency Cycle",
-            message: `Circular cross-module project reference cycle detected: ${cyclePath}`,
-            file: join(modulesDir, node),
-            contributingFiles: cycleModules.map((m) => join(modulesDir, m)),
-            fix: "Break cross-module references using Core contracts and domain events.",
-          });
-        } else if (st === 0) {
-          dfs(next);
+    // Detect cycles in moduleAdj using Tarjan's SCC so overlapping cycles and arbitrary
+    // traversal orders include every participating cycle module in contributingFiles.
+    const sortedModules = [...moduleAdj.keys()].sort();
+    const indexMap = new Map<string, number>();
+    const lowlinkMap = new Map<string, number>();
+    const onStack = new Set<string>();
+    const tarjanStack: string[] = [];
+    const sccs: string[][] = [];
+    let currentIndex = 0;
+
+    const strongConnect = (node: string) => {
+      indexMap.set(node, currentIndex);
+      lowlinkMap.set(node, currentIndex);
+      currentIndex++;
+      tarjanStack.push(node);
+      onStack.add(node);
+
+      const neighbors = [...(moduleAdj.get(node) ?? [])].sort();
+      for (const next of neighbors) {
+        if (!indexMap.has(next)) {
+          strongConnect(next);
+          lowlinkMap.set(node, Math.min(lowlinkMap.get(node)!, lowlinkMap.get(next)!));
+        } else if (onStack.has(next)) {
+          lowlinkMap.set(node, Math.min(lowlinkMap.get(node)!, indexMap.get(next)!));
         }
       }
-      stack.pop();
-      state.set(node, 2);
+
+      if (lowlinkMap.get(node) === indexMap.get(node)) {
+        const component: string[] = [];
+        while (tarjanStack.length > 0) {
+          const w = tarjanStack.pop()!;
+          onStack.delete(w);
+          component.push(w);
+          if (w === node) break;
+        }
+        if (component.length >= 2) {
+          sccs.push(component.sort());
+        }
+      }
     };
-    for (const modName of moduleAdj.keys()) {
-      if ((state.get(modName) ?? 0) === 0) dfs(modName);
+
+    for (const modName of sortedModules) {
+      if (!indexMap.has(modName)) strongConnect(modName);
+    }
+
+    const buildWitnessCyclePath = (scc: string[]): string => {
+      const sccSet = new Set(scc);
+      const start = scc[0];
+      const parent = new Map<string, string>();
+      const queue: string[] = [];
+      for (const nb of [...(moduleAdj.get(start) ?? [])].sort()) {
+        if (!sccSet.has(nb)) continue;
+        if (nb === start) return `${start} -> ${start}`;
+        parent.set(nb, start);
+        queue.push(nb);
+      }
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const nb of [...(moduleAdj.get(cur) ?? [])].sort()) {
+          if (!sccSet.has(nb)) continue;
+          if (nb === start) {
+            const path = [start];
+            let trace: string | undefined = cur;
+            const tail: string[] = [];
+            while (trace && trace !== start) {
+              tail.push(trace);
+              trace = parent.get(trace);
+            }
+            path.push(...tail.reverse(), start);
+            return path.join(" -> ");
+          }
+          if (!parent.has(nb)) {
+            parent.set(nb, cur);
+            queue.push(nb);
+          }
+        }
+      }
+      return scc.join(" <-> ");
+    };
+
+    for (const scc of sccs.sort((a, b) => a[0].localeCompare(b[0]))) {
+      const witnessPath = buildWitnessCyclePath(scc);
+      violations.push({
+        id: nextId("BE008"),
+        severity: "critical",
+        module: scc[0],
+        rule: "BE-008: Module Dependency Cycle",
+        message:
+          scc.length === 2
+            ? `Circular cross-module project reference cycle detected: ${witnessPath}`
+            : `Circular cross-module project reference cycle detected among [${scc.join(", ")}] (e.g., ${witnessPath})`,
+        file: join(modulesDir, scc[0]),
+        contributingFiles: scc.map((m) => join(modulesDir, m)),
+        fix: "Break cross-module references using Core contracts and domain events.",
+      });
     }
   }
 
