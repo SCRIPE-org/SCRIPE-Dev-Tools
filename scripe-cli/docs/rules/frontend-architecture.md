@@ -86,7 +86,7 @@ View → ViewModel (hook) → Repository → Service → IApiService → HTTP
 
 ## DI Container Pattern (`@modules/{module}/di`)
 
-Each module category owns its isolated DI container (`src/modules/{module}/di.ts`) wired through `getModuleApiService("<MODULE_KEY>")` and never imports another business module's `di.ts` (`FE-018`):
+Each module category owns its isolated DI container (`src/modules/{module}/di.ts`) wired through `getModuleApiService("<MODULE_KEY>")` and never imports another business module's `di.ts` (`FE-018`; note `FE-018` scans feature `src/` directories rather than category-root DI files such as `src/modules/crm/di.ts`):
 
 ```typescript
 // src/modules/{module}/di.ts
