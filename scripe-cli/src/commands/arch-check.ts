@@ -16,7 +16,7 @@
 import chalk from "chalk";
 import { createHash } from "crypto";
 import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "fs";
-import { join, relative, resolve } from "path";
+import { basename, dirname, join, relative, resolve } from "path";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
 import { resolveChangedFiles } from "../utils/git-changed-files.js";
@@ -26,9 +26,12 @@ import { renderScorecard } from "../ui/engine/scorecard.js";
 import {
   type Violation,
   type ArchReport,
+  type CachedDirEntry,
   type FrontendScanContext,
+  type RouteOwnershipDiagnostics,
   buildFrontendRouteOwnershipMap,
   calculateScore,
+  createIncompleteAuditViolation,
   discoverFrontendModules, scanFrontendFeature, scanFrontendNamingGovernance, scanFrontendTailwindContrast,
   discoverBackendModules, resolveBackendModuleControllerDirs, scanBackendModule, scanBackendNamingGovernance, scanBackendMigrationAndConfigParity,
   scanMobileApp,
@@ -350,7 +353,9 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     items: Violation[],
     targetKey: "frontend" | "backend" | "mobile"
   ): Violation[] => {
-    const list = rulesFilter ? items.filter(v => rulesFilter.includes(v.rule.split(":")[0])) : items;
+    const list = rulesFilter
+      ? items.filter(v => v.rule.startsWith("ARCH-INCOMPLETE:") || rulesFilter.includes(v.rule.split(":")[0]))
+      : items;
     if (!isChangedScoped) return list;
     return filterViolationsByChangedFiles(
       list,
@@ -378,6 +383,8 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       (target === "all" || target === "frontend") &&
       (!isChangedScoped || (changedByTarget.frontend?.length ?? 0) > 0)
     ) {
+      const feOwnershipDiagnostics: RouteOwnershipDiagnostics = {};
+      const feDirCache = new Map<string, CachedDirEntry[]>();
       const frontendModules = discoverFrontendModules(config.paths.frontend.root);
       const needRouteOwnership =
         !rulesFilter ||
@@ -386,10 +393,27 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         rulesFilter.includes("FE-022");
       const frontendContext: FrontendScanContext = {
         routeOwnershipMap: needRouteOwnership
-          ? buildFrontendRouteOwnershipMap(config.paths.frontend.root, frontendModules)
+          ? buildFrontendRouteOwnershipMap(
+              config.paths.frontend.root,
+              frontendModules,
+              feOwnershipDiagnostics,
+              feDirCache
+            )
           : new Map(),
         skipRouteOwnership: Boolean(rulesFilter && !rulesFilter.includes("FE-032")),
+        dirCache: feDirCache,
       };
+      const feExtra: Violation[] = [];
+      if (feOwnershipDiagnostics.truncatedDir) {
+        pushDeduped(feExtra, [
+          createIncompleteAuditViolation("AppRoutes", feOwnershipDiagnostics.truncatedDir, "FE-INCOMPLETE-001"),
+        ]);
+      }
+      const normAppDir = normalizeComparisonPath(
+        join(config.paths.frontend.root, "src", "app"),
+        config.paths.frontend.root
+      );
+      const tsconfigPath = join(config.paths.frontend.root, "tsconfig.json");
       for (const mod of frontendModules) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => mod.module.toLowerCase().includes(e.toLowerCase()))) continue;
@@ -398,14 +422,26 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
             return true;
           }
           const ownedRoutes = frontendContext.routeOwnershipMap.get(`${mod.module}::${feat.name}`) ?? [];
-          const tsconfigPath = join(config.paths.frontend.root, "tsconfig.json");
-          return ownedRoutes.some(
-            (entry) =>
-              (entry.usesAlias && dirHasChangedFiles(tsconfigPath, changedByTarget.frontend, config.paths.frontend.root)) ||
-              entry.pagePaths.some((p) =>
-                dirHasChangedFiles(p, changedByTarget.frontend, config.paths.frontend.root)
-              )
-          );
+          if (
+            ownedRoutes.some(
+              (entry) =>
+                (entry.usesAlias && dirHasChangedFiles(tsconfigPath, changedByTarget.frontend, config.paths.frontend.root)) ||
+                entry.pagePaths.some((p) =>
+                  dirHasChangedFiles(p, changedByTarget.frontend, config.paths.frontend.root)
+                )
+            )
+          ) {
+            return true;
+          }
+          if (!needRouteOwnership) return false;
+          const nameLower = feat.name.toLowerCase();
+          const pluralLower = `${nameLower}s`;
+          return (changedByTarget.frontend ?? []).some((cf) => {
+            const normCf = normalizeComparisonPath(cf, config.paths.frontend.root);
+            if (!normCf.startsWith(`${normAppDir}/`) || !normCf.endsWith("/page.tsx")) return false;
+            const folderName = basename(dirname(normCf)).toLowerCase();
+            return folderName === nameLower || folderName === pluralLower;
+          });
         };
         if (isChangedScoped && !mod.features.some(featureHasChanges)) {
           continue;
@@ -449,7 +485,6 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         }),
         "frontend"
       );
-      const feExtra: Violation[] = [];
       pushDeduped(feExtra, feNaming);
       if (depth !== "quick") {
         const feTailwind = filterTargetList(
@@ -552,7 +587,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         pushDeduped(beExtra, coreBe043);
       }
       if (depth !== "quick") {
-        let beSec = scanBackendSecurityGates(config.paths.backend.root);
+        let beSec = scanBackendSecurityGates(config.paths.backend.root, { exclude: opts.exclude });
         const matchesBackendFilter = (v: Violation, needles: string[]): boolean => {
           const paths = [
             ...(v.file ? [v.file] : []),

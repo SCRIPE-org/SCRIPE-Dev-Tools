@@ -481,7 +481,10 @@ export function extractRegisteredRlsEntities(rlsDir: string): Set<string> {
 /**
  * Scans SCRIPE-Backend for permanent security invariants (BE-040..BE-045).
  */
-export function scanBackendSecurityGates(backendRoot: string): Violation[] {
+export function scanBackendSecurityGates(
+  backendRoot: string,
+  opts?: { exclude?: string[] }
+): Violation[] {
   const violations: Violation[] = [];
   let seq = 0;
   const nextId = (prefix: string) => `${prefix}-SEC-${++seq}`;
@@ -987,7 +990,7 @@ export function scanBackendSecurityGates(backendRoot: string): Violation[] {
   }
 
   violations.push(...scanBackendDataExchangeControllerGates(backendRoot, nextId));
-  violations.push(...scanBackendModularMonolithBoundaries(backendRoot, nextId));
+  violations.push(...scanBackendModularMonolithBoundaries(backendRoot, nextId, opts));
 
   return violations;
 }
@@ -1016,10 +1019,14 @@ export function scanBackendModularMonolithBoundaries(
   nextId: (prefix: string) => string = (() => {
     let seq = 0;
     return (prefix: string) => `${prefix}-MM-${++seq}`;
-  })()
+  })(),
+  opts?: { exclude?: string[] }
 ): Violation[] {
   const violations: Violation[] = [];
   const skip = new Set(["bin", "obj", ".git", "Migrations", "node_modules"]);
+  const excludedNeedles = opts?.exclude ?? [];
+  const isExcludedModule = (name: string): boolean =>
+    excludedNeedles.some((needle) => name.toLowerCase().includes(needle.toLowerCase()));
   const modulesDir = join(backendRoot, "src", "Modules");
 
   if (existsSync(modulesDir)) {
@@ -1027,6 +1034,7 @@ export function scanBackendModularMonolithBoundaries(
     for (const modEntry of readdirSync(modulesDir, { withFileTypes: true })) {
       if (!modEntry.isDirectory()) continue;
       const modName = modEntry.name;
+      if (isExcludedModule(modName)) continue;
       const modRoot = join(modulesDir, modName);
       if (!moduleAdj.has(modName)) moduleAdj.set(modName, new Set());
 
@@ -1043,7 +1051,9 @@ export function scanBackendModularMonolithBoundaries(
               ? relToModules.split("/")[0]
               : null;
           if (targetModule && targetModule !== modName) {
-            moduleAdj.get(modName)!.add(targetModule);
+            if (!isExcludedModule(targetModule)) {
+              moduleAdj.get(modName)!.add(targetModule);
+            }
             if (isAppCsproj) {
               violations.push({
                 id: nextId("BE008"),
@@ -2241,6 +2251,7 @@ export function filterViolationsByChangedFiles(
   const normList = changedFiles.map((f) => normalizeComparisonPath(f, rootDir));
   const changedSet = new Set(normList);
   return violations.filter((v) => {
+    if (v.rule.startsWith("ARCH-INCOMPLETE:")) return true;
     const paths = [
       ...(v.file ? [v.file] : []),
       ...(v.contributingFiles ?? []),
@@ -3646,6 +3657,486 @@ function scanQueryLoadingAndSpinners(
 
 const FE046_EXCLUDED_BASENAMES = new Set(["skeleton.tsx", "section-state.tsx", "loading-region.tsx"]);
 
+function isStaticStatusRoleValue(rawValue: string | undefined): boolean {
+  if (!rawValue) return false;
+  const trimmed = rawValue.trim();
+  if (/^(?:"status"|'status'|`status`)$/.test(trimmed)) return true;
+  const braceMatch = /^\{\s*([\s\S]+?)\s*\}$/.exec(trimmed);
+  if (!braceMatch) return false;
+  return /^(?:"status"|'status'|`status`)$/.test(braceMatch[1].trim());
+}
+
+interface ComponentBodySlice {
+  bodyStart: number;
+  bodyText: string;
+  isBlock: boolean;
+}
+
+function skipBalancedPair(source: string, idx: number, openChar: string, closeChar: string): number {
+  if (source[idx] !== openChar) return idx;
+  let depth = 0;
+  let i = idx;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = advancePastStringLiteral(source, i);
+      continue;
+    }
+    if (ch === openChar) depth++;
+    else if (ch === closeChar) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return source.length;
+}
+
+function parseTopLevelFunctionOrArrowComponents(stripped: string): {
+  primaryKey: string | null;
+  components: Map<string, ComponentBodySlice>;
+} {
+  const components = new Map<string, ComponentBodySlice>();
+  let explicitDefaultKey: string | null = null;
+  let defaultAliasIdent: string | null = null;
+  const namedExports: string[] = [];
+
+  const isIdentStart = (ch: string) => /[A-Za-z_$]/.test(ch);
+  const isIdentPart = (ch: string) => /[\w$]/.test(ch);
+  const readWordAt = (pos: number): { word: string; next: number } | null => {
+    if (pos >= stripped.length || !isIdentStart(stripped[pos])) return null;
+    let end = pos + 1;
+    while (end < stripped.length && isIdentPart(stripped[end])) end++;
+    return { word: stripped.slice(pos, end), next: end };
+  };
+  const skipWs = (pos: number): number => {
+    while (pos < stripped.length && /\s/.test(stripped[pos])) pos++;
+    return pos;
+  };
+  const skipTypeAngles = (pos: number): number =>
+    stripped[pos] === "<" ? skipBalancedPair(stripped, pos, "<", ">") : pos;
+
+  const findFunctionBlockOpenBrace = (startIdx: number): number | null => {
+    let i = skipWs(startIdx);
+    i = skipWs(skipTypeAngles(i));
+    if (stripped[i] !== "(") return null;
+    i = skipBalancedPair(stripped, i, "(", ")");
+    while (i < stripped.length) {
+      i = skipWs(i);
+      const ch = stripped[i];
+      if (!ch || ch === ";") return null;
+      if (ch === "{") return i;
+      if (ch === "<") {
+        i = skipBalancedPair(stripped, i, "<", ">");
+        continue;
+      }
+      if (ch === "(") {
+        i = skipBalancedPair(stripped, i, "(", ")");
+        continue;
+      }
+      if (ch === "[") {
+        i = skipBalancedPair(stripped, i, "[", "]");
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(stripped, i);
+        continue;
+      }
+      i++;
+    }
+    return null;
+  };
+
+  const extractArrowOrFnAfterEquals = (
+    exprStart: number,
+    outerCloseParen = false
+  ): { slice: ComponentBodySlice; endIdx: number } | null => {
+    let i = skipWs(exprStart);
+    // Unwrap React.memo / memo / forwardRef wrapper
+    const wrapMatch = /^(?:React\s*\.\s*)?(?:memo|forwardRef)\b/.exec(stripped.slice(i));
+    if (wrapMatch) {
+      i = skipWs(i + wrapMatch[0].length);
+      i = skipWs(skipTypeAngles(i));
+      if (stripped[i] === "(") {
+        const inner = extractArrowOrFnAfterEquals(i + 1, true);
+        if (inner) return { slice: inner.slice, endIdx: skipBalancedPair(stripped, i, "(", ")") };
+        return null;
+      }
+    }
+
+    const asyncMatch = /^async\b/.exec(stripped.slice(i));
+    if (asyncMatch && !isIdentPart(stripped[i + 5] ?? "")) {
+      i = skipWs(i + 5);
+    }
+
+    if (stripped.startsWith("function", i) && !isIdentPart(stripped[i + 8] ?? "")) {
+      let p = skipWs(i + 8);
+      const maybeName = readWordAt(p);
+      if (maybeName) p = maybeName.next;
+      const braceIdx = findFunctionBlockOpenBrace(p);
+      if (braceIdx !== null) {
+        const bodyText = extractBalancedBlock(stripped, braceIdx, "{", "}");
+        return {
+          slice: { bodyStart: braceIdx + 1, bodyText, isBlock: true },
+          endIdx: braceIdx + bodyText.length + 2,
+        };
+      }
+      return null;
+    }
+
+    // Arrow parameter list `(...)` or `ident`
+    i = skipWs(skipTypeAngles(i));
+    if (stripped[i] === "(") {
+      i = skipBalancedPair(stripped, i, "(", ")");
+    } else {
+      const singleParam = readWordAt(i);
+      if (!singleParam) return null;
+      i = singleParam.next;
+    }
+
+    // Advance to top-level `=>` without crossing `;` or `=` (assignment) or unbalanced parens
+    while (i < stripped.length) {
+      const ch = stripped[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(stripped, i);
+        continue;
+      }
+      if (ch === "{") {
+        i = skipBalancedPair(stripped, i, "{", "}");
+        continue;
+      }
+      if (ch === "(") {
+        i = skipBalancedPair(stripped, i, "(", ")");
+        continue;
+      }
+      if (ch === "[") {
+        i = skipBalancedPair(stripped, i, "[", "]");
+        continue;
+      }
+      if (ch === "=" && stripped[i + 1] === ">") {
+        i += 2;
+        break;
+      }
+      if (ch === ";" || ch === "\n") return null;
+      i++;
+    }
+    if (i > stripped.length || stripped.slice(i - 2, i) !== "=>") return null;
+    i = skipWs(i);
+    if (stripped[i] === "{") {
+      const bodyText = extractBalancedBlock(stripped, i, "{", "}");
+      return {
+        slice: { bodyStart: i + 1, bodyText, isBlock: true },
+        endIdx: i + bodyText.length + 2,
+      };
+    }
+
+    // Concise arrow body
+    const exprBodyStart = i;
+    let pDepth = 0;
+    let bDepth = 0;
+    let kDepth = 0;
+    while (i < stripped.length) {
+      const ch = stripped[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = advancePastStringLiteral(stripped, i);
+        continue;
+      }
+      if (ch === "(") pDepth++;
+      else if (ch === ")") {
+        if (pDepth === 0 && outerCloseParen) break;
+        if (pDepth > 0) pDepth--;
+      } else if (ch === "{") bDepth++;
+      else if (ch === "}" && bDepth > 0) bDepth--;
+      else if (ch === "[") kDepth++;
+      else if (ch === "]" && kDepth > 0) kDepth--;
+      else if (pDepth === 0 && bDepth === 0 && kDepth === 0) {
+        if (ch === ";") break;
+        if (outerCloseParen && ch === ",") break;
+      }
+      i++;
+    }
+    return {
+      slice: { bodyStart: exprBodyStart, bodyText: stripped.slice(exprBodyStart, i), isBlock: false },
+      endIdx: i,
+    };
+  };
+
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let i = 0;
+  while (i < stripped.length) {
+    const ch = stripped[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = advancePastStringLiteral(stripped, i);
+      continue;
+    }
+    if (ch === "/" && isRegexLiteralStart(stripped, i)) {
+      i = advancePastRegexLiteral(stripped, i);
+      continue;
+    }
+    if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && isIdentStart(ch)) {
+      const prev = i > 0 ? stripped[i - 1] : "";
+      if (!isIdentPart(prev) && prev !== ".") {
+        const firstTok = readWordAt(i)!;
+        let cursor = firstTok.next;
+        let isExported = false;
+        let isDefault = false;
+        let keyword = firstTok.word;
+        if (keyword === "export") {
+          isExported = true;
+          cursor = skipWs(cursor);
+          const secondTok = readWordAt(cursor);
+          if (secondTok?.word === "default") {
+            isDefault = true;
+            cursor = skipWs(secondTok.next);
+            const thirdTok = readWordAt(cursor);
+            keyword = thirdTok ? thirdTok.word : "";
+            if (!thirdTok || (keyword !== "function" && keyword !== "async")) {
+              if (stripped[cursor] === "(" || stripped.startsWith("React", cursor) || keyword === "memo" || keyword === "forwardRef") {
+                const arrowRes = extractArrowOrFnAfterEquals(cursor);
+                if (arrowRes) {
+                  components.set("__default__", arrowRes.slice);
+                  explicitDefaultKey = "__default__";
+                  i = arrowRes.endIdx;
+                  continue;
+                }
+              } else if (thirdTok && (stripped[thirdTok.next] === undefined || /^[\s;]*$/.test(stripped.slice(thirdTok.next, thirdTok.next + 4)) || /^\s*;/.test(stripped.slice(thirdTok.next)))) {
+                defaultAliasIdent = thirdTok.word;
+                i = thirdTok.next;
+                continue;
+              }
+            } else {
+              cursor = thirdTok.next;
+            }
+          } else if (secondTok) {
+            keyword = secondTok.word;
+            cursor = secondTok.next;
+          }
+        }
+
+        if (keyword === "async") {
+          const nextTok = readWordAt(skipWs(cursor));
+          if (nextTok?.word === "function") {
+            keyword = "function";
+            cursor = nextTok.next;
+          }
+        }
+
+        if (keyword === "function") {
+          const namePos = skipWs(cursor);
+          const fnNameTok = readWordAt(namePos);
+          const fnName = fnNameTok?.word ?? (isDefault ? "__default__" : null);
+          const headerPos = fnNameTok ? fnNameTok.next : namePos;
+          const braceIdx = findFunctionBlockOpenBrace(headerPos);
+          if (fnName && braceIdx !== null) {
+            const bodyText = extractBalancedBlock(stripped, braceIdx, "{", "}");
+            components.set(fnName, { bodyStart: braceIdx + 1, bodyText, isBlock: true });
+            if (isDefault) explicitDefaultKey = fnName;
+            else if (isExported) namedExports.push(fnName);
+            i = braceIdx + bodyText.length + 2;
+            continue;
+          }
+        } else if (keyword === "const" || keyword === "let" || keyword === "var") {
+          const declName = readWordAt(skipWs(cursor));
+          if (declName) {
+            let eqScan = declName.next;
+            let eqIdx = -1;
+            while (eqScan < stripped.length) {
+              const ec = stripped[eqScan];
+              if (ec === "'" || ec === '"' || ec === "`") {
+                eqScan = advancePastStringLiteral(stripped, eqScan);
+                continue;
+              }
+              if (ec === "{") {
+                eqScan = skipBalancedPair(stripped, eqScan, "{", "}");
+                continue;
+              }
+              if (ec === "(") {
+                eqScan = skipBalancedPair(stripped, eqScan, "(", ")");
+                continue;
+              }
+              if (ec === "[") {
+                eqScan = skipBalancedPair(stripped, eqScan, "[", "]");
+                continue;
+              }
+              if (ec === "<") {
+                eqScan = skipBalancedPair(stripped, eqScan, "<", ">");
+                continue;
+              }
+              if (ec === ";") break;
+              if (ec === "=" && stripped[eqScan + 1] !== ">") {
+                eqIdx = eqScan;
+                break;
+              }
+              eqScan++;
+            }
+            if (eqIdx >= 0) {
+              const compRes = extractArrowOrFnAfterEquals(eqIdx + 1);
+              if (compRes) {
+                components.set(declName.word, compRes.slice);
+                if (isExported) namedExports.push(declName.word);
+                i = compRes.endIdx;
+                continue;
+              }
+            }
+          }
+        }
+        i = firstTok.next;
+        continue;
+      }
+    }
+
+    if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+    else if (ch === "(") parenDepth++;
+    else if (ch === ")" && parenDepth > 0) parenDepth--;
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+    i++;
+  }
+
+  let primaryKey = explicitDefaultKey;
+  if (!primaryKey && defaultAliasIdent && components.has(defaultAliasIdent)) {
+    primaryKey = defaultAliasIdent;
+  }
+  if (!primaryKey) {
+    primaryKey =
+      namedExports.find((n) => /Skeleton|Loading/i.test(n) && components.has(n)) ??
+      namedExports.find((n) => /^[A-Z]/.test(n) && components.has(n)) ??
+      (components.size === 1 ? [...components.keys()][0] : null);
+  }
+  return { primaryKey, components };
+}
+
+function collectComponentReturnedJsx(
+  stripped: string,
+  primaryKey: string,
+  components: Map<string, ComponentBodySlice>
+): { rootOffset: number | null; elements: Array<{ offset: number; tagName: string }> } {
+  const extractReturnSlices = (
+    comp: ComponentBodySlice
+  ): Array<{ slice: string; baseOffset: number }> => {
+    if (!comp.isBlock) {
+      return [{ slice: comp.bodyText, baseOffset: comp.bodyStart }];
+    }
+    const text = comp.bodyText;
+    const slices: Array<{ slice: string; baseOffset: number }> = [];
+    let j = 0;
+    while (j < text.length) {
+      const ch = text[j];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        j = advancePastStringLiteral(text, j);
+        continue;
+      }
+      if (ch === "/" && isRegexLiteralStart(text, j)) {
+        j = advancePastRegexLiteral(text, j);
+        continue;
+      }
+      if (/[A-Za-z_$]/.test(ch)) {
+        const prev = j > 0 ? text[j - 1] : "";
+        if (!/[\w$]/.test(prev) && prev !== ".") {
+          let end = j + 1;
+          while (end < text.length && /[\w$]/.test(text[end])) end++;
+          const word = text.slice(j, end);
+          // Skip nested local helper function bodies cleanly so their internal returns don't leak
+          if (word === "function") {
+            let k = end;
+            while (k < text.length && text[k] !== "(" && text[k] !== "{") k++;
+            if (text[k] === "(") k = skipBalancedPair(text, k, "(", ")");
+            while (k < text.length && text[k] !== "{" && text[k] !== ";") k++;
+            if (text[k] === "{") {
+              j = skipBalancedPair(text, k, "{", "}");
+              continue;
+            }
+          }
+          if (word === "return") {
+            let k = end;
+            while (k < text.length && /\s/.test(text[k])) k++;
+            if (text[k] === ":") {
+              j = end;
+              continue;
+            }
+            const exprStart = k;
+            let pDepth = 0;
+            let bDepth = 0;
+            let kDepth = 0;
+            while (k < text.length) {
+              const rc = text[k];
+              if (rc === "'" || rc === '"' || rc === "`") {
+                k = advancePastStringLiteral(text, k);
+                continue;
+              }
+              if (rc === "/" && isRegexLiteralStart(text, k)) {
+                k = advancePastRegexLiteral(text, k);
+                continue;
+              }
+              if (rc === "(") pDepth++;
+              else if (rc === ")" && pDepth > 0) pDepth--;
+              else if (rc === "{") bDepth++;
+              else if (rc === "}") {
+                if (bDepth === 0) break;
+                bDepth--;
+              } else if (rc === "[") kDepth++;
+              else if (rc === "]" && kDepth > 0) kDepth--;
+              else if (rc === ";" && pDepth === 0 && bDepth === 0 && kDepth === 0) {
+                break;
+              }
+              k++;
+            }
+            slices.push({
+              slice: text.slice(exprStart, k),
+              baseOffset: comp.bodyStart + exprStart,
+            });
+            j = k + 1;
+            continue;
+          }
+          j = end;
+          continue;
+        }
+      }
+      // Skip non-return arrow helper bodies `(args) => { ... }` so uncalled inner arrows don't leak
+      if (ch === "=" && text[j + 1] === ">") {
+        let k = j + 2;
+        while (k < text.length && /\s/.test(text[k])) k++;
+        if (text[k] === "{") {
+          j = skipBalancedPair(text, k, "{", "}");
+          continue;
+        }
+      }
+      j++;
+    }
+    return slices;
+  };
+
+  const visited = new Set<string>([primaryKey]);
+  const queue: string[] = [primaryKey];
+  const elements: Array<{ offset: number; tagName: string }> = [];
+  let rootOffset: number | null = null;
+
+  while (queue.length > 0) {
+    const key = queue.shift()!;
+    const comp = components.get(key);
+    if (!comp) continue;
+    for (const part of extractReturnSlices(comp)) {
+      const localMatches = collectRealJsxElementMatches(part.slice);
+      for (const match of localMatches) {
+        const absOffset = part.baseOffset + match.offset;
+        if (key === primaryKey && rootOffset === null) {
+          rootOffset = absOffset;
+        }
+        elements.push({ offset: absOffset, tagName: match.tagName });
+        if (/^[A-Z]/.test(match.tagName) && components.has(match.tagName) && !visited.has(match.tagName)) {
+          visited.add(match.tagName);
+          queue.push(match.tagName);
+        }
+      }
+    }
+  }
+
+  return { rootOffset, elements };
+}
+
 function scanLoadingAccessibilityAndBoundaries(
   srcDir: string,
   srcFiles: string[],
@@ -3668,13 +4159,28 @@ function scanLoadingAccessibilityAndBoundaries(
     const stripped = stripTsComments(raw);
     const rawLines = raw.split(/\r?\n/);
 
-    const firstReturnMatch =
-      /\breturn\s*(?:\(\s*)?(<(?:[A-Za-z]|>))/.exec(stripped) ??
-      /=>\s*(?:\(\s*)?(<(?:[A-Za-z]|>))/.exec(stripped);
-    if (!firstReturnMatch) continue;
+    const { primaryKey, components } = parseTopLevelFunctionOrArrowComponents(stripped);
+    let rootTagOffset: number | null = null;
+    let jsxElements: Array<{ offset: number; tagName: string }> = [];
 
-    const rootTagOffset =
-      firstReturnMatch.index + firstReturnMatch[0].indexOf(firstReturnMatch[1]);
+    if (primaryKey) {
+      const scoped = collectComponentReturnedJsx(stripped, primaryKey, components);
+      rootTagOffset = scoped.rootOffset;
+      jsxElements = scoped.elements;
+    }
+
+    if (rootTagOffset === null) {
+      const firstReturnMatch =
+        /\breturn\s*(?:\(\s*)?(<(?:[A-Za-z]|>))/.exec(stripped) ??
+        /=>\s*(?:\(\s*)?(<(?:[A-Za-z]|>))/.exec(stripped);
+      if (!firstReturnMatch) continue;
+      rootTagOffset =
+        firstReturnMatch.index + firstReturnMatch[0].indexOf(firstReturnMatch[1]);
+      if (!primaryKey) {
+        jsxElements = collectRealJsxElementMatches(stripped);
+      }
+    }
+
     const rootTag = extractJsxOpeningTag(stripped, rootTagOffset);
     const moduleLabel = rel.startsWith("app/") ? "AppRoutes" : deriveModuleLabel(rel);
 
@@ -3696,7 +4202,6 @@ function scanLoadingAccessibilityAndBoundaries(
       }
     }
 
-    const jsxElements = collectRealJsxElementMatches(stripped);
     const hasA11yStatus = jsxElements.some((el) => {
       if (
         el.tagName === "LoadingRegion" ||
@@ -3709,10 +4214,7 @@ function scanLoadingAccessibilityAndBoundaries(
       const tag = extractJsxOpeningTag(stripped, el.offset);
       if (!tag) return false;
       const roleAttr = extractTopLevelJsxAttributes(tag.tagText).find((a) => a.name === "role");
-      return (
-        roleAttr?.value !== undefined &&
-        /^(?:["']status["']|\{\s*["']status["']\s*\})$/.test(roleAttr.value.trim())
-      );
+      return isStaticStatusRoleValue(roleAttr?.value);
     });
     if (!hasA11yStatus) {
       const lineNum = stripped.slice(0, rootTagOffset).split("\n").length;
