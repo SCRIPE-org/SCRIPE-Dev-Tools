@@ -379,12 +379,16 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       (!isChangedScoped || (changedByTarget.frontend?.length ?? 0) > 0)
     ) {
       const frontendModules = discoverFrontendModules(config.paths.frontend.root);
-      const needRouteOwnership = !rulesFilter || rulesFilter.includes("FE-032");
+      const needRouteOwnership =
+        !rulesFilter ||
+        rulesFilter.includes("FE-032") ||
+        rulesFilter.includes("FE-017") ||
+        rulesFilter.includes("FE-022");
       const frontendContext: FrontendScanContext = {
         routeOwnershipMap: needRouteOwnership
           ? buildFrontendRouteOwnershipMap(config.paths.frontend.root, frontendModules)
           : new Map(),
-        skipRouteOwnership: !needRouteOwnership,
+        skipRouteOwnership: Boolean(rulesFilter && !rulesFilter.includes("FE-032")),
       };
       for (const mod of frontendModules) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;

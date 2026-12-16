@@ -1891,8 +1891,11 @@ function extractTopLevelJsxAttributes(
   return attrs;
 }
 
-function collectRealJsxIframeOffsets(stripped: string): number[] {
-  const offsets: number[] = [];
+function collectRealJsxElementMatches(
+  stripped: string,
+  tagMatcher?: (tagName: string) => boolean
+): Array<{ offset: number; tagName: string }> {
+  const matches: Array<{ offset: number; tagName: string }> = [];
   const len = stripped.length;
   // Stack entries track JS expressions (with brace depth at entry), JSX opening tags, or JSX children
   type ModeFrame =
@@ -1926,10 +1929,11 @@ function collectRealJsxIframeOffsets(stripped: string): number[] {
   const enterJsxOpeningTag = (tagIdx: number): number | null => {
     const nameMatch = /^<([A-Za-z_][A-Za-z0-9_.:-]*)/.exec(stripped.slice(tagIdx));
     if (!nameMatch) return null;
-    if (/^<iframe(?=$|[\s/>])/i.test(stripped.slice(tagIdx))) {
-      offsets.push(tagIdx);
+    const tagName = nameMatch[1];
+    if (!tagMatcher || tagMatcher(tagName)) {
+      matches.push({ offset: tagIdx, tagName });
     }
-    let cursor = tagIdx + 1 + nameMatch[1].length;
+    let cursor = tagIdx + 1 + tagName.length;
     // Skip optional TSX explicit generic type argument list on JSX element (`<Modal<string> ... />`)
     if (stripped[cursor] === "<") {
       let angleDepth = 1;
@@ -2098,7 +2102,13 @@ function collectRealJsxIframeOffsets(stripped: string): number[] {
     i++;
   }
 
-  return offsets;
+  return matches;
+}
+
+function collectRealJsxIframeOffsets(stripped: string): number[] {
+  return collectRealJsxElementMatches(stripped, (tagName) => tagName.toLowerCase() === "iframe").map(
+    (m) => m.offset
+  );
 }
 
 function findUnsafeIframeSandboxes(
@@ -3622,12 +3632,24 @@ function scanLoadingAccessibilityAndBoundaries(
       }
     }
 
-    const hasA11yStatus =
-      /<LoadingRegion\b/.test(stripped) ||
-      /<PageSkeleton\b/.test(stripped) ||
-      /<ModulesLoadingSkeleton\b/.test(stripped) ||
-      /\brole\s*=\s*(?:["']status["']|\{\s*["']status["']\s*\})/.test(stripped) ||
-      /<output\b/.test(stripped);
+    const jsxElements = collectRealJsxElementMatches(stripped);
+    const hasA11yStatus = jsxElements.some((el) => {
+      if (
+        el.tagName === "LoadingRegion" ||
+        el.tagName === "PageSkeleton" ||
+        el.tagName === "ModulesLoadingSkeleton" ||
+        el.tagName === "output"
+      ) {
+        return true;
+      }
+      const tag = extractJsxOpeningTag(stripped, el.offset);
+      if (!tag) return false;
+      const roleAttr = extractTopLevelJsxAttributes(tag.tagText).find((a) => a.name === "role");
+      return (
+        roleAttr?.value !== undefined &&
+        /^(?:["']status["']|\{\s*["']status["']\s*\})$/.test(roleAttr.value.trim())
+      );
+    });
     if (!hasA11yStatus) {
       const lineNum = stripped.slice(0, rootTagOffset).split("\n").length;
       if (!hasScopedArchException(raw, "FE-046", lineNum, lineNum)) {

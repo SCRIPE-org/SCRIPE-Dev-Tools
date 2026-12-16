@@ -170,12 +170,13 @@ export function runFrontendArchSecurityGate(
   const hasFeaturePass = ruleSet.has("FE-012") || ruleSet.has("FE-018");
   if (hasFeaturePass) {
     const feModules = discoverFrontendModules(frontendRoot);
-    const needRouteOwnership = ruleSet.has("FE-032");
+    const needRouteOwnership =
+      ruleSet.has("FE-032") || ruleSet.has("FE-017") || ruleSet.has("FE-022");
     const feContext: FrontendScanContext = {
       routeOwnershipMap: needRouteOwnership
         ? buildFrontendRouteOwnershipMap(frontendRoot, feModules)
         : new Map(),
-      skipRouteOwnership: !needRouteOwnership,
+      skipRouteOwnership: !ruleSet.has("FE-032"),
     };
     for (const mod of feModules) {
       for (const feat of mod.features) {

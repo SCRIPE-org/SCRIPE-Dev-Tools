@@ -281,6 +281,11 @@ function scanTypeScriptCommentsAndLiterals(
       let closedCleanly = false;
       while (i < len) {
         if (source[i] === "\\" && i + 1 < len) {
+          if (source[i + 1] === "\r" && source[i + 2] === "\n") {
+            lineIdx++;
+            i += 3;
+            continue;
+          }
           if (source[i + 1] === "\n") lineIdx++;
           i += 2;
           continue;
@@ -617,6 +622,15 @@ export function loadFrontendPathAliases(
  * Walks `src/app/**\/page.tsx` once per frontend root and maps each discovered
  * feature (`module::feature`) to the distinct normalized base routes importing it.
  */
+function resolveDirectoryCycleKey(dir: string): string | null {
+  try {
+    const real = realpathSync(dir);
+    return process.platform === "win32" || process.platform === "darwin" ? real.toLowerCase() : real;
+  } catch {
+    return null;
+  }
+}
+
 export function buildFrontendRouteOwnershipMap(
   frontendRoot: string,
   discoveredModules?: ReturnType<typeof discoverFrontendModules>
@@ -644,28 +658,35 @@ export function buildFrontendRouteOwnershipMap(
 
   const aliases = loadFrontendPathAliases(frontendRoot);
   const pageFiles: string[] = [];
-  const walkPages = (dir: string) => {
+  const walkPages = (dir: string, activeAncestors = new Set<string>()) => {
     if (!isPathWithinRoot(dir, frontendRoot)) return;
-    let entries: Dirent[] = [];
+    const cycleKey = resolveDirectoryCycleKey(dir);
+    if (!cycleKey || activeAncestors.has(cycleKey)) return;
+    activeAncestors.add(cycleKey);
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = join(dir, entry.name);
-      let isDir = entry.isDirectory();
-      if (!isDir && entry.isSymbolicLink()) {
-        try {
-          isDir = statSync(full).isDirectory();
-        } catch {
-          continue;
+      let entries: Dirent[] = [];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const full = join(dir, entry.name);
+        let isDir = entry.isDirectory();
+        if (!isDir && entry.isSymbolicLink()) {
+          try {
+            isDir = statSync(full).isDirectory();
+          } catch {
+            continue;
+          }
+        }
+        if (isDir) walkPages(full, activeAncestors);
+        else if (entry.name === "page.tsx" && isPathWithinRoot(full, frontendRoot)) {
+          pageFiles.push(full);
         }
       }
-      if (isDir) walkPages(full);
-      else if (entry.name === "page.tsx" && isPathWithinRoot(full, frontendRoot)) {
-        pageFiles.push(full);
-      }
+    } finally {
+      activeAncestors.delete(cycleKey);
     }
   };
   walkPages(appDir);
@@ -707,14 +728,27 @@ export function buildFrontendRouteOwnershipMap(
         }
       }
 
-      if (!matchedKey && spec.startsWith("@modules/")) {
-        const segs = spec.slice("@modules/".length).split("/");
-        if (segs.length >= 2) {
-          const fallbackHit = featureRoots.find(
-            fr => fr.module.split("/").pop() === segs[0] && fr.feature === segs[1]
-          );
-          matchedKey = fallbackHit?.key;
-          if (matchedKey) usedAlias = true;
+      if (!matchedKey && (spec.startsWith("@modules/") || spec.startsWith("@/modules/"))) {
+        const prefix = spec.startsWith("@modules/") ? "@modules/" : "@/modules/";
+        const tail = spec.slice(prefix.length);
+        const fallbackResolved = resolve(join(frontendRoot, "src", "modules"), tail).replace(/\\/g, "/");
+        const directHit = isPathWithinRoot(fallbackResolved, join(frontendRoot, "src", "modules"))
+          ? featureRoots.find(
+              fr => fallbackResolved === fr.root || fallbackResolved.startsWith(`${fr.root}/`)
+            )
+          : undefined;
+        if (directHit) {
+          matchedKey = directHit.key;
+          usedAlias = true;
+        } else if (spec.startsWith("@modules/")) {
+          const segs = tail.split("/");
+          if (segs.length >= 2) {
+            const fallbackHit = featureRoots.find(
+              fr => fr.module.split("/").pop() === segs[0] && fr.feature === segs[1]
+            );
+            matchedKey = fallbackHit?.key;
+            if (matchedKey) usedAlias = true;
+          }
         }
       }
 
@@ -1236,39 +1270,62 @@ export function scanFrontendFeature(
   }
 
   // ── Next.js Page Route Audit (Page -> View split) ──
-  let frontendRoot = srcPath;
-  while (frontendRoot && basename(frontendRoot) !== "src" && frontendRoot !== resolve(frontendRoot, "..")) {
-    frontendRoot = resolve(frontendRoot, "..");
-  }
-  if (basename(frontendRoot) === "src") {
-    frontendRoot = resolve(frontendRoot, "..");
-  }
+  const frontendRoot = resolvedFeatureRoot;
 
   if (existsSync(frontendRoot)) {
-    const pageCandidates: string[] = [];
+    const pageCandidateSet = new Set<string>();
     const appDir = join(frontendRoot, "src", "app");
     const nameLower = featureName.toLowerCase();
     const pluralLower = `${nameLower}s`;
-    
-    const findPages = (dir: string) => {
-      if (!existsSync(dir)) return;
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const fullPath = join(dir, entry.name);
-        if (entry.isDirectory()) {
-          findPages(fullPath);
-        } else if (entry.name === "page.tsx") {
-          const folderName = basename(dir).toLowerCase();
-          if (folderName === nameLower || folderName === pluralLower) {
-            pageCandidates.push(fullPath);
+
+    const findPages = (dir: string, activeAncestors = new Set<string>()) => {
+      if (!existsSync(dir) || !isPathWithinRoot(dir, containmentRoot)) return;
+      const cycleKey = resolveDirectoryCycleKey(dir);
+      if (!cycleKey || activeAncestors.has(cycleKey)) return;
+      activeAncestors.add(cycleKey);
+      try {
+        let entries: Dirent[] = [];
+        try {
+          entries = readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const fullPath = join(dir, entry.name);
+          let isDir = entry.isDirectory();
+          if (!isDir && entry.isSymbolicLink()) {
+            try {
+              isDir = statSync(fullPath).isDirectory();
+            } catch {
+              continue;
+            }
+          }
+          if (isDir) {
+            findPages(fullPath, activeAncestors);
+          } else if (entry.name === "page.tsx" && isPathWithinRoot(fullPath, containmentRoot)) {
+            const folderName = basename(dir).toLowerCase();
+            if (folderName === nameLower || folderName === pluralLower) {
+              pageCandidateSet.add(fullPath);
+            }
           }
         }
+      } finally {
+        activeAncestors.delete(cycleKey);
       }
     };
     findPages(appDir);
 
-    for (const pagePath of pageCandidates) {
-      if (existsSync(pagePath)) {
-        const content = readFileSync(pagePath, "utf-8");
+    for (const entry of context?.routeOwnershipMap?.get(`${moduleName}::${featureName}`) ?? []) {
+      for (const ownedPagePath of entry.pagePaths) {
+        if (isPathWithinRoot(ownedPagePath, containmentRoot)) {
+          pageCandidateSet.add(ownedPagePath);
+        }
+      }
+    }
+
+    for (const pagePath of pageCandidateSet) {
+      if (existsSync(pagePath) && isPathWithinRoot(pagePath, containmentRoot)) {
+        const content = stripTsComments(readFileSync(pagePath, "utf-8"));
         if (content.includes("import ") && /import.*(?:\/data\/|\/services\/|\/repositories\/|\/models\/|\/viewmodels\/)/.test(content)) {
           violations.push({
             id: vid(),
@@ -4074,33 +4131,46 @@ function stripCSharpCommentsAndStrings(source: string): string {
   return out;
 }
 
-function findFilesFiltered(dir: string, exts: string[], skipDirs: Set<string>, rootGuard?: string): string[] {
+function findFilesFiltered(
+  dir: string,
+  exts: string[],
+  skipDirs: Set<string>,
+  rootGuard?: string,
+  activeAncestors = new Set<string>()
+): string[] {
   const results: string[] = [];
   if (!existsSync(dir)) return results;
   if (rootGuard && !isPathWithinRoot(dir, rootGuard)) return results;
-  let entries: Dirent[] = [];
+  const cycleKey = resolveDirectoryCycleKey(dir);
+  if (!cycleKey || activeAncestors.has(cycleKey)) return results;
+  activeAncestors.add(cycleKey);
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    let isDir = entry.isDirectory();
-    if (!isDir && entry.isSymbolicLink()) {
-      try {
-        isDir = statSync(full).isDirectory();
-      } catch {
-        continue;
+    let entries: Dirent[] = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return results;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      let isDir = entry.isDirectory();
+      if (!isDir && entry.isSymbolicLink()) {
+        try {
+          isDir = statSync(full).isDirectory();
+        } catch {
+          continue;
+        }
+      }
+      if (isDir) {
+        if (skipDirs.has(entry.name)) continue;
+        results.push(...findFilesFiltered(full, exts, skipDirs, rootGuard, activeAncestors));
+      } else if (exts.some(ext => entry.name.endsWith(ext))) {
+        if (rootGuard && !isPathWithinRoot(full, rootGuard)) continue;
+        results.push(full);
       }
     }
-    if (isDir) {
-      if (skipDirs.has(entry.name)) continue;
-      results.push(...findFilesFiltered(full, exts, skipDirs, rootGuard));
-    } else if (exts.some(ext => entry.name.endsWith(ext))) {
-      if (rootGuard && !isPathWithinRoot(full, rootGuard)) continue;
-      results.push(full);
-    }
+  } finally {
+    activeAncestors.delete(cycleKey);
   }
   return results;
 }
