@@ -617,7 +617,7 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
 
     const resolved = resolveChangedFiles({ cwd: repo, base: "development" });
     expect(resolved.baseRef).toBe("development");
-    expect(resolved.files.map((f) => f.replace(/\\/g, "/"))).toContain("src/feature.ts");
+    expect(resolved.files.map((f) => f.replace(/\\/g, "/"))).toEqual(["src/feature.ts"]);
     const filtered = filterViolationsByChangedFiles(
       [
         {
@@ -1922,6 +1922,178 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       if (existsSync(join(symCfgFe, "next.config.ts"))) {
         expect(runFrontendArchSecurityGate(symCfgFe, ["FE-035"]).criticalCount).toBe(0);
       }
+
+      // 8. FE-035 distinguishes postfix non-null assertions (value! / 2) from prefix negation regexes (!/re/)
+      const postfixBangRoot = createTempWorkspace("scripe-r7-bang-");
+      writeProjectFile(
+        postfixBangRoot,
+        "src/core/components/PostfixBangFrame.tsx",
+        `export function PostfixBangFrame(value: number | null) { const ratio = value! / 2; return <iframe width={ratio} sandbox="allow-scripts allow-same-origin" />; }\n`
+      );
+      expect(runFrontendArchSecurityGate(postfixBangRoot, ["FE-035"]).criticalCount).toBe(1);
+
+      const postfixInPropRoot = createTempWorkspace("scripe-r7-bang-prop-");
+      writeProjectFile(
+        postfixInPropRoot,
+        "src/core/components/PostfixPropFrame.tsx",
+        `export function PostfixPropFrame(value: number | null) { return <Modal width={value! / 2} body={<iframe sandbox="allow-scripts allow-same-origin" />} />; }\n`
+      );
+      expect(runFrontendArchSecurityGate(postfixInPropRoot, ["FE-035"]).criticalCount).toBe(1);
+
+      const prefixNegRegexRoot = createTempWorkspace("scripe-r7-prefix-neg-");
+      writeProjectFile(
+        prefixNegRegexRoot,
+        "src/core/components/PrefixNegFrame.tsx",
+        `export function PrefixNegFrame(s: string) { if (!/"/.test(s)) { return <iframe sandbox="allow-scripts allow-same-origin" />; } return null; }\n`
+      );
+      expect(runFrontendArchSecurityGate(prefixNegRegexRoot, ["FE-035"]).criticalCount).toBe(1);
+
+      // 9. FE-047 decodes ECMAScript escape sequences (e.g. \u0063, \x63, \u{63}) before comparing values
+      const escapePermRoot = createTempWorkspace("scripe-r7-esc-");
+      writeProjectFile(
+        escapePermRoot,
+        "src/modules/a/p.ts",
+        `export const A = { READ: "\\u0063rm.read", HEX: "\\x63rm.hex", CODE: "\\u{63}rm.cp", COLLIDE: "\\u0063rm.x" } as const;`
+      );
+      writeProjectFile(
+        escapePermRoot,
+        "src/modules/b/p.ts",
+        `export const B = { READ: "crm.read", HEX: \`crm.hex\`, CODE: 'crm.cp', COLLIDE: "u0063rm.x" } as const;`
+      );
+      writeProjectFile(
+        escapePermRoot,
+        "src/core/common/types/permissions.ts",
+        `import { A } from "../../../modules/a/p";\nimport { B } from "../../../modules/b/p";\nexport const SYSTEM_PERMISSIONS = { ...A, ...B } as const;`
+      );
+      const escapeRes = runFrontendArchSecurityGate(escapePermRoot, ["FE-047"]);
+      expect(escapeRes.criticalCount).toBe(1);
+      expect(escapeRes.violations[0].message).toContain("'COLLIDE'");
+
+      // 10. Nested template literals containing comment-shaped waiver markers must NOT waive critical rules
+      const nestedWaiverRoot = createTempWorkspace("scripe-r7-nested-waiver-");
+      writeProjectFile(
+        nestedWaiverRoot,
+        "src/core/components/FakeWaiver.tsx",
+        `export function FakeWaiver() {\n  const tpl = \`outer \${\`inner // ARCH-EXCEPTION FE-035\`}\`;\n  return <iframe data-tpl={tpl} sandbox="allow-scripts allow-same-origin" />;\n}\n`
+      );
+      expect(runFrontendArchSecurityGate(nestedWaiverRoot, ["FE-035"]).criticalCount).toBe(1);
+
+      // 11. FE-046 treats native HTML5 <output aria-live="polite"> loading announcement without permanent aria-busy as compliant
+      const fe046OutputRoot = createTempWorkspace("scripe-r7-fe046-output-");
+      writeProjectFile(
+        fe046OutputRoot,
+        "src/app/(auth)/loading.tsx",
+        `export default function AuthLoading() { return (<output aria-live="polite" aria-label="Loading"><span className="sr-only">Loading</span></output>); }\n`
+      );
+      expect(runFrontendArchSecurityGate(fe046OutputRoot, ["FE-046"]).warningCount).toBe(0);
+
+      // 12. FE-035 reports unreadable accepted in-root next.config.ts and preserves FE-042/FE-018 containment + ..cache & deleted-link attribution
+      const dirAsConfigRoot = createTempWorkspace("scripe-r7-eisdir-");
+      mkdirSync(join(dirAsConfigRoot, "next.config.ts"), { recursive: true });
+      const dirConfigRes = runFrontendArchSecurityGate(dirAsConfigRoot, ["FE-035"]);
+      expect(dirConfigRes.criticalCount).toBe(1);
+      expect(dirConfigRes.violations[0].message).toContain("Unable to read in-root next.config.ts");
+
+      // Outside-root linked app/ globals.css and module dir must NOT be read by FE-042 or FE-018
+      const linkBoundsParent = createTempWorkspace("scripe-r7-link-bounds-");
+      const outsideStyles = join(linkBoundsParent, "outside-styles");
+      writeProjectFile(
+        outsideStyles,
+        "globals.css",
+        `:root[data-animation="moderate"] .card { opacity: 0; animation-fill-mode: both; }\n`
+      );
+      const outsideModule = join(linkBoundsParent, "outside-evil-mod");
+      writeProjectFile(
+        outsideModule,
+        "src/BadEvil.ts",
+        `import { Foo } from "@modules/other/shared";\nexport const x = Foo;\n`
+      );
+      const containedFe = join(linkBoundsParent, "fe");
+      mkdirSync(join(containedFe, "src", "modules"), { recursive: true });
+      symlinkSync(outsideStyles, join(containedFe, "src", "app"), process.platform === "win32" ? "junction" : "dir");
+      symlinkSync(outsideModule, join(containedFe, "src", "modules", "evil"), process.platform === "win32" ? "junction" : "dir");
+      const boundsRes = runFrontendArchSecurityGate(containedFe, ["FE-018", "FE-042"]);
+      expect(boundsRes.criticalCount).toBe(0);
+      expect(boundsRes.warningCount).toBe(0);
+
+      // FE-047 retains collision when real target behind in-root directory link is deleted (fallback survives) OR under top-level `..cache/` directory
+      const dotCacheParent = createTempWorkspace("scripe-r7-dotcache-");
+      const dotCacheFile = writeProjectFile(
+        dotCacheParent,
+        "..cache/perms.ts",
+        `export const DC = { K: "one" } as const;`
+      );
+      mkdirSync(join(dotCacheParent, "src", "modules"), { recursive: true });
+      symlinkSync(join(dotCacheParent, "..cache"), join(dotCacheParent, "src", "modules", "linked-cache"), process.platform === "win32" ? "junction" : "dir");
+      writeProjectFile(
+        dotCacheParent,
+        "src/modules/venue/perms.ts",
+        `export const VEN = { K: "two" } as const;`
+      );
+      writeProjectFile(
+        dotCacheParent,
+        "src/core/common/types/permissions.ts",
+        `import { DC } from "../../../modules/linked-cache/perms";\nimport { VEN } from "../../../modules/venue/perms";\nexport const SYSTEM_PERMISSIONS = { ...DC, ...VEN } as const;`
+      );
+      expect(runFrontendArchSecurityGate(dotCacheParent, ["FE-047"], [dotCacheFile]).criticalCount).toBe(1);
+
+      const deletedTargetParent = createTempWorkspace("scripe-r7-deltarget-");
+      const realDelDir = join(deletedTargetParent, "src", "modules", "crm", "real-perms");
+      const realDelFile = writeProjectFile(
+        deletedTargetParent,
+        "src/modules/crm/real-perms/crm.ts",
+        `export const CRM_DEL = { K: "two" } as const;`
+      );
+      writeProjectFile(
+        deletedTargetParent,
+        "src/modules/crm/real-perms/crm/index.ts",
+        `export const CRM_DEL = { K: "one" } as const;`
+      );
+      symlinkSync(realDelDir, join(deletedTargetParent, "src", "modules", "crm", "linked-perms"), process.platform === "win32" ? "junction" : "dir");
+      writeProjectFile(
+        deletedTargetParent,
+        "src/modules/venue/perms.ts",
+        `export const VEN_D = { K: "two" } as const;`
+      );
+      writeProjectFile(
+        deletedTargetParent,
+        "src/core/common/types/permissions.ts",
+        `import { CRM_DEL } from "../../../modules/crm/linked-perms/crm";\nimport { VEN_D } from "../../../modules/venue/perms";\nexport const SYSTEM_PERMISSIONS = { ...CRM_DEL, ...VEN_D } as const;`
+      );
+      rmSync(realDelFile);
+      expect(runFrontendArchSecurityGate(deletedTargetParent, ["FE-047"], [realDelFile]).criticalCount).toBe(1);
+
+      // Retained tracked `bin/` permission file attribution through archCheckCommand --changed
+      const binRepo = createTempWorkspace("scripe-r7-binscope-");
+      execSync("git init -b development", { cwd: binRepo, stdio: "ignore" });
+      execSync('git config user.email "test@example.com"', { cwd: binRepo, stdio: "ignore" });
+      execSync('git config user.name "Test"', { cwd: binRepo, stdio: "ignore" });
+      writeProjectFile(
+        binRepo,
+        "scripe.config.json",
+        JSON.stringify({
+          backend: { root: "./SCRIPE-Backend", solutionFile: "SCRIPE.slnx", modulesDir: "src/Modules", hostDir: "src/Host", coreDir: "src/Core" },
+          frontend: { root: "./SCRIPE-Frontend", modulesDir: "src/modules", appDir: "src/app", coreDir: "src/core", localesDir: "src/core/locales" },
+          defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+        })
+      );
+      writeProjectFile(binRepo, "SCRIPE-Frontend/src/modules/bin/perms.ts", `export const BIN_P = { KEY: "one" } as const;`);
+      writeProjectFile(binRepo, "SCRIPE-Frontend/src/modules/sales/perms.ts", `export const SAL_P = { KEY: "one" } as const;`);
+      writeProjectFile(
+        binRepo,
+        "SCRIPE-Frontend/src/core/common/types/permissions.ts",
+        `import { BIN_P } from "../../../modules/bin/perms";\nimport { SAL_P } from "../../../modules/sales/perms";\nexport const SYSTEM_PERMISSIONS = { ...BIN_P, ...SAL_P } as const;`
+      );
+      execSync("git add .", { cwd: binRepo, stdio: "ignore" });
+      execSync('git commit -m "base bin"', { cwd: binRepo, stdio: "ignore" });
+      writeProjectFile(binRepo, "SCRIPE-Frontend/src/modules/bin/perms.ts", `export const BIN_P = { KEY: "conflict" } as const;`);
+
+      process.chdir(binRepo);
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "frontend", changed: true, rules: ["FE-047"], json: true });
+      const binReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number }; totalViolations: number };
+      expect(binReport.bySeverity.critical).toBe(1);
     } finally {
       console.log = origLog;
       console.error = origErr;

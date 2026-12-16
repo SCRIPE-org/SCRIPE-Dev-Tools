@@ -6,7 +6,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
-import { basename, dirname, join, posix, relative, resolve, win32 } from "path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from "path";
 import {
   type Violation,
   hasArchException,
@@ -1327,6 +1327,7 @@ export function scanFrontendSecurityGates(
   if (wantFe035 || wantFe036) {
     const nextConfigPath = join(frontendRoot, "next.config.ts");
     if (wantFe035 && existsSync(nextConfigPath) && isPathWithinFrontendRoot(nextConfigPath, frontendRoot)) {
+      const linkedTargets = expandInRootLinkedTargets([nextConfigPath], frontendRoot);
       try {
         const nextCfg = stripTsComments(readFileSync(nextConfigPath, "utf-8"));
         if (/\bproductionBrowserSourceMaps\s*:\s*true\b/.test(nextCfg)) {
@@ -1337,11 +1338,22 @@ export function scanFrontendSecurityGates(
             rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
             message: "next.config.ts must never enable productionBrowserSourceMaps: true in production.",
             file: nextConfigPath,
+            contributingFiles: linkedTargets,
             fix: "Set productionBrowserSourceMaps: false in next.config.ts.",
           });
         }
-      } catch {
-        // Ignore unreadable or symlink-raced config files
+      } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err);
+        violations.push({
+          id: nextId("FE035"),
+          severity: "critical",
+          module: "SecurityGates",
+          rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+          message: `Unable to read in-root next.config.ts to verify productionBrowserSourceMaps is disabled (${detail}).`,
+          file: nextConfigPath,
+          contributingFiles: linkedTargets,
+          fix: "Ensure next.config.ts is readable and sets productionBrowserSourceMaps: false.",
+        });
       }
     }
 
@@ -1599,6 +1611,23 @@ function advancePastStringLiteral(source: string, startIdx: number): number {
   return source.length;
 }
 
+const JS_REGEX_PRECEDING_WORDS = new Set([
+  "return",
+  "yield",
+  "else",
+  "case",
+  "await",
+  "typeof",
+  "void",
+  "delete",
+  "throw",
+  "in",
+  "instanceof",
+  "of",
+  "new",
+  "do",
+]);
+
 function isRegexLiteralStart(source: string, idx: number): boolean {
   const next = source[idx + 1] ?? "";
   if (next === "/" || next === "*" || !next || next === "\n" || next === "\r") {
@@ -1610,27 +1639,31 @@ function isRegexLiteralStart(source: string, idx: number): boolean {
   const prev = source[k];
   if (prev === "+" && k > 0 && source[k - 1] === "+") return false;
   if (prev === "-" && k > 0 && source[k - 1] === "-") return false;
-  if ("([,{:?!&|=;~+-*%^<>".includes(prev)) return true;
+  if (prev === "!") {
+    let bangIdx = k;
+    while (bangIdx > 0 && source[bangIdx - 1] === "!") bangIdx--;
+    let beforeBangIdx = bangIdx - 1;
+    while (beforeBangIdx >= 0 && /[ \t\r\n]/.test(source[beforeBangIdx])) beforeBangIdx--;
+    if (beforeBangIdx >= 0) {
+      const bb = source[beforeBangIdx];
+      if (/[A-Za-z0-9_$]/.test(bb)) {
+        let wordStart = beforeBangIdx;
+        while (wordStart > 0 && /[A-Za-z0-9_$]/.test(source[wordStart - 1])) wordStart--;
+        const word = source.slice(wordStart, beforeBangIdx + 1);
+        // Postfix non-null assertion `value! / 2` follows an operand identifier, never a prefix keyword
+        if (!JS_REGEX_PRECEDING_WORDS.has(word)) return false;
+      } else if (")]}\"'`".includes(bb)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if ("([,{:?&|=;~+-*%^<>".includes(prev)) return true;
   if (/[A-Za-z0-9_$]/.test(prev)) {
     let wordStart = k;
     while (wordStart > 0 && /[A-Za-z0-9_$]/.test(source[wordStart - 1])) wordStart--;
     const word = source.slice(wordStart, k + 1);
-    return (
-      word === "return" ||
-      word === "yield" ||
-      word === "else" ||
-      word === "case" ||
-      word === "await" ||
-      word === "typeof" ||
-      word === "void" ||
-      word === "delete" ||
-      word === "throw" ||
-      word === "in" ||
-      word === "instanceof" ||
-      word === "of" ||
-      word === "new" ||
-      word === "do"
-    );
+    return JS_REGEX_PRECEDING_WORDS.has(word);
   }
   return false;
 }
@@ -2955,14 +2988,34 @@ const FE043_STICKY_PHYSICAL_RE =
 const FE043_SPACE_X_RE = /(?<=[\s"'`])space-x-(?:\d+|px|\[[^\]]+\])\b/;
 
 function scanGlobalsCssStagger(
+  frontendRoot: string,
   srcDir: string,
   nextId: (prefix: string) => string
 ): Violation[] {
   const violations: Violation[] = [];
   const globalsPath = join(srcDir, "app", "globals.css");
-  if (!existsSync(globalsPath)) return violations;
-
-  const raw = readFileSync(globalsPath, "utf-8");
+  if (!existsSync(globalsPath) || !isPathWithinFrontendRoot(globalsPath, frontendRoot)) {
+    return violations;
+  }
+  const linkedTargets = expandInRootLinkedTargets([globalsPath], frontendRoot);
+  let raw: string;
+  try {
+    raw = readFileSync(globalsPath, "utf-8");
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    violations.push({
+      id: nextId("FE042"),
+      severity: "warning",
+      module: "Styling",
+      rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
+      message: `Unable to read in-root app/globals.css to verify stagger safety (${detail}).`,
+      file: globalsPath,
+      contributingFiles: linkedTargets,
+      expected: "Readable app/globals.css without global moderate/high opacity-0 stagger cascades",
+      fix: "Ensure app/globals.css is readable and contains no global moderate/high stagger cascades.",
+    });
+    return violations;
+  }
   const rawLines = raw.split(/\r?\n/);
   const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
   const blockStack: Array<{ selector: string; startIdx: number; bodyStart: number }> = [];
@@ -3005,6 +3058,7 @@ function scanGlobalsCssStagger(
           message:
             "globals.css applies data-animation moderate/high opacity-0 stagger rule that can hide elements before paint or stall animations.",
           file: globalsPath,
+          contributingFiles: linkedTargets,
           line: lineNum,
           actual: (rawLines[lineNum - 1] ?? popped.selector).trim(),
           expected: "Zero :root[data-animation=\"moderate\"|\"high\"] global opacity-0 stagger cascades in globals.css",
@@ -3562,8 +3616,8 @@ function scanLoadingAccessibilityAndBoundaries(
           file,
           line: lineNum,
           actual: (rawLines[lineNum - 1] ?? rootTag.tagText).trim(),
-          expected: "Accessible <LoadingRegion>, <PageSkeleton>, or role=\"status\" container with aria-busy",
-          fix: "Remove aria-hidden from the root wrapper and expose status via <LoadingRegion>, <PageSkeleton>, or role=\"status\" + aria-busy.",
+          expected: "Accessible <LoadingRegion>, <PageSkeleton>, <output>, or role=\"status\" container",
+          fix: "Remove aria-hidden from the root wrapper and expose status via <LoadingRegion>, <PageSkeleton>, <output>, or role=\"status\".",
         });
       }
     }
@@ -3573,7 +3627,7 @@ function scanLoadingAccessibilityAndBoundaries(
       /<PageSkeleton\b/.test(stripped) ||
       /<ModulesLoadingSkeleton\b/.test(stripped) ||
       /\brole\s*=\s*(?:["']status["']|\{\s*["']status["']\s*\})/.test(stripped) ||
-      (/<output\b/.test(stripped) && /\baria-busy\b/.test(stripped));
+      /<output\b/.test(stripped);
     if (!hasA11yStatus) {
       const lineNum = stripped.slice(0, rootTagOffset).split("\n").length;
       if (!hasScopedArchException(raw, "FE-046", lineNum, lineNum)) {
@@ -3582,12 +3636,12 @@ function scanLoadingAccessibilityAndBoundaries(
           severity: "warning",
           module: moduleLabel,
           rule: "FE-046: Accessible Loading Region & Workspace Boundary Hygiene",
-          message: `${rel} lacks an accessible loading status landmark (<LoadingRegion>, <PageSkeleton>, role="status", or <output aria-busy>).`,
+          message: `${rel} lacks an accessible loading status landmark (<LoadingRegion>, <PageSkeleton>, <output>, or role="status").`,
           file,
           line: lineNum,
           actual: (rawLines[lineNum - 1] ?? rel).trim(),
-          expected: "<LoadingRegion>, <PageSkeleton>, role=\"status\", or <output> with aria-busy",
-          fix: "Wrap the skeleton view in <LoadingRegion> or <PageSkeleton> (or add role=\"status\" aria-busy).",
+          expected: "<LoadingRegion>, <PageSkeleton>, <output>, or role=\"status\"",
+          fix: "Wrap the skeleton view in <LoadingRegion> or <PageSkeleton> (or render <output aria-live=\"polite\"> / role=\"status\" without putting permanent aria-busy=\"true\" on a live-region announcement).",
         });
       }
     }
@@ -3809,6 +3863,73 @@ function parseTopLevelObjectEntries(
   return { spreads, entries };
 }
 
+function decodeJsStringEscape(source: string, slashIdx: number, quote: string): { char: string; nextIdx: number } {
+  const next = source[slashIdx + 1];
+  if (next === undefined) return { char: "\\", nextIdx: slashIdx + 1 };
+  if (next === "\r" && source[slashIdx + 2] === "\n") return { char: "", nextIdx: slashIdx + 3 };
+  if (next === "\n" || next === "\r" || next === "\u2028" || next === "\u2029") {
+    return { char: "", nextIdx: slashIdx + 2 };
+  }
+  switch (next) {
+    case "n": return { char: "\n", nextIdx: slashIdx + 2 };
+    case "r": return { char: "\r", nextIdx: slashIdx + 2 };
+    case "t": return { char: "\t", nextIdx: slashIdx + 2 };
+    case "b": return { char: "\b", nextIdx: slashIdx + 2 };
+    case "f": return { char: "\f", nextIdx: slashIdx + 2 };
+    case "v": return { char: "\v", nextIdx: slashIdx + 2 };
+    case "x": {
+      const hex = source.slice(slashIdx + 2, slashIdx + 4);
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        return { char: String.fromCharCode(parseInt(hex, 16)), nextIdx: slashIdx + 4 };
+      }
+      return { char: next, nextIdx: slashIdx + 2 };
+    }
+    case "u": {
+      if (source[slashIdx + 2] === "{") {
+        const closeBrace = source.indexOf("}", slashIdx + 3);
+        if (closeBrace > slashIdx + 3) {
+          const hex = source.slice(slashIdx + 3, closeBrace);
+          if (/^[0-9a-fA-F]+$/.test(hex)) {
+            const cp = parseInt(hex, 16);
+            if (cp <= 0x10ffff) {
+              return { char: String.fromCodePoint(cp), nextIdx: closeBrace + 1 };
+            }
+          }
+        }
+        return { char: next, nextIdx: slashIdx + 2 };
+      }
+      const hex4 = source.slice(slashIdx + 2, slashIdx + 6);
+      if (/^[0-9a-fA-F]{4}$/.test(hex4)) {
+        return { char: String.fromCharCode(parseInt(hex4, 16)), nextIdx: slashIdx + 6 };
+      }
+      return { char: next, nextIdx: slashIdx + 2 };
+    }
+    case "0":
+    case "1":
+    case "2":
+    case "3":
+    case "4":
+    case "5":
+    case "6":
+    case "7": {
+      if (next === "0" && !/[0-9]/.test(source[slashIdx + 2] ?? "")) {
+        return { char: "\0", nextIdx: slashIdx + 2 };
+      }
+      if (quote !== "`") {
+        const octMatch = /^[0-7]{1,3}/.exec(source.slice(slashIdx + 1, slashIdx + 4));
+        if (octMatch) {
+          let oct = octMatch[0];
+          if (parseInt(oct, 8) > 0xff && oct.length === 3) oct = oct.slice(0, 2);
+          return { char: String.fromCharCode(parseInt(oct, 8)), nextIdx: slashIdx + 1 + oct.length };
+        }
+      }
+      return { char: next, nextIdx: slashIdx + 2 };
+    }
+    default:
+      return { char: next, nextIdx: slashIdx + 2 };
+  }
+}
+
 function normalizePermissionValue(rawExpr: string): { valueText: string; compareKey: string } {
   const trimmedOrig = rawExpr.trim();
   const asConstMatch = /^(['"`][\s\S]*['"`])\s+as\s+const$/.exec(trimmedOrig);
@@ -3823,16 +3944,13 @@ function normalizePermissionValue(rawExpr: string): { valueText: string; compare
       while (idx < candidate.length - 1) {
         const ch = candidate[idx];
         if (ch === "\\") {
-          const next = candidate[idx + 1];
-          if (next === undefined) {
+          if (idx + 1 >= candidate.length - 1) {
             validClosedLiteral = false;
             break;
           }
-          if (next === "n") out += "\n";
-          else if (next === "r") out += "\r";
-          else if (next === "t") out += "\t";
-          else out += next;
-          idx += 2;
+          const decoded = decodeJsStringEscape(candidate, idx, q);
+          out += decoded.char;
+          idx = decoded.nextIdx;
           continue;
         }
         if (q === "`" && ch === "$" && candidate[idx + 1] === "{") {
@@ -3963,6 +4081,15 @@ function resolveImportToExistingTsFile(
   return null;
 }
 
+function isParentTraversalRelPath(relPath: string): boolean {
+  return (
+    relPath === ".." ||
+    relPath.startsWith("../") ||
+    relPath.startsWith("..\\") ||
+    isAbsolute(relPath)
+  );
+}
+
 function expandInRootLinkedTargets(paths: readonly string[], frontendRoot: string): string[] {
   let realRoot: string;
   let realRootNorm: string;
@@ -3973,16 +4100,34 @@ function expandInRootLinkedTargets(paths: readonly string[], frontendRoot: strin
     return Array.from(new Set(paths));
   }
   const out = new Set<string>();
+  const addIfContained = (realTarget: string) => {
+    const realTargetNorm = normalizeContainmentPath(realTarget);
+    if (realTargetNorm === realRootNorm || realTargetNorm.startsWith(`${realRootNorm}/`)) {
+      const relFromRealRoot = relative(realRoot, realTarget);
+      if (relFromRealRoot && !isParentTraversalRelPath(relFromRealRoot)) {
+        out.add(join(frontendRoot, relFromRealRoot));
+      }
+    }
+  };
   for (const p of paths) {
     out.add(p);
-    if (!existsSync(p)) continue;
     try {
-      const realP = realpathSync(p);
-      const realPNorm = normalizeContainmentPath(realP);
-      if (realPNorm === realRootNorm || realPNorm.startsWith(`${realRootNorm}/`)) {
-        const relFromRealRoot = relative(realRoot, realP);
-        if (relFromRealRoot && !relFromRealRoot.startsWith("..")) {
-          out.add(join(frontendRoot, relFromRealRoot));
+      if (existsSync(p)) {
+        addIfContained(realpathSync(p));
+        continue;
+      }
+      // Reconstruct the target path even when deleted behind an existing in-root symlink directory
+      let cursor = resolve(p);
+      const tail: string[] = [];
+      while (true) {
+        const parent = dirname(cursor);
+        if (parent === cursor) break;
+        tail.unshift(basename(cursor));
+        cursor = parent;
+        if (existsSync(cursor)) {
+          const realAncestor = realpathSync(cursor);
+          addIfContained(join(realAncestor, ...tail));
+          break;
         }
       }
     } catch {
@@ -4353,7 +4498,7 @@ export function scanFrontendModernizationGates(
     : [];
 
   if (wantFe042 && shouldIncludeFrontendFile("app/globals.css", opts)) {
-    violations.push(...scanGlobalsCssStagger(srcDir, nextId));
+    violations.push(...scanGlobalsCssStagger(frontendRoot, srcDir, nextId));
   }
 
   if (wantFe042 || wantFe043 || wantFe044 || wantFe045) {
