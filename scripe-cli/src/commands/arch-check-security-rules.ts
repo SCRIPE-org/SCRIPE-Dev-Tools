@@ -4369,6 +4369,18 @@ function collectComponentReturnedJsx(
         let im: RegExpExecArray | null;
         while ((im = identRe.exec(exprText)) !== null) {
           const ident = im[1];
+          let p = im.index - 1;
+          while (p >= 0 && /\s/.test(exprText[p])) p--;
+          // Exclude member property accesses (`data.status`, `data?.status`) while keeping spread (`...status`)
+          if (p >= 0 && exprText[p] === "." && exprText[p - 1] !== ".") {
+            continue;
+          }
+          // Exclude object literal property keys (`{ status: value }`) while keeping ternary branches (`c ? status : x`) and shorthand (`{ status }`)
+          let q = im.index + ident.length;
+          while (q < exprText.length && /\s/.test(exprText[q])) q++;
+          if (p >= 0 && (exprText[p] === "{" || exprText[p] === ",") && exprText[q] === ":") {
+            continue;
+          }
           const binding = resolveBindingInScope(ident, scope);
           if (!binding) continue;
           const bindVisitKey = `${binding.baseOffset}:${ident}`;
