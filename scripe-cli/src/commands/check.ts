@@ -188,6 +188,7 @@ export function runFrontendArchSecurityGate(
         : new Map(),
       skipRouteOwnership: !ruleSet.has("FE-032"),
       skipPageRoutes: !ruleSet.has("FE-017") && !ruleSet.has("FE-022"),
+      rules,
       dirCache: feDirCache,
     };
     if (feOwnershipDiagnostics.truncatedDir) {

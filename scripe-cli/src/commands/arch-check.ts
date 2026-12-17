@@ -387,10 +387,11 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       const feDirCache = new Map<string, CachedDirEntry[]>();
       const frontendModules = discoverFrontendModules(config.paths.frontend.root);
       const needRouteOwnership =
-        !rulesFilter ||
-        rulesFilter.includes("FE-032") ||
-        rulesFilter.includes("FE-017") ||
-        rulesFilter.includes("FE-022");
+        depth !== "quick" &&
+        (!rulesFilter ||
+          rulesFilter.includes("FE-032") ||
+          rulesFilter.includes("FE-017") ||
+          rulesFilter.includes("FE-022"));
       const FRONTEND_FEATURE_SCAN_RULES = new Set([
         "FE-001", "FE-002", "FE-003", "FE-004", "FE-005", "FE-006", "FE-007", "FE-008",
         "FE-009", "FE-010", "FE-011", "FE-012", "FE-013", "FE-015", "FE-016", "FE-017",
@@ -408,10 +409,11 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
               feDirCache
             )
           : new Map(),
-        skipRouteOwnership: Boolean(rulesFilter && !rulesFilter.includes("FE-032")),
-        skipPageRoutes: Boolean(
-          rulesFilter && !rulesFilter.includes("FE-017") && !rulesFilter.includes("FE-022")
-        ),
+        skipRouteOwnership: depth === "quick" || Boolean(rulesFilter && !rulesFilter.includes("FE-032")),
+        skipPageRoutes:
+          depth === "quick" ||
+          Boolean(rulesFilter && !rulesFilter.includes("FE-017") && !rulesFilter.includes("FE-022")),
+        rules: rulesFilter ?? undefined,
         dirCache: feDirCache,
       };
       const feExtra: Violation[] = [];

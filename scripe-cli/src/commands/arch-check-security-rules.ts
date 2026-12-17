@@ -1965,21 +1965,36 @@ function extractTopLevelJsxAttributes(
   return attrs;
 }
 
-function collectRealJsxElementMatches(
+function collectRealJsxAndExprSlices(
   stripped: string,
   tagMatcher?: (tagName: string) => boolean
-): Array<{ offset: number; tagName: string }> {
+): { matches: Array<{ offset: number; tagName: string }>; jsExprSlices: string[] } {
   const matches: Array<{ offset: number; tagName: string }> = [];
+  const jsExprSlices: string[] = [];
   const len = stripped.length;
   // Stack entries track JS expressions (with brace depth at entry), JSX opening tags, or JSX children
   type ModeFrame =
-    | { kind: "js"; braceDepthAtEntry: number }
+    | { kind: "js"; braceDepthAtEntry: number; sliceStart: number }
     | { kind: "tag" }
     | { kind: "jsx" };
-  const modeStack: ModeFrame[] = [{ kind: "js", braceDepthAtEntry: 0 }];
+  const modeStack: ModeFrame[] = [{ kind: "js", braceDepthAtEntry: 0, sliceStart: 0 }];
   let templateBraces: number[] = [];
   let braceDepth = 0;
   let i = 0;
+
+  const flushJsSlice = (frame: ModeFrame, endIdx: number) => {
+    if (frame.kind === "js" && endIdx > frame.sliceStart) {
+      jsExprSlices.push(stripped.slice(frame.sliceStart, endIdx));
+      frame.sliceStart = endIdx;
+    }
+  };
+
+  const resetTopJsSliceStart = (pos: number) => {
+    const top = modeStack[modeStack.length - 1];
+    if (top?.kind === "js") {
+      top.sliceStart = pos;
+    }
+  };
 
   const isJsxTagStart = (idx: number): boolean => {
     const chNext = stripped[idx + 1] ?? "";
@@ -2038,13 +2053,14 @@ function collectRealJsxElementMatches(
       }
       if (ch === "{") {
         braceDepth++;
-        modeStack.push({ kind: "js", braceDepthAtEntry: braceDepth });
+        modeStack.push({ kind: "js", braceDepthAtEntry: braceDepth, sliceStart: i + 1 });
         i++;
         continue;
       }
       if (ch === "/" && stripped[i + 1] === ">") {
         modeStack.pop();
         i += 2;
+        resetTopJsSliceStart(i);
         continue;
       }
       if (ch === ">") {
@@ -2059,7 +2075,7 @@ function collectRealJsxElementMatches(
     if (frame.kind === "jsx") {
       if (ch === "{") {
         braceDepth++;
-        modeStack.push({ kind: "js", braceDepthAtEntry: braceDepth });
+        modeStack.push({ kind: "js", braceDepthAtEntry: braceDepth, sliceStart: i + 1 });
         i++;
         continue;
       }
@@ -2068,6 +2084,7 @@ function collectRealJsxElementMatches(
           const closeGt = stripped.indexOf(">", i + 2);
           i = closeGt >= 0 ? closeGt + 1 : len;
           if (modeStack.length > 1) modeStack.pop();
+          resetTopJsSliceStart(i);
           continue;
         }
         if (stripped.startsWith("<>", i)) {
@@ -2089,6 +2106,7 @@ function collectRealJsxElementMatches(
 
     // JS / TS expression mode
     if (ch === "}" && templateBraces.length > 0 && braceDepth === templateBraces[templateBraces.length - 1]) {
+      flushJsSlice(frame, i);
       templateBraces.pop();
       braceDepth--;
       i++;
@@ -2109,20 +2127,26 @@ function collectRealJsxElementMatches(
         }
         i++;
       }
+      frame.sliceStart = i;
       continue;
     }
 
     if (ch === "'" || ch === '"') {
+      flushJsSlice(frame, i);
       i = advancePastStringLiteral(stripped, i);
+      frame.sliceStart = i;
       continue;
     }
 
     if (ch === "/" && isRegexLiteralStart(stripped, i)) {
+      flushJsSlice(frame, i);
       i = advancePastRegexLiteral(stripped, i);
+      frame.sliceStart = i;
       continue;
     }
 
     if (ch === "`") {
+      flushJsSlice(frame, i);
       i++;
       while (i < len) {
         if (stripped[i] === "\\") {
@@ -2141,6 +2165,7 @@ function collectRealJsxElementMatches(
         }
         i++;
       }
+      frame.sliceStart = i;
       continue;
     }
 
@@ -2151,7 +2176,11 @@ function collectRealJsxElementMatches(
     }
     if (ch === "}") {
       if (modeStack.length > 1 && braceDepth === frame.braceDepthAtEntry) {
+        flushJsSlice(frame, i);
         modeStack.pop();
+        if (braceDepth > 0) braceDepth--;
+        i++;
+        continue;
       }
       if (braceDepth > 0) braceDepth--;
       i++;
@@ -2160,11 +2189,13 @@ function collectRealJsxElementMatches(
 
     if (ch === "<" && isJsxTagStart(i)) {
       if (stripped.startsWith("<>", i)) {
+        flushJsSlice(frame, i);
         modeStack.push({ kind: "jsx" });
         i += 2;
         continue;
       }
       if (!stripped.startsWith("</", i) && /[A-Za-z_]/.test(stripped[i + 1] ?? "")) {
+        flushJsSlice(frame, i);
         const nextCursor = enterJsxOpeningTag(i);
         if (nextCursor !== null) {
           i = nextCursor;
@@ -2176,7 +2207,19 @@ function collectRealJsxElementMatches(
     i++;
   }
 
-  return matches;
+  const finalFrame = modeStack[modeStack.length - 1];
+  if (finalFrame) {
+    flushJsSlice(finalFrame, len);
+  }
+
+  return { matches, jsExprSlices };
+}
+
+function collectRealJsxElementMatches(
+  stripped: string,
+  tagMatcher?: (tagName: string) => boolean
+): Array<{ offset: number; tagName: string }> {
+  return collectRealJsxAndExprSlices(stripped, tagMatcher).matches;
 }
 
 function collectRealJsxIframeOffsets(stripped: string): number[] {
@@ -3810,14 +3853,13 @@ function readStatementExpressionEnd(
       if (bDepth > 0) bDepth--;
     } else if (ch === "[") kDepth++;
     else if (ch === "]" && kDepth > 0) kDepth--;
-    else if (pDepth === 0 && bDepth === 0 && kDepth === 0) {
+    else if (pDepth === 0 && bDepth === 0 && kDepth === 0 && jsxDepth === 0) {
       if (ch === ";") break;
       if (outerCloseParen && ch === ",") break;
       if (
         !outerCloseParen &&
         ch === "\n" &&
         sawValue &&
-        jsxDepth === 0 &&
         /^[ \t\r\n]*(?:export|import|const|let|var|function|class|type|interface|enum|return|if|switch|for|while)\b/.test(
           source.slice(i + 1)
         )
@@ -4024,9 +4066,9 @@ function parseTopLevelFunctionOrArrowComponents(stripped: string): {
                 }
               } else if (
                 thirdTok &&
-                (stripped[thirdTok.next] === undefined ||
-                  /^[\s;]*$/.test(stripped.slice(thirdTok.next, thirdTok.next + 4)) ||
-                  /^\s*;/.test(stripped.slice(thirdTok.next)))
+                /^[ \t]*(?:;|$|\r?\n\s*(?:$|export\b|import\b|const\b|let\b|var\b|function\b|async\b|class\b|type\b|interface\b|enum\b))/.test(
+                  stripped.slice(thirdTok.next)
+                )
               ) {
                 defaultAliasIdent = thirdTok.word;
                 i = thirdTok.next;
@@ -4305,7 +4347,7 @@ function collectComponentReturnedJsx(
       }
     }
 
-    const localMatches = collectRealJsxElementMatches(sliceText);
+    const { matches: localMatches, jsExprSlices } = collectRealJsxAndExprSlices(sliceText);
     for (const match of localMatches) {
       const absOffset = baseOffset + match.offset;
       if (isPrimaryReturn && rootOffset === null) {
@@ -4322,17 +4364,18 @@ function collectComponentReturnedJsx(
     }
 
     if (scope.bindings.size > 0 || scope.parent) {
-      const identSource = stripQuotedStringLiterals(sliceText);
       const identRe = /\b([A-Za-z_$][\w$]*)\b/g;
-      let im: RegExpExecArray | null;
-      while ((im = identRe.exec(identSource)) !== null) {
-        const ident = im[1];
-        const binding = resolveBindingInScope(ident, scope);
-        if (!binding) continue;
-        const bindVisitKey = `${binding.baseOffset}:${ident}`;
-        if (visitedBindings.has(bindVisitKey)) continue;
-        visitedBindings.add(bindVisitKey);
-        visitSliceAndRefs(binding.slice, binding.baseOffset, binding.scope, isPrimaryReturn);
+      for (const exprText of jsExprSlices) {
+        let im: RegExpExecArray | null;
+        while ((im = identRe.exec(exprText)) !== null) {
+          const ident = im[1];
+          const binding = resolveBindingInScope(ident, scope);
+          if (!binding) continue;
+          const bindVisitKey = `${binding.baseOffset}:${ident}`;
+          if (visitedBindings.has(bindVisitKey)) continue;
+          visitedBindings.add(bindVisitKey);
+          visitSliceAndRefs(binding.slice, binding.baseOffset, binding.scope, isPrimaryReturn);
+        }
       }
     }
   };
