@@ -1,5 +1,7 @@
 # 🛠️ SCRIPE Developer Tools (`SCRIPE-Dev-Tools`)
 
+[![License: Proprietary](https://img.shields.io/badge/License-Proprietary-111827.svg)](./LICENSE)
+
 > **`scripe-cli` v5.1.3** · **`@scripe/codegen` v5.0.0** · **`scripe-studio` v5.1.0** — Complete developer toolchain for the SCRIPE modular monolith platform.
 
 `SCRIPE-Dev-Tools` contains three interconnected TypeScript packages powering the entire SCRIPE engineering lifecycle — from pure browser-safe blueprint & template codegen, to a 202-command CLI with 99 architectural/security compliance gates, to a Next.js 16 + Express 5 visual Studio dashboard.
@@ -140,3 +142,14 @@ pnpm --dir SCRIPE-Dev-Tools/scripe-studio typecheck && pnpm --dir SCRIPE-Dev-Too
 # 4. Monorepo quality gate
 scripe check --quick --changed --base origin/development
 ```
+
+---
+
+## Governance & Licensing
+
+**Proprietary & Confidential** — Copyright (c) 2025-2026 SCRIPE. All rights reserved.  
+This repository is closed-source commercial software; see [LICENSE](./LICENSE) for full terms.
+
+- [Security Policy](./SECURITY.md)
+- [Contributing Guide](./CONTRIBUTING.md)
+- [Engineering Code of Conduct](./CODE_OF_CONDUCT.md)
