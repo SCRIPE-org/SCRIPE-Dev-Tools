@@ -2228,6 +2228,16 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         "src/app/(workspace-jsx-text-nonbinding)/loading.tsx",
         "export default function JsxTextNonbindingLoading() {\n  const status = <output aria-live=\"polite\">Unused</output>;\n  return <div data-status=\"status\">status</div>;\n}\n"
       );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-prop-access-nonbinding)/loading.tsx",
+        "export default function PropAccessNonbindingLoading({ data }: { data: { status: string } }) {\n  const status = <output aria-live=\"polite\">Unused</output>;\n  return <div title={data?.status} data-meta={{ status: \"ok\" }}>{data.status}</div>;\n}\n"
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-ternary-shorthand-binding)/loading.tsx",
+        "export default function TernaryBindingLoading({ ready }: { ready: boolean }) {\n  const status = <output aria-live=\"polite\">Loading</output>;\n  return <div>{ready ? status : null}</div>;\n}\n"
+      );
       const fe046MixedGate = runFrontendArchSecurityGate(fe046MixedRoot, ["FE-046"]);
       const fe046WarnFiles = fe046MixedGate.violations.map((v) => v.file?.replace(/\\/g, "/"));
       expect(fe046WarnFiles).toContain(
@@ -2247,6 +2257,9 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       );
       expect(fe046WarnFiles).toContain(
         join(fe046MixedRoot, "src/app/(workspace-jsx-text-nonbinding)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).toContain(
+        join(fe046MixedRoot, "src/app/(workspace-prop-access-nonbinding)/loading.tsx").replace(/\\/g, "/")
       );
       expect(fe046WarnFiles).not.toContain(
         join(fe046MixedRoot, "src/app/(workspace-sales)/loading.tsx").replace(/\\/g, "/")
@@ -2268,6 +2281,9 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       );
       expect(fe046WarnFiles).not.toContain(
         join(fe046MixedRoot, "src/app/(workspace-nested-helper)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).not.toContain(
+        join(fe046MixedRoot, "src/app/(workspace-ternary-shorthand-binding)/loading.tsx").replace(/\\/g, "/")
       );
       expect(fe046WarnFiles).not.toContain(
         join(fe046MixedRoot, "src/app/(workspace-jsx-semicolon)/loading.tsx").replace(/\\/g, "/")
