@@ -93,8 +93,8 @@ export function runBackendArchSecurityGate(
 
   if (ruleSet.has("BE-036")) {
     violations.push(
-      ...scanBackendNamingGovernance(backendRoot, { includeModules: true }).filter((v) =>
-        ruleSet.has(v.rule.split(":")[0])
+      ...scanBackendNamingGovernance(backendRoot, { includeModules: true }).filter(
+        (v) => v.rule.startsWith("ARCH-INCOMPLETE:") || ruleSet.has(v.rule.split(":")[0])
       )
     );
   }
@@ -187,6 +187,7 @@ export function runFrontendArchSecurityGate(
         ? buildFrontendRouteOwnershipMap(frontendRoot, feModules, feOwnershipDiagnostics, feDirCache)
         : new Map(),
       skipRouteOwnership: !ruleSet.has("FE-032"),
+      skipPageRoutes: !ruleSet.has("FE-017") && !ruleSet.has("FE-022"),
       dirCache: feDirCache,
     };
     if (feOwnershipDiagnostics.truncatedDir) {

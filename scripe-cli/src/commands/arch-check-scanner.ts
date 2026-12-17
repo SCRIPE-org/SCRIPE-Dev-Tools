@@ -119,12 +119,18 @@ export function createIncompleteAuditViolation(
   };
 }
 
+export interface RouteOwnershipEntry {
+  route: string;
+  pagePath: string;
+  pagePaths: string[];
+  usesAlias?: boolean;
+  aliasPagePaths?: string[];
+}
+
 export interface FrontendScanContext {
-  routeOwnershipMap: Map<
-    string,
-    Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
-  >;
+  routeOwnershipMap: Map<string, RouteOwnershipEntry[]>;
   skipRouteOwnership?: boolean;
+  skipPageRoutes?: boolean;
   dirCache?: Map<string, CachedDirEntry[]>;
   diagnostics?: RouteOwnershipDiagnostics;
 }
@@ -675,6 +681,7 @@ function walkBoundedDirectories(opts: {
   rootDir: string;
   containmentRoot: string;
   skipDirs?: Set<string>;
+  shouldSkipDir?: (fullDirPath: string, entryName: string) => boolean;
   dirCache?: Map<string, CachedDirEntry[]>;
   maxLogicalVisits?: number;
   onFile: (fullPath: string, parentDir: string, entryName: string) => void;
@@ -739,6 +746,7 @@ function walkBoundedDirectories(opts: {
         const full = join(dir, entry.name);
         if (entry.isDir) {
           if (opts.skipDirs?.has(entry.name) || !entry.cycleKey) continue;
+          if (opts.shouldSkipDir?.(full, entry.name)) continue;
           visitDir(full, entry.cycleKey);
         } else {
           opts.onFile(full, dir, entry.name);
@@ -753,16 +761,210 @@ function walkBoundedDirectories(opts: {
   return { truncatedDir };
 }
 
+function extractModuleImportSpecifiers(rawPage: string): string[] {
+  const masked = stripTypeScriptCommentsAndStrings(rawPage);
+  const specs: string[] = [];
+
+  const readMaskedQuotedSpec = (quoteStart: number): { value: string; nextIdx: number } | null => {
+    const quote = masked[quoteStart];
+    if (quote !== '"' && quote !== "'") return null;
+    const closeIdx = masked.indexOf(quote, quoteStart + 1);
+    if (closeIdx < 0) return null;
+    return {
+      value: rawPage.slice(quoteStart + 1, closeIdx),
+      nextIdx: closeIdx + 1,
+    };
+  };
+
+  const skipWs = (idx: number): number => {
+    while (idx < masked.length && /\s/.test(masked[idx])) idx++;
+    return idx;
+  };
+  const isWordStart = (ch: string) => /[A-Za-z_$]/.test(ch);
+  const isWordPart = (ch: string) => /[\w$]/.test(ch);
+
+  let i = 0;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  while (i < masked.length) {
+    const ch = masked[i];
+    if (ch === '"' || ch === "'") {
+      const qEnd = masked.indexOf(ch, i + 1);
+      i = qEnd >= 0 ? qEnd + 1 : masked.length;
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth++;
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      if (braceDepth > 0) braceDepth--;
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth++;
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth > 0) parenDepth--;
+      i++;
+      continue;
+    }
+
+    if (isWordStart(ch)) {
+      const prev = i > 0 ? masked[i - 1] : "";
+      let end = i + 1;
+      while (end < masked.length && isWordPart(masked[end])) end++;
+      const word = masked.slice(i, end);
+
+      if (!isWordPart(prev) && prev !== ".") {
+        if (word === "import") {
+          const afterImport = skipWs(end);
+          if (masked[afterImport] === "(") {
+            const qPos = skipWs(afterImport + 1);
+            const lit = readMaskedQuotedSpec(qPos);
+            if (lit && masked[skipWs(lit.nextIdx)] === ")") {
+              specs.push(lit.value);
+              i = skipWs(lit.nextIdx) + 1;
+              continue;
+            }
+          } else if (braceDepth === 0 && parenDepth === 0) {
+            let c = afterImport;
+            if (masked[c] === '"' || masked[c] === "'") {
+              const lit = readMaskedQuotedSpec(c);
+              if (lit) {
+                specs.push(lit.value);
+                i = lit.nextIdx;
+                continue;
+              }
+            } else {
+              let localBraces = 0;
+              while (c < masked.length) {
+                const mc = masked[c];
+                if (mc === '"' || mc === "'") {
+                  const lit = readMaskedQuotedSpec(c);
+                  if (!lit) break;
+                  c = lit.nextIdx;
+                  continue;
+                }
+                if (mc === "{") {
+                  localBraces++;
+                  c++;
+                  continue;
+                }
+                if (mc === "}") {
+                  if (localBraces > 0) {
+                    localBraces--;
+                    c++;
+                    continue;
+                  }
+                  break;
+                }
+                if (localBraces === 0 && (mc === ";" || mc === "=" || mc === "(")) break;
+                if (localBraces === 0 && isWordStart(mc)) {
+                  const wPrev = c > 0 ? masked[c - 1] : "";
+                  let wEnd = c + 1;
+                  while (wEnd < masked.length && isWordPart(masked[wEnd])) wEnd++;
+                  if (!isWordPart(wPrev) && wPrev !== "." && masked.slice(c, wEnd) === "from") {
+                    const qStart = skipWs(wEnd);
+                    const lit = readMaskedQuotedSpec(qStart);
+                    if (lit) {
+                      specs.push(lit.value);
+                      c = lit.nextIdx;
+                      break;
+                    }
+                  }
+                  c = wEnd;
+                  continue;
+                }
+                c++;
+              }
+              i = c;
+              continue;
+            }
+          }
+        } else if (word === "export" && braceDepth === 0 && parenDepth === 0) {
+          let c = skipWs(end);
+          let localBraces = 0;
+          while (c < masked.length) {
+            const mc = masked[c];
+            if (mc === '"' || mc === "'") {
+              const lit = readMaskedQuotedSpec(c);
+              if (!lit) break;
+              c = lit.nextIdx;
+              continue;
+            }
+            if (mc === "{") {
+              localBraces++;
+              c++;
+              continue;
+            }
+            if (mc === "}") {
+              if (localBraces > 0) {
+                localBraces--;
+                c++;
+                continue;
+              }
+              break;
+            }
+            if (localBraces === 0 && (mc === ";" || mc === "=" || mc === "(")) break;
+            if (localBraces === 0 && isWordStart(mc)) {
+              const wPrev = c > 0 ? masked[c - 1] : "";
+              let wEnd = c + 1;
+              while (wEnd < masked.length && isWordPart(masked[wEnd])) wEnd++;
+              const kw = masked.slice(c, wEnd);
+              if (!isWordPart(wPrev) && wPrev !== ".") {
+                if (
+                  localBraces === 0 &&
+                  (kw === "default" ||
+                    kw === "function" ||
+                    kw === "const" ||
+                    kw === "let" ||
+                    kw === "var" ||
+                    kw === "class" ||
+                    kw === "interface" ||
+                    kw === "enum")
+                ) {
+                  break;
+                }
+                if (kw === "from") {
+                  const qStart = skipWs(wEnd);
+                  const lit = readMaskedQuotedSpec(qStart);
+                  if (lit) {
+                    specs.push(lit.value);
+                    c = lit.nextIdx;
+                    break;
+                  }
+                }
+              }
+              c = wEnd;
+              continue;
+            }
+            c++;
+          }
+          i = c;
+          continue;
+        }
+      }
+      i = end;
+      continue;
+    }
+    i++;
+  }
+
+  return specs;
+}
+
 export function buildFrontendRouteOwnershipMap(
   frontendRoot: string,
   discoveredModules?: ReturnType<typeof discoverFrontendModules>,
   diagnostics?: RouteOwnershipDiagnostics,
   dirCache?: Map<string, CachedDirEntry[]>
-): Map<string, Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>> {
-  const ownershipMap = new Map<
-    string,
-    Array<{ route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
-  >();
+): Map<string, RouteOwnershipEntry[]> {
+  const ownershipMap = new Map<string, RouteOwnershipEntry[]>();
   const appDir = join(frontendRoot, "src", "app");
   if (!existsSync(appDir) || !isPathWithinRoot(appDir, frontendRoot)) return ownershipMap;
 
@@ -797,10 +999,7 @@ export function buildFrontendRouteOwnershipMap(
     diagnostics.truncatedDir = walkResult.truncatedDir;
   }
 
-  const seenPerFeature = new Map<
-    string,
-    Map<string, { route: string; pagePath: string; pagePaths: string[]; usesAlias?: boolean }>
-  >();
+  const seenPerFeature = new Map<string, Map<string, RouteOwnershipEntry>>();
 
   for (const pagePath of pageFiles) {
     if (!isPathWithinRoot(pagePath, frontendRoot)) continue;
@@ -812,12 +1011,15 @@ export function buildFrontendRouteOwnershipMap(
     } catch {
       continue;
     }
-    const content = stripTsComments(rawPage);
-    const importRegex =
-      /(?:from\s+|import\s*(?:\(\s*)?)["'](@modules\/[^"']+|@\/modules\/[^"']+|(?:\.\.?\/)[^"']+)["']/g;
-    let m: RegExpExecArray | null;
-    while ((m = importRegex.exec(content)) !== null) {
-      const spec = m[1];
+    for (const spec of extractModuleImportSpecifiers(rawPage)) {
+      if (
+        !spec.startsWith("@modules/") &&
+        !spec.startsWith("@/modules/") &&
+        !spec.startsWith("./") &&
+        !spec.startsWith("../")
+      ) {
+        continue;
+      }
       // Ignore 1-segment root barrels such as "@modules/crm" or "@/modules/marketplace"
       if (spec.startsWith("@modules/") && !spec.slice("@modules/".length).includes("/")) continue;
       if (spec.startsWith("@/modules/") && !spec.slice("@/modules/".length).includes("/")) continue;
@@ -887,7 +1089,13 @@ export function buildFrontendRouteOwnershipMap(
       }
       const existing = routeMap.get(route);
       if (!existing) {
-        const entry = { route, pagePath, pagePaths: [pagePath], usesAlias: usedAlias };
+        const entry: RouteOwnershipEntry = {
+          route,
+          pagePath,
+          pagePaths: [pagePath],
+          usesAlias: usedAlias,
+          aliasPagePaths: usedAlias ? [pagePath] : [],
+        };
         routeMap.set(route, entry);
         const list = ownershipMap.get(matchedKey) ?? [];
         list.push(entry);
@@ -898,6 +1106,10 @@ export function buildFrontendRouteOwnershipMap(
         }
         if (usedAlias) {
           existing.usesAlias = true;
+          if (!existing.aliasPagePaths) existing.aliasPagePaths = [];
+          if (!existing.aliasPagePaths.includes(pagePath)) {
+            existing.aliasPagePaths.push(pagePath);
+          }
         }
       }
     }
@@ -1415,7 +1627,7 @@ export function scanFrontendFeature(
   // ── Next.js Page Route Audit (Page -> View split) ──
   const frontendRoot = resolvedFeatureRoot;
 
-  if (existsSync(frontendRoot)) {
+  if (existsSync(frontendRoot) && !context?.skipPageRoutes) {
     const pageCandidateSet = new Set<string>();
     const folderMatchedPages = new Set<string>();
     const aliasOwnedPages = new Set<string>();
@@ -1444,10 +1656,12 @@ export function scanFrontendFeature(
     }
 
     for (const entry of context?.routeOwnershipMap?.get(`${moduleName}::${featureName}`) ?? []) {
+      const aliasSet = entry.aliasPagePaths ? new Set(entry.aliasPagePaths) : null;
       for (const ownedPagePath of entry.pagePaths) {
         if (isPathWithinRoot(ownedPagePath, containmentRoot)) {
           pageCandidateSet.add(ownedPagePath);
-          if (entry.usesAlias) {
+          const pageUsesAlias = aliasSet ? aliasSet.has(ownedPagePath) : Boolean(entry.usesAlias);
+          if (pageUsesAlias) {
             aliasOwnedPages.add(ownedPagePath);
           }
         }
@@ -4276,13 +4490,15 @@ function findFilesFilteredDetailed(
   exts: string[],
   skipDirs: Set<string>,
   rootGuard?: string,
-  dirCache?: Map<string, CachedDirEntry[]>
+  dirCache?: Map<string, CachedDirEntry[]>,
+  shouldSkipDir?: (fullDirPath: string, entryName: string) => boolean
 ): { files: string[]; truncatedDir?: string } {
   const results: string[] = [];
   const walkResult = walkBoundedDirectories({
     rootDir: dir,
     containmentRoot: rootGuard ?? dir,
     skipDirs,
+    shouldSkipDir,
     dirCache,
     onFile: (full, _parentDir, entryName) => {
       if (exts.some(ext => entryName.endsWith(ext))) {
@@ -4394,7 +4610,33 @@ export function scanBackendNamingGovernance(
   const srcDir = join(backendRoot, "src");
   if (existsSync(srcDir)) {
     const modulesRoot = resolve(srcDir, "Modules").replace(/\\/g, "/");
-    const srcWalk = findFilesFilteredDetailed(srcDir, [".cs"], BACKEND_SKIP_DIRS, backendRoot, dirCache);
+    const modulesRootMatch = normalizePathForMatch(modulesRoot);
+    const shouldSkipBackendSrcDir = (fullDirPath: string): boolean => {
+      const normDir = normalizePathForMatch(fullDirPath);
+      if (!includeModules && (normDir === modulesRootMatch || normDir.startsWith(`${modulesRootMatch}/`))) {
+        return true;
+      }
+      if (!opts?.exclude?.length) return false;
+      const rel = relative(srcDir, fullDirPath).replace(/\\/g, "/");
+      if (!rel || rel.startsWith("..")) return false;
+      const relLower = rel.toLowerCase();
+      const segs = relLower.split("/").filter(Boolean);
+      return opts.exclude.some((e) => {
+        const needle = e.trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+        return (
+          needle.length > 0 &&
+          (segs.some((s) => s === needle) || relLower === needle || relLower.startsWith(`${needle}/`))
+        );
+      });
+    };
+    const srcWalk = findFilesFilteredDetailed(
+      srcDir,
+      [".cs"],
+      BACKEND_SKIP_DIRS,
+      backendRoot,
+      dirCache,
+      shouldSkipBackendSrcDir
+    );
     if (srcWalk.truncatedDir) {
       violations.push(createIncompleteAuditViolation("Backend", srcWalk.truncatedDir, vid()));
     }
@@ -4450,7 +4692,51 @@ export function scanFrontendNamingGovernance(
   const srcDir = join(frontendRoot, "src");
   if (existsSync(srcDir)) {
     const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
-    const srcWalk = findFilesFilteredDetailed(srcDir, FRONTEND_CODE_EXTS, FRONTEND_SKIP_DIRS, frontendRoot, dirCache);
+    const isExcludedFrontendDir = (dirPath: string, entryName: string): boolean => {
+      const normDir = resolve(dirPath).replace(/\\/g, "/");
+      if (!includeModuleSrc && entryName === "src" && normDir.startsWith(`${modulesDirNorm}/`)) {
+        return true;
+      }
+      if (!opts?.exclude?.length) return false;
+      const relDir = relative(srcDir, dirPath).replace(/\\/g, "/");
+      if (!relDir || relDir.startsWith("..")) return false;
+      const dirSegments = relDir.split("/").filter(Boolean);
+      const topSegment = dirSegments[0] || "";
+      const ownerScope =
+        topSegment === "modules" && dirSegments.length >= 2
+          ? dirSegments.slice(1).join("/")
+          : dirSegments.join("/") || topSegment;
+      return opts.exclude.some((e) => {
+        const needle = e.trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+        if (!needle) return false;
+        if (topSegment.toLowerCase() === needle) return true;
+        const dirLower = dirSegments.map((s) => s.toLowerCase());
+        const ownerLower = ownerScope.toLowerCase();
+        const fullDirLower = dirLower.join("/");
+        if (dirLower[0] === "modules") {
+          return (
+            ownerLower === needle ||
+            ownerLower.startsWith(`${needle}/`) ||
+            dirLower.slice(1).some((seg) => seg === needle) ||
+            fullDirLower === needle ||
+            fullDirLower.startsWith(`${needle}/`)
+          );
+        }
+        return (
+          dirLower.some((seg) => seg === needle) ||
+          ownerLower === needle ||
+          ownerLower.startsWith(`${needle}/`)
+        );
+      });
+    };
+    const srcWalk = findFilesFilteredDetailed(
+      srcDir,
+      FRONTEND_CODE_EXTS,
+      FRONTEND_SKIP_DIRS,
+      frontendRoot,
+      dirCache,
+      isExcludedFrontendDir
+    );
     if (srcWalk.truncatedDir) {
       violations.push(createIncompleteAuditViolation("Frontend", srcWalk.truncatedDir, vid()));
     }
@@ -4643,7 +4929,25 @@ export function scanFrontendTailwindContrast(
 
   const modulesDirNorm = resolve(srcDir, "modules").replace(/\\/g, "/");
   const skipDirs = new Set([...FRONTEND_SKIP_DIRS, "__tests__"]);
-  const twWalk = findFilesFilteredDetailed(srcDir, [".ts", ".tsx"], skipDirs, frontendRoot);
+  const isExcludedTailwindDir = (dirPath: string, entryName: string): boolean => {
+    const normDir = resolve(dirPath).replace(/\\/g, "/");
+    if (!includeModuleSrc && entryName === "src" && normDir.startsWith(`${modulesDirNorm}/`)) {
+      return true;
+    }
+    if (!opts?.exclude?.length) return false;
+    const relDir = relative(srcDir, dirPath).replace(/\\/g, "/");
+    if (!relDir || relDir.startsWith("..")) return false;
+    const topSegment = relDir.split("/").filter(Boolean)[0] || "";
+    return opts.exclude.some((e) => topSegment.toLowerCase().includes(e.toLowerCase()));
+  };
+  const twWalk = findFilesFilteredDetailed(
+    srcDir,
+    [".ts", ".tsx"],
+    skipDirs,
+    frontendRoot,
+    undefined,
+    isExcludedTailwindDir
+  );
   if (twWalk.truncatedDir) {
     violations.push(createIncompleteAuditViolation("Frontend", twWalk.truncatedDir, vid()));
   }

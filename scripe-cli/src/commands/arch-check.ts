@@ -391,6 +391,14 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         rulesFilter.includes("FE-032") ||
         rulesFilter.includes("FE-017") ||
         rulesFilter.includes("FE-022");
+      const FRONTEND_FEATURE_SCAN_RULES = new Set([
+        "FE-001", "FE-002", "FE-003", "FE-004", "FE-005", "FE-006", "FE-007", "FE-008",
+        "FE-009", "FE-010", "FE-011", "FE-012", "FE-013", "FE-015", "FE-016", "FE-017",
+        "FE-018", "FE-019", "FE-020", "FE-021", "FE-022", "FE-023", "FE-024", "FE-025",
+        "FE-026", "FE-027", "FE-030", "FE-031", "FE-032", "FE-033", "FE-034", "FE-037",
+      ]);
+      const needsFeatureScan =
+        !rulesFilter || rulesFilter.some((r) => FRONTEND_FEATURE_SCAN_RULES.has(r));
       const frontendContext: FrontendScanContext = {
         routeOwnershipMap: needRouteOwnership
           ? buildFrontendRouteOwnershipMap(
@@ -401,6 +409,9 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
             )
           : new Map(),
         skipRouteOwnership: Boolean(rulesFilter && !rulesFilter.includes("FE-032")),
+        skipPageRoutes: Boolean(
+          rulesFilter && !rulesFilter.includes("FE-017") && !rulesFilter.includes("FE-022")
+        ),
         dirCache: feDirCache,
       };
       const feExtra: Violation[] = [];
@@ -414,7 +425,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         config.paths.frontend.root
       );
       const tsconfigPath = join(config.paths.frontend.root, "tsconfig.json");
-      for (const mod of frontendModules) {
+      for (const mod of needsFeatureScan ? frontendModules : []) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => mod.module.toLowerCase().includes(e.toLowerCase()))) continue;
         const featureHasChanges = (feat: (typeof mod.features)[number]) => {
@@ -477,16 +488,18 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         });
       }
 
-      const feNaming = filterTargetList(
-        scanFrontendNamingGovernance(config.paths.frontend.root, {
-          includeModuleSrc: true,
-          modules: opts.module,
-          exclude: opts.exclude,
-        }),
-        "frontend"
-      );
-      pushDeduped(feExtra, feNaming);
-      if (depth !== "quick") {
+      if (!rulesFilter || rulesFilter.includes("FE-034")) {
+        const feNaming = filterTargetList(
+          scanFrontendNamingGovernance(config.paths.frontend.root, {
+            includeModuleSrc: true,
+            modules: opts.module,
+            exclude: opts.exclude,
+          }),
+          "frontend"
+        );
+        pushDeduped(feExtra, feNaming);
+      }
+      if (depth !== "quick" && (!rulesFilter || rulesFilter.includes("FE-037"))) {
         const feTailwind = filterTargetList(
           scanFrontendTailwindContrast(config.paths.frontend.root, {
             includeModuleSrc: false,
@@ -565,16 +578,18 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         });
       }
 
-      const beNaming = filterTargetList(
-        scanBackendNamingGovernance(config.paths.backend.root, {
-          includeModules: false,
-          modules: opts.module,
-          exclude: opts.exclude,
-        }),
-        "backend"
-      );
       const beExtra: Violation[] = [];
-      pushDeduped(beExtra, beNaming);
+      if (!rulesFilter || rulesFilter.includes("BE-036")) {
+        const beNaming = filterTargetList(
+          scanBackendNamingGovernance(config.paths.backend.root, {
+            includeModules: false,
+            modules: opts.module,
+            exclude: opts.exclude,
+          }),
+          "backend"
+        );
+        pushDeduped(beExtra, beNaming);
+      }
       const coreInfraDir = join(config.paths.backend.coreDir, "Core.Infrastructure");
       const includeCore =
         (!opts.module?.length || opts.module.some(m => m.toLowerCase() === "core")) &&
