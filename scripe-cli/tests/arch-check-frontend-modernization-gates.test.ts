@@ -2213,6 +2213,21 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         "src/app/(workspace-nested-unused)/loading.tsx",
         "export default function NestedUnusedLoading() {\n  function UnusedInner() {\n    return <output aria-live=\"polite\">Hidden</output>;\n  }\n  const unreferencedStatus = <output aria-live=\"polite\">Unused</output>;\n  return <div>Loading</div>;\n}\n"
       );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-jsx-semicolon)/loading.tsx",
+        "export default () => <div>\n  Loading; <output aria-live=\"polite\">Loading</output>\n</div>\n"
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-asi-no-semi)/loading.tsx",
+        "function RealLoading() { return <output aria-live=\"polite\">Loading</output>; }\nexport default RealLoading\nexport function SecondaryBadge() { return <span />; }\n"
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-jsx-text-nonbinding)/loading.tsx",
+        "export default function JsxTextNonbindingLoading() {\n  const status = <output aria-live=\"polite\">Unused</output>;\n  return <div data-status=\"status\">status</div>;\n}\n"
+      );
       const fe046MixedGate = runFrontendArchSecurityGate(fe046MixedRoot, ["FE-046"]);
       const fe046WarnFiles = fe046MixedGate.violations.map((v) => v.file?.replace(/\\/g, "/"));
       expect(fe046WarnFiles).toContain(
@@ -2229,6 +2244,9 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       );
       expect(fe046WarnFiles).toContain(
         join(fe046MixedRoot, "src/app/(workspace-nested-unused)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).toContain(
+        join(fe046MixedRoot, "src/app/(workspace-jsx-text-nonbinding)/loading.tsx").replace(/\\/g, "/")
       );
       expect(fe046WarnFiles).not.toContain(
         join(fe046MixedRoot, "src/app/(workspace-sales)/loading.tsx").replace(/\\/g, "/")
@@ -2250,6 +2268,12 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       );
       expect(fe046WarnFiles).not.toContain(
         join(fe046MixedRoot, "src/app/(workspace-nested-helper)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).not.toContain(
+        join(fe046MixedRoot, "src/app/(workspace-jsx-semicolon)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).not.toContain(
+        join(fe046MixedRoot, "src/app/(workspace-asi-no-semi)/loading.tsx").replace(/\\/g, "/")
       );
 
       // Ancestor directory symlink cycle must not loop or fail in walkPages / naming scans while non-cyclic in-root links remain covered
@@ -2560,12 +2584,18 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       }
       throw err;
     }
+    writeProjectFile(
+      dualAliasRoot,
+      "src/app/leads-comma-dyn/page.tsx",
+      `import dynamic from "next/dynamic";\nconst LazyLeads = dynamic(() => import("@modules/crm/leads/src/presentation/views/LeadsView",));\nexport default function CommaDynLeads() { return <LazyLeads />; }\n`
+    );
     const dualDiag: { truncatedDir?: string } = {};
     const dualOwnership = buildFrontendRouteOwnershipMap(dualAliasRoot, undefined, dualDiag);
     expect(dualDiag.truncatedDir).toBeUndefined();
     expect(dualOwnership.get("crm/leads::leads")?.map((r) => r.route).sort()).toEqual([
       "/leads-alias-a",
       "/leads-alias-b",
+      "/leads-comma-dyn",
     ]);
   });
 
@@ -2634,6 +2664,13 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       };
       process.chdir(dagRepo);
 
+      // Quick depth skips route ownership traversal even when FE-032 is selected
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "frontend", depth: "quick", rules: ["FE-032"], json: true });
+      const feQuickReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number } };
+      expect(feQuickReport.bySeverity.critical).toBe(0);
+
       // Selecting FE-035 must NOT fail with ARCH-INCOMPLETE from unrequested FE-034 naming traversal
       outChunks.length = 0;
       process.exitCode = 0;
@@ -2648,12 +2685,130 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       const fe034ExclReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number } };
       expect(fe034ExclReport.bySeverity.critical).toBe(0);
 
+      // Selecting FE-032 standalone skips FE-034 naming traversal even when a symlink DAG lives under modules/
+      const modDagFeRoot = createTempWorkspace("scripe-mod-symlink-dag-");
+      writeProjectFile(modDagFeRoot, "src/modules/crm/leads/src/domain/entities/Lead.ts", `export interface Lead {}\n`);
+      writeProjectFile(modDagFeRoot, "src/modules/crm/leads/src/dag/node-0/leaf.ts", `export {};\n`);
+      for (let lvl = 1; lvl <= 13; lvl++) {
+        writeProjectFile(modDagFeRoot, `src/modules/crm/leads/src/dag/node-${lvl}/.keep`, "");
+      }
+      const modDagDirType = process.platform === "win32" ? "junction" : "dir";
+      for (let lvl = 0; lvl < 13; lvl++) {
+        const tgt = join(modDagFeRoot, `src/modules/crm/leads/src/dag/node-${lvl + 1}`);
+        symlinkSync(tgt, join(modDagFeRoot, `src/modules/crm/leads/src/dag/node-${lvl}/a`), modDagDirType);
+        symlinkSync(tgt, join(modDagFeRoot, `src/modules/crm/leads/src/dag/node-${lvl}/b`), modDagDirType);
+      }
+      const fe032OnlyModDag = runFrontendArchSecurityGate(modDagFeRoot, ["FE-032"]);
+      expect(fe032OnlyModDag.violations.some((v) => v.rule.startsWith("ARCH-INCOMPLETE:"))).toBe(false);
+      const fe034OnModDag = runFrontendArchSecurityGate(modDagFeRoot, ["FE-034"]);
+      expect(fe034OnModDag.violations.some((v) => v.rule.startsWith("ARCH-INCOMPLETE:"))).toBe(true);
+
       // Selecting BE-036 while excluding `Archive` skips `src/Archive` pre-traversal and completes cleanly
       outChunks.length = 0;
       process.exitCode = 0;
       await archCheckCommand({ target: "backend", exclude: ["Archive"], rules: ["BE-036"], json: true });
-      const be036ExclReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number } };
-      expect(be036ExclReport.bySeverity.critical).toBe(0);
+      const be036CleanExclReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number } };
+      expect(be036CleanExclReport.bySeverity.critical).toBe(0);
+
+      // Selecting BE-036 excludes matching owning topArea/module while preserving nested subdirs with the same name
+      writeProjectFile(dagRepo, "SCRIPE-Backend/src/Orders/Orders.Domain/Archive/Wave1Bad.cs", `namespace Orders.Domain; public class NestedArchiveOk {}\n`);
+      writeProjectFile(dagRepo, "SCRIPE-Backend/src/Modules/Inventory/Inventory.Domain/Wave1Bad.cs", `namespace Inventory.Domain; public class ExcludedInventoryOk {}\n`);
+      writeProjectFile(dagRepo, "SCRIPE-Backend/src/Modules/Orders/Orders.Domain/Inventory/Wave1Bad.cs", `namespace Orders.Domain; public class NestedInventoryOk {}\n`);
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "backend", exclude: ["Archive", "Inventory"], rules: ["BE-036"], json: true });
+      const be036ExclReport = JSON.parse(outChunks.join("\n")) as {
+        bySeverity: { critical: number };
+        violations: Array<{ rule: string; file?: string }>;
+      };
+      expect(be036ExclReport.violations.some((v) => v.rule.startsWith("ARCH-INCOMPLETE:"))).toBe(false);
+      expect(be036ExclReport.bySeverity.critical).toBe(2);
+      const be036Files = be036ExclReport.violations.map((v) => v.file?.replace(/\\/g, "/") ?? "");
+      expect(be036Files.some((f) => f.endsWith("src/Orders/Orders.Domain/Archive/Wave1Bad.cs"))).toBe(true);
+      expect(be036Files.some((f) => f.endsWith("src/Modules/Orders/Orders.Domain/Inventory/Wave1Bad.cs"))).toBe(true);
+      expect(be036Files.some((f) => f.includes("src/Modules/Inventory/"))).toBe(false);
+
+      // Partial module-name exclude (`Inv`) matches archCheckCommand module loop without touching nested subdirs
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "backend", exclude: ["Archive", "Inv"], rules: ["BE-036"], json: true });
+      const be036PartialExcl = JSON.parse(outChunks.join("\n")) as {
+        bySeverity: { critical: number };
+        violations: Array<{ rule: string; file?: string }>;
+      };
+      expect(be036PartialExcl.violations.some((v) => v.rule.startsWith("ARCH-INCOMPLETE:"))).toBe(false);
+      expect(be036PartialExcl.bySeverity.critical).toBe(2);
+
+      // Partial FE module-name exclude (`cr`) skips `src/modules/crm/leads` DAG while keeping `sales/Wave1CrmBridge.ts`
+      const fePartialRepo = createTempWorkspace("scripe-fe-partial-excl-");
+      writeProjectFile(
+        fePartialRepo,
+        "scripe.config.json",
+        JSON.stringify({
+          backend: { root: "./SCRIPE-Backend", solutionFile: "SCRIPE.slnx", modulesDir: "src/Modules", hostDir: "src/Host", coreDir: "src/Core" },
+          frontend: { root: "./SCRIPE-Frontend", modulesDir: "src/modules", appDir: "src/app", coreDir: "src/core", localesDir: "src/core/locales" },
+          defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+        })
+      );
+      writeProjectFile(fePartialRepo, "SCRIPE-Frontend/src/modules/crm/leads/src/domain/entities/Wave1CrmLead.ts", `export interface Wave1CrmLead {}\n`);
+      writeProjectFile(fePartialRepo, "SCRIPE-Frontend/src/modules/sales/src/domain/entities/Wave1CrmBridge.ts", `export interface Wave1CrmBridge {}\n`);
+      writeProjectFile(fePartialRepo, "SCRIPE-Frontend/src/modules/crm/leads/src/dag/node-0/leaf.ts", `export {};\n`);
+      for (let lvl = 1; lvl <= 13; lvl++) {
+        writeProjectFile(fePartialRepo, `SCRIPE-Frontend/src/modules/crm/leads/src/dag/node-${lvl}/.keep`, "");
+      }
+      for (let lvl = 0; lvl < 13; lvl++) {
+        const tgt = join(fePartialRepo, `SCRIPE-Frontend/src/modules/crm/leads/src/dag/node-${lvl + 1}`);
+        symlinkSync(tgt, join(fePartialRepo, `SCRIPE-Frontend/src/modules/crm/leads/src/dag/node-${lvl}/a`), modDagDirType);
+        symlinkSync(tgt, join(fePartialRepo, `SCRIPE-Frontend/src/modules/crm/leads/src/dag/node-${lvl}/b`), modDagDirType);
+      }
+      process.chdir(fePartialRepo);
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "frontend", exclude: ["cr"], rules: ["FE-034"], json: true });
+      const fePartialReport = JSON.parse(outChunks.join("\n")) as {
+        bySeverity: { critical: number };
+        violations: Array<{ rule: string; file?: string }>;
+      };
+      expect(fePartialReport.violations.some((v) => v.rule.startsWith("ARCH-INCOMPLETE:"))).toBe(false);
+      expect(fePartialReport.violations.map((v) => v.file?.replace(/\\/g, "/"))).toEqual([
+        join(fePartialRepo, "SCRIPE-Frontend/src/modules/sales/src/domain/entities/Wave1CrmBridge.ts").replace(/\\/g, "/"),
+      ]);
+
+      // Backend check gate and arch-check allocate independent per-module traversal budgets (>8,000 combined, <8,000 per module)
+      const splitBeRepo = createTempWorkspace("scripe-be-permod-budget-");
+      writeProjectFile(
+        splitBeRepo,
+        "scripe.config.json",
+        JSON.stringify({
+          backend: { root: "./SCRIPE-Backend", solutionFile: "SCRIPE.slnx", modulesDir: "src/Modules", hostDir: "src/Host", coreDir: "src/Core" },
+          frontend: { root: "./SCRIPE-Frontend", modulesDir: "src/modules", appDir: "src/app", coreDir: "src/core", localesDir: "src/core/locales" },
+          defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+        })
+      );
+      for (const m of ["ModA", "ModB", "ModC", "ModD", "ModE"]) {
+        writeProjectFile(splitBeRepo, `SCRIPE-Backend/src/Modules/${m}/${m}.Domain/${m}.Domain.csproj`, `<Project Sdk="Microsoft.NET.Sdk" />`);
+        writeProjectFile(splitBeRepo, `SCRIPE-Backend/src/Modules/${m}/${m}.Application/${m}.Application.csproj`, `<Project Sdk="Microsoft.NET.Sdk" />`);
+        writeProjectFile(splitBeRepo, `SCRIPE-Backend/src/Modules/${m}/${m}.Infrastructure/${m}.Infrastructure.csproj`, `<Project Sdk="Microsoft.NET.Sdk" />`);
+        writeProjectFile(splitBeRepo, `SCRIPE-Backend/src/Modules/${m}/dag/node-0/leaf.cs`, `namespace ${m}; public class Ok {}\n`);
+        for (let lvl = 1; lvl <= 9; lvl++) {
+          writeProjectFile(splitBeRepo, `SCRIPE-Backend/src/Modules/${m}/dag/node-${lvl}/.keep`, "");
+        }
+        for (let lvl = 0; lvl < 9; lvl++) {
+          const tgt = join(splitBeRepo, `SCRIPE-Backend/src/Modules/${m}/dag/node-${lvl + 1}`);
+          symlinkSync(tgt, join(splitBeRepo, `SCRIPE-Backend/src/Modules/${m}/dag/node-${lvl}/a`), modDagDirType);
+          symlinkSync(tgt, join(splitBeRepo, `SCRIPE-Backend/src/Modules/${m}/dag/node-${lvl}/b`), modDagDirType);
+        }
+      }
+      const splitCheckGate = runBackendArchSecurityGate(join(splitBeRepo, "SCRIPE-Backend"), ["BE-036"]);
+      expect(splitCheckGate.ok).toBe(true);
+      expect(splitCheckGate.violations).toHaveLength(0);
+      process.chdir(splitBeRepo);
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "backend", rules: ["BE-036"], json: true });
+      const splitArchReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number }; violations: Array<{ rule: string }> };
+      expect(splitArchReport.bySeverity.critical).toBe(0);
+      expect(splitArchReport.violations).toHaveLength(0);
     } finally {
       console.log = origLog;
       console.error = origErr;
