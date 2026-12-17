@@ -24,6 +24,7 @@ import {
 } from "../src/commands/arch-check-scanner.js";
 import {
   CHECK_FRONTEND_ARCH_RULES,
+  runBackendArchSecurityGate,
   runFrontendArchSecurityGate,
 } from "../src/commands/check.js";
 import { resolveChangedFiles } from "../src/utils/git-changed-files.js";
@@ -2182,6 +2183,36 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         "src/app/(workspace-tpl-dyn)/loading.tsx",
         "export default function TemplateDynLoading({ roleName }: { roleName: string }) {\n  return <div role={`sta${roleName}`}>Loading</div>;\n}\n"
       );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-arrow-asi)/loading.tsx",
+        "export default () => <div />\nconst UnusedArrowHelper = () => <output aria-live=\"polite\">Hidden</output>;\n"
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-as-default)/loading.tsx",
+        "function RealLoading() {\n  return <output aria-live=\"polite\">Loading</output>;\n}\nexport function SecondaryBadge() {\n  return <span>Badge</span>;\n}\nexport { RealLoading as default };\n"
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-local-var)/loading.tsx",
+        "export default function LocalBindingLoading() {\n  const status = <output aria-live=\"polite\">Loading</output>;\n  return <div>{status}</div>;\n}\n"
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-fragment-root)/loading.tsx",
+        "export default function FragmentLoading() {\n  return (<><span aria-hidden=\"true\" /><output aria-live=\"polite\">Loading</output></>);\n}\n"
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-nested-helper)/loading.tsx",
+        "export default function NestedHelperLoading() {\n  function InnerStatus() {\n    return <output aria-live=\"polite\">Loading</output>;\n  }\n  return <InnerStatus />;\n}\n"
+      );
+      writeProjectFile(
+        fe046MixedRoot,
+        "src/app/(workspace-nested-unused)/loading.tsx",
+        "export default function NestedUnusedLoading() {\n  function UnusedInner() {\n    return <output aria-live=\"polite\">Hidden</output>;\n  }\n  const unreferencedStatus = <output aria-live=\"polite\">Unused</output>;\n  return <div>Loading</div>;\n}\n"
+      );
       const fe046MixedGate = runFrontendArchSecurityGate(fe046MixedRoot, ["FE-046"]);
       const fe046WarnFiles = fe046MixedGate.violations.map((v) => v.file?.replace(/\\/g, "/"));
       expect(fe046WarnFiles).toContain(
@@ -2193,6 +2224,12 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       expect(fe046WarnFiles).toContain(
         join(fe046MixedRoot, "src/app/(workspace-tpl-dyn)/loading.tsx").replace(/\\/g, "/")
       );
+      expect(fe046WarnFiles).toContain(
+        join(fe046MixedRoot, "src/app/(workspace-arrow-asi)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).toContain(
+        join(fe046MixedRoot, "src/app/(workspace-nested-unused)/loading.tsx").replace(/\\/g, "/")
+      );
       expect(fe046WarnFiles).not.toContain(
         join(fe046MixedRoot, "src/app/(workspace-sales)/loading.tsx").replace(/\\/g, "/")
       );
@@ -2201,6 +2238,18 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       );
       expect(fe046WarnFiles).not.toContain(
         join(fe046MixedRoot, "src/app/(workspace-tpl-static)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).not.toContain(
+        join(fe046MixedRoot, "src/app/(workspace-as-default)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).not.toContain(
+        join(fe046MixedRoot, "src/app/(workspace-local-var)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).not.toContain(
+        join(fe046MixedRoot, "src/app/(workspace-fragment-root)/loading.tsx").replace(/\\/g, "/")
+      );
+      expect(fe046WarnFiles).not.toContain(
+        join(fe046MixedRoot, "src/app/(workspace-nested-helper)/loading.tsx").replace(/\\/g, "/")
       );
 
       // Ancestor directory symlink cycle must not loop or fail in walkPages / naming scans while non-cyclic in-root links remain covered
@@ -2333,7 +2382,7 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       expect(relRules).toContain("FE-017");
       expect(relRules).toContain("FE-022");
 
-      // Standalone FE-017 / FE-022 / FE-032 execution in runFrontendArchSecurityGate
+      // Standalone FE-017 / FE-022 / FE-032 execution in runFrontendArchSecurityGate + string-literal relative non-import guard
       const standalonePageRoot = createTempWorkspace("scripe-standalone-page-");
       writeProjectFile(standalonePageRoot, "src/modules/crm/leads/src/domain/entities/Lead.ts", `export interface Lead {}\n`);
       writeProjectFile(
@@ -2341,17 +2390,35 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         "src/app/leads/page.tsx",
         `import { LeadsView } from "../../modules/crm/leads/src/presentation/views/LeadsView";\nimport { LeadRepo } from "../../modules/crm/leads/src/data/repositories/LeadRepo";\nexport default function LeadsPage() { return LeadRepo ? <LeadsView /> : null; }\n`
       );
+      writeProjectFile(
+        standalonePageRoot,
+        "src/app/docs-example/page.tsx",
+        `export default function DocsExamplePage() {\n  const snippet = 'from "../../modules/crm/leads/src/domain/entities/Lead"';\n  return <pre>{snippet}</pre>;\n}\n`
+      );
+      const ownershipWithoutDocs = buildFrontendRouteOwnershipMap(standalonePageRoot);
+      const leadOwnedPaths = (ownershipWithoutDocs.get("crm/leads::leads") ?? []).flatMap((e) => e.pagePaths);
+      expect(leadOwnedPaths.some((p) => p.replace(/\\/g, "/").endsWith("/docs-example/page.tsx"))).toBe(false);
+
       const fe017Only = runFrontendArchSecurityGate(standalonePageRoot, ["FE-017"]);
       expect(fe017Only.ok).toBe(false);
       expect(fe017Only.violations.map((v) => v.rule.split(":")[0])).toEqual(["FE-017"]);
       const fe022Only = runFrontendArchSecurityGate(standalonePageRoot, ["FE-022"]);
       expect(fe022Only.warningCount).toBe(1);
       expect(fe022Only.violations.map((v) => v.rule.split(":")[0])).toEqual(["FE-022"]);
-      const fe032Only = runFrontendArchSecurityGate(standalonePageRoot, ["FE-032"]);
-      expect(fe032Only.ok).toBe(true);
-      expect(fe032Only.violations).toHaveLength(0);
+      const fe032ControlOnly = runFrontendArchSecurityGate(standalonePageRoot, ["FE-032"]);
+      expect(fe032ControlOnly.ok).toBe(true);
+      expect(fe032ControlOnly.violations).toHaveLength(0);
 
-      // Alias-owned FE-017/FE-022 carries tsconfig.json contributingFiles while folder-matched preserves page-only attribution
+      writeProjectFile(
+        standalonePageRoot,
+        "src/app/accounts/page.tsx",
+        `import { LeadsView } from "../../modules/crm/leads/src/presentation/views/LeadsView";\nexport default function AccountsPage() { return <LeadsView />; }\n`
+      );
+      const fe032MultiRoute = runFrontendArchSecurityGate(standalonePageRoot, ["FE-032"]);
+      expect(fe032MultiRoute.warningCount).toBe(1);
+      expect(fe032MultiRoute.violations.map((v) => v.rule.split(":")[0])).toEqual(["FE-032"]);
+
+      // Alias-owned FE-017/FE-022 tracks aliasPagePaths per page (not per normalized route) while folder-matched preserves page-only attribution
       const aliasRepo = createTempWorkspace("scripe-tsconfig-alias-");
       execSync("git init -b development", { cwd: aliasRepo, stdio: "ignore" });
       execSync('git config user.email "test@example.com"', { cwd: aliasRepo, stdio: "ignore" });
@@ -2381,6 +2448,17 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         "SCRIPE-Frontend/src/app/pipeline/page.tsx",
         `import { LeadsView } from "@modules/crm/leads/src/presentation/views/LeadsView";\nimport { LeadRepo } from "@modules/crm/leads/src/data/repositories/LeadRepo";\nexport default function PipelinePage() { return LeadRepo ? <LeadsView /> : null; }\n`
       );
+      // Same normalized route /dashboard: dashboard/page.tsx uses relative import, dashboard/create/page.tsx uses @modules/* alias
+      writeProjectFile(
+        aliasRepo,
+        "SCRIPE-Frontend/src/app/dashboard/page.tsx",
+        `import { LeadRepo } from "../../modules/crm/leads/src/data/repositories/LeadRepo";\nexport default function DashPage() { return LeadRepo ? null : null; }\n`
+      );
+      writeProjectFile(
+        aliasRepo,
+        "SCRIPE-Frontend/src/app/dashboard/create/page.tsx",
+        `import { LeadsView } from "@modules/crm/leads/src/presentation/views/LeadsView";\nexport default function DashCreatePage() { return <LeadsView />; }\n`
+      );
       execSync("git add . && git commit -m base", { cwd: aliasRepo, stdio: "ignore" });
       writeProjectFile(
         aliasRepo,
@@ -2397,6 +2475,11 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
       const pipelineHits = aliasReport.violations.filter((v) => v.file?.replace(/\\/g, "/").endsWith("/pipeline/page.tsx"));
       expect(pipelineHits.map((v) => v.rule.split(":")[0])).toEqual(["FE-017", "FE-022"]);
       expect(pipelineHits.every((v) => v.contributingFiles?.includes(aliasTsconfig))).toBe(true);
+      const dashRelHit = aliasReport.violations.some((v) => v.file?.replace(/\\/g, "/").endsWith("/dashboard/page.tsx"));
+      expect(dashRelHit).toBe(false);
+      const dashCreateHits = aliasReport.violations.filter((v) => v.file?.replace(/\\/g, "/").endsWith("/dashboard/create/page.tsx"));
+      expect(dashCreateHits.map((v) => v.rule.split(":")[0])).toEqual(["FE-022"]);
+      expect(dashCreateHits.every((v) => v.contributingFiles?.includes(aliasTsconfig))).toBe(true);
       const leadsFullHits = runFrontendArchSecurityGate(join(aliasRepo, "SCRIPE-Frontend"), ["FE-017"]).violations.filter((v) =>
         v.file?.replace(/\\/g, "/").endsWith("/leads/page.tsx")
       );
@@ -2447,64 +2530,130 @@ describe("BE-051 AspNetCore Boundary & Scoped CLI Gates", () => {
         join(exclBeRepo, "SCRIPE-Backend/src/Modules/Alpha").replace(/\\/g, "/"),
         join(exclBeRepo, "SCRIPE-Backend/src/Modules/Beta").replace(/\\/g, "/"),
       ]);
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
+      process.chdir(origCwd);
+      process.exitCode = origExitCode;
+    }
+  });
 
-      // In-root symlink directory diamond DAG bounds logical expansion and emits incomplete-audit critical violation,
-      // while bounded non-cyclic alias symlinks preserve distinct route attributions
-      const dualAliasRoot = createTempWorkspace("scripe-dual-alias-");
-      writeProjectFile(dualAliasRoot, "src/modules/crm/leads/src/domain/entities/Lead.ts", `export interface Lead {}\n`);
-      const sharedRouteDir = join(dualAliasRoot, "src/shared-routes/crm-leads");
-      writeProjectFile(
-        dualAliasRoot,
-        "src/shared-routes/crm-leads/page.tsx",
-        `import { LeadsView } from "@modules/crm/leads/src/presentation/views/LeadsView";\nexport default function SharedLeads() { return <LeadsView />; }\n`
-      );
-      writeProjectFile(dualAliasRoot, "src/app/.keep", "");
-      let dualAliasCreated = false;
-      try {
-        const dirType = process.platform === "win32" ? "junction" : "dir";
-        symlinkSync(sharedRouteDir, join(dualAliasRoot, "src/app/leads-alias-a"), dirType);
-        symlinkSync(sharedRouteDir, join(dualAliasRoot, "src/app/leads-alias-b"), dirType);
-        dualAliasCreated = true;
-      } catch {
-        dualAliasCreated = false;
+  it("preserves distinct route attributions across bounded non-cyclic directory symlinks", ({ skip }) => {
+    const dualAliasRoot = createTempWorkspace("scripe-dual-alias-");
+    writeProjectFile(dualAliasRoot, "src/modules/crm/leads/src/domain/entities/Lead.ts", `export interface Lead {}\n`);
+    const sharedRouteDir = join(dualAliasRoot, "src/shared-routes/crm-leads");
+    writeProjectFile(
+      dualAliasRoot,
+      "src/shared-routes/crm-leads/page.tsx",
+      `import { LeadsView } from "@modules/crm/leads/src/presentation/views/LeadsView";\nexport default function SharedLeads() { return <LeadsView />; }\n`
+    );
+    writeProjectFile(dualAliasRoot, "src/app/.keep", "");
+    try {
+      const dirType = process.platform === "win32" ? "junction" : "dir";
+      symlinkSync(sharedRouteDir, join(dualAliasRoot, "src/app/leads-alias-a"), dirType);
+      symlinkSync(sharedRouteDir, join(dualAliasRoot, "src/app/leads-alias-b"), dirType);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "EPERM" || code === "EACCES" || code === "ENOSYS") {
+        skip();
+        return;
       }
-      if (dualAliasCreated) {
-        const dualDiag: { truncatedDir?: string } = {};
-        const dualOwnership = buildFrontendRouteOwnershipMap(dualAliasRoot, undefined, dualDiag);
-        expect(dualDiag.truncatedDir).toBeUndefined();
-        expect(dualOwnership.get("crm/leads::leads")?.map((r) => r.route).sort()).toEqual([
-          "/leads-alias-a",
-          "/leads-alias-b",
-        ]);
-      }
+      throw err;
+    }
+    const dualDiag: { truncatedDir?: string } = {};
+    const dualOwnership = buildFrontendRouteOwnershipMap(dualAliasRoot, undefined, dualDiag);
+    expect(dualDiag.truncatedDir).toBeUndefined();
+    expect(dualOwnership.get("crm/leads::leads")?.map((r) => r.route).sort()).toEqual([
+      "/leads-alias-a",
+      "/leads-alias-b",
+    ]);
+  });
 
-      const dagRoot = createTempWorkspace("scripe-symlink-dag-");
-      writeProjectFile(dagRoot, "src/modules/crm/leads/src/domain/entities/Lead.ts", `export interface Lead {}\n`);
-      writeProjectFile(dagRoot, "src/app/dag/node-0/leaf.ts", `export {};\n`);
-      for (let lvl = 1; lvl <= 13; lvl++) {
-        writeProjectFile(dagRoot, `src/app/dag/node-${lvl}/.keep`, "");
+  it("bounds symlink diamond DAG traversal, skips excluded/unrequested naming trees, and fails closed when selected traversal truncates", async ({ skip }) => {
+    const origCwd = process.cwd();
+    const origLog = console.log;
+    const origErr = console.error;
+    const origExitCode = process.exitCode;
+    const outChunks: string[] = [];
+    const dagRepo = createTempWorkspace("scripe-symlink-dag-");
+    writeProjectFile(
+      dagRepo,
+      "scripe.config.json",
+      JSON.stringify({
+        backend: { root: "./SCRIPE-Backend", solutionFile: "SCRIPE.slnx", modulesDir: "src/Modules", hostDir: "src/Host", coreDir: "src/Core" },
+        frontend: { root: "./SCRIPE-Frontend", modulesDir: "src/modules", appDir: "src/app", coreDir: "src/core", localesDir: "src/core/locales" },
+        defaults: { targetFramework: "net10.0", languages: ["en", "ar"] },
+      })
+    );
+    writeProjectFile(dagRepo, "SCRIPE-Frontend/src/modules/crm/leads/src/domain/entities/Lead.ts", `export interface Lead {}\n`);
+    writeProjectFile(dagRepo, "SCRIPE-Frontend/src/app/dag/node-0/leaf.ts", `export {};\n`);
+    writeProjectFile(dagRepo, "SCRIPE-Backend/src/Archive/node-0/leaf.cs", `namespace Archive; public class Ok {}\n`);
+    for (let lvl = 1; lvl <= 13; lvl++) {
+      writeProjectFile(dagRepo, `SCRIPE-Frontend/src/app/dag/node-${lvl}/.keep`, "");
+      writeProjectFile(dagRepo, `SCRIPE-Backend/src/Archive/node-${lvl}/.keep`, "");
+    }
+    try {
+      const dirType = process.platform === "win32" ? "junction" : "dir";
+      for (let lvl = 0; lvl < 13; lvl++) {
+        const feTarget = join(dagRepo, `SCRIPE-Frontend/src/app/dag/node-${lvl + 1}`);
+        symlinkSync(feTarget, join(dagRepo, `SCRIPE-Frontend/src/app/dag/node-${lvl}/a`), dirType);
+        symlinkSync(feTarget, join(dagRepo, `SCRIPE-Frontend/src/app/dag/node-${lvl}/b`), dirType);
+        const beTarget = join(dagRepo, `SCRIPE-Backend/src/Archive/node-${lvl + 1}`);
+        symlinkSync(beTarget, join(dagRepo, `SCRIPE-Backend/src/Archive/node-${lvl}/a`), dirType);
+        symlinkSync(beTarget, join(dagRepo, `SCRIPE-Backend/src/Archive/node-${lvl}/b`), dirType);
       }
-      let dagCreated = false;
-      try {
-        for (let lvl = 0; lvl < 13; lvl++) {
-          const targetDir = join(dagRoot, `src/app/dag/node-${lvl + 1}`);
-          const dirType = process.platform === "win32" ? "junction" : "dir";
-          symlinkSync(targetDir, join(dagRoot, `src/app/dag/node-${lvl}/a`), dirType);
-          symlinkSync(targetDir, join(dagRoot, `src/app/dag/node-${lvl}/b`), dirType);
-        }
-        dagCreated = true;
-      } catch {
-        dagCreated = false;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "EPERM" || code === "EACCES" || code === "ENOSYS") {
+        skip();
+        return;
       }
-      if (dagCreated) {
-        const dagOwnershipDiag: { truncatedDir?: string } = {};
-        buildFrontendRouteOwnershipMap(dagRoot, undefined, dagOwnershipDiag);
-        expect(dagOwnershipDiag.truncatedDir).toBeTruthy();
-        const dagGate = runFrontendArchSecurityGate(dagRoot, ["FE-034"]);
-        expect(dagGate.ok).toBe(false);
-        expect(dagGate.criticalCount).toBeGreaterThanOrEqual(1);
-        expect(dagGate.violations.some((v) => v.rule.startsWith("ARCH-INCOMPLETE:"))).toBe(true);
-      }
+      throw err;
+    }
+
+    const feRoot = join(dagRepo, "SCRIPE-Frontend");
+    const dagOwnershipDiag: { truncatedDir?: string } = {};
+    buildFrontendRouteOwnershipMap(feRoot, undefined, dagOwnershipDiag);
+    expect(dagOwnershipDiag.truncatedDir).toBeTruthy();
+    const dagGate = runFrontendArchSecurityGate(feRoot, ["FE-034"]);
+    expect(dagGate.ok).toBe(false);
+    expect(dagGate.criticalCount).toBeGreaterThanOrEqual(1);
+    expect(dagGate.violations.some((v) => v.rule.startsWith("ARCH-INCOMPLETE:"))).toBe(true);
+
+    const beDagGate = runBackendArchSecurityGate(join(dagRepo, "SCRIPE-Backend"), ["BE-036"]);
+    expect(beDagGate.ok).toBe(false);
+    expect(beDagGate.criticalCount).toBeGreaterThanOrEqual(1);
+    expect(beDagGate.violations.some((v) => v.rule.startsWith("ARCH-INCOMPLETE:"))).toBe(true);
+
+    try {
+      console.log = (...args: unknown[]) => {
+        outChunks.push(args.map((a) => String(a)).join(" "));
+      };
+      console.error = (...args: unknown[]) => {
+        outChunks.push(args.map((a) => String(a)).join(" "));
+      };
+      process.chdir(dagRepo);
+
+      // Selecting FE-035 must NOT fail with ARCH-INCOMPLETE from unrequested FE-034 naming traversal
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "frontend", rules: ["FE-035"], json: true });
+      const fe035OnlyReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number }; violations: Array<{ rule: string }> };
+      expect(fe035OnlyReport.bySeverity.critical).toBe(0);
+
+      // Selecting FE-034 while excluding `app` skips `src/app/dag` pre-traversal and avoids false ARCH-INCOMPLETE
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "frontend", exclude: ["app"], rules: ["FE-034"], json: true });
+      const fe034ExclReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number } };
+      expect(fe034ExclReport.bySeverity.critical).toBe(0);
+
+      // Selecting BE-036 while excluding `Archive` skips `src/Archive` pre-traversal and completes cleanly
+      outChunks.length = 0;
+      process.exitCode = 0;
+      await archCheckCommand({ target: "backend", exclude: ["Archive"], rules: ["BE-036"], json: true });
+      const be036ExclReport = JSON.parse(outChunks.join("\n")) as { bySeverity: { critical: number } };
+      expect(be036ExclReport.bySeverity.critical).toBe(0);
     } finally {
       console.log = origLog;
       console.error = origErr;
