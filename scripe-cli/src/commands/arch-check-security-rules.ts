@@ -2,7 +2,7 @@
  * SCRIPE Architecture Compliance -- Permanent Security & Privacy Gates
  *
  * Implements Section 8 regression-prevention rules across Backend (BE-007..BE-008, BE-040..BE-051)
- * and Frontend (FE-035..FE-036, FE-038..FE-047) so remediated vulnerability and modernization classes cannot regress.
+ * and Frontend (FE-035..FE-036, FE-038..FE-050) so remediated vulnerability and modernization classes cannot regress.
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
@@ -1384,7 +1384,7 @@ const SECRET_PUBLIC_ENV_RE =
   /\bNEXT_PUBLIC_[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|DATABASE_URL|WEBHOOK_SECRET|HMAC|CLIENT_SECRET|API_SECRET|JWT_SECRET|SMTP_PASS|AUTH_TOKEN)\b/;
 
 /**
- * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, postMessage, boundary, and modernization gates (`FE-035`..`FE-047`).
+ * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, postMessage, boundary, and modernization gates (`FE-035`..`FE-050`).
  */
 export function scanFrontendSecurityGates(
   frontendRoot: string,
@@ -1558,7 +1558,9 @@ export function scanFrontendSecurityGates(
   }
   if (
     !ruleSet ||
-    ["FE-042", "FE-043", "FE-044", "FE-045", "FE-046", "FE-047"].some((r) => ruleSet.has(r))
+    ["FE-042", "FE-043", "FE-044", "FE-045", "FE-046", "FE-047", "FE-048", "FE-049", "FE-050"].some(
+      (r) => ruleSet.has(r)
+    )
   ) {
     violations.push(...scanFrontendModernizationGates(frontendRoot, opts, nextId));
   }
@@ -5325,9 +5327,221 @@ function scanLocaleRegistryAndPermissionCollisions(
   return violations;
 }
 
+const FE050_LABEL_RE =
+  /(?:\b(?:open|view|show|switch|launch|edit)\s+(?:in|to|as)\s+(?:a\s+)?(?:side[\s_-]*sheet|split[\s_-]*view|full[\s_-]*page|expanded[\s_-]*row|slide[\s_-]*over|drawer|dialog|modal)\b|فتح\s+في\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع))/i;
+
+const FE050_ID_RE =
+  /(?:\b(?:id|key|actionId|value)\s*:\s*["'`](?:open|switch)[-_]?(?:in[-_]?)?(?:side[-_]?sheet|split[-_]?view|full[-_]?page|expanded[-_]?row|drawer|dialog|modal)["'`]|\bkind\s*:\s*["'`]presentation[-_]?mode["'`])/i;
+
+function scanGlobalsCssTailwindSourceScope(
+  frontendRoot: string,
+  srcDir: string,
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+  const globalsPath = join(srcDir, "app", "globals.css");
+  if (!existsSync(globalsPath) || !isPathWithinFrontendRoot(globalsPath, frontendRoot)) {
+    return violations;
+  }
+  const linkedTargets = expandInRootLinkedTargets([globalsPath], frontendRoot);
+  let raw: string;
+  try {
+    raw = readFileSync(globalsPath, "utf-8");
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    violations.push({
+      id: nextId("FE048"),
+      severity: "critical",
+      module: "Styling",
+      rule: "FE-048: Tailwind v4 Source Scope Guard",
+      message: `Unable to read in-root app/globals.css to verify Tailwind v4 source(...) scope (${detail}).`,
+      file: globalsPath,
+      contributingFiles: linkedTargets,
+      expected: '@import "tailwindcss" source("../");',
+      fix: 'Ensure src/app/globals.css is readable and scopes Tailwind v4 with source("../").',
+    });
+    return violations;
+  }
+
+  const rawLines = raw.split(/\r?\n/);
+  const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  const twImportRe = /@import\s+(['"])tailwindcss\1([^;]*);/gi;
+  const appDir = dirname(globalsPath);
+  let m: RegExpExecArray | null;
+  while ((m = twImportRe.exec(stripped)) !== null) {
+    const lineNum = stripped.slice(0, m.index).split("\n").length;
+    if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
+    const modifiers = m[2] ?? "";
+    const srcMatch = /\bsource\(\s*(['"])([^'"]+)\1\s*\)/.exec(modifiers);
+    if (!srcMatch) {
+      violations.push({
+        id: nextId("FE048"),
+        severity: "critical",
+        module: "Styling",
+        rule: "FE-048: Tailwind v4 Source Scope Guard",
+        message:
+          'Unscoped @import "tailwindcss"; in app/globals.css allows Tailwind v4 to scan repo-root markdown/docs into broken CSS utilities.',
+        file: globalsPath,
+        line: lineNum,
+        contributingFiles: linkedTargets,
+        actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+        expected: '@import "tailwindcss" source("../");',
+        fix: 'Add source("../") to @import "tailwindcss" so content scanning stays strictly inside src/.',
+      });
+      continue;
+    }
+
+    const declaredSource = srcMatch[2].trim();
+    const resolvedTarget = resolve(appDir, declaredSource);
+    const relToSrc = relative(srcDir, resolvedTarget);
+    if (relToSrc.startsWith("..") || isAbsolute(relToSrc)) {
+      violations.push({
+        id: nextId("FE048"),
+        severity: "critical",
+        module: "Styling",
+        rule: "FE-048: Tailwind v4 Source Scope Guard",
+        message: `Tailwind v4 source("${declaredSource}") in app/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
+        file: globalsPath,
+        line: lineNum,
+        contributingFiles: linkedTargets,
+        actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+        expected: '@import "tailwindcss" source("../"); (or a narrower path inside src/)',
+        fix: 'Restrict source("...") to "../" or a narrower subdirectory inside src/.',
+      });
+    }
+  }
+
+  return violations;
+}
+
+function scanZeroFullPageSpinners(
+  file: string,
+  rel: string,
+  moduleLabel: string,
+  raw: string,
+  stripped: string,
+  rawLines: string[],
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+  if (!file.endsWith(".tsx") || basename(file) === "loading-spinner.tsx") {
+    return violations;
+  }
+
+  const isRouteOrGuardTarget =
+    /(?:^|\/)(?:layout|loading|page)\.tsx$/.test(rel) ||
+    /(?:^|\/)[^/]*Guard[^/]*\.tsx$/.test(rel) ||
+    /(?:^|\/)guards\/[^/]+\.tsx$/.test(rel) ||
+    /(?:^|\/)presentation\/views\/[^/]*View\.tsx$/.test(rel) ||
+    rel === "core/crud/components/generic-crud-view.tsx";
+
+  if (raw.includes("LoadingSpinner")) {
+    const spinnerRe = /<LoadingSpinner\b/g;
+    let sm: RegExpExecArray | null;
+    while ((sm = spinnerRe.exec(stripped)) !== null) {
+      const tag = extractJsxOpeningTag(stripped, sm.index);
+      if (!tag) continue;
+      const isInline =
+        /(?:^|\s)inline(?:\s*=\s*\{\s*true\s*\}|(?!\s*=)(?=\s|\/?>))/.test(tag.tagText) ||
+        /(?:^|\s)size\s*=\s*(?:["']inline["']|\{\s*["']inline["']\s*\})/.test(tag.tagText);
+      const hasBlockingFullProp =
+        /(?:^|\s)(?:fullHeight|fullScreen|fullPage)(?:\s*=\s*\{\s*true\s*\}|(?!\s*=)(?=\s|\/?>))/.test(
+          tag.tagText
+        );
+      const hasLargeSize =
+        /(?:^|\s)size\s*=\s*(?:["'](?:lg|xl)["']|\{\s*["'](?:lg|xl)["']\s*\})/.test(tag.tagText);
+
+      if (!hasBlockingFullProp && (!isRouteOrGuardTarget || (isInline && !hasLargeSize))) {
+        continue;
+      }
+
+      const lineNum = stripped.slice(0, sm.index).split("\n").length;
+      if (hasScopedArchException(raw, "FE-049", lineNum, lineNum)) continue;
+      violations.push({
+        id: nextId("FE049"),
+        severity: "critical",
+        module: moduleLabel,
+        rule: "FE-049: Zero Full-Page Spinner Regression Guard",
+        message: `${rel} renders a blocking full-page/non-inline <LoadingSpinner> in a view, layout, page, or guard (UX-DEC-01 violation).`,
+        file,
+        line: lineNum,
+        actual: (rawLines[lineNum - 1] ?? tag.tagText).trim(),
+        expected: 'Shape-matched Skeleton wrapped in <LoadingRegion> or inline <LoadingSpinner size="inline" />',
+        fix: 'Replace blocking <LoadingSpinner> with a structural skeleton (UX-DEC-01 Candidate A), or use size="inline" strictly for inline control busy states.',
+      });
+    }
+  }
+
+  const legacyLoaderRe = /<(?:FullPageLoader|FullPageSpinner|FullScreenSpinner|PageSpinner)\b/g;
+  let lm: RegExpExecArray | null;
+  while ((lm = legacyLoaderRe.exec(stripped)) !== null) {
+    const lineNum = stripped.slice(0, lm.index).split("\n").length;
+    if (hasScopedArchException(raw, "FE-049", lineNum, lineNum)) continue;
+    violations.push({
+      id: nextId("FE049"),
+      severity: "critical",
+      module: moduleLabel,
+      rule: "FE-049: Zero Full-Page Spinner Regression Guard",
+      message: `${rel} renders legacy full-route blocking loader ${lm[0].slice(1)} (UX-DEC-01 violation).`,
+      file,
+      line: lineNum,
+      actual: (rawLines[lineNum - 1] ?? lm[0]).trim(),
+      expected: "Shape-matched Skeleton wrapped in <LoadingRegion>",
+      fix: "Replace legacy full-route blocking loader components with structural skeletons matching the destination layout.",
+    });
+  }
+
+  return violations;
+}
+
+function scanRecordActionPresentationModes(
+  file: string,
+  rel: string,
+  moduleLabel: string,
+  raw: string,
+  stripped: string,
+  rawLines: string[],
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+  if (
+    rel === "core/record-experience/record-presentation-preferences.ts" ||
+    rel === "core/record-experience/RecordDisplayPreferencesPanel.tsx" ||
+    rel.startsWith("core/locales/") ||
+    /\.stories\.tsx?$/.test(rel)
+  ) {
+    return violations;
+  }
+  if (!/(?:side|split|full|expanded|slide|drawer|dialog|modal|presentation|لوحة|منقسم|صفحة|موسع)/i.test(stripped)) {
+    return violations;
+  }
+
+  const strippedLines = stripped.split(/\r?\n/);
+  for (let i = 0; i < strippedLines.length; i++) {
+    const lineText = strippedLines[i];
+    if (!FE050_LABEL_RE.test(lineText) && !FE050_ID_RE.test(lineText)) continue;
+    const lineNum = i + 1;
+    if (hasScopedArchException(raw, "FE-050", lineNum, lineNum)) continue;
+    violations.push({
+      id: nextId("FE050"),
+      severity: "critical",
+      module: moduleLabel,
+      rule: "FE-050: Record Action Menu Presentation-Mode Prohibition",
+      message: `${rel} exposes a presentation-mode switching entry inside record/row action code (V07.1 S05 Amendment A violation).`,
+      file,
+      line: lineNum,
+      actual: (rawLines[i] ?? lineText).trim(),
+      expected: "Semantic View details / Edit / authorized domain actions only; presentation mode lives exclusively in Account Preferences.",
+      fix: "Remove presentation-mode switchers (Open in Side Sheet / Split View / Full Page) from record or row action menus and delegate surface selection to RecordExperienceHost preferences.",
+    });
+  }
+
+  return violations;
+}
+
 /**
  * Scans `SCRIPE-Frontend` for permanent UX, RTL/a11y, query-state, loading-boundary,
- * and governance modernization gates (`FE-042`–`FE-047`).
+ * and governance modernization gates (`FE-042`–`FE-050`).
  */
 export function scanFrontendModernizationGates(
   frontendRoot: string,
@@ -5348,12 +5562,26 @@ export function scanFrontendModernizationGates(
   const wantFe045 = !ruleSet || ruleSet.has("FE-045");
   const wantFe046 = !ruleSet || ruleSet.has("FE-046");
   const wantFe047 = !ruleSet || ruleSet.has("FE-047");
-  if (!wantFe042 && !wantFe043 && !wantFe044 && !wantFe045 && !wantFe046 && !wantFe047) {
+  const wantFe048 = !ruleSet || ruleSet.has("FE-048");
+  const wantFe049 = !ruleSet || ruleSet.has("FE-049");
+  const wantFe050 = !ruleSet || ruleSet.has("FE-050");
+  if (
+    !wantFe042 &&
+    !wantFe043 &&
+    !wantFe044 &&
+    !wantFe045 &&
+    !wantFe046 &&
+    !wantFe047 &&
+    !wantFe048 &&
+    !wantFe049 &&
+    !wantFe050
+  ) {
     return violations;
   }
 
   const skip = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git", "__tests__"]);
-  const needSrcFiles = wantFe042 || wantFe043 || wantFe044 || wantFe045 || wantFe046;
+  const needSrcFiles =
+    wantFe042 || wantFe043 || wantFe044 || wantFe045 || wantFe046 || wantFe049 || wantFe050;
   const srcFiles = needSrcFiles
     ? walkFiles(srcDir, [".ts", ".tsx"], skip).filter(
         (f) => !/\.(?:test|spec)\.tsx?$/.test(f) && !f.endsWith(".d.ts")
@@ -5363,8 +5591,11 @@ export function scanFrontendModernizationGates(
   if (wantFe042 && shouldIncludeFrontendFile("app/globals.css", opts)) {
     violations.push(...scanGlobalsCssStagger(frontendRoot, srcDir, nextId));
   }
+  if (wantFe048 && shouldIncludeFrontendFile("app/globals.css", opts)) {
+    violations.push(...scanGlobalsCssTailwindSourceScope(frontendRoot, srcDir, nextId));
+  }
 
-  if (wantFe042 || wantFe043 || wantFe044 || wantFe045) {
+  if (wantFe042 || wantFe043 || wantFe044 || wantFe045 || wantFe049 || wantFe050) {
     for (const file of srcFiles) {
       const rel = toNormalizedRelPath(srcDir, file);
       if (!shouldIncludeFrontendFile(rel, opts)) continue;
@@ -5388,6 +5619,12 @@ export function scanFrontendModernizationGates(
             violations.push(hit);
           }
         }
+      }
+      if (wantFe049) {
+        violations.push(...scanZeroFullPageSpinners(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
+      }
+      if (wantFe050) {
+        violations.push(...scanRecordActionPresentationModes(file, rel, moduleLabel, raw, stripped, rawLines, nextId));
       }
     }
   }
