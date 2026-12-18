@@ -16,7 +16,7 @@
 import chalk from "chalk";
 import { createHash } from "crypto";
 import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "fs";
-import { join, relative, resolve } from "path";
+import { basename, dirname, join, relative, resolve } from "path";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
 import { resolveChangedFiles } from "../utils/git-changed-files.js";
@@ -26,9 +26,12 @@ import { renderScorecard } from "../ui/engine/scorecard.js";
 import {
   type Violation,
   type ArchReport,
+  type CachedDirEntry,
   type FrontendScanContext,
+  type RouteOwnershipDiagnostics,
   buildFrontendRouteOwnershipMap,
   calculateScore,
+  createIncompleteAuditViolation,
   discoverFrontendModules, scanFrontendFeature, scanFrontendNamingGovernance, scanFrontendTailwindContrast,
   discoverBackendModules, resolveBackendModuleControllerDirs, scanBackendModule, scanBackendNamingGovernance, scanBackendMigrationAndConfigParity,
   scanMobileApp,
@@ -350,7 +353,9 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
     items: Violation[],
     targetKey: "frontend" | "backend" | "mobile"
   ): Violation[] => {
-    const list = rulesFilter ? items.filter(v => rulesFilter.includes(v.rule.split(":")[0])) : items;
+    const list = rulesFilter
+      ? items.filter(v => v.rule.startsWith("ARCH-INCOMPLETE:") || rulesFilter.includes(v.rule.split(":")[0]))
+      : items;
     if (!isChangedScoped) return list;
     return filterViolationsByChangedFiles(
       list,
@@ -378,19 +383,51 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
       (target === "all" || target === "frontend") &&
       (!isChangedScoped || (changedByTarget.frontend?.length ?? 0) > 0)
     ) {
+      const feOwnershipDiagnostics: RouteOwnershipDiagnostics = {};
+      const feDirCache = new Map<string, CachedDirEntry[]>();
       const frontendModules = discoverFrontendModules(config.paths.frontend.root);
       const needRouteOwnership =
-        !rulesFilter ||
-        rulesFilter.includes("FE-032") ||
-        rulesFilter.includes("FE-017") ||
-        rulesFilter.includes("FE-022");
+        depth !== "quick" &&
+        (!rulesFilter ||
+          rulesFilter.includes("FE-032") ||
+          rulesFilter.includes("FE-017") ||
+          rulesFilter.includes("FE-022"));
+      const FRONTEND_FEATURE_SCAN_RULES = new Set([
+        "FE-001", "FE-002", "FE-003", "FE-004", "FE-005", "FE-006", "FE-007", "FE-008",
+        "FE-009", "FE-010", "FE-011", "FE-012", "FE-013", "FE-015", "FE-016", "FE-017",
+        "FE-018", "FE-019", "FE-020", "FE-021", "FE-022", "FE-023", "FE-024", "FE-025",
+        "FE-026", "FE-027", "FE-030", "FE-031", "FE-032", "FE-033", "FE-034", "FE-037",
+      ]);
+      const needsFeatureScan =
+        !rulesFilter || rulesFilter.some((r) => FRONTEND_FEATURE_SCAN_RULES.has(r));
       const frontendContext: FrontendScanContext = {
         routeOwnershipMap: needRouteOwnership
-          ? buildFrontendRouteOwnershipMap(config.paths.frontend.root, frontendModules)
+          ? buildFrontendRouteOwnershipMap(
+              config.paths.frontend.root,
+              frontendModules,
+              feOwnershipDiagnostics,
+              feDirCache
+            )
           : new Map(),
-        skipRouteOwnership: Boolean(rulesFilter && !rulesFilter.includes("FE-032")),
+        skipRouteOwnership: depth === "quick" || Boolean(rulesFilter && !rulesFilter.includes("FE-032")),
+        skipPageRoutes:
+          depth === "quick" ||
+          Boolean(rulesFilter && !rulesFilter.includes("FE-017") && !rulesFilter.includes("FE-022")),
+        rules: rulesFilter ?? undefined,
+        dirCache: feDirCache,
       };
-      for (const mod of frontendModules) {
+      const feExtra: Violation[] = [];
+      if (feOwnershipDiagnostics.truncatedDir) {
+        pushDeduped(feExtra, [
+          createIncompleteAuditViolation("AppRoutes", feOwnershipDiagnostics.truncatedDir, "FE-INCOMPLETE-001"),
+        ]);
+      }
+      const normAppDir = normalizeComparisonPath(
+        join(config.paths.frontend.root, "src", "app"),
+        config.paths.frontend.root
+      );
+      const tsconfigPath = join(config.paths.frontend.root, "tsconfig.json");
+      for (const mod of needsFeatureScan ? frontendModules : []) {
         if (opts.module?.length  && !opts.module.some(m => mod.module.toLowerCase().includes(m.toLowerCase()))) continue;
         if (opts.exclude?.some(e => mod.module.toLowerCase().includes(e.toLowerCase()))) continue;
         const featureHasChanges = (feat: (typeof mod.features)[number]) => {
@@ -398,14 +435,26 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
             return true;
           }
           const ownedRoutes = frontendContext.routeOwnershipMap.get(`${mod.module}::${feat.name}`) ?? [];
-          const tsconfigPath = join(config.paths.frontend.root, "tsconfig.json");
-          return ownedRoutes.some(
-            (entry) =>
-              (entry.usesAlias && dirHasChangedFiles(tsconfigPath, changedByTarget.frontend, config.paths.frontend.root)) ||
-              entry.pagePaths.some((p) =>
-                dirHasChangedFiles(p, changedByTarget.frontend, config.paths.frontend.root)
-              )
-          );
+          if (
+            ownedRoutes.some(
+              (entry) =>
+                (entry.usesAlias && dirHasChangedFiles(tsconfigPath, changedByTarget.frontend, config.paths.frontend.root)) ||
+                entry.pagePaths.some((p) =>
+                  dirHasChangedFiles(p, changedByTarget.frontend, config.paths.frontend.root)
+                )
+            )
+          ) {
+            return true;
+          }
+          if (!needRouteOwnership) return false;
+          const nameLower = feat.name.toLowerCase();
+          const pluralLower = `${nameLower}s`;
+          return (changedByTarget.frontend ?? []).some((cf) => {
+            const normCf = normalizeComparisonPath(cf, config.paths.frontend.root);
+            if (!normCf.startsWith(`${normAppDir}/`) || !normCf.endsWith("/page.tsx")) return false;
+            const folderName = basename(dirname(normCf)).toLowerCase();
+            return folderName === nameLower || folderName === pluralLower;
+          });
         };
         if (isChangedScoped && !mod.features.some(featureHasChanges)) {
           continue;
@@ -441,17 +490,18 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         });
       }
 
-      const feNaming = filterTargetList(
-        scanFrontendNamingGovernance(config.paths.frontend.root, {
-          includeModuleSrc: true,
-          modules: opts.module,
-          exclude: opts.exclude,
-        }),
-        "frontend"
-      );
-      const feExtra: Violation[] = [];
-      pushDeduped(feExtra, feNaming);
-      if (depth !== "quick") {
+      if (!rulesFilter || rulesFilter.includes("FE-034")) {
+        const feNaming = filterTargetList(
+          scanFrontendNamingGovernance(config.paths.frontend.root, {
+            includeModuleSrc: true,
+            modules: opts.module,
+            exclude: opts.exclude,
+          }),
+          "frontend"
+        );
+        pushDeduped(feExtra, feNaming);
+      }
+      if (depth !== "quick" && (!rulesFilter || rulesFilter.includes("FE-037"))) {
         const feTailwind = filterTargetList(
           scanFrontendTailwindContrast(config.paths.frontend.root, {
             includeModuleSrc: false,
@@ -530,16 +580,18 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         });
       }
 
-      const beNaming = filterTargetList(
-        scanBackendNamingGovernance(config.paths.backend.root, {
-          includeModules: false,
-          modules: opts.module,
-          exclude: opts.exclude,
-        }),
-        "backend"
-      );
       const beExtra: Violation[] = [];
-      pushDeduped(beExtra, beNaming);
+      if (!rulesFilter || rulesFilter.includes("BE-036")) {
+        const beNaming = filterTargetList(
+          scanBackendNamingGovernance(config.paths.backend.root, {
+            includeModules: false,
+            modules: opts.module,
+            exclude: opts.exclude,
+          }),
+          "backend"
+        );
+        pushDeduped(beExtra, beNaming);
+      }
       const coreInfraDir = join(config.paths.backend.coreDir, "Core.Infrastructure");
       const includeCore =
         (!opts.module?.length || opts.module.some(m => m.toLowerCase() === "core")) &&
@@ -552,7 +604,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
         pushDeduped(beExtra, coreBe043);
       }
       if (depth !== "quick") {
-        let beSec = scanBackendSecurityGates(config.paths.backend.root);
+        let beSec = scanBackendSecurityGates(config.paths.backend.root, { exclude: opts.exclude });
         const matchesBackendFilter = (v: Violation, needles: string[]): boolean => {
           const paths = [
             ...(v.file ? [v.file] : []),

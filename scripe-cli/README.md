@@ -109,7 +109,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
 ## Shared Foundations & Undo Journal
 
 - **Shared Foundations Guide:** Read [docs/shared-foundations-generation.md](docs/shared-foundations-generation.md) before enabling opt-in or fail-closed capabilities (`--lookup-provider`, `--lookup-display-field`, `--lookup-search-fields`, `--idempotent`, `--from-blueprint`).
-- **Undo Journal (`src/utils/journal.ts`):** Supported scaffolding/mutating commands (`new-*`, `remove-*`, `evolve-*`, `add-bg-service`, `sync-api`, `rebrand`, and direct `scaffold`, excluding `locale add`, `scaffold full`, `db add-migration`, `gen-preview`, `undo`, and `--dry-run`) snapshot pre-mutation SHA-256 digests and backup blobs into `.scripe/undo/<id>/manifest.json` and `.scripe/undo/<id>/blobs/`.
+- **Undo Journal (`src/utils/journal.ts`):** Supported scaffolding/mutating commands (`new-*`, `remove-*`, `evolve-*`, `add-bg-service`, `sync-api`, `rebrand`, and direct `scaffold`, excluding `locale add`, `scaffold full`, `db add-migration`, `gen-preview`, `undo`, and `--dry-run`) back up original pre-mutation files into `.scripe/undo/<id>/blobs/` and compute post-mutation SHA-256 digests of the final file content into `.scripe/undo/<id>/manifest.json`.
   - `scripe undo --list` — Inspect journaled runs
   - `scripe undo --dry-run` — Preview rollback
   - `scripe undo [--id <id>] [--force]` — Restore previous file state (child-process writes from `dotnet`/`pnpm`/`git` are not journaled)

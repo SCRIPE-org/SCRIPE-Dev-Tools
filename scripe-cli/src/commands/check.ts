@@ -24,8 +24,11 @@ import { checkPendingModelChanges } from "./db.js";
 import { runDbSeed } from "./db-lifecycle.js";
 import { resolveBackendTestFilter } from "./run-tests.js";
 import {
+  type CachedDirEntry,
   type FrontendScanContext,
+  type RouteOwnershipDiagnostics,
   buildFrontendRouteOwnershipMap,
+  createIncompleteAuditViolation,
   discoverBackendModules,
   discoverFrontendModules,
   scanBackendMigrationAndConfigParity,
@@ -90,8 +93,8 @@ export function runBackendArchSecurityGate(
 
   if (ruleSet.has("BE-036")) {
     violations.push(
-      ...scanBackendNamingGovernance(backendRoot, { includeModules: true }).filter((v) =>
-        ruleSet.has(v.rule.split(":")[0])
+      ...scanBackendNamingGovernance(backendRoot, { includeModules: true }).filter(
+        (v) => v.rule.startsWith("ARCH-INCOMPLETE:") || ruleSet.has(v.rule.split(":")[0])
       )
     );
   }
@@ -158,7 +161,7 @@ export function runFrontendArchSecurityGate(
   const seen = new Set<string>();
   const pushRuleFiltered = (items: Violation[]) => {
     for (const v of items) {
-      if (!ruleSet.has(v.rule.split(":")[0])) continue;
+      if (!v.rule.startsWith("ARCH-INCOMPLETE:") && !ruleSet.has(v.rule.split(":")[0])) continue;
       const normFile = v.file ? normalizeComparisonPath(v.file) : "";
       const key = `${v.rule}|${normFile}|${v.line ?? 0}|${v.actual ?? ""}|${v.message}`;
       if (seen.has(key)) continue;
@@ -167,17 +170,32 @@ export function runFrontendArchSecurityGate(
     }
   };
 
-  const hasFeaturePass = ruleSet.has("FE-012") || ruleSet.has("FE-018");
+  const hasFeaturePass =
+    ruleSet.has("FE-012") ||
+    ruleSet.has("FE-018") ||
+    ruleSet.has("FE-017") ||
+    ruleSet.has("FE-022") ||
+    ruleSet.has("FE-032");
   if (hasFeaturePass) {
     const feModules = discoverFrontendModules(frontendRoot);
     const needRouteOwnership =
       ruleSet.has("FE-032") || ruleSet.has("FE-017") || ruleSet.has("FE-022");
+    const feOwnershipDiagnostics: RouteOwnershipDiagnostics = {};
+    const feDirCache = new Map<string, CachedDirEntry[]>();
     const feContext: FrontendScanContext = {
       routeOwnershipMap: needRouteOwnership
-        ? buildFrontendRouteOwnershipMap(frontendRoot, feModules)
+        ? buildFrontendRouteOwnershipMap(frontendRoot, feModules, feOwnershipDiagnostics, feDirCache)
         : new Map(),
       skipRouteOwnership: !ruleSet.has("FE-032"),
+      skipPageRoutes: !ruleSet.has("FE-017") && !ruleSet.has("FE-022"),
+      rules,
+      dirCache: feDirCache,
     };
+    if (feOwnershipDiagnostics.truncatedDir) {
+      pushRuleFiltered([
+        createIncompleteAuditViolation("AppRoutes", feOwnershipDiagnostics.truncatedDir, "FE-INCOMPLETE-001"),
+      ]);
+    }
     for (const mod of feModules) {
       for (const feat of mod.features) {
         pushRuleFiltered(

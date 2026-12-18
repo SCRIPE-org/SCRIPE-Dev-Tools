@@ -143,8 +143,8 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-043` | Arabic RTL Physical CSS & Physical-Key Shortcut Guard | `warning` | Flags physical directional CSS (`ml-`/`mr-`/`pl-`/`pr-`/`left-`/`right-`) instead of logical RTL properties (`ms-`/`me-`/`ps-`/`pe-`/`start-`/`end-`) and physical-key shortcut traps. |
 | `FE-044` | TanStack Query v5 Conditional isLoading Trap Guard | `warning` | Flags TanStack Query v5 `isLoading` vs `isPending`/`fetchStatus` traps on conditionally disabled queries. |
 | `FE-045` | Bare LoadingSpinner View Hijack Prohibition | `warning` | Prevents full-view unlabelled `LoadingSpinner` replacement when skeleton/accessible region patterns are expected. |
-| `FE-046` | Accessible Loading Region & Workspace Boundary Hygiene | `warning` | Enforces `aria-busy` / `role="status"` loading regions and workspace boundary isolation. |
-| `FE-047` | Eager Locale Registry & Permission Key Integrity | `warning` / `critical` | Emits `warning` when a module locale barrel is missing from `module-registry.ts`, and `critical` on `SYSTEM_PERMISSIONS` key collisions (or `tsconfig` containment issues). |
+| `FE-046` | Accessible Loading Region & Workspace Boundary Hygiene | `warning` | Enforces accessible `<LoadingRegion>`, `<PageSkeleton>`, `<output>`, or `role="status"` landmarks and workspace boundary isolation in loading/skeleton views. |
+| `FE-047` | Eager Locale Registry & Permission Key Integrity | `warning` / `critical` | Emits `warning` when a module locale barrel is missing from `module-registry.ts`, and `critical` on `SYSTEM_PERMISSIONS` key collisions (containment checks skip paths outside `SCRIPE-Frontend` root). |
 
 ---
 
