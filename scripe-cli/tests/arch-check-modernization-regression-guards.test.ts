@@ -1,0 +1,249 @@
+/**
+ * Regression test suite for permanent SCRIPE-786 modernization gates:
+ * - FE-048: Tailwind v4 source("../") scope guard on src/app/globals.css
+ * - FE-049: UX-DEC-01 zero-full-page-spinner regression guard across views, layouts, pages, and guards
+ * - FE-050: V07.1 S05 Amendment A record/row action menu presentation-mode prohibition
+ */
+
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import { afterEach, describe, expect, it } from "vitest";
+import { scanFrontendSecurityGates } from "../src/commands/arch-check-security-rules.js";
+
+const tempDirs: string[] = [];
+
+function createFrontendFixture(): string {
+  const root = mkdtempSync(join(tmpdir(), "scripe-fe-modernization-"));
+  tempDirs.push(root);
+  return root;
+}
+
+function writeFixture(root: string, relPath: string, content: string): string {
+  const fullPath = join(root, relPath);
+  mkdirSync(dirname(fullPath), { recursive: true });
+  writeFileSync(fullPath, content, "utf-8");
+  return fullPath;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("FE-048: Tailwind v4 Source Scope Guard", () => {
+  it("allows source(\"../\") and narrower paths inside src/", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source("../");\n@import "tw-animate-css";\n');
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
+
+    writeFixture(root, "src/app/globals.css", "@import 'tailwindcss' layer(base) source(\"../modules\");\n");
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
+
+    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source(none);\n@source "../modules";\n');
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
+
+    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source("../..cache");\n');
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
+  });
+
+  it("blocks unscoped @import, url() import, root-escaping source(), and widening @source", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, "src/app/globals.css", '/* @import "tailwindcss" source("../"); */\n@import "tailwindcss";\n');
+    const unscopedHits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
+    expect(unscopedHits).toHaveLength(1);
+    expect(unscopedHits[0].severity).toBe("critical");
+    expect(unscopedHits[0].rule).toContain("FE-048");
+    expect(unscopedHits[0].line).toBe(2);
+
+    writeFixture(root, "src/app/globals.css", '@import url("tailwindcss");\n');
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(1);
+
+    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source("../../");\n');
+    const escapedHits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
+    expect(escapedHits).toHaveLength(1);
+    expect(escapedHits[0].severity).toBe("critical");
+    expect(escapedHits[0].message).toContain("escapes src/");
+
+    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source("../");\n@source "../../docs";\n');
+    const wideSourceHits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
+    expect(wideSourceHits).toHaveLength(1);
+    expect(wideSourceHits[0].message).toContain("@source");
+  });
+
+  it("honors rule-scoped @arch-exception FE-048 and skips unrelated css", () => {
+    const root = createFrontendFixture();
+    writeFixture(
+      root,
+      "src/app/globals.css",
+      '/* @arch-exception FE-048: intentional test fixture */\n@import "tailwindcss";\n'
+    );
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
+  });
+});
+
+describe("FE-049: Zero Full-Page Spinner Regression Guard (UX-DEC-01)", () => {
+  it("flags non-inline spinners in layouts, pages, guards, and views plus fullHeight/legacy loaders anywhere", () => {
+    const root = createFrontendFixture();
+    writeFixture(
+      root,
+      "src/app/(modules)/orders/layout.tsx",
+      "export default function OrdersLayout() { return <LoadingSpinner />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/core/ui/layout/shared/AuthGuard.tsx",
+      "export function AuthGuard() { return <LoadingSpinner size=\"md\" />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/modules/sales/orders/src/presentation/views/OrdersView.tsx",
+      "export function OrdersView() { return <LoadingSpinner size=\"lg\" />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/modules/sales/orders/src/presentation/views/nested/OrdersView.tsx",
+      "export function OrdersView() { return <LoadingSpinner />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/core/ui/layout/shared/route-guard.tsx",
+      "export function RouteGuard() { return <LoadingSpinner />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/modules/sales/orders/src/presentation/components/OrdersPanel.tsx",
+      "export function OrdersPanel() { return <LoadingSpinner fullHeight />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/modules/sales/orders/src/presentation/components/DynamicPanel.tsx",
+      "export function DynamicPanel({ busy }: { busy: boolean }) { return <LoadingSpinner fullHeight={busy} />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/modules/sales/orders/src/presentation/components/LegacyRouteMask.tsx",
+      "export function LegacyRouteMask() { return <FullPageLoader />; }\n"
+    );
+
+    const hits = scanFrontendSecurityGates(root, { rules: ["FE-049"] });
+    expect(hits).toHaveLength(8);
+    expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-049:"))).toBe(true);
+  });
+
+  it("allows inline spinners, fullHeight={false}, upload field size=\"sm\", skeleton layouts, and scoped exceptions", () => {
+    const root = createFrontendFixture();
+    writeFixture(
+      root,
+      "src/modules/sales/orders/src/presentation/views/OrdersView.tsx",
+      "export function OrdersView() { return <LoadingSpinner size=\"inline\" showText={false} />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/modules/sales/orders/src/presentation/components/InlinePanel.tsx",
+      "export function InlinePanel() { return <LoadingSpinner fullHeight={false} />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/core/ui/image-upload-field.tsx",
+      "export function ImageUploadField() { return <LoadingSpinner size=\"sm\" showText={false} />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/core/ui/loading-spinner.tsx",
+      "export function LoadingSpinner() { return <LoadingSpinner fullHeight />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/app/(modules)/billing/page.tsx",
+      "// @arch-exception FE-049: temporary migration bridge\nexport default function BillingPage() { return <LoadingSpinner />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/app/(modules)/orders/loading.tsx",
+      "export default function OrdersLoading() { return <LoadingRegion><Skeleton /></LoadingRegion>; }\n"
+    );
+
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-049"] })).toHaveLength(0);
+  });
+});
+
+describe("FE-050: Record Action Menu Presentation-Mode Prohibition (V07.1 S05 Amendment A)", () => {
+  it("flags English, Arabic, and action-descriptor presentation-mode switchers", () => {
+    const root = createFrontendFixture();
+    writeFixture(
+      root,
+      "src/modules/crm/leads/src/presentation/components/LeadRowMenu.tsx",
+      [
+        "export const actions = [",
+        '  { id: "open-in-side-sheet", label: "Open in Side Sheet" },',
+        '  { label: "Open in Split View" },',
+        '  { label: "Open in Full Page" },',
+        '  { label: "فتح في لوحة جانبية" },',
+        '  { kind: "presentation-mode", label: "Layout" },',
+        "  {",
+        "    kind:",
+        '      "presentation-mode",',
+        "  },",
+        "  {",
+        "    isPresentationMode:",
+        "      true,",
+        "  },",
+        "];",
+      ].join("\n")
+    );
+
+    const hits = scanFrontendSecurityGates(root, { rules: ["FE-050"] });
+    expect(hits).toHaveLength(7);
+    expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-050:"))).toBe(true);
+  });
+
+  it("allows semantic actions, comments, preference panels, sanitizers, and module/core locales", () => {
+    const root = createFrontendFixture();
+    writeFixture(
+      root,
+      "src/modules/crm/leads/src/presentation/components/LeadRowMenu.tsx",
+      [
+        "// Amendment A bans Open in Side Sheet and Open in Split View inside row menus",
+        "export const actions = [",
+        '  { id: "view-details", label: "View details" },',
+        '  { id: "edit-record", label: "Edit" },',
+        "];",
+      ].join("\n")
+    );
+    writeFixture(
+      root,
+      "src/core/record-experience/RecordDisplayPreferencesPanel.tsx",
+      'export const opts = [{ id: "open-in-side-sheet", label: "Open in Side Sheet" }];\n'
+    );
+    writeFixture(
+      root,
+      "src/core/record-experience/record-presentation-preferences.ts",
+      'export const banned = /open in side sheet/i;\n'
+    );
+    writeFixture(
+      root,
+      "src/core/crud/table/dataGridFlsAndExport.ts",
+      'export const isPresentationModeMenuAction = () => /open in side sheet/i;\n'
+    );
+    writeFixture(
+      root,
+      "src/modules/crm/leads/src/locales/leads.en.ts",
+      'export const leadsEn = { openInSideSheet: "Open in Side Sheet" };\n'
+    );
+    writeFixture(
+      root,
+      "src/core/locales/en.ts",
+      'export const en = { openInSideSheet: "Open in Side Sheet" };\n'
+    );
+    writeFixture(
+      root,
+      "src/modules/crm/leads/src/presentation/components/LegacyMenu.tsx",
+      '// @arch-exception FE-050: fixture exception check\nexport const a = { label: "Open in Full Page" };\n'
+    );
+
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-050"] })).toHaveLength(0);
+  });
+});

@@ -2,7 +2,7 @@
 
 > **Canonical Reference — `scripe-cli` v5.1.3**  
 > Enforced by `scripe-cli/src/commands/arch-check.ts`, `arch-check-scanner.ts`, and `arch-check-security-rules.ts`.  
-> **Active Rule Count:** **99 rules** (**50 Backend** `BE-000`–`BE-051`, **44 Frontend** `FE-001`–`FE-047`, **5 Mobile** `MO-001`–`MO-005`; `BE-010`, `BE-011`, `FE-014`, `FE-028`, `FE-029` are retired/reserved).
+> **Active Rule Count:** **102 rules** (**50 Backend** `BE-000`–`BE-051`, **47 Frontend** `FE-001`–`FE-050`, **5 Mobile** `MO-001`–`MO-005`; `BE-010`, `BE-011`, `FE-014`, `FE-028`, `FE-029` are retired/reserved).
 
 ---
 
@@ -97,7 +97,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 
 ---
 
-## 3. Frontend Rules (`FE-001` – `FE-047`, 44 Active Rules)
+## 3. Frontend Rules (`FE-001` – `FE-050`, 47 Active Rules)
 
 | Rule ID | Title | Severity | Summary |
 |---|---|---|---|
@@ -145,6 +145,9 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-045` | Bare LoadingSpinner View Hijack Prohibition | `warning` | Prevents full-view unlabelled `LoadingSpinner` replacement when skeleton/accessible region patterns are expected. |
 | `FE-046` | Accessible Loading Region & Workspace Boundary Hygiene | `warning` | Enforces accessible `<LoadingRegion>`, `<PageSkeleton>`, `<output>`, or `role="status"` landmarks and workspace boundary isolation in loading/skeleton views. |
 | `FE-047` | Eager Locale Registry & Permission Key Integrity | `warning` / `critical` | Emits `warning` when a module locale barrel is missing from `module-registry.ts`, and `critical` on `SYSTEM_PERMISSIONS` key collisions (containment checks skip paths outside `SCRIPE-Frontend` root). |
+| `FE-048` | Tailwind v4 Source Scope Guard | `critical` | Requires `@import "tailwindcss" source("../");` (or a narrower path strictly inside `src/`) in `src/app/globals.css`, blocking unscoped imports and root-escaping `source("../../...")` that parse `.md` docs into broken CSS. |
+| `FE-049` | Zero Full-Page Spinner Regression Guard | `critical` | Enforces `UX-DEC-01` Candidate A by banning non-inline/large `<LoadingSpinner>` in views/layouts/loading/pages/guards, any `fullHeight`/`fullScreen`/`fullPage` `<LoadingSpinner>`, and legacy `<FullPageLoader>`/`<FullPageSpinner>`/`<FullScreenSpinner>`/`<PageSpinner>` tags. |
+| `FE-050` | Record Action Menu Presentation-Mode Prohibition | `critical` | Enforces `V07.1 S05 Amendment A` by banning presentation-mode switchers (`Open in Side Sheet` / `Split View` / `Full Page` / Arabic equivalents / `kind: "presentation-mode"`) outside `RecordDisplayPreferencesPanel.tsx` and `record-presentation-preferences.ts`. |
 
 ---
 
