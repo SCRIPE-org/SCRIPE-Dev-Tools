@@ -1,7 +1,7 @@
 {
-  "version": "5.2.0",
+  "version": "5.3.0",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-12-16T17:35:02.761Z",
+  "generatedAt": "2026-12-19T15:51:27.555Z",
   "totalNamespaces": 108,
   "totalLeafCommands": 202,
   "tierCounts": {
@@ -1230,7 +1230,32 @@
       "description": "Vite client and Node host build",
       "aliases": [],
       "arguments": [],
-      "options": [],
+      "options": [
+        {
+          "flags": "--from-log <path>",
+          "long": "--from-log",
+          "description": "Read a saved Vite build log without starting a build",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--json",
+          "long": "--json",
+          "description": "Emit structured build diagnostics for CI",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--strict",
+          "long": "--strict",
+          "description": "Return exit code 2 for a successful build with warnings",
+          "required": false,
+          "optional": false,
+          "bool": true
+        }
+      ],
       "safetyTier": "OPERATIONAL_MUTATING",
       "implementationStatus": "VERIFIED",
       "supportsDryRun": false,
