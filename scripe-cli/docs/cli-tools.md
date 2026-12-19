@@ -26,7 +26,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `--confirm`, `-y`, `--force` | Bypass interactive confirmation prompts for non-destructive operations. PROHIBITED for Tier 4 (DESTRUCTIVE) commands in automated agent runs without explicit developer authorization in the user prompt. |
 | `--json` | Emit structured JSON output for machine parsing and CI |
 | `--backend-only` | Restrict scaffolding or codegen to .NET backend |
-| `--frontend-only` | Restrict scaffolding or codegen to Next.js frontend |
+| `--frontend-only` | Restrict scaffolding or codegen to Vite frontend |
 | `-q, --quiet` | Suppress non-essential warnings, decorative banners, and scorecard summaries |
 | `--verbose` | Enable verbose diagnostic logging and telemetry streams |
 
@@ -68,7 +68,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `new-middleware` | `scripe new-middleware <Name> [--wire]` | ASP.NET Core request pipeline middleware |
 | `new-hook` | `scripe new-hook <Mod> <useName>` | TanStack Query hook with React 19 safety |
 | `new-component` | `scripe new-component <Mod> <Name> [--type view\|comp]` | UI component using `@core/ui/*` primitives |
-| `new-page` | `scripe new-page <route> [--permission <perm>]` | Next.js protected route with PBAC gate |
+| `new-page` | `scripe new-page <route> [--permission <perm>]` | TanStack protected route with PBAC gate |
 | `new-zod-schema` / `new-zustand-store` | `scripe new-zod-schema <Mod> <Entity>` / `new-zustand-store <Mod> <Name>` | Frontend Zod v4 schema & Zustand v5 UI store |
 | `new-e2e-spec` / `new-storybook` | `scripe new-e2e-spec <Mod> <Entity>` / `new-storybook <Mod> <Comp>` | Playwright E2E spec & CSF3 Storybook story |
 | `new-bloc` / `new-screen` | `scripe new-bloc <Feat> [Bloc]` / `new-screen <Feat> [Screen]` | Flutter BLoC triad & screen (`SCRIPE-Coach-App`) |
@@ -176,7 +176,7 @@ scripe <command> [subcommand] [arguments] [options]
 | `doctor` | `scripe doctor [--full] [--fix]` | Diagnostics and toolchain prerequisite check |
 | `list modules` | `scripe list modules` | List registered backend and frontend modules |
 | `list features`| `scripe list features <Mod>` | List features and entities inside a module |
-| `list routes` | `scripe list routes` | List registered Next.js App Router routes |
+| `list routes` | `scripe list routes` | List registered TanStack Router routes |
 | `list permissions`| `scripe list permissions`| List all PBAC permission constants |
 | `list endpoints`| `scripe list endpoints` | List all registered REST API endpoints |
 | `list events` | `scripe list events` | List domain events and AstraFlow handlers |

@@ -276,7 +276,7 @@ export function useMyViewModel() {
 - **ALWAYS use `buildUrl()` for query param construction** in services
 - **ALWAYS null-coalesce DTO fields in mappers** (`dto.field ?? ""`)
 - **ALWAYS export from barrel files** (`index.ts`, `data/index.ts`, `domain/interfaces/index.ts`)
-- **Use `"use client"` directive** at top of all hooks and interactive components
+- Use standard React components and hooks. Vite builds the client entry and TanStack Router splits file routes.
 - **Use the CLI for new modules:** `scripe new-module` handles auto-wiring
 - **NEVER create root-level `src/` or `locales/` folders** in a module — use sub-modules only
 - **EVERY sub-module owns its own `locales/`** — shared keys go in the primary sub-module

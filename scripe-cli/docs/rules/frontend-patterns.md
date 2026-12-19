@@ -200,7 +200,7 @@ All technical and commercial documentation lives inside `SCRIPE-Docs-Portal/`:
 Create native TanStack Router entries under `src/routes`. Use `_auth` for public authentication pages and `_modules` for authenticated pages. Pathless layout names are excluded from URLs, menus and permission keys.
 
 1. Use `scripe new-page "reports/invoices/[id]" --permission Reports.View` to scaffold `src/routes/_modules/reports/invoices/$id/index.tsx`. Existing leaf files and index routes own their URLs.
-2. Import the localized module View. Keep presentation logic out of the route. Existing `src/app` pages are reusable views.
+2. Import the localized module View. Keep presentation logic out of the route. Shared layouts and loading boundaries live in `src/shell`.
 3. Register the public path in `PAGE_PERMISSIONS` and the destination manifest. Align the backend menu, permissions and EN/AR dictionaries.
 4. In `SCRIPE-Frontend` run `pnpm build` then `pnpm typecheck`. The Vite plugin owns `src/routeTree.gen.ts`.
 

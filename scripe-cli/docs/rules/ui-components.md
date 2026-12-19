@@ -152,7 +152,7 @@ When placing items inside a card (e.g. service health rows, metric tiles, quota 
 
 ## 5. Tailwind 4.3.5 Compatibility, Light-Mode Contrast Law & Toast/Tenant Patterns (`FE-037`)
 
-SCRIPE Frontend runs **Tailwind CSS `4.3.5`** (`@import "tailwindcss";` + `@theme inline` in `src/app/globals.css`), where `nx-*` color tokens resolve to complete CSS variables (`var(--nx-...)`) rather than raw RGB/HSL triplets.
+SCRIPE Frontend runs **Tailwind CSS `4.3.5`** (`@import "tailwindcss";` + `@theme inline` in `src/shell/globals.css`), where `nx-*` color tokens resolve to complete CSS variables (`var(--nx-...)`) rather than raw RGB/HSL triplets.
 
 1. **Tailwind v4 `nx-*/<alpha>` Opacity Modifiers Allowed (`FE-037`):** Under Tailwind CSS `4.3.5` (`@theme inline` in `globals.css`), `nx-*` color tokens compile slash-opacity utilities (`bg-nx-surface/80`, `border-nx-line/60`, `text-nx-ink/80`) cleanly via `color-mix()`. Prefer calibrated semantic surfaces (`bg-nx-accent-wash`, `bg-nx-raised`, `border-nx-line`) or explicit `nx-*/<alpha>` modifiers — never legacy v3 `*-opacity-*` utilities (`bg-opacity-*`, `text-opacity-*`).
 2. **Removed Tailwind v3 Legacy Utilities & Non-Standard Spacing:** Avoid removed v3 opacity utilities (`bg-opacity-*`, `text-opacity-*`) and arbitrary non-quarter-step spacing (`h-8.5` is valid v4 `0.25rem` / quarter-step; non-quarter-step decimals remain prohibited per `FE-037`). Use `backdrop-blur-xs` / `backdrop-blur-sm` / `backdrop-blur-md` consistently.

@@ -48,9 +48,7 @@ export const ${camel}FieldNames = [${fields.map((p) => `"${toCamelCase(p.name)}"
 
 export function renderZustandStore(name: string): string {
       const hook = `use${name}Store`;
-      return `"use client";
-
-import { create } from "zustand";
+      return `import { create } from "zustand";
 
 export interface ${name}StoreState {
   selectedId: string | null;

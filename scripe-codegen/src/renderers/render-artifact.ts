@@ -816,9 +816,7 @@ ${t.from.map(f => `        ${smClassName}.CanApply(${enumType}.${f}, "${t.action
 
       let content: string;
       if (kind === "InfiniteQuery") {
-        content = `"use client";
-
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+        content = `import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 /// Pattern: InfiniteQuery
 export function ${name}() {
@@ -843,9 +841,7 @@ export function ${name}() {
 }
 `;
       } else if (kind === "OptimisticMutation") {
-        content = `"use client";
-
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+        content = `import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 /// Pattern: OptimisticMutation
 export function ${name}<TItem extends { id: string } = { id: string }>() {
@@ -881,9 +877,7 @@ export function ${name}<TItem extends { id: string } = { id: string }>() {
 }
 `;
       } else {
-        content = `"use client";
-
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+        content = `import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 /// Pattern: ${kind}
 export function ${name}() {
@@ -937,9 +931,7 @@ export function ${name}() {
 
       let content: string;
       if (type === "form") {
-        content = `"use client";
-
-import React from "react";
+        content = `import React from "react";
 import { Button } from "@/core/ui/button";
 import { Input } from "@/core/ui/input";
 import { Label } from "@/core/ui/label";
@@ -968,9 +960,7 @@ ${formFields}
 }
 `;
       } else if (type === "dialog") {
-        content = `"use client";
-
-import React from "react";
+        content = `import React from "react";
 import { Button } from "@/core/ui/button";
 import {
   Dialog,
@@ -1006,9 +996,7 @@ ${propDisplayRows}
 }
 `;
       } else if (type === "list") {
-        content = `"use client";
-
-import React from "react";
+        content = `import React from "react";
 import { Badge } from "@/core/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/core/ui/card";
 
@@ -1042,9 +1030,7 @@ ${listItemColumns ? listItemColumns + "\n" : ""}          </div>
 }
 `;
       } else if (type === "view") {
-        content = `"use client";
-
-import React from "react";
+        content = `import React from "react";
 import { Badge } from "@/core/ui/badge";
 import { Button } from "@/core/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/core/ui/card";
@@ -1080,9 +1066,7 @@ ${propDisplayRows}
 }
 `;
       } else {
-        content = `"use client";
-
-import React from "react";
+        content = `import React from "react";
 import { Badge } from "@/core/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/core/ui/card";
 
@@ -1200,9 +1184,7 @@ export type ${entity}FormData = z.infer<typeof ${entity}Schema>;
       const name = toPascalCase(s("name") || "Custom");
       const persist = b("persist");
       const file = `${frontendMod}/src/presentation/stores/use${name}Store.ts`;
-      const content = `"use client";
-
-import { create } from "zustand";
+      const content = `import { create } from "zustand";
 ${persist ? 'import { persist } from "zustand/middleware";\n' : ""}
 interface ${name}State {
   selectedId: string | null;

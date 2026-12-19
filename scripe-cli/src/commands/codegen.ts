@@ -329,9 +329,7 @@ export async function newHookCommand(
 
       const hookFile = join(hookDir, `${hookName}.ts`);
 
-      const content = `"use client";
-
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+      const content = `import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEnhancedToast } from "@core/hooks/use-enhanced-toast";
 import { useCurrentTenantId } from "@core/providers/tenant-context-provider";
 
@@ -402,9 +400,7 @@ export async function newComponentCommand(
 function componentTemplate(type: ComponentType, componentName: string): string {
       switch (type) {
             case "form":
-                  return `"use client";
-
-import { useState, type FormEvent } from "react";
+                  return `import { useState, type FormEvent } from "react";
 import { Button } from "@core/ui/button";
 import { Card } from "@core/ui/card";
 import { Input } from "@core/ui/input";
@@ -467,9 +463,7 @@ export function ${componentName}({ fields, initialValues = {}, onSubmit }: ${com
 }
 `;
             case "card":
-                  return `"use client";
-
-import type { ReactNode } from "react";
+                  return `import type { ReactNode } from "react";
 import { Card } from "@core/ui/card";
 
 interface ${componentName}Props {
@@ -487,9 +481,7 @@ export function ${componentName}({ title = "${componentName}", children }: ${com
 }
 `;
             case "list":
-                  return `"use client";
-
-import type { ReactNode } from "react";
+                  return `import type { ReactNode } from "react";
 import { Card } from "@core/ui/card";
 
 interface ${componentName}Props<T> {
@@ -515,9 +507,7 @@ export function ${componentName}<T>({ items, renderItem, emptyText = "No items" 
 }
 `;
             case "dialog":
-                  return `"use client";
-
-import type { ReactNode } from "react";
+                  return `import type { ReactNode } from "react";
 import { Dialog } from "@core/ui/dialog";
 import { Button } from "@core/ui/button";
 
@@ -549,9 +539,7 @@ export function ${componentName}({ open, onClose, title, children }: ${component
             case "ui":
             case "view":
             default:
-                  return `"use client";
-
-import type { ReactNode } from "react";
+                  return `import type { ReactNode } from "react";
 import { Card } from "@core/ui/card";
 
 interface ${componentName}Props {
