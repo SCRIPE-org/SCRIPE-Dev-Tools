@@ -97,4 +97,3 @@ export function asWarning(item: Finding, verbose = false): WarningOptions {
     suggestion: item.suggestion,
   };
 }
-
