@@ -124,6 +124,51 @@ describe("operations frontend", () => {
     await expect(newPageCommand("crm/invoices", {}, root)).rejects.toThrow(/already exists/);
   });
 
+  it("includes retained flat and grouped module pages, their imports and tests only", () => {
+    fixture();
+    const app = "src/app/(modules)/";
+    const retained = "(workspace-hrms)/hrms/";
+    const route = "src/routes/_modules/hrms/index.tsx";
+    put(route, 'import Page from "@/app/(modules)/(workspace-hrms)/hrms/HrmsPage";');
+    put(app + retained + "HrmsPage.tsx", 'import { View } from "@/modules/hrms/hrms/overview/src/View";');
+    put(app + retained + "__tests__/page.test.tsx", 'import Page from "../HrmsPage";');
+    put("src/routes/_modules/hrms/jobs.tsx", 'import { redirectPage } from "@/app/(modules)/(workspace-hrms)/hrms/jobs/redirect";');
+    put(app + retained + "jobs/redirect.ts");
+    put("src/app/__tests__/RouteParity.test.ts", 'import { redirectPage } from "../(modules)/(workspace-hrms)/hrms/jobs/redirect";');
+    put(app + retained + "notes.md");
+    put(app + retained + "theme.css");
+    put(app + retained + "helper.ts");
+    put(app + retained + "UnrelatedPage.tsx");
+    put(app + "(workspace-hrms)/loading.tsx");
+    put(app + "hrms-admin/page.tsx");
+    put(app + "crm/page.tsx", 'const View = dynamic(() => import("@modules/crm/core/src/presentation/views/View"));');
+    put(app + "crm/invoices/page.tsx", 'import { Invoice } from "@modules/crm/invoice/src/View";');
+    put(app + "crm/notes.ts");
+    const expected = (...paths: string[]) => paths.map(path => join(root, path)).sort();
+    expect(moduleRoutePaths(root, "hrms").sort()).toEqual(expected(
+      route, "src/routes/_modules/hrms/jobs.tsx", app + retained + "HrmsPage.tsx", app + retained + "__tests__/page.test.tsx"
+    ));
+    expect(moduleRoutePaths(root, "crm").sort()).toEqual(expected(app + "crm/page.tsx", app + "crm/invoices/page.tsx"));
+    expect(moduleRoutePaths(root, "crm", "invoices")).toEqual(expected(app + "crm/invoices/page.tsx"));
+  });
+
+  it("preserves retained boundaries used by surviving native routes", () => {
+    fixture();
+    const route = "src/routes/_modules.crm.tsx";
+    put(route, 'import Loading from "@/app/(modules)/crm/loading";');
+    put("src/routes/_modules/accounts.tsx", 'import Loading from "../../app/(modules)/crm/loading";');
+    put("src/app/(modules)/crm/loading.tsx", "export default function Loading() { return null; }");
+    expect(moduleRoutePaths(root, "crm")).toEqual([join(root, route)]);
+  });
+
+  it("blocks removal if a surviving route still needs a module-dependent retained view", () => {
+    fixture();
+    put("src/routes/_modules/accounts.tsx", 'import Layout from "@/app/(modules)/crm/layout";');
+    put("src/app/(modules)/crm/layout.tsx", 'import Page from "./CrmPage";');
+    put("src/app/(modules)/crm/CrmPage.tsx", 'import { View } from "@modules/crm/core/src/presentation/views/View";');
+    expect(() => moduleRoutePaths(root, "crm")).toThrow(/Shared view .* still imports crm/);
+  });
+
   it("uses the Vite script port for both development launchers and respects overrides", () => {
     fixture();
     put("package.json", JSON.stringify({ scripts: { dev: "vite --port 3100" } }));
