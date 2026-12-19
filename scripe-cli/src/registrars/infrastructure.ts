@@ -247,7 +247,7 @@ export function registerInfraCommands(program: Command): void {
     .action((opts) => coverageMergeCommand(opts));
 
   program.command("arch-check").description("Scan codebase for architecture compliance violations")
-    .option("--target <target>", "Scan target: all, frontend, backend", "all")
+    .option("--target <target>", "Scan target: all, frontend, backend, mobile", "all")
     .option("--depth <depth>", "Scan depth: quick, standard, deep", "deep")
     .option("-m, --module <modules...>", "Scan specific module(s)")
     .option("--exclude <modules...>", "Exclude module(s) from scan")

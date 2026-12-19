@@ -176,7 +176,7 @@
         {
           "flags": "--target <target>",
           "long": "--target",
-          "description": "Scan target: all, frontend, backend",
+          "description": "Scan target: all, frontend, backend, mobile",
           "required": true,
           "optional": false,
           "bool": false,
