@@ -28,24 +28,24 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.12.1"
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9.15.4
-
-      - name: Setup Node.js 22 with Cache
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "pnpm"
-          cache-dependency-path: "scripe-cli/pnpm-lock.yaml"
+          version: 12.15.0
 
       - name: Install CLI Dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build Shared Codegen
         run: |
-          pnpm --dir ../scripe-codegen install --frozen-lockfile --ignore-scripts
+          # Shared codegen is already installed by the CLI workspace.
+          # Validate its standalone lock without replacing workspace dependencies.
+          pnpm --dir ../scripe-codegen install --lockfile-only --frozen-lockfile --ignore-scripts
           node ../scripe-codegen/scripts/bundle-templates.mjs
           pnpm exec tsc -p ../scripe-codegen/tsconfig.json
           if [ "$(realpath node_modules/@scripe/codegen)" != "$(realpath ../scripe-codegen)" ]; then
@@ -77,17 +77,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.12.1"
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9.15.4
-
-      - name: Setup Node.js 22 with Cache
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "pnpm"
-          cache-dependency-path: "scripe-studio/pnpm-lock.yaml"
+          version: 12.15.0
 
       - name: Install Studio Dependencies
         run: pnpm install --frozen-lockfile
