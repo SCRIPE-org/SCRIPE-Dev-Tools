@@ -128,8 +128,10 @@ export async function removeModuleCommand(
             if (existsSync(frontendModuleDir)) removals.push(frontendModuleDir);
 
             // Frontend route directory
-            const frontendRouteDir = resolveFrontendRoutePath(config.paths.frontend.appDir, naming.kebabName);
+            const frontendRouteDir = resolveFrontendRoutePath(join(config.paths.frontend.root, "src", "routes"), naming.kebabName);
             if (frontendRouteDir && existsSync(frontendRouteDir)) removals.push(frontendRouteDir);
+            const leaf = join(config.paths.frontend.root, "src", "routes", "_modules", naming.kebabName + ".tsx");
+            if (existsSync(leaf)) removals.push(leaf);
       }
 
       // Print what will happen
@@ -472,14 +474,14 @@ function findLastFrontendModule(modulesDir: string): string | undefined {
 }
 
 function resolveFrontendRoutePath(appDir: string, namingKebab: string): string | undefined {
-      const modulesDir = join(appDir, "(modules)");
+      const modulesDir = join(appDir, "_modules");
       if (!existsSync(modulesDir)) return undefined;
 
       const direct = join(modulesDir, namingKebab);
       if (existsSync(direct)) return direct;
 
       for (const entry of readdirSync(modulesDir, { withFileTypes: true })) {
-            if (!entry.isDirectory()) continue;
+            if (!entry.isDirectory() || !entry.name.startsWith("_")) continue;
             const fullPath = join(modulesDir, entry.name);
             const subPath = join(fullPath, namingKebab);
             if (existsSync(subPath)) {

@@ -352,10 +352,10 @@ export async function generateFrontendModule(
       );
 
       // ── Route Connector ──
-      const routeDir = join(config.paths.frontend.appDir, "(modules)", moduleNaming.kebabName);
+      const routeDir = join(config.paths.frontend.root, "src", "routes", "_modules", moduleNaming.kebabName);
       createFrontendFile(
             routeDir,
-            "page.tsx",
+            "index.tsx",
             "frontend/module/page.tsx.hbs",
             context,
             templatesDir,

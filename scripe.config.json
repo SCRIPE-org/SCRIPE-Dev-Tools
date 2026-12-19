@@ -18,7 +18,7 @@
       "frontend": {
             "root": "./SCRIPE-Frontend",
             "modulesDir": "src/modules",
-            "appDir": "src/app",
+            "appDir": "src/routes",
             "coreDir": "src/core",
             "localesDir": "src/core/locales"
       },

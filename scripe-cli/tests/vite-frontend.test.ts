@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
+import { newPageCommand } from "../src/commands/codegen.js";
 import { createNamingContext } from "../src/utils/naming.js";
 import { wireFrontendEnv } from "../src/generators/backend/module-wirers.js";
 import { unwireFrontendEnv } from "../src/commands/remove-module-unwire.js";
-import { Command } from "commander";
-import { registerFrontendRouteHooks } from "../src/registrars/index.js";
+import { scanRoutes } from "../src/utils/scanner.js";
+import { buildFrontendRouteOwnershipMap } from "../src/commands/arch-check-scanner.js";
 import { assertFrontendBuild } from "../src/commands/start.js";
 import { scanFrontendSecurityGates } from "../src/commands/arch-check-security-rules.js";
 
@@ -31,16 +32,56 @@ describe("operations frontend", () => {
     expect(() => assertFrontendBuild(root)).not.toThrow();
   });
 
-  it("refreshes and checks page wrappers after writes only", async () => {
+  it("writes only a native route and leaves the typed tree to Vite", async () => {
     fixture();
-    const program = new Command();
-    registerFrontendRouteHooks(program, () => root);
-    put("build-tools/generate-routes.mjs", 'import { appendFileSync } from "node:fs"; appendFileSync("trace", process.argv[2] ?? "generate");');
-    program.command("new-page").option("--dry-run").action(opts => {
-      if (!opts.dryRun) put("src/app/(modules)/invoices/[id]/page.tsx");
-    });
-    for (const args of [["--dry-run"], [], []]) await program.parseAsync(["new-page", ...args], { from: "user" });
-    expect(readFileSync(join(root, "trace"), "utf8")).toBe("generate--check");
+    await newPageCommand("billing/[id]", { dryRun: true }, root);
+    expect(existsSync(join(root, "src"))).toBe(false);
+    await newPageCommand("billing/[id]", { permission: "Billing.View" }, root);
+    const source = readFileSync(join(root, "src/routes/_modules/billing/$id/index.tsx"), "utf8");
+    expect(source).toContain('createFileRoute("/_modules/billing/$id/")');
+    expect(source).toContain('<PermissionGate permission="Billing.View">');
+    expect(existsSync(join(root, "src/app"))).toBe(false);
+    expect(existsSync(join(root, "src/routeTree.gen.ts"))).toBe(false);
+  });
+
+  it("rejects duplicate grouped URLs, leaf files and equivalent parameters before writing", async () => {
+    fixture();
+    put("src/routes/_modules/_workspace-crm/crm/index.tsx", "existing");
+    put("src/routes/_modules/_workspace-crm/crm/$id.tsx");
+    put("src/routes/_modules/venues.tsx");
+    put("src/routes/_modules.books.$tag.tsx");
+    for (const route of ["crm", "CRM", "crm/[partyId]", "venues", "books/[name]"]) {
+      await expect(newPageCommand(route, {}, root)).rejects.toThrow(/Page already exists/);
+    }
+    expect(existsSync(join(root, "src/routes/_modules/crm"))).toBe(false);
+    expect(readFileSync(join(root, "src/routes/_modules/_workspace-crm/crm/index.tsx"), "utf8")).toBe("existing");
+    expect(scanRoutes(join(root, "src/routes"))).toEqual(["/books/$tag", "/crm", "/crm/$id", "/venues"]);
+  });
+
+  it("uses the public path for feature ownership below pathless layouts", () => {
+    fixture();
+    put("src/modules/billing/di.ts");
+    put("src/modules/billing/invoice/src/presentation/views/ListView.tsx", "export const View = 1;");
+    put("src/routes/_modules/_workspace/billing/invoices/$id.tsx",
+      'const View = dynamic(() => import("@modules/billing/invoice/src/presentation/views/ListView"));');
+    const map = buildFrontendRouteOwnershipMap(root);
+    expect(map.get("billing::invoice")?.[0].route).toBe("/billing/invoices");
+  });
+
+  it("does not scaffold a second frontend inside a nested tools checkout", async () => {
+    fixture();
+    put("SCRIPE-Frontend/src/routes/__root.tsx");
+    const nested = join(root, "SCRIPE-Dev-Tools", "SCRIPE-Frontend");
+    await expect(newPageCommand("reports", {}, nested)).rejects.toThrow(/workspace root/);
+    expect(existsSync(nested)).toBe(false);
+  });
+
+  it("rejects reserved TanStack segments before creating any folders", async () => {
+    fixture();
+    for (const route of ["-ignored", "_layout", "crm/-ignored", "crm/_layout", "crm/index", "crm/route"]) {
+      await expect(newPageCommand(route, {}, root)).rejects.toThrow(/non-reserved/);
+    }
+    expect(existsSync(join(root, "src"))).toBe(false);
   });
 
   it("writes VITE_ API mappings and removes both generations without duplicate entries", () => {

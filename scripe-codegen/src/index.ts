@@ -18,3 +18,4 @@ export * from "./utils/property-parser.js";
 export * from "./utils/state-machine.js";
 export * from "./utils/guid.js";
 export * from "./utils/data-exchange.js";
+export * from "./utils/frontend-routes.js";

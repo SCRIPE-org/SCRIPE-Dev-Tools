@@ -405,9 +405,8 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
     const beRes = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore -clp:ErrorsOnly`, {
       cwd: config.paths.backend.root,
     });
-    log.info("Verifying frontend TypeScript compilation...");
-    const tscBin = "node ./node_modules/typescript/bin/tsc";
-    const feRes = tryRun(`${tscBin} -p tsconfig.json --noEmit`, {
+    log.info("Building frontend routes and checking TypeScript...");
+    const feRes = tryRun("pnpm run build && pnpm run typecheck", {
       cwd: config.paths.frontend.root,
     });
 

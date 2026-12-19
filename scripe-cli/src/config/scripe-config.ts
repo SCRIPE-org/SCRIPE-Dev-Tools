@@ -209,7 +209,7 @@ export function loadConfig(): ResolvedConfig {
                   frontend: {
                         root: frontendRoot,
                         modulesDir: join(frontendRoot, config.frontend.modulesDir),
-                        appDir: join(frontendRoot, config.frontend.appDir),
+                        appDir: join(frontendRoot, config.frontend.appDir === "src/app" ? "src/routes" : config.frontend.appDir),
                         coreDir: join(frontendRoot, config.frontend.coreDir),
                         localesDir: join(frontendRoot, config.frontend.localesDir),
                   },
@@ -261,7 +261,7 @@ export function createIsolatedConfig(scratchRoot: string, templatesDirOverride?:
                   frontend: {
                         root: frontendRoot,
                         modulesDir: join(frontendRoot, "src", "modules"),
-                        appDir: join(frontendRoot, "src", "app"),
+                        appDir: join(frontendRoot, "src", "routes"),
                         coreDir: join(frontendRoot, "src", "core"),
                         localesDir: join(frontendRoot, "src", "locales"),
                   },

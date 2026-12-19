@@ -14,6 +14,7 @@
  */
 
 import chalk from "chalk";
+import { publicRoute } from "../utils/frontend-routes.js";
 import { createHash } from "crypto";
 import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "fs";
 import { basename, dirname, join, relative, resolve } from "path";
@@ -422,6 +423,7 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
           createIncompleteAuditViolation("AppRoutes", feOwnershipDiagnostics.truncatedDir, "FE-INCOMPLETE-001"),
         ]);
       }
+      const normRoutesDir = normalizeComparisonPath(join(config.paths.frontend.root, "src", "routes"), config.paths.frontend.root);
       const normAppDir = normalizeComparisonPath(
         join(config.paths.frontend.root, "src", "app"),
         config.paths.frontend.root
@@ -451,6 +453,10 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
           const pluralLower = `${nameLower}s`;
           return (changedByTarget.frontend ?? []).some((cf) => {
             const normCf = normalizeComparisonPath(cf, config.paths.frontend.root);
+            if (normCf.startsWith(`${normRoutesDir}/`) && /\.tsx?$/.test(normCf)) {
+              const name = publicRoute(normCf.slice(normRoutesDir.length + 1))?.split("/").at(-1)?.toLowerCase();
+              return name === nameLower || name === pluralLower;
+            }
             if (!normCf.startsWith(`${normAppDir}/`) || !normCf.endsWith("/page.tsx")) return false;
             const folderName = basename(dirname(normCf)).toLowerCase();
             return folderName === nameLower || folderName === pluralLower;

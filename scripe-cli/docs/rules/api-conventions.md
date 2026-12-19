@@ -98,7 +98,7 @@ public async Task<IActionResult> UploadLogo(Guid id, IFormFile file)
 ## CORS Configuration
 
 - Configured in `Program.cs` via `AddCors()`
-- Development: allows `localhost:3000` (Next.js dev)
+- Development: allows `localhost:3000` (Vite dev)
 - Production: restrict to actual domain
 - Credentials enabled for cookie-based auth
 - **NEVER use `AllowAnyOrigin()` with credentials**

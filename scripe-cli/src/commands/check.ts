@@ -440,7 +440,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
   {
     const s = Date.now();
     const be = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore`, { cwd: config.paths.backend.root });
-    const fe = tryRun("pnpm run routes:check && pnpm run typecheck && pnpm run build", { cwd: config.paths.frontend.root });
+    const fe = tryRun("pnpm run build && pnpm run typecheck", { cwd: config.paths.frontend.root });
     const docs = tryRun("pnpm run build", { cwd: config.paths.docs.root });
 
     const ok = be.ok && fe.ok && docs.ok;

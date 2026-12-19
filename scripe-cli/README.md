@@ -72,7 +72,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
   "frontend": {
     "root": "./SCRIPE-Frontend",
     "modulesDir": "src/modules",
-    "appDir": "src/app",
+    "appDir": "src/routes",
     "coreDir": "src/core",
     "localesDir": "src/core/locales"
   },
@@ -157,7 +157,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
 | `scripe new-integration-test <mod>` | `WebApplicationFactory` integration test project |
 | `scripe new-hook <mod> <name>` | TanStack Query hook |
 | `scripe new-component <mod> <name>` | `@core/ui/*` React component (`-t ui\|view\|form\|card\|list\|dialog`) |
-| `scripe new-page <route>` | TanStack page with manual permission registration (`--permission`) |
+| `scripe new-page <route>` | Native TanStack route with optional gate and manual permission registration (`--permission`) |
 | `scripe new-zod-schema <mod> <entity>` | Create/update Zod schemas from Property DSL (`-p`) |
 | `scripe new-zustand-store <mod> <name>` | Zustand v5 UI store (selection, search, filters) |
 | `scripe new-storybook <mod> <component>` | Storybook CSF3 stories (including RTL Arabic) |
@@ -307,6 +307,6 @@ pnpm --dir SCRIPE-Dev-Tools/scripe-cli export:manifest # Sync scripe_cli_manifes
 
 Run `scripe dev frontend` for Vite on port 3000. Use `--port 3001` for an alternate port and configure backend CORS accordingly. The docs portal on 3002 and Studio retain their own Next.js tooling.
 
-Keep feature views in their sub-module and route entries in `src/app`. The CLI refreshes generated TanStack wrappers when scaffolding changes pages. For manual changes run `pnpm run routes` in SCRIPE-Frontend, then `pnpm run routes:check` and `pnpm run typecheck`. Review the destination manifest, backend menu, permission declarations and EN/AR locale parity. The `new-page --permission` option prints a reminder and does not grant access.
+Run scaffold commands from the SCRIPE workspace root. Keep views in the feature sub-module. New pages are native `createFileRoute` entries under `src/routes/_modules`, alongside existing leaf and index routes. For example, `scripe new-page "billing/invoices/[id]" --permission Billing.View` creates `src/routes/_modules/billing/invoices/$id/index.tsx`. The shared pathless layout is excluded from the public URL and permission keys. Wire the localized view, destination manifest, backend menu and PAGE_PERMISSIONS. The optional permission gate does not grant access. Existing `src/app` views remain reusable components. Run `pnpm build` before `pnpm typecheck` in SCRIPE-Frontend so the Vite plugin refreshes `src/routeTree.gen.ts`. Never edit the typed tree by hand.
 
 Use `VITE_` for public browser settings. The compatibility layer still reads `NEXT_PUBLIC_`. Keep relay secrets and internal URLs server-side. Run `scripe build frontend` and deploy `dist/` together with `build-server/host.mjs`. Run `scripe start frontend` with runtime configuration and a trusted proxy only when the proxy boundary has been verified.

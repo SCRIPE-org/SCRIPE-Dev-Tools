@@ -252,7 +252,7 @@ export function useMyViewModel() {
 4. Register in `src/modules/{module}/di.ts`
 5. Define endpoints in `{sub-module}/src/data/services/{sub-module}.endpoints.ts` (never global monolithic endpoint files)
 6. Add permissions to the module's `permission-constants.ts` and mirror in `@core/common/types/permissions.ts`
-7. Add thin route page in `src/app/(modules)/{route}/page.tsx` and update core/module boundary & query-scope checks (`FE-018`, `FE-039`–`FE-041`)
+7. Add thin route page in `src/routes/_modules/{route}/index.tsx` and update core/module boundary & query-scope checks (`FE-018`, `FE-039`–`FE-041`)
 
 ---
 

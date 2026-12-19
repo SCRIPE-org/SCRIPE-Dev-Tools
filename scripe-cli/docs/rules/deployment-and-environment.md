@@ -58,10 +58,10 @@ description: "Rules for Multi-DB persistence (SQL Server, Oracle, PostgreSQL), D
 
 ### Frontend Environment (.env)
 ```bash
-NEXT_PUBLIC_API_URL=https://localhost:5001
-NEXT_PUBLIC_IDENTITY_API_URL=https://localhost:5001
-NEXT_PUBLIC_ENTITLEMENTS_API_URL=https://localhost:5002
-# Add per module: NEXT_PUBLIC_{MODULE}_API_URL=...
+VITE_API_URL=http://localhost:5035/api
+VITE_IDENTITY_API_URL=http://localhost:5035/api
+VITE_ENTITLEMENTS_API_URL=http://localhost:5004/api
+# Add per module: VITE_{MODULE}_API_URL=...
 ```
 
 ---

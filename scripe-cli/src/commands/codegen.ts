@@ -3,10 +3,10 @@
  * scripe new-event / new-spec / new-validator / new-enum / new-middleware / new-hook / new-component / new-page
  */
 
-import { assertSafeRoutePath } from "../utils/naming.js";
+import { assertNewPageAvailable } from "../utils/frontend-routes.js";
 import { loadConfig } from "../config/scripe-config.js";
-import { existsSync, readFileSync } from "fs";
-import { emitFile } from "../utils/emit.js";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { emitFile, isCapturing } from "../utils/emit.js";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { ensureDir, parseSimpleProperties as parseProperties, parseValidationProps } from "./codegen-helpers.js";
@@ -575,33 +575,27 @@ export function ${componentName}({ className, children }: ${componentName}Props)
 
 export async function newPageCommand(
       route: string,
-      opts: { permission?: string; dryRun?: boolean }
+      opts: { permission?: string; dryRun?: boolean },
+      root = loadConfig().paths.frontend.root,
 ): Promise<void> {
-      const config = loadConfig();
-      assertSafeRoutePath(route);
-      if (!route.split("/").every((part) => /^(?:[\w-]+|\[\w+\])$/.test(part))) {
-            throw new Error("Expected path segments such as reports/invoices/[id]");
-      }
-      const pageDir = join(config.paths.frontend.root, "src", "app", "(modules)", ...route.split("/"));
-      const pageFile = join(pageDir, "page.tsx");
+      const native = assertNewPageAvailable(root, route);
+      const pageFile = join(root, "src", "routes", "_modules", native, "index.tsx");
+      const permission = opts.permission;
+      if (permission !== undefined && !/^[\w.:-]+$/.test(permission)) throw new Error("Invalid permission key");
+      const content = `import { createFileRoute } from "@tanstack/react-router";
+import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
+${permission ? 'import { PermissionGate } from "@core/components/permission-gate";\n' : ''}
+export const Route = createFileRoute("/_modules/${native}/")({
+  component: Page,
+});
 
-      if (existsSync(pageFile)) throw new Error(`Page already exists: ${pageFile}`);
-      const componentName = route.split("/").reverse().find((part) => !part.startsWith("["))?.replace(/^([0-9])/, "Route$1")
-            .split("-")
-            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-            .join("") || "Route";
-
-      const content = `import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
-
-export default function ${componentName}Page() {
+function Page() {
   return (
-    <ModuleErrorBoundary moduleName="${componentName}">
-      <main className="min-h-screen bg-nx-ground p-6 text-nx-ink">
-        <h1 className="text-xl font-semibold text-nx-ink">${componentName}</h1>
-        <p className="mt-1 text-sm text-nx-ink-2">
-          Route <code>/${route}</code> is ready — render your view component here.
-        </p>
-      </main>
+    <ModuleErrorBoundary moduleName="${native.split("/")[0]}">
+      ${permission ? `<PermissionGate permission="${permission}">` : ""}
+      {/* Replace the placeholder with the module's localized View. */}
+      <main className="min-h-screen bg-nx-ground p-6 text-nx-ink" />
+      ${permission ? "</PermissionGate>" : ""}
     </ModuleErrorBoundary>
   );
 }
@@ -616,8 +610,14 @@ export default function ${componentName}Page() {
             return;
       }
 
+      if (isCapturing()) {
+            emitFile(pageFile, content);
+            return;
+      }
+
       ensureDir(pageFile);
-      emitFile(pageFile, content, "utf-8");
+      writeFileSync(pageFile, content, { encoding: "utf8", flag: "wx" });
+      print.info("Run pnpm build before pnpm typecheck in SCRIPE-Frontend to refresh the typed route tree.");
       print.done(`Created page: /${route}`);
       print.fileAction("CREATE", pageFile);
 

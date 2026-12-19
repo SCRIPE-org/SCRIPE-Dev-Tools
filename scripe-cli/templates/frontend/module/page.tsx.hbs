@@ -1,13 +1,14 @@
-import type { Metadata } from "@core/routing/metadata";
+import { createFileRoute } from "@tanstack/react-router";
+import { routeHead } from "@/app/route-head";
 {{#if withNoEntity}}
 import { Card, CardHeader, CardTitle, CardDescription } from "@core/ui/card";
 
-export const metadata: Metadata = {
-  title: "{{module.name}}",
-  description: "Manage {{module.name}}",
-};
+export const Route = createFileRoute("/_modules/{{module.kebabName}}/")({
+  component: {{module.name}}Page,
+  head: () => routeHead({ title: "{{module.name}}", description: "Manage {{module.name}}" }),
+});
 
-export default function {{module.name}}Page() {
+function {{module.name}}Page() {
   return (
     <main className="p-6">
       <Card>
@@ -32,12 +33,12 @@ const {{entity.name}}ListView = dynamic(() =>
   }))
 );
 
-export const metadata: Metadata = {
-  title: "{{module.name}}",
-  description: "Manage {{module.name}}",
-};
+export const Route = createFileRoute("/_modules/{{module.kebabName}}/")({
+  component: {{module.name}}Page,
+  head: () => routeHead({ title: "{{module.name}}", description: "Manage {{module.name}}" }),
+});
 
-export default function {{module.name}}Page() {
+function {{module.name}}Page() {
   return (
     <main>
       <ModuleErrorBoundary moduleName="{{module.name}}">

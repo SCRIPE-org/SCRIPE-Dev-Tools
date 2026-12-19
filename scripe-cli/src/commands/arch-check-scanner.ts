@@ -6,6 +6,7 @@
  * Exported and consumed by arch-check.ts.
  */
 
+import { publicRoute } from "../utils/frontend-routes.js";
 import { existsSync, readdirSync, statSync, readFileSync, realpathSync } from "fs";
 import { join, resolve, basename, dirname, relative, sep } from "path";
 
@@ -615,7 +616,7 @@ function normalizeAppBaseRoute(relPagePath: string): string {
     .filter(s => s.length > 0 && !/^\(.*\)$/.test(s));
   while (segments.length > 0) {
     const tail = segments[segments.length - 1].toLowerCase();
-    if (/^\[.*\]$/.test(tail) || tail === "create" || tail === "edit" || tail === "new") {
+    if (tail.startsWith("$") || /^\[.*\]$/.test(tail) || tail === "create" || tail === "edit" || tail === "new") {
       segments.pop();
       continue;
     }
@@ -661,7 +662,7 @@ export function loadFrontendPathAliases(
 }
 
 /**
- * Walks `src/app/**\/page.tsx` once per frontend root and maps each discovered
+ * Walks native routes and retained page views once per frontend root and maps each discovered
  * feature (`module::feature`) to the distinct normalized base routes importing it.
  */
 function resolveDirectoryCycleKey(dir: string): string | null {
@@ -968,7 +969,7 @@ export function buildFrontendRouteOwnershipMap(
 ): Map<string, RouteOwnershipEntry[]> {
   const ownershipMap = new Map<string, RouteOwnershipEntry[]>();
   const appDir = join(frontendRoot, "src", "app");
-  if (!existsSync(appDir) || !isPathWithinRoot(appDir, frontendRoot)) return ownershipMap;
+  const routesDir = join(frontendRoot, "src", "routes");
 
   const modules = discoveredModules ?? discoverFrontendModules(frontendRoot);
   const featureRoots: Array<{ key: string; module: string; feature: string; root: string }> = [];
@@ -986,26 +987,32 @@ export function buildFrontendRouteOwnershipMap(
 
   const aliases = loadFrontendPathAliases(frontendRoot);
   const modulesContainmentDir = join(frontendRoot, "src", "modules");
-  const pageFiles: string[] = [];
-  const walkResult = walkBoundedDirectories({
-    rootDir: appDir,
-    containmentRoot: frontendRoot,
-    dirCache,
-    onFile: (full, _parentDir, entryName) => {
-      if (entryName === "page.tsx") {
-        pageFiles.push(full);
-      }
-    },
-  });
-  if (walkResult.truncatedDir && diagnostics && !diagnostics.truncatedDir) {
-    diagnostics.truncatedDir = walkResult.truncatedDir;
+  const pageFiles = new Map<string, string>();
+  for (const rootDir of [routesDir, appDir]) {
+    if (!existsSync(rootDir) || !isPathWithinRoot(rootDir, frontendRoot)) continue;
+    const walkResult = walkBoundedDirectories({
+      rootDir,
+      containmentRoot: frontendRoot,
+      dirCache,
+      onFile: (full, _parentDir, entryName) => {
+        const rel = relative(rootDir, full).replaceAll("\\", "/");
+        if (rootDir === routesDir && /\.tsx?$/.test(entryName)) {
+          const url = publicRoute(rel);
+          if (url) pageFiles.set(full, url + "/page.tsx");
+        } else if (rootDir === appDir && entryName === "page.tsx") {
+          pageFiles.set(full, rel);
+        }
+      },
+    });
+    if (walkResult.truncatedDir && diagnostics && !diagnostics.truncatedDir) {
+      diagnostics.truncatedDir = walkResult.truncatedDir;
+    }
   }
 
   const seenPerFeature = new Map<string, Map<string, RouteOwnershipEntry>>();
 
-  for (const pagePath of pageFiles) {
+  for (const [pagePath, rel] of pageFiles) {
     if (!isPathWithinRoot(pagePath, frontendRoot)) continue;
-    const rel = pagePath.slice(appDir.length + 1).replace(/\\/g, "/");
     const route = normalizeAppBaseRoute(rel);
     let rawPage: string;
     try {
@@ -1661,22 +1668,25 @@ export function scanFrontendFeature(
     const tsconfigPath = join(frontendRoot, "tsconfig.json");
     const hasTsconfigContainment = existsSync(tsconfigPath) && isPathWithinRoot(tsconfigPath, containmentRoot);
 
-    const pagesWalk = walkBoundedDirectories({
-      rootDir: appDir,
-      containmentRoot,
-      dirCache: context?.dirCache,
-      onFile: (fullPath, parentDir, entryName) => {
-        if (entryName === "page.tsx") {
-          const folderName = basename(parentDir).toLowerCase();
-          if (folderName === nameLower || folderName === pluralLower) {
+    for (const rootDir of [appDir, join(frontendRoot, "src", "routes")]) {
+      if (!existsSync(rootDir)) continue;
+      const pagesWalk = walkBoundedDirectories({
+        rootDir,
+        containmentRoot,
+        dirCache: context?.dirCache,
+        onFile: (fullPath, parentDir, entryName) => {
+          const folderName = rootDir === appDir
+            ? (entryName === "page.tsx" ? basename(parentDir) : undefined)
+            : (/\.tsx?$/.test(entryName) ? publicRoute(relative(rootDir, fullPath))?.split("/").at(-1) : undefined);
+          if (folderName?.toLowerCase() === nameLower || folderName?.toLowerCase() === pluralLower) {
             pageCandidateSet.add(fullPath);
             folderMatchedPages.add(fullPath);
           }
-        }
-      },
-    });
-    if (pagesWalk.truncatedDir) {
-      violations.push(createIncompleteAuditViolation(moduleName, pagesWalk.truncatedDir, vid(), featureName));
+        },
+      });
+      if (pagesWalk.truncatedDir) {
+        violations.push(createIncompleteAuditViolation(moduleName, pagesWalk.truncatedDir, vid(), featureName));
+      }
     }
 
     for (const entry of context?.routeOwnershipMap?.get(`${moduleName}::${featureName}`) ?? []) {
@@ -1711,7 +1721,7 @@ export function scanFrontendFeature(
             message: "TanStack Router page route directly imports from data, repository, or viewmodel layers (violates Page->View split)",
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
-            fix: "Move data/logic imports to the View or ViewModel; page.tsx should only dynamically import the View component"
+            fix: "Move data/logic imports to the View or ViewModel; route entries should only dynamically import the View component"
           });
         }
         if (/import.*(?:IApiService|getModuleApiService|api-factory)/.test(content)) {

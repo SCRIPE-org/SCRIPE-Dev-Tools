@@ -6,7 +6,7 @@ description: "Mandatory documentation standards, XML comments for .NET, TSDoc fo
 # SCRIPE Code Documentation Rules
 
 > Mandatory documentation standards for all code written in the SCRIPE platform.
-> These rules apply to ALL languages: C# (.NET), TypeScript (Next.js), and Node.js (CLI).
+> These rules apply to ALL languages: C# (.NET), TypeScript (React and Vite), and Node.js (CLI).
 
 ---
 
@@ -144,7 +144,7 @@ For complex files, add a file-level comment block at the top:
 
 The platform's technical and commercial documentation is housed in `SCRIPE-Docs-Portal/`, a standalone Next.js 16 (App Router) submodule repository:
 - **Hosting & Ports:** Local development runs on port 3002 (`http://localhost:3002`); production target is `docs.scripe.org`.
-- **Decoupled Architecture:** `SCRIPE-Frontend` does NOT contain documentation pages or content models. Server-level redirects in `SCRIPE-Frontend/next.config.ts` route `/docs/*` and `/commercial/*` to `NEXT_PUBLIC_DOCS_URL`.
+- **Decoupled Architecture:** `SCRIPE-Frontend` does NOT contain documentation pages or content models. Server-level redirects in `SCRIPE-Frontend/next.config.ts` route `/docs/*` and `/commercial/*` to `VITE_DOCS_URL`.
 - **Two Core Documentation Pillars:**
   1. **Technical Documentation:** `/technical/[...slug]` â€” architecture, modules, APIs, schemas, developer guides.
   2. **Commercial Platform Documentation:** `/commercial/[...slug]` â€” commercial value propositions, capabilities, pricing models.

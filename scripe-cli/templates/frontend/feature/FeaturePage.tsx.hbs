@@ -3,7 +3,8 @@
  *
  * Route component that imports and renders the {{entity.name}} list view.
  */
-import type { Metadata } from "@core/routing/metadata";
+import { createFileRoute } from "@tanstack/react-router";
+import { routeHead } from "@/app/route-head";
 import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
 import dynamic from "@core/routing/dynamic";
 
@@ -12,12 +13,12 @@ const {{entity.name}}ListView = dynamic(() =>
     .then((view) => ({ default: view.{{entity.name}}ListView }))
 );
 
-export const metadata: Metadata = {
-  title: "{{entity.namePlural}}",
-  description: "Manage {{entity.namePlural}}",
-};
+export const Route = createFileRoute("/_modules/{{module.kebabName}}/{{entity.kebabNamePlural}}/")({
+  component: {{entity.namePlural}}Page,
+  head: () => routeHead({ title: "{{entity.namePlural}}", description: "Manage {{entity.namePlural}}" }),
+});
 
-export default function {{entity.namePlural}}Page() {
+function {{entity.namePlural}}Page() {
   return (
     <ModuleErrorBoundary moduleName="{{entity.camelName}}.title">
       <{{entity.name}}ListView />
