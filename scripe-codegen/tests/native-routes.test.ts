@@ -11,7 +11,7 @@ describe("Studio native page previews", () => {
   });
 
   it("rejects ignored, pathless and traversal segments", () => {
-    for (const route of ["-internal", "reports/_internal", "reports/../x", "reports//x"]) {
+    for (const route of ["-internal", "reports/_internal", "reports_", "reports_/detail", "reports/../x", "reports//x"]) {
       expect(() => renderArtifact("page", { route })).toThrow(/non-reserved/);
     }
   });

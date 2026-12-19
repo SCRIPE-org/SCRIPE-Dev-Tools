@@ -3,6 +3,7 @@
 
 import type { Command } from "commander";
 import { mergeCommandOptions } from "../utils/command-options.js";
+import { frontendDevLaunch } from "../utils/frontend-dev.js";
 import { devAllCommand } from "../commands/dev-all.js";
 import { cleanCommand } from "../commands/clean.js";
 import { startCommand } from "../commands/start.js";
@@ -76,12 +77,13 @@ export function resolveDevCommandOptions<T extends { browser?: boolean; port?: s
 export function buildDevInvocation(
   target: "frontend" | "docs" | "backend",
   opts: { browser?: boolean; port?: string },
-  baseEnv: NodeJS.ProcessEnv = process.env
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  frontendRoot?: string
 ): DevCommandInvocation {
   if (target === "frontend") {
-    const port = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3000";
+    const { port, args } = frontendDevLaunch(frontendRoot, opts.port);
     return {
-      command: `pnpm run dev --port ${port} --strictPort`,
+      command: `pnpm ${args.join(" ")}`,
       port,
       env: { ...baseEnv, PORT: port },
     };
@@ -247,13 +249,14 @@ export function registerBuildDevCommands(program: Command): void {
     .action(async (rawOpts: { browser?: boolean; port?: string }, command: Command) => {
       const opts = resolveDevCommandOptions(rawOpts, command);
       const { execSync } = await import("child_process");
-      const invocation = buildDevInvocation("frontend", opts);
+      const frontendRoot = loadConfig().paths.frontend.root;
+      const invocation = buildDevInvocation("frontend", opts, process.env, frontendRoot);
       if (opts.browser !== false && invocation.port) {
         setTimeout(() => openBrowser(`http://localhost:${invocation.port}`), 3000).unref();
       }
       execSync(invocation.command, {
         stdio: "inherit",
-        cwd: loadConfig().paths.frontend.root,
+        cwd: frontendRoot,
         env: invocation.env,
       });
     });

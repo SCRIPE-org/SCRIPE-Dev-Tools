@@ -6,6 +6,9 @@ import { newPageCommand } from "../src/commands/codegen.js";
 import { createNamingContext } from "../src/utils/naming.js";
 import { wireFrontendEnv } from "../src/generators/backend/module-wirers.js";
 import { unwireFrontendEnv } from "../src/commands/remove-module-unwire.js";
+import { moduleRoutePaths } from "../src/utils/frontend-routes.js";
+import { buildDevInvocation } from "../src/registrars/build-dev.js";
+import { buildDevAllLaunchSpecs } from "../src/commands/dev-all.js";
 import { scanRoutes } from "../src/utils/scanner.js";
 import { buildFrontendRouteOwnershipMap, scanFrontendFeature } from "../src/commands/arch-check-scanner.js";
 import { assertFrontendBuild } from "../src/commands/start.js";
@@ -56,6 +59,56 @@ describe("operations frontend", () => {
     expect(existsSync(join(root, "src/routes/_modules/crm"))).toBe(false);
     expect(readFileSync(join(root, "src/routes/_modules/_workspace-crm/crm/index.tsx"), "utf8")).toBe("existing");
     expect(scanRoutes(join(root, "src/routes"))).toEqual(["/books/$tag", "/crm", "/crm/$id", "/venues"]);
+  });
+
+  it("adds an index below the matching parent layout without replacing a page", async () => {
+    fixture();
+    const layout = 'export const Route = createFileRoute("/_modules/reports")({ component: () => <Outlet /> });';
+    put("src/routes/_modules/reports/route.tsx", layout);
+    await newPageCommand("reports", {}, root);
+    expect(readFileSync(join(root, "src/routes/_modules/reports/route.tsx"), "utf8")).toBe(layout);
+    expect(readFileSync(join(root, "src/routes/_modules/reports/index.tsx"), "utf8")).toContain('createFileRoute("/_modules/reports/")');
+    await expect(newPageCommand("reports", {}, root)).rejects.toThrow(/already exists/);
+    put("src/routes/_modules/users.tsx", 'export const Route = createFileRoute("/_modules/users")({ component: Outlet });');
+    await newPageCommand("users", {}, root);
+    expect(existsSync(join(root, "src/routes/_modules/users/index.tsx"))).toBe(true);
+  });
+
+  it("rejects non-nested aliases and protects pathless workspace layouts", async () => {
+    fixture();
+    put("src/routes/_modules/reports.tsx", "existing");
+    put("src/routes/_modules/users_.tsx", "existing");
+    put("src/routes/_modules/_workspace/billing/route.tsx", "export const Layout = () => <Outlet/>;");
+    for (const path of ["reports_", "reports_/audit", "users", "billing"]) {
+      await expect(newPageCommand(path, {}, root)).rejects.toThrow(/non-reserved|already exists/);
+    }
+    expect(existsSync(join(root, "src/routes/_modules/reports_"))).toBe(false);
+  });
+
+  it("plans removal of leaf and directory routes under pathless groups only", () => {
+    fixture();
+    const base = "src/routes/_modules/";
+    const routes = ["crm", "_workspace-crm/crm.tsx", "_workspace-crm/crm.lazy.tsx", "_workspace-crm/_nested/crm"];
+    for (const path of routes) put(base + path + (path.endsWith(".tsx") ? "" : "/index.tsx"));
+    for (const other of ["crm-tools.tsx", "billing/crm.tsx", "_workspace-crm.tsx", "_workspace-crm/orders.tsx"]) put(base + other);
+    expect(moduleRoutePaths(root, "crm").sort()).toEqual(routes.map(path => join(root, base, path)).sort());
+  });
+
+  it("uses the Vite script port for both development launchers and respects overrides", () => {
+    fixture();
+    put("package.json", JSON.stringify({ scripts: { dev: "vite --port 3100" } }));
+    for (const [port, expected] of [[undefined, "3100"], ["3111", "3111"]] as const) {
+      const frontend = buildDevInvocation("frontend", { port }, {}, root);
+      const all = buildDevAllLaunchSpecs({ port }, root);
+      expect(frontend.port).toBe(expected);
+      expect(frontend.env.PORT).toBe(expected);
+      expect(all.fePort).toBe(expected);
+      expect(frontend.command).toBe("pnpm " + all.feArgs.join(" "));
+      if (!port) expect(frontend.command).toBe("pnpm run dev --strictPort");
+    }
+    put(".env.local", "PORT=3200\n");
+    expect(buildDevInvocation("frontend", {}, {}, root).port).toBe("3200");
+    expect(buildDevAllLaunchSpecs({}, root).fePort).toBe("3200");
   });
 
   it("uses the public path for feature ownership below pathless layouts", () => {

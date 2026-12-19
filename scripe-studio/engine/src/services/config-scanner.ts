@@ -183,9 +183,9 @@ export function scanConfig(scripeRoot: string): ScripeConfig {
       try {
         const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
         const devScript = pkg.scripts?.dev ?? "";
-        const portMatch = devScript.match(/--port\s+(\d+)|-p\s+(\d+)/);
+        const portMatch = devScript.match(/(?:^|\s)--port(?:=|\s+)(\d+)(?=\s|$)/);
         if (portMatch) {
-          config.frontendPort = parseInt(portMatch[1] || portMatch[2]);
+          config.frontendPort = parseInt(portMatch[1]);
         } else {
           config.frontendPort = 3000; // SCRIPE frontend default
         }
