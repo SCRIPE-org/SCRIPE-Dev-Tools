@@ -5328,10 +5328,22 @@ function scanLocaleRegistryAndPermissionCollisions(
 }
 
 const FE050_LABEL_RE =
-  /(?:\b(?:open|view|show|switch|launch|edit)\s+(?:in|to|as)\s+(?:a\s+)?(?:side[\s_-]*sheet|split[\s_-]*view|full[\s_-]*page|expanded[\s_-]*row|slide[\s_-]*over|drawer|dialog|modal)\b|فتح\s+في\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع))/i;
+  /(?:\b(?:open|view|show|switch|launch|edit)\s+(?:in|to|as)\s+(?:a\s+)?(?:side[\s_-]*sheet|split[\s_-]*view|full[\s_-]*page|expanded[\s_-]*row|slide[\s_-]*over|drawer|dialog|modal)\b|فتح\s+في\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع))/gi;
 
 const FE050_ID_RE =
-  /(?:\b(?:id|key|actionId|value)\s*:\s*["'`](?:open|switch)[-_]?(?:in[-_]?)?(?:side[-_]?sheet|split[-_]?view|full[-_]?page|expanded[-_]?row|drawer|dialog|modal)["'`]|\bkind\s*:\s*["'`]presentation[-_]?mode["'`])/i;
+  /(?:\b(?:id|key|actionId|value)\s*:\s*["'`](?:open|switch)[-_]?(?:in[-_]?)?(?:side[-_]?sheet|split[-_]?view|full[-_]?page|expanded[-_]?row|drawer|dialog|modal)["'`]|\bkind\s*:\s*["'`]presentation[-_]?mode["'`]|\bisPresentationMode\s*:\s*true\b)/gi;
+
+function isTailwindSourceEscapingSrc(
+  appDir: string,
+  srcDir: string,
+  declaredSource: string
+): boolean {
+  const resolvedTarget = resolve(appDir, declaredSource);
+  const relToSrc = relative(srcDir, resolvedTarget);
+  if (isParentTraversalRelPath(relToSrc)) return true;
+  if (existsSync(resolvedTarget) && !isPathWithinFrontendRoot(resolvedTarget, srcDir)) return true;
+  return false;
+}
 
 function scanGlobalsCssTailwindSourceScope(
   frontendRoot: string,
@@ -5365,13 +5377,14 @@ function scanGlobalsCssTailwindSourceScope(
 
   const rawLines = raw.split(/\r?\n/);
   const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
-  const twImportRe = /@import\s+(['"])tailwindcss\1([^;]*);/gi;
+  const twImportRe = /@import\s+(?:url\(\s*)?(['"])tailwindcss\1\s*\)?([^;]*);/gi;
   const appDir = dirname(globalsPath);
   let m: RegExpExecArray | null;
   while ((m = twImportRe.exec(stripped)) !== null) {
     const lineNum = stripped.slice(0, m.index).split("\n").length;
     if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
     const modifiers = m[2] ?? "";
+    if (/\bsource\(\s*none\s*\)/.test(modifiers)) continue;
     const srcMatch = /\bsource\(\s*(['"])([^'"]+)\1\s*\)/.exec(modifiers);
     if (!srcMatch) {
       violations.push({
@@ -5386,15 +5399,13 @@ function scanGlobalsCssTailwindSourceScope(
         contributingFiles: linkedTargets,
         actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
         expected: '@import "tailwindcss" source("../");',
-        fix: 'Add source("../") to @import "tailwindcss" so content scanning stays strictly inside src/.',
+        fix: 'Add source("../") (or source(none) with explicit @source inside src/) to @import "tailwindcss".',
       });
       continue;
     }
 
     const declaredSource = srcMatch[2].trim();
-    const resolvedTarget = resolve(appDir, declaredSource);
-    const relToSrc = relative(srcDir, resolvedTarget);
-    if (relToSrc.startsWith("..") || isAbsolute(relToSrc)) {
+    if (isTailwindSourceEscapingSrc(appDir, srcDir, declaredSource)) {
       violations.push({
         id: nextId("FE048"),
         severity: "critical",
@@ -5407,6 +5418,30 @@ function scanGlobalsCssTailwindSourceScope(
         actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
         expected: '@import "tailwindcss" source("../"); (or a narrower path inside src/)',
         fix: 'Restrict source("...") to "../" or a narrower subdirectory inside src/.',
+      });
+    }
+  }
+
+  // Also block standalone @source "..." directives that widen content scanning outside src/
+  const twSourceDirectiveRe = /@source\s+(?!not\b)(?:url\(\s*)?(['"])([^'"]+)\1\s*\)?[^;]*;/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = twSourceDirectiveRe.exec(stripped)) !== null) {
+    const lineNum = stripped.slice(0, sm.index).split("\n").length;
+    if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
+    const declaredSource = sm[2].trim();
+    if (isTailwindSourceEscapingSrc(appDir, srcDir, declaredSource)) {
+      violations.push({
+        id: nextId("FE048"),
+        severity: "critical",
+        module: "Styling",
+        rule: "FE-048: Tailwind v4 Source Scope Guard",
+        message: `Tailwind v4 @source "${declaredSource}" in app/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
+        file: globalsPath,
+        line: lineNum,
+        contributingFiles: linkedTargets,
+        actual: (rawLines[lineNum - 1] ?? sm[0]).trim(),
+        expected: '@source "../<subdir>"; staying strictly inside src/',
+        fix: 'Restrict @source "..." to paths inside src/ (never escaping via "../..").',
       });
     }
   }
@@ -5430,9 +5465,9 @@ function scanZeroFullPageSpinners(
 
   const isRouteOrGuardTarget =
     /(?:^|\/)(?:layout|loading|page)\.tsx$/.test(rel) ||
-    /(?:^|\/)[^/]*Guard[^/]*\.tsx$/.test(rel) ||
-    /(?:^|\/)guards\/[^/]+\.tsx$/.test(rel) ||
-    /(?:^|\/)presentation\/views\/[^/]*View\.tsx$/.test(rel) ||
+    /(?:^|\/)[^/]*Guard[^/]*\.tsx$/i.test(rel) ||
+    /(?:^|\/)guards\/.+\.tsx$/i.test(rel) ||
+    /(?:^|\/)presentation\/views\/(?:.+\/)?[^/]*View\.tsx$/.test(rel) ||
     rel === "core/crud/components/generic-crud-view.tsx";
 
   if (raw.includes("LoadingSpinner")) {
@@ -5444,10 +5479,17 @@ function scanZeroFullPageSpinners(
       const isInline =
         /(?:^|\s)inline(?:\s*=\s*\{\s*true\s*\}|(?!\s*=)(?=\s|\/?>))/.test(tag.tagText) ||
         /(?:^|\s)size\s*=\s*(?:["']inline["']|\{\s*["']inline["']\s*\})/.test(tag.tagText);
-      const hasBlockingFullProp =
-        /(?:^|\s)(?:fullHeight|fullScreen|fullPage)(?:\s*=\s*\{\s*true\s*\}|(?!\s*=)(?=\s|\/?>))/.test(
-          tag.tagText
-        );
+      const fullPropRe =
+        /(?:^|\s)(?:fullHeight|fullScreen|fullPage)\b(?:\s*=\s*(\{[^}]*\}|["'][^"']*["']))?/g;
+      let hasBlockingFullProp = false;
+      let fm: RegExpExecArray | null;
+      while ((fm = fullPropRe.exec(tag.tagText)) !== null) {
+        const val = fm[1]?.trim();
+        if (!val || !/^(?:\{\s*false\s*\}|["']false["'])$/.test(val)) {
+          hasBlockingFullProp = true;
+          break;
+        }
+      }
       const hasLargeSize =
         /(?:^|\s)size\s*=\s*(?:["'](?:lg|xl)["']|\{\s*["'](?:lg|xl)["']\s*\})/.test(tag.tagText);
 
@@ -5507,7 +5549,9 @@ function scanRecordActionPresentationModes(
   if (
     rel === "core/record-experience/record-presentation-preferences.ts" ||
     rel === "core/record-experience/RecordDisplayPreferencesPanel.tsx" ||
+    rel === "core/crud/table/dataGridFlsAndExport.ts" ||
     rel.startsWith("core/locales/") ||
+    /(?:^|\/)locales\/[^/]+\.(?:en|ar)\.ts$/.test(rel) ||
     /\.stories\.tsx?$/.test(rel)
   ) {
     return violations;
@@ -5516,24 +5560,28 @@ function scanRecordActionPresentationModes(
     return violations;
   }
 
-  const strippedLines = stripped.split(/\r?\n/);
-  for (let i = 0; i < strippedLines.length; i++) {
-    const lineText = strippedLines[i];
-    if (!FE050_LABEL_RE.test(lineText) && !FE050_ID_RE.test(lineText)) continue;
-    const lineNum = i + 1;
-    if (hasScopedArchException(raw, "FE-050", lineNum, lineNum)) continue;
-    violations.push({
-      id: nextId("FE050"),
-      severity: "critical",
-      module: moduleLabel,
-      rule: "FE-050: Record Action Menu Presentation-Mode Prohibition",
-      message: `${rel} exposes a presentation-mode switching entry inside record/row action code (V07.1 S05 Amendment A violation).`,
-      file,
-      line: lineNum,
-      actual: (rawLines[i] ?? lineText).trim(),
-      expected: "Semantic View details / Edit / authorized domain actions only; presentation mode lives exclusively in Account Preferences.",
-      fix: "Remove presentation-mode switchers (Open in Side Sheet / Split View / Full Page) from record or row action menus and delegate surface selection to RecordExperienceHost preferences.",
-    });
+  const seenLines = new Set<number>();
+  for (const pattern of [FE050_LABEL_RE, FE050_ID_RE]) {
+    pattern.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = pattern.exec(stripped)) !== null) {
+      const lineNum = stripped.slice(0, m.index).split("\n").length;
+      if (seenLines.has(lineNum)) continue;
+      if (hasScopedArchException(raw, "FE-050", lineNum, lineNum)) continue;
+      seenLines.add(lineNum);
+      violations.push({
+        id: nextId("FE050"),
+        severity: "critical",
+        module: moduleLabel,
+        rule: "FE-050: Record Action Menu Presentation-Mode Prohibition",
+        message: `${rel} exposes a presentation-mode switching entry inside record/row action code (V07.1 S05 Amendment A violation).`,
+        file,
+        line: lineNum,
+        actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+        expected: "Semantic View details / Edit / authorized domain actions only; presentation mode lives exclusively in Account Preferences.",
+        fix: "Remove presentation-mode switchers (Open in Side Sheet / Split View / Full Page) from record or row action menus and delegate surface selection to RecordExperienceHost preferences.",
+      });
+    }
   }
 
   return violations;
