@@ -1,3 +1,4 @@
+import { CLI_VERSION } from "../../version.js";
 import chalk from "chalk";
 import type { CliTheme } from "../types.js";
 
@@ -60,6 +61,6 @@ export const titaniumCyberTheme: CliTheme = {
   ],
   subtitles: [
     "GLOBAL ENTERPRISE PLATFORM TOOLCHAIN",
-    "v5.1.3 • CORE RUNTIME: .NET 10 / REACT 19 • VITE 8",
+    `v${CLI_VERSION} • CORE RUNTIME: .NET 10 / REACT 19 • VITE 8`,
   ],
 };

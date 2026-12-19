@@ -1,7 +1,7 @@
 # SCRIPE CLI (`SCRIPE-Dev-Tools/scripe-cli`)
 
 ## System Overview
-The sovereign developer toolchain and governance engine for the SCRIPE monorepo (`scripe-cli` v5.1.3, Node.js `>=20`, ESM TypeScript, Commander v13, Vitest v3, oxlint, `@scripe/codegen` v5.0.0). Exposes **202 commands** (tracked in `docs/scripe_cli_manifest.json`) across **11 domain registrars** covering module/feature scaffolding, DDD code generation, multi-DB migrations, Database RLS operations, cryptographic key lifecycle, build/dev orchestration, architectural compliance gates (`arch-check`), PR verification, docs portal syncing, mobile (`SCRIPE-Coach-App`) tooling, and SCRIPE Studio.
+The sovereign developer toolchain and governance engine for the SCRIPE monorepo (`scripe-cli` v5.2.0, Node.js `>=20`, ESM TypeScript, Commander v13, Vitest v3, oxlint, `@scripe/codegen` v5.0.0). Exposes **202 commands** (tracked in `docs/scripe_cli_manifest.json`) across **11 domain registrars** covering module/feature scaffolding, DDD code generation, multi-DB migrations, Database RLS operations, cryptographic key lifecycle, build/dev orchestration, architectural compliance gates (`arch-check`), PR verification, docs portal syncing, mobile (`SCRIPE-Coach-App`) tooling, and SCRIPE Studio.
 
 SCRIPE operates under a **CLI-First, Architecture-Always** policy: whenever an operation is supported by `scripe <cmd>`, developers and agents use the CLI so namespace isolation, DI auto-wiring, multi-DB migration parity, Undo Journal tracking, and safety guardrails are guaranteed deterministically.
 
@@ -9,7 +9,7 @@ SCRIPE operates under a **CLI-First, Architecture-Always** policy: whenever an o
 
 | Directory / File | Architectural Role & Contracts |
 |---|---|
-| `package.json` | ESM package manifest (`scripe-cli` v5.1.3, `bin: ./dist/bin/scripe.js`), build (`tsc`), test (`vitest`), manifest export (`export:manifest`), and lint (`oxlint`) scripts; depends on `@scripe/codegen`, `@clack/prompts`, `commander`, `chalk`, `docx`, `handlebars`, `marked`, `md-to-pdf`, `pluralize`, `uuid`. |
+| `package.json` | ESM package manifest (`scripe-cli` v5.2.0, `bin: ./dist/bin/scripe.js`), build (`tsc`), test (`vitest`), manifest export (`export:manifest`), and lint (`oxlint`) scripts; depends on `@scripe/codegen`, `@clack/prompts`, `commander`, `chalk`, `docx`, `handlebars`, `marked`, `md-to-pdf`, `pluralize`, `uuid`. |
 | `bin/scripe.ts` | CLI entry point configuring global options (`--dry-run`, `--confirm`/`-y`/`--force`, `--json`, `--backend-only`, `--frontend-only`, `-q`/`--quiet`, `--verbose`), registering all 11 domain registrars + top-level diagnostics (`info`, `doctor`, `undo`, `list`, `skill`), and wiring the universal `preAction` Undo Journal hook. |
 | `src/registrars/` | Domain command registrars (`index.ts` aggregates `scaffolding`, `database`, `catalog`, `codegen`, `build-dev`, `quality`, `infrastructure`, `pr`, `enterprise`, `crypto`, `mobile`, plus `docs-sync` and `studio`). |
 | `src/commands/` | Command handlers including `db-rls.ts`, `arch-check*.ts` (`arch-check.ts`, `arch-check-scanner.ts`, `arch-check-security-rules.ts`), `check.ts`, `code-quality.ts`, `run-tests.ts`, `db*.ts`, `crypto*.ts`, `astraflow*.ts`, `docs-sync.ts`, `catalog.ts`, `blueprint-command.ts`, `pr.ts`, `mobile.ts`, `skill.ts`, `theme.ts`, `undo.ts`. |
