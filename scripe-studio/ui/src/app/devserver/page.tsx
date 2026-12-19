@@ -215,7 +215,7 @@ export default function DevServerPage() {
 
           <ServiceCard icon={Globe} title="Frontend" running={frontendRunning}
             commandId={frontendCmdId ?? undefined}
-            subtitle={config ? `Port ${config.frontendPort ?? "?"} · Next.js` : "Next.js"}
+            subtitle={config ? `Port ${config.frontendPort ?? "?"} · Vite` : "Vite"}
             accent="bg-gradient-to-br from-purple-500 to-purple-600" delay={0.1}
             openUrl={config?.frontendPort ? `http://localhost:${config.frontendPort}` : undefined}
             onStart={() => act(() => engineApi.devFrontend(), "Frontend", setFrontendCmdId)}
@@ -255,7 +255,7 @@ export default function DevServerPage() {
             onBuild={() => act(() => engineApi.buildBackend(), "Backend build")} />
 
           <ServiceCard icon={Globe} title="Frontend (Production)" running={prodFrontendRunning}
-            subtitle="next start"
+            subtitle="pnpm run start"
             accent="bg-gradient-to-br from-emerald-500 to-teal-600" delay={0.2}
             openUrl={config?.frontendPort ? `http://localhost:${config.frontendPort}` : `http://localhost:3000`}
             onStart={() => act(() => engineApi.startFrontend(), "Production Frontend")}

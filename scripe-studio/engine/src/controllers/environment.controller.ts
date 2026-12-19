@@ -250,11 +250,11 @@ export class EnvironmentController implements IController {
               ];
 
               const frontMappings = [
-                { key: "NEXT_PUBLIC_API_URL",              service: "Identity" },
-                { key: "NEXT_PUBLIC_ENTITLEMENTS_API_URL",  service: "Entitlements" },
-                { key: "NEXT_PUBLIC_COMPLIANCE_API_URL",    service: "Compliance" },
-                { key: "NEXT_PUBLIC_PLUGINS_API_URL",       service: "Plugins" },
-                { key: "NEXT_PUBLIC_MARKETPLACE_API_URL",    service: "Marketplace" },
+                { key: "VITE_API_URL",              service: "Identity" },
+                { key: "VITE_ENTITLEMENTS_API_URL",  service: "Entitlements" },
+                { key: "VITE_COMPLIANCE_API_URL",    service: "Compliance" },
+                { key: "VITE_PLUGINS_API_URL",       service: "Plugins" },
+                { key: "VITE_MARKETPLACE_API_URL",    service: "Marketplace" },
               ];
 
               let frontCount = 0;

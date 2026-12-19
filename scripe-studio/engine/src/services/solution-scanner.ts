@@ -119,7 +119,7 @@ export function scanFrontendModule(frontendRoot: string, moduleName: string): Fr
   moduleRoot = findModuleRoot(modulesDir);
   if (!moduleRoot) return null;
 
-  // Also scan Next.js app route pages
+  // Also scan TanStack route source pages
   const pages: string[] = [];
   const appDir = join(frontendRoot, "src", "app", "(modules)");
   if (existsSync(appDir)) {

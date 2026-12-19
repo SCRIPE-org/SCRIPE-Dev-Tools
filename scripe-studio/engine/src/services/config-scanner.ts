@@ -176,7 +176,7 @@ export function scanConfig(scripeRoot: string): ScripeConfig {
     }
   }
 
-  // ─── Read package.json for next dev port ──────────────────────
+  // ─── Read package.json for Vite dev port ──────────────────────
   if (config.frontendPort === null) {
     const pkgPath = join(frontendRoot, "package.json");
     if (existsSync(pkgPath)) {
@@ -187,7 +187,7 @@ export function scanConfig(scripeRoot: string): ScripeConfig {
         if (portMatch) {
           config.frontendPort = parseInt(portMatch[1] || portMatch[2]);
         } else {
-          config.frontendPort = 3000; // Next.js real default
+          config.frontendPort = 3000; // SCRIPE frontend default
         }
       } catch (err: any) {
         console.warn(`[config-scanner] Failed to parse frontend package.json: ${err.message}`);

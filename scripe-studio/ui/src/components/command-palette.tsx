@@ -47,7 +47,7 @@ const GENERATOR_SHORTCUTS = [
   { id: "state-machine", label: "Generator: Domain State Machine", desc: "Guard transitions, domain events & CQRS transition commands", keywords: ["state", "workflow", "transition"] },
   { id: "new-hook", label: "Generator: TanStack Query Hook", desc: "MVVM ViewModel query/mutation hook via DI", keywords: ["hook", "tanstack", "query"] },
   { id: "new-component", label: "Generator: UI Component (@core/ui)", desc: "Shared design-system view or component", keywords: ["component", "view", "ui"] },
-  { id: "new-page", label: "Generator: Next.js PBAC Route Page", desc: "App Router page with PermissionGate", keywords: ["page", "route", "nextjs"] },
+  { id: "new-page", label: "Generator: Vite PBAC Route Page", desc: "TanStack Router page with manual PBAC registration", keywords: ["page", "route", "vite", "tanstack"] },
   { id: "zod-schema", label: "Generator: Zod v4 Validation Schema", desc: "Create/Update/Filter Zod schemas with inferred types", keywords: ["zod", "schema", "validation"] },
   { id: "zustand-store", label: "Generator: Zustand v5 UI Store", desc: "Typed selection, filter, viewMode & drawer store", keywords: ["zustand", "store", "state"] },
   { id: "storybook", label: "Generator: Storybook 10 CSF3 Story", desc: "Component stories with play() & a11y checks", keywords: ["storybook", "story", "csf3"] },
@@ -129,12 +129,12 @@ function usePaletteItems(dynamicModules: ModuleInfo[]): PaletteItem[] {
 
     // ─── Dev Actions ──────────────────────────────────────
     { id: "act-dev-all", label: "Dev All", description: "Start both dev servers", icon: Play, category: "action" as const, action: () => { engineApi.devAll().catch(() => {}); toast.success("Dev servers starting"); router.push("/terminal"); }, keywords: ["start", "dev"] },
-    { id: "act-dev-frontend", label: "Dev Frontend", description: "Start Next.js dev server", icon: Play, category: "action" as const, action: () => { engineApi.devFrontend().catch(() => {}); toast.success("Frontend dev starting"); router.push("/terminal"); } },
+    { id: "act-dev-frontend", label: "Dev Frontend", description: "Start Vite dev server", icon: Play, category: "action" as const, action: () => { engineApi.devFrontend().catch(() => {}); toast.success("Frontend dev starting"); router.push("/terminal"); } },
     { id: "act-dev-backend", label: "Dev Backend", description: "Start .NET dev server", icon: Play, category: "action" as const, action: () => { engineApi.devBackend().catch(() => {}); toast.success("Backend dev starting"); router.push("/terminal"); } },
 
     // ─── Production Actions ──────────────────────────────
     { id: "act-start-all", label: "Start All (Production)", description: "Start both production servers", icon: Play, category: "action" as const, action: () => { engineApi.startAll().catch(() => {}); toast.success("Production servers starting"); router.push("/terminal"); }, keywords: ["production", "start"] },
-    { id: "act-start-frontend", label: "Start Frontend (Prod)", description: "next start", icon: Play, category: "action" as const, action: () => { engineApi.startFrontend().catch(() => {}); toast.success("Production frontend starting"); router.push("/terminal"); }, keywords: ["production"] },
+    { id: "act-start-frontend", label: "Start Frontend (Prod)", description: "pnpm run start", icon: Play, category: "action" as const, action: () => { engineApi.startFrontend().catch(() => {}); toast.success("Production frontend starting"); router.push("/terminal"); }, keywords: ["production"] },
     { id: "act-start-backend", label: "Start Backend (Prod)", description: "dotnet run --Release", icon: Play, category: "action" as const, action: () => { engineApi.startBackend().catch(() => {}); toast.success("Production backend starting"); router.push("/terminal"); }, keywords: ["production"] },
     { id: "act-start-backend-published", label: "Start Backend (Published)", description: "From pre-built DLL", icon: Play, category: "action" as const, action: () => { engineApi.startBackend({ published: true }).catch(() => {}); toast.success("Backend starting from DLL"); router.push("/terminal"); }, keywords: ["production", "published"] },
 
@@ -155,7 +155,7 @@ function usePaletteItems(dynamicModules: ModuleInfo[]): PaletteItem[] {
     // ─── Misc Actions ─────────────────────────────────────
     { id: "act-install", label: "Install Dependencies", description: "pnpm install + dotnet restore", icon: Package, category: "action" as const, action: () => { engineApi.install().catch(() => {}); toast.success("Installing dependencies"); router.push("/terminal"); }, keywords: ["npm", "restore"] },
     { id: "act-restore", label: "Restore Dependencies", description: "dotnet restore + pnpm install", icon: Package, category: "action" as const, action: () => { engineApi.restore().catch(() => {}); toast.success("Restoring dependencies"); router.push("/terminal"); }, keywords: ["restore", "nuget"] },
-    { id: "act-clean", label: "Clean Project", description: "Remove bin/ obj/ .next/", icon: Settings, category: "action" as const, action: () => { engineApi.clean({}).catch(() => {}); toast.success("Cleaning project"); router.push("/terminal"); }, keywords: ["clear", "reset"] },
+    { id: "act-clean", label: "Clean Project", description: "Remove bin/ obj/ dist/ build-server/", icon: Settings, category: "action" as const, action: () => { engineApi.clean({}).catch(() => {}); toast.success("Cleaning project"); router.push("/terminal"); }, keywords: ["clear", "reset"] },
     { id: "act-clean-deep", label: "Deep Clean", description: "Also remove node_modules", icon: Settings, category: "action" as const, action: () => { engineApi.clean({ deep: true }).catch(() => {}); toast.success("Deep clean started"); router.push("/terminal"); }, keywords: ["nuke", "purge"] },
     { id: "act-test", label: "Run Tests", description: "All test suites", icon: FlaskConical, category: "action" as const, action: () => { engineApi.runTests({}).catch(() => {}); toast.success("Tests started"); router.push("/terminal"); }, keywords: ["test", "jest"] },
     { id: "act-validate-locales", label: "Validate Locales", description: "Check EN↔AR key parity", icon: Languages, category: "action" as const, action: () => { engineApi.validateLocales({}).catch(() => {}); toast.success("Locale validation started"); router.push("/terminal"); }, keywords: ["i18n", "locale"] },

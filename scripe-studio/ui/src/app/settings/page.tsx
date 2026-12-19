@@ -234,7 +234,7 @@ export default function SettingsPage() {
             { label: "Doctor", desc: "Prerequisite check", icon: Search, color: "from-emerald-500 to-teal-500", action: () => run(() => engineApi.doctor(), "Doctor") },
             { label: "Install Deps", desc: "scripe install", icon: Download, color: "from-violet-500 to-purple-500", action: () => run(() => engineApi.install(), "Install") },
             { label: "Restore", desc: "dotnet restore + pnpm install", icon: RefreshCw, color: "from-sky-500 to-blue-500", action: () => run(() => engineApi.restore(), "Restore") },
-            { label: "Clean Build", desc: "Remove bin/ obj/ .next/", icon: Trash2, color: "from-amber-500 to-orange-500", action: () => run(() => engineApi.clean({}), "Clean") },
+            { label: "Clean Build", desc: "Remove bin/ obj/ dist/ build-server/", icon: Trash2, color: "from-amber-500 to-orange-500", action: () => run(() => engineApi.clean({}), "Clean") },
             { label: "Deep Clean", desc: "Also node_modules", icon: Trash2, color: "from-red-500 to-rose-500", action: () => run(() => engineApi.clean({ deep: true }), "Deep Clean") },
           ].map((item) => {
             const Icon = item.icon;
