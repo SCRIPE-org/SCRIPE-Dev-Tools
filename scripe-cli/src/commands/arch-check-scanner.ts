@@ -609,25 +609,33 @@ function resolveFrontendRootFromSrcPath(srcPath: string, moduleRootDir: string):
   return existsSync(join(fallback, "src", "routes")) ? fallback : resolve(srcPath, "..");
 }
 
-/** The router plugin splits file route components, including their static view imports. */
-function hasAutomaticRouteSplitting(frontendRoot: string): boolean {
+type RouteSplitPolicy = "disabled" | "component" | "other";
+function routeSplitPolicy(frontendRoot: string): RouteSplitPolicy {
   const vite = join(frontendRoot, "vite.config.ts");
   const config = join(frontendRoot, "tsr.config.json");
-  if (!isPathWithinRoot(vite, frontendRoot) || !existsSync(vite)) return false;
+  if (!isPathWithinRoot(vite, frontendRoot) || !existsSync(vite)) return "disabled";
   try {
     const source = stripTsComments(readFileSync(vite, "utf8"));
-    if (!source.includes("@tanstack/router-plugin/vite") || !/\btanstackRouter\s*\(/.test(source)) return false;
+    if (!source.includes("@tanstack/router-plugin/vite") || !/\btanstackRouter\s*\(/.test(source)) return "disabled";
     // An explicit split plan replaces the router defaults. Splitting only the
     // loader or error boundary still leaves the page view in the eager bundle.
     const splitPlan = source.match(/\bcodeSplittingOptions\s*:\s*\{[^{}]*?\bdefaultBehavior\s*:\s*(\[(?:[^\[\]]|\[[^\[\]]*\])*\])/);
-    if (splitPlan && !/["']component["']/.test(splitPlan[1])) return false;
     const explicit = source.match(/autoCodeSplitting\s*:\s*(true|false)\b/);
-    if (explicit) return explicit[1] === "true";
-    return existsSync(config) && isPathWithinRoot(config, frontendRoot) &&
+    const enabled = explicit ? explicit[1] === "true" :
+      existsSync(config) && isPathWithinRoot(config, frontendRoot) &&
       JSON.parse(readFileSync(config, "utf8")).autoCodeSplitting === true;
+    if (!enabled) return "disabled";
+    return splitPlan && !/["']component["']/.test(splitPlan[1]) ? "other" : "component";
   } catch {
-    return false;
+    return "disabled";
   }
+}
+
+function splitsRouteComponent(policy: RouteSplitPolicy, content: string): boolean {
+  if (policy === "disabled" || !/\bcreateFileRoute\s*\(/.test(content)) return false;
+  // TanStack gives literal route groupings precedence over the global split plan.
+  const override = content.match(/\bcodeSplitGroupings\s*:\s*(\[(?:[^\[\]]|\[[^\[\]]*\])*\])/);
+  return override ? /["']component["']/.test(override[1]) : policy === "component";
 }
 
 function normalizeRouteBase(relPagePath: string): string {
@@ -1716,7 +1724,7 @@ export function scanFrontendFeature(
       }
     }
 
-    const automaticSplitting = pageCandidateSet.size > 0 && hasAutomaticRouteSplitting(frontendRoot);
+    const splitPolicy = pageCandidateSet.size > 0 ? routeSplitPolicy(frontendRoot) : "disabled";
     for (const pagePath of pageCandidateSet) {
       if (existsSync(pagePath) && isPathWithinRoot(pagePath, containmentRoot)) {
         const aliasContributing =
@@ -1759,7 +1767,7 @@ export function scanFrontendFeature(
           if (!clause.startsWith("{")) return true;
           return clause.slice(1, -1).split(",").some(part => part.trim() && !/^\s*type\s+/.test(part));
         });
-        if (loadsView && !(automaticSplitting && /\bcreateFileRoute\s*\(/.test(content))) {
+        if (loadsView && !splitsRouteComponent(splitPolicy, content)) {
           violations.push({
             id: vid(),
             severity: "warning",
@@ -1769,7 +1777,7 @@ export function scanFrontendFeature(
             message: `TanStack Router route page ${basename(pagePath)} statically imports the View component (violates performance splitting boundaries)`,
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
-            fix: "Enable TanStack Router autoCodeSplitting and include component in any custom split plan, or isolate the view with React.lazy"
+            fix: "Enable TanStack Router autoCodeSplitting and include component in route codeSplitGroupings or the default split plan, or isolate the view with React.lazy"
           });
         }
       }
