@@ -99,6 +99,15 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
     triggers: ["swarm", "super_agents", "multi_agent", "hive", "enterprise", "organization", "departments", "parallel_execution", "independent_review"],
     keyCommands: ["scripe arch-check", "scripe check", "scripe test --all"],
   },
+  {
+    id: "scripe-superpowers",
+    name: "SCRIPE Superpowers Activation & Anti-Rationalization Engine",
+    domain: "Core Orchestration & Discovery",
+    description: "Enforces the 1 percent skill-activation threshold rule, strict execution priority ordering, and anti-rationalization discipline before editing, committing, or updating trackers.",
+    path: ".agents/skills/scripe-superpowers/SKILL.md",
+    triggers: ["superpowers", "using_superpowers", "skill_discipline", "anti_rationalization", "skill_enforcement"],
+    keyCommands: ["scripe skill find", "scripe skill list"],
+  },
 
   // Domain 2: Architecture & Tactical DDD
   {
@@ -137,6 +146,15 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
     triggers: ["cross_module", "inter_module", "contract", "outbox_integration", "outbox", "inbox", "domain_events"],
     keyCommands: ["scripe new-contract", "scripe db outbox status", "scripe db outbox replay"],
   },
+  {
+    id: "scripe-egm-contracts",
+    name: "SCRIPE Living Module Contracts & Drift Guard",
+    domain: "Architecture & Tactical DDD",
+    description: "Maintains code-grounded EGM.md contracts across backend modules, frontend sub-modules, and CLI tools with drift detection and 15-directory safety gates.",
+    path: ".agents/skills/scripe-egm-contracts/SKILL.md",
+    triggers: ["egm", "egm_bootstrap", "egm_contracts", "drift_report", "living_contracts", "peanuts_hay"],
+    keyCommands: ["scripe arch-check", "scripe docs validate"],
+  },
 
   // Domain 3: Backend & Database Operations
   {
@@ -165,6 +183,15 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
     path: ".agents/skills/scripe-security-crypto/SKILL.md",
     triggers: ["security", "pbac", "crypto", "encryption", "tenant_isolation", "key_rotation", "permissions"],
     keyCommands: ["scripe crypto status", "scripe crypto rotate", "scripe crypto verify", "scripe list permissions"],
+  },
+  {
+    id: "scripe-devops-infra",
+    name: "SCRIPE DevOps, Docker & Environment Infrastructure",
+    domain: "Backend & Database Operations",
+    description: "Manages Docker Compose services, environment configurations, 256-bit secrets, vetted packages, and health probes.",
+    path: ".agents/skills/scripe-devops-infra/SKILL.md",
+    triggers: ["docker", "docker_compose", "devops", "infra", "secrets_generate", "health_probe", "release"],
+    keyCommands: ["scripe docker up", "scripe env validate", "scripe secrets generate", "scripe health"],
   },
 
   // Domain 4: Frontend & Mobile Clients
@@ -233,6 +260,24 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
     triggers: ["performance", "caching", "redis", "observability", "metrics", "asnotracking"],
     keyCommands: ["scripe cache stats", "scripe cache clear", "scripe logs"],
   },
+  {
+    id: "scripe-root-cause",
+    name: "SCRIPE Root-Cause Debugging & Sibling Sweep",
+    domain: "Quality, Reliability & Observability",
+    description: "Cross-layer full-stack debugging: reproduce first, trace across layers, prove root cause, sweep sibling modules/providers, add regression tests, and micro-commit.",
+    path: ".agents/skills/scripe-root-cause/SKILL.md",
+    triggers: ["root_cause", "debugging", "debug", "sibling_sweep", "reproduce", "regression_bug", "incident_debug"],
+    keyCommands: ["scripe test --all", "scripe logs", "scripe arch-check"],
+  },
+  {
+    id: "scripe-uat-evidence",
+    name: "SCRIPE UAT Readiness & Evidence Pack Builder",
+    domain: "Quality, Reliability & Observability",
+    description: "Executable 11-point UAT verification: permissions/features/quotas/menus/seeders, real unmocked Playwright browser captures, Evidence Pack ZIPs, and zero-secret Founder Handoff.",
+    path: ".agents/skills/scripe-uat-evidence/SKILL.md",
+    triggers: ["uat", "evidence_pack", "founder_handoff", "browser_uat", "screenshots", "delivery_report", "seeding_readiness"],
+    keyCommands: ["scripe db seed --verify-idempotent --dev", "scripe check --quick"],
+  },
 
   // Domain 6: Continuous Evolution & Evaluation
   {
@@ -244,9 +289,38 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
     triggers: ["agent_eval", "eval_agent", "benchmark", "regression_testing", "token_efficiency"],
     keyCommands: ["scripe eval-agent", "scripe test", "scripe doctor"],
   },
+
+  // Domain 7: Delivery, Governance & Tracker Sync
+  {
+    id: "scripe-git-pr",
+    name: "SCRIPE Git Branching, Micro-Commits & Gold-Standard PR",
+    domain: "Delivery, Governance & Tracker Sync",
+    description: "Domain+issue branch naming, commit-as-you-go compiling micro-slices, 12-part gold-standard PR blueprint, cross-repo merge order, and deterministic PR/branch validators.",
+    path: ".agents/skills/scripe-git-pr/SKILL.md",
+    triggers: ["pull_request", "pr", "git", "branch", "branching", "commit", "micro_commit", "commits", "sliced_commits", "merge_order", "rollback", "pr_description"],
+    keyCommands: ["scripe pr", "scripe check --changed"],
+  },
+  {
+    id: "scripe-issue-sync",
+    name: "SCRIPE Discovery-First Issue Tracker Lifecycle Sync",
+    domain: "Delivery, Governance & Tracker Sync",
+    description: "Discovers live Jira/Linear/GitHub workflows, syncs Parent + Sub-task states in real time, links PR/branch/commit artifacts, and enforces a strict hard stop at Code Review before Done.",
+    path: ".agents/skills/scripe-issue-sync/SKILL.md",
+    triggers: ["jira", "linear", "issue_tracker", "subtask", "sub_task", "twg", "board", "sprint", "transition", "code_review_status", "tracker_sync"],
+    keyCommands: ["twg jira workitem transitions query", "twg jira workitem link pr"],
+  },
+  {
+    id: "scripe-coderabbit-triage",
+    name: "SCRIPE Multi-Round CodeRabbit, CodeQL & CI Triage",
+    domain: "Delivery, Governance & Tracker Sync",
+    description: "Audits PR review threads, verifies bot findings in source code before editing, micro-commits fixes with regression tests, replies to 100 percent of threads, and discloses CI truthfully.",
+    path: ".agents/skills/scripe-coderabbit-triage/SKILL.md",
+    triggers: ["coderabbit", "pr_review", "review_threads", "ci_triage", "codeql", "inline_comments", "review_comments"],
+    keyCommands: ["gh pr checks", "gh api graphql"],
+  },
 ];
 
-// Complete 12-Rule Scoped Rules Registry (matching .agents/rules/*.md)
+// Complete 19-Rule Scoped Rules Registry (matching .agents/rules/*.md)
 export const SCRIPE_RULES_CATALOG: RuleEntry[] = [
   {
     id: "cli-tools",
@@ -343,6 +417,62 @@ export const SCRIPE_RULES_CATALOG: RuleEntry[] = [
     description: "Mandatory XML comments for .NET, TSDoc for TypeScript, and SCRIPE-Docs-Portal syncing.",
     trigger: "model_decision",
     path: ".agents/rules/code-documentation.md",
+  },
+  {
+    id: "archify-docs-portal-ssot",
+    name: "Archify Proactive Explainer & Docs Portal SSOT",
+    scope: "Universal / Architecture Explanations",
+    description: "Proactively compiles validated Archify explainers and native diagrams into SCRIPE-Docs-Portal (/archify).",
+    trigger: "always_on",
+    path: ".agents/rules/archify-docs-portal-ssot.md",
+  },
+  {
+    id: "crm-workflow-and-canvas-standards",
+    name: "CRM Workflow Engine & Managed Canvas Standards",
+    scope: "CRM / GenericCrudView / ReactFlow",
+    description: "Managed graph canvas standards, Universal Workflow Engine precedence, and unified GenericCrudView mandate.",
+    trigger: "glob: SCRIPE-Frontend/src/modules/crm/**",
+    path: ".agents/rules/crm-workflow-and-canvas-standards.md",
+  },
+  {
+    id: "git-branching-and-pr-workflow",
+    name: "Git Branching, Micro-Commits & Gold-Standard PR Governance",
+    scope: "Universal / Git & Pull Requests",
+    description: "Hard rule mandating scripe-git-pr and scripe-coderabbit-triage for domain+issue branches, commit-as-you-go slices, and 12-part PRs.",
+    trigger: "always_on",
+    path: ".agents/rules/git-branching-and-pr-workflow.md",
+  },
+  {
+    id: "issue-tracker-lifecycle-sync",
+    name: "Issue-Tracker Lifecycle Sync (Jira / Linear / GitHub)",
+    scope: "Universal / Jira, Linear & GitHub Issues",
+    description: "Hard rule mandating scripe-issue-sync for discovery-first board sync, parent+subtask parity, PR linking, and hard stop before Done.",
+    trigger: "always_on",
+    path: ".agents/rules/issue-tracker-lifecycle-sync.md",
+  },
+  {
+    id: "naming-conventions",
+    name: "Domain-First Naming Governance",
+    scope: "Universal / Files, Symbols & Tests",
+    description: "Prohibits ephemeral Wave/Phase/Sprint/Task/Milestone names across files, symbols, branches, and tests.",
+    trigger: "always_on",
+    path: ".agents/rules/naming-conventions.md",
+  },
+  {
+    id: "scripe-superpowers-enforcement",
+    name: "SCRIPE Superpowers Skill-Activation Enforcement",
+    scope: "Universal / Agent Discipline",
+    description: "Hard rule mandating scripe-superpowers 1 percent skill-activation discipline, priority ordering, and anti-rationalization.",
+    trigger: "always_on",
+    path: ".agents/rules/scripe-superpowers-enforcement.md",
+  },
+  {
+    id: "uat-readiness-and-seeding",
+    name: "Permanent UAT Readiness & Seeding Protocol",
+    scope: "Universal / Vertical Slice Delivery",
+    description: "Mandatory seeding verification, real unmocked browser UAT, 11-point Definition of Done, and Evidence Pack generation.",
+    trigger: "always_on",
+    path: ".agents/rules/uat-readiness-and-seeding.md",
   },
 ];
 
@@ -769,6 +899,137 @@ const INTENT_BOOST_RULES: IntentBoostRule[] = [
     commandBoosts: {
       "scripe arch-check": 90,
       "scripe check": 85,
+    },
+  },
+  // 16. Git Branching, Micro-Commits & Gold-Standard Pull Requests
+  {
+    matches: (q, t) =>
+      q.includes("pull request") ||
+      q.includes("commit slice") ||
+      q.includes("micro commit") ||
+      q.includes("micro-commit") ||
+      t.has("pr") ||
+      t.has("branching") ||
+      (t.has("commit") && (t.has("slice") || t.has("slices") || t.has("branch") || t.has("naming"))),
+    skillBoosts: {
+      "scripe-git-pr": 280,
+      "scripe-issue-sync": 70,
+    },
+    commandBoosts: {
+      "scripe pr": 160,
+      "scripe check": 75,
+    },
+    ruleBoosts: {
+      "git-branching-and-pr-workflow": 80,
+      "naming-conventions": 45,
+    },
+  },
+  // 17. Issue Tracker Lifecycle Sync (Jira / Linear / GitHub)
+  {
+    matches: (q, t) =>
+      t.has("jira") ||
+      t.has("linear") ||
+      t.has("twg") ||
+      t.has("subtask") ||
+      q.includes("sub-task") ||
+      q.includes("code review") ||
+      q.includes("issue tracker"),
+    skillBoosts: {
+      "scripe-issue-sync": 285,
+      "scripe-git-pr": 65,
+    },
+    commandBoosts: {},
+    ruleBoosts: {
+      "issue-tracker-lifecycle-sync": 85,
+    },
+  },
+  // 18. CodeRabbit, CodeQL & CI Triage
+  {
+    matches: (q, t) =>
+      t.has("coderabbit") ||
+      t.has("codeql") ||
+      q.includes("review thread") ||
+      q.includes("inline comment") ||
+      q.includes("ci triage"),
+    skillBoosts: {
+      "scripe-coderabbit-triage": 285,
+      "scripe-git-pr": 75,
+    },
+    commandBoosts: {},
+    ruleBoosts: {
+      "git-branching-and-pr-workflow": 60,
+    },
+  },
+  // 19. UAT Readiness & Evidence Pack
+  {
+    matches: (q, t) =>
+      t.has("uat") ||
+      q.includes("evidence pack") ||
+      q.includes("founder handoff") ||
+      q.includes("delivery report") ||
+      (t.has("screenshot") || t.has("screenshots")),
+    skillBoosts: {
+      "scripe-uat-evidence": 280,
+      "scripe-verification-loop": 80,
+    },
+    commandBoosts: {
+      "scripe db seed": 110,
+      "scripe check": 80,
+    },
+    ruleBoosts: {
+      "uat-readiness-and-seeding": 85,
+    },
+  },
+  // 20. EGM Living Module Contracts & Drift Report
+  {
+    matches: (q, t) =>
+      t.has("egm") ||
+      q.includes("drift report") ||
+      q.includes("living contract") ||
+      q.includes("egm.md"),
+    skillBoosts: {
+      "scripe-egm-contracts": 280,
+      "scripe-architecture-review": 75,
+    },
+    commandBoosts: {
+      "scripe arch-check": 90,
+    },
+  },
+  // 21. Root-Cause Debugging & Sibling Sweep
+  {
+    matches: (q, t) =>
+      q.includes("root cause") ||
+      q.includes("root-cause") ||
+      q.includes("sibling sweep") ||
+      t.has("debugging") ||
+      (t.has("debug") && t.has("regression")),
+    skillBoosts: {
+      "scripe-root-cause": 280,
+      "scripe-quality": 60,
+    },
+    commandBoosts: {
+      "scripe test": 100,
+      "scripe logs": 95,
+    },
+  },
+  // 22. SCRIPE Superpowers Enforcement
+  {
+    matches: (q, t) =>
+      t.has("superpowers") ||
+      q.includes("using superpowers") ||
+      q.includes("anti rationalization") ||
+      q.includes("anti-rationalization") ||
+      q.includes("skill discipline"),
+    skillBoosts: {
+      "scripe-superpowers": 285,
+      "scripe-hub": 80,
+    },
+    commandBoosts: {
+      "scripe skill find": 120,
+      "scripe skill list": 100,
+    },
+    ruleBoosts: {
+      "scripe-superpowers-enforcement": 85,
     },
   },
 ];

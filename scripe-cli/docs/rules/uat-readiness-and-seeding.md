@@ -69,7 +69,7 @@ Every functional slice must be verified in a real, unmocked browser environment:
 3. Test that seeded data appears correctly after hard page refreshes (verifying persistence).
 4. Verify navigation, role permissions, feature activation, validation errors, and bilingual English/Arabic (RTL) layouts.
 5. **NEVER** use mocked API responses, fake timers, or in-memory stubs to simulate successful UAT.
-6. Capture representative, full-resolution PNG screenshots for all implemented pages and critical states into `SCRIPE-CRM/EXECUTION_REPORTS/<TICKET>/screenshots/` (and bundle into the Evidence Pack).
+6. Capture representative, full-resolution PNG screenshots for all implemented pages and critical states into `SCRIPE_UAT/EXECUTION_REPORTS/<TICKET>/screenshots/` (and bundle into the Evidence Pack).
 7. If a page or sub-feature is intentionally unfinished or deferred, identify it clearly in the report rather than presenting it as complete.
 
 ---
@@ -98,14 +98,14 @@ For every functional vertical slice or feature deliverable, completion strictly 
 
 Every completed ticket or multi-ticket milestone MUST generate:
 1. **Folder-Encapsulated Directory**:
-   - `SCRIPE-CRM/EXECUTION_REPORTS/<TICKET>/` containing:
-     - `SCRIPE_CRM_<TICKET>_SUPER_DELIVERY_REPORT.md`
+   - `SCRIPE_UAT/EXECUTION_REPORTS/<TICKET>/` containing:
+     - `SCRIPE-UAT_<TICKET>_SUPER_DELIVERY_REPORT.md`
      - `screenshots/` containing numbered, high-resolution PNG browser captures.
      - Test run logs and compilation verification outputs.
 2. **Standalone Evidence Pack ZIP**:
-   - `SCRIPE_CRM_<TICKET>_EVIDENCE_PACK.zip` containing all report assets, screenshots, and logs.
+   - `SCRIPE_UAT_<TICKET>_EVIDENCE_PACK.zip` containing all report assets, screenshots, and logs.
 3. **Updated Master Evidence Bundle**:
-   - `SCRIPE_CRM_FULL_REPORTS_AND_EVIDENCE.zip` uniting all completed milestone evidence packs.
+   - `SCRIPE_UAT_FULL_REPORTS_AND_EVIDENCE.zip` uniting all completed milestone evidence packs.
 4. **Brain Directory Mirroring**:
    - Copy all delivery reports and ZIP evidence packs into the active session Brain directory (`C:\Users\seifmoustafa\.gemini\antigravity\brain\<session-id>\`).
 
@@ -125,3 +125,34 @@ At completion, the agent MUST deliver a concise Founder UAT Handoff containing:
 - **Current Git Branches & Commit Hashes** across monorepo and submodules.
 
 > ⚠️ **SECURITY LAW:** Never publish passwords, cryptographic secrets, private keys, or raw JWT tokens in reports or handoffs. Use configured development secrets or environment-managed credentials.
+
+---
+
+## 6. Pre-PR Core Convergence Checklist
+
+Before opening or updating any module convergence or feature PR, verify every item below:
+
+### Backend Convergence & Security
+- [ ] All commands/queries use AstraFlow (`ICommand<T>`, `IQuery<Result<T>>`) returning `Result<T>` — zero `MediatR`, `AutoMapper`, or `AwesomeAssertions`.
+- [ ] Mutating commands implement `IIdempotentCommand` with `IdempotencyContext.ResolveAmbientKey(IdempotencyKey)` (`BE-035`) and `IRequireFeature` (`RequiredFeatureName => "<Module>.Enabled"`).
+- [ ] Authenticated queries implement `IRequireFeature` and enforce tenant/branch scope (`IOperationalScopeAccessResolver` / `ApplyTenantFilters`).
+- [ ] Controllers declare `[BelongsToModule("<Module>")]`, `[Resource("<resource>")]`, `[PermissionRequired("...")]`, `[ModelBinder(BinderType = typeof(EncryptedGuidModelBinder))] Guid id` + `IIdEncryptionService` (`AllowLegacyPlaintextStringFallback = false`), and `this.ErrorResult(...)`.
+- [ ] Sensitive entity properties carry `[AuditRedacted]` (`BE-040`) and field-level security (`IHasRestrictableFields`), and CSV exports neutralize formula injection via `CsvFormulaGuard.Neutralize`.
+- [ ] Background jobs implement `IAutoRegisteredJob`; receipt contexts wire `AddModuleReceiptContext<TModuleDbContext>()` alongside `IIdempotencyReceiptPurger`.
+
+### Multi-DB Migrations & Seeding
+- [ ] **`BE-043` static parity clean:** All `.Designer.cs` files target `[DbContext(typeof(<Provider><Module>DbContext))]`, have non-empty `BuildTargetModel`, match migration counts across `SqlServer`/`PostgreSql`/`Oracle`, and have zero unguarded `HasColumnType("jsonb")` or hardcoded `.ToTable(..., "schema")` in shared configs.
+- [ ] **Dynamic EF drift = 0:** `scripe db diff --all-providers` (`dotnet ef migrations has-pending-model-changes`) passes across `SqlServer`, `PostgreSql`, and `Oracle`.
+- [ ] **2x clean-DB seed idempotent:** `scripe db seed --verify-idempotent --dev` passes two consecutive runs on a disposable clean non-production database with verified row-count parity (no duplicate rows or constraint errors).
+
+### Frontend Convergence & Design System
+- [ ] Strict 5-layer MVVM (`View -> ViewModel -> IRepository -> Service -> IApiService`), zero `getModuleApiService` in Views, zero `window.open` unauthenticated exports.
+- [ ] Standard `@core/ui/*` primitives (`FE-019`/`FE-027`), `TanStackCrudTable` (zero legacy `GenericTable` usage), `useEnhancedToast()` (zero raw `alert()`).
+- [ ] ViewModels and TanStack Query hooks scope query keys with `useCurrentTenantId()`.
+- [ ] **`FE-037` static contrast & Tailwind 4.3.5 clean:** Zero removed v3 `*-opacity-*` or non-quarter-step spacing utilities, zero unbacked `text-white` on light/adaptive surfaces (Tailwind v4 `nx-*/<alpha>` via `color-mix()` is valid).
+- [ ] Full EN/AR locale parity (`scripe validate-locales` clean, zero inline `isAr ?` ternaries).
+
+### Universal CLI Verification Gate
+- [ ] `scripe build backend` (0 errors) & `scripe build frontend` (0 errors)
+- [ ] `scripe arch-check` (`0` criticals/errors including `FE-037` & `BE-043`)
+- [ ] `scripe check` (lint + format + build + tests + locales + pending-model check)

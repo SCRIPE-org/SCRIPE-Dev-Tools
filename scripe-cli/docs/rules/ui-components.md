@@ -45,10 +45,10 @@ SCRIPE UI is built on a precise semantic token architecture configured in `globa
 
 | Token | Dark Theme | Light Theme | Usage |
 |---|---|---|---|
-| `--nx-ground` / `bg-nx-ground` | `#050506` | `#f7f8f5` | Canvas background, dashboard stage, page body |
-| `--nx-surface` / `bg-nx-surface` | `#0d0d0e` | `#ffffff` | Primary cards, panels, table surfaces, modals |
-| `--nx-raised` / `bg-nx-raised` | `#151719` | `#eef0eb` | Nested containers, hover fills, table headers, pill badges |
-| `--nx-raised-2` / `bg-nx-raised-2` | `#1d2022` | `#e6e8e3` | Progress track background, nested input backgrounds, sliders |
+| `--nx-ground` / `bg-nx-ground` | `#0b0d10` | `#f7f8f5` | Canvas background, dashboard stage, page body |
+| `--nx-surface` / `bg-nx-surface` | `#15181c` | `#ffffff` | Primary cards, panels, table surfaces, modals |
+| `--nx-raised` / `bg-nx-raised` | `#1f242b` | `#eef0eb` | Nested containers, hover fills, table headers, pill badges |
+| `--nx-raised-2` / `bg-nx-raised-2` | `#272d36` | `#e6e8e3` | Progress track background, nested input backgrounds, sliders |
 
 ### 2.2 Text & Ink Tokens
 
@@ -56,19 +56,19 @@ SCRIPE UI is built on a precise semantic token architecture configured in `globa
 |---|---|---|---|
 | `--nx-ink` / `text-nx-ink` | `#f7f8f5` | `#0d0d0e` | High-emphasis headings, card titles, key metric numbers |
 | `--nx-ink-2` / `text-nx-ink-2` | `#b9bdb8` | `#4b504c` | Body text, form labels, secondary descriptions |
-| `--nx-ink-3` / `text-nx-ink-3` | `#8c918d` | `#6f756f` | Muted captions, metadata, timestamps, table column headers |
+| `--nx-ink-3` / `text-nx-ink-3` | `#909691` | `#5e635e` | Muted captions, metadata, timestamps, table column headers |
 
 ### 2.3 Hairlines & Borders
 
 | Token | Dark Theme | Light Theme | Usage |
 |---|---|---|---|
-| `--nx-line` / `border-nx-line` | `#2c3033` | `#d5d9d3` | Crisp resting card borders, divider lines (`divide-nx-line`) |
-| `--nx-line-hi` / `border-nx-line-hi` | `#3f4347` | `#aeb4ad` | Interactive hover highlights (`hover:border-nx-line-hi`), active states |
+| `--nx-line` / `border-nx-line` | `#30363d` | `#cfd4cd` | Crisp resting card borders, divider lines (`divide-nx-line`) |
+| `--nx-line-hi` / `border-nx-line-hi` | `#6e7681` | `#767c75` | Interactive hover highlights (`hover:border-nx-line-hi`), active states |
 
 ### 2.4 Brand Accent & The Contrast Law
 
 - `--nx-accent-fill` (`#c6ff00` Signal Lime): Primary interactive fill and active indicators.
-- `--nx-on-fill` (`#0d0d0e` Ink): The foreground text or icon color for any surface using Signal Lime fill.
+- `--nx-on-fill` (`#0b0d10` Ink): The foreground text or icon color for any surface using Signal Lime fill.
 - `--nx-accent` (`#c6ff00` dark / `#4c6200` light): High-contrast text or outline accent.
 - `--nx-accent-wash` (`color-mix(...)`): Ultra-subtle accent tint for active selections.
 
@@ -99,13 +99,13 @@ A card in SCRIPE is a disciplined, architectural frame for dense data presentati
 1. **Flat Matte Slab:** `<Card className="border-nx-line bg-nx-surface text-nx-ink p-4 sm:p-5">`
 2. **Zero Resting Box Shadows:** NEVER add `shadow-xs`, `shadow-sm`, `shadow-md`, or custom dark drop-shadows to cards at rest. Shadows add visual clutter to operational dashboards.
 3. **No Pseudo-Gradient Lines:** Strip decorative pseudo-elements (`before:via-...`, `after:bg-gradient-to-r`). Accent colors belong on badges, status pills, or metric numbers.
-4. **Hairline Precision:** Hairline border `border-nx-line` at rest. Hover brightens the hairline to `hover:border-nx-line-hi` and subtly shifts background to `hover:bg-nx-raised/40`.
+4. **Hairline Precision:** Hairline border `border-nx-line` at rest. Hover brightens the hairline to `hover:border-nx-line-hi` and subtly shifts background to `hover:bg-nx-hover`.
 
 ### 3.2 Nested Containers & Sub-Cards
 When placing items inside a card (e.g. service health rows, metric tiles, quota nodes):
-- Use `border-nx-line bg-nx-raised/40` or `bg-nx-surface`.
+- Use `border-nx-line bg-nx-raised` or `bg-nx-surface`.
 - Dividers between rows must use `divide-nx-line` or `border-t border-nx-line`.
-- Sub-item hover states: `hover:border-nx-line-hi hover:bg-nx-raised/50`.
+- Sub-item hover states: `hover:border-nx-line-hi hover:bg-nx-hover`.
 
 ### 3.3 Metric & Stat Card Anatomy
 ```tsx
@@ -150,7 +150,18 @@ When placing items inside a card (e.g. service health rows, metric tiles, quota 
 
 ---
 
-## 5. Exception: Customizer Studio Sidebar Panels
+## 5. Tailwind 4.3.5 Compatibility, Light-Mode Contrast Law & Toast/Tenant Patterns (`FE-037`)
+
+SCRIPE Frontend runs **Tailwind CSS `4.3.5`** (`@import "tailwindcss";` + `@theme inline` in `src/app/globals.css`), where `nx-*` color tokens resolve to complete CSS variables (`var(--nx-...)`) rather than raw RGB/HSL triplets.
+
+1. **Tailwind v4 `nx-*/<alpha>` Opacity Modifiers Allowed (`FE-037`):** Under Tailwind CSS `4.3.5` (`@theme inline` in `globals.css`), `nx-*` color tokens compile slash-opacity utilities (`bg-nx-surface/80`, `border-nx-line/60`, `text-nx-ink/80`) cleanly via `color-mix()`. Prefer calibrated semantic surfaces (`bg-nx-accent-wash`, `bg-nx-raised`, `border-nx-line`) or explicit `nx-*/<alpha>` modifiers — never legacy v3 `*-opacity-*` utilities (`bg-opacity-*`, `text-opacity-*`).
+2. **Removed Tailwind v3 Legacy Utilities & Non-Standard Spacing:** Avoid removed v3 opacity utilities (`bg-opacity-*`, `text-opacity-*`) and arbitrary non-quarter-step spacing (`h-8.5` is valid v4 `0.25rem` / quarter-step; non-quarter-step decimals remain prohibited per `FE-037`). Use `backdrop-blur-xs` / `backdrop-blur-sm` / `backdrop-blur-md` consistently.
+3. **Light-Mode `text-white` Contrast Guard (`FE-037`):** NEVER use bare `text-white` on light or theme-adaptive surfaces (`bg-nx-surface`, `bg-nx-ground`, `bg-nx-raised`, `bg-nx-accent`, `bg-nx-accent-fill`, `bg-card`, `bg-background`). On light and theme-adaptive backgrounds, always replace bare `text-white` with semantic ink tokens (`text-nx-ink`, `text-nx-ink-2`, or `text-nx-on-fill`), optionally adding `dark:text-white` only where the dark-mode surface supports white text (`bg-nx-surface text-nx-ink dark:text-white`); bare `text-white` remains valid only on fixed dark surfaces (`bg-nx-obsidian`, `bg-slate-900`, `bg-emerald-700`, etc.).
+4. **Sileo Toast & Tenant Query Scoping:** Always use `useEnhancedToast()` from `@core/hooks/use-enhanced-toast` for feedback (never raw `alert()`), and scope TanStack Query keys with `useCurrentTenantId()` from `@core/providers/tenant-context-provider`.
+
+---
+
+## 6. Exception: Customizer Studio Sidebar Panels
 
 The Customizer Studio sidebar uses compact, custom-styled controls.
 If using `@core/ui` components preserves the design, use them.

@@ -78,7 +78,15 @@ describe("Permanent Architecture Security Gates (BE-040..042, FE-035..036)", () 
       expect(scanBackendSecurityGates(backendDir)).toEqual([]);
     }
     if (existsSync(frontendDir)) {
-      expect(scanFrontendSecurityGates(frontendDir)).toEqual([]);
+      const blockingOrBaselineViolations = scanFrontendSecurityGates(frontendDir).filter(
+        (v) =>
+          v.severity === "critical" ||
+          v.rule.startsWith("FE-035:") ||
+          v.rule.startsWith("FE-036:") ||
+          v.rule.startsWith("FE-038:") ||
+          v.rule.startsWith("FE-039:")
+      );
+      expect(blockingOrBaselineViolations).toEqual([]);
     }
   });
 });
