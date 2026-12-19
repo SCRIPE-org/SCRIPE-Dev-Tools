@@ -264,6 +264,23 @@ describe("operations frontend", () => {
     expect(findings()).toHaveLength(1);
   });
 
+  it("only accepts automatic splitting that includes the page component", () => {
+    fixture();
+    const dir = "src/modules/billing/invoice/src";
+    put(dir + "/presentation/views/ListView.tsx");
+    put("src/routes/_modules/billing/invoices.tsx", 'import { ListView } from "@modules/billing/invoice/src/presentation/views/ListView"; export const Route = createFileRoute("/_modules/billing/invoices")({ component: ListView });');
+    const findings = () => scanFrontendFeature(join(root, dir), "invoice", "billing", "standard")
+      .filter(finding => finding.rule.startsWith("FE-022"));
+    const plugin = 'import { tanstackRouter } from "@tanstack/router-plugin/vite";';
+    put("tsr.config.json", JSON.stringify({ autoCodeSplitting: true }));
+    for (const behavior of ["[]", '[["loader"], ["errorComponent"]]']) {
+      put("vite.config.ts", plugin + `export default {plugins:[tanstackRouter({codeSplittingOptions:{defaultBehavior:${behavior}}})]};`);
+      expect(findings()).toHaveLength(1);
+    }
+    put("vite.config.ts", plugin + "export default {plugins:[tanstackRouter({codeSplittingOptions: {defaultBehavior: [['loader'], ['component', 'errorComponent']],},})]};");
+    expect(findings()).toHaveLength(0);
+  });
+
   it("rejects reserved TanStack segments before creating any folders", async () => {
     fixture();
     for (const route of ["-ignored", "_layout", "crm/-ignored", "crm/_layout", "crm/index", "crm/route"]) {
