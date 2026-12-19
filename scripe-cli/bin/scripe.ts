@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * SCRIPE CLI v5.1.3 — Enterprise Platform Management
+ * SCRIPE CLI — Enterprise Platform Management
  *
  * 202 commands across 11 categories.
  * Architecture: Each category has its own registrar in src/registrars/.
@@ -13,6 +13,7 @@
  *   DevOps, Docs, Monitoring, Studio
  */
 
+import { CLI_VERSION } from "../src/version.js";
 import { Command } from "commander";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -65,10 +66,10 @@ const program = new Command();
 program
   .name("scripe")
   .description(
-    chalk.bold("🚀 SCRIPE CLI v5.1") +
+    chalk.bold(`🚀 SCRIPE CLI v${CLI_VERSION}`) +
     ` — Enterprise platform management (${totalCommands} commands)`
   )
-  .version("5.1.3");
+  .version(CLI_VERSION);
 
 applyGlobalProgramOptions(program);
 

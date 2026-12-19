@@ -1,6 +1,6 @@
 # 🚀 SCRIPE CLI (`scripe-cli`)
 
-> **v5.1.3** — Sovereign code generation, architecture intelligence, multi-DB & RLS lifecycle management, cryptographic key management, documentation engine, mobile tooling, and quality gates for the SCRIPE modular monolith platform.
+> **v5.2.0** — Sovereign code generation, architecture intelligence, multi-DB & RLS lifecycle management, cryptographic key management, documentation engine, mobile tooling, and quality gates for the SCRIPE modular monolith platform.
 
 **202 leaf commands** across **11 domain categories** (`docs/scripe_cli_manifest.json`), powered by **`@scripe/codegen` v5.0.0** and **111 Handlebars templates**. Scaffolds Clean Architecture `.NET 10` backend modules, `Vite + TanStack Router` / `React 19` MVVM frontend sub-modules, and Flutter BLoC slices with deterministic DI wiring, Undo Journal tracking, and multi-DB safety guardrails.
 
@@ -32,6 +32,8 @@
 ---
 
 ## Installation & Setup
+
+The 5.2.0 CLI targets the Vite client and Node session host. Rebuild codegen first, then the CLI. Verify the linked binary with `scripe --version`. Use `scripe dev frontend`, `scripe build frontend` and `scripe new-page 'invoices/$id' --dry-run` from the workspace. Single quotes preserve the parameter name in PowerShell and Bash. After creating a route, run the frontend build before type checking and commit the regenerated tree.
 
 **Prerequisites:** Node.js `>= 20.0.0`, `pnpm`
 

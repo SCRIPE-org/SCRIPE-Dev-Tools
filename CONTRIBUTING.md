@@ -9,7 +9,7 @@
 `SCRIPE-Dev-Tools` comprises three coupled TypeScript packages that MUST build in dependency order:
 
 1. **`scripe-codegen`** (`@scripe/codegen` v5.0.0) — Pure zero-Node-I/O SSOT codegen kernel (`BlueprintV1`, 111 bundled `.hbs` templates, Property DSL, Mermaid ERD). **Build this first.**
-2. **`scripe-cli`** (v5.1.3) — 202-command Commander CLI, 99 `arch-check` rules, Multi-DB/RLS lifecycle, crypto keyring, Undo Journal.
+2. **`scripe-cli`** (v5.2.0) — 202-command Commander CLI, 99 `arch-check` rules, Multi-DB/RLS lifecycle, crypto keyring, Undo Journal.
 3. **`scripe-studio`** (v5.1.0) — Visual Developer Dashboard (`Next.js 16` UI on `:4200` + `Express 5` Engine on `:4201`).
 
 ---

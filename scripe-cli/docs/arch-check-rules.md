@@ -1,6 +1,6 @@
 # SCRIPE Architecture Compliance Rule Catalog (`scripe arch-check`)
 
-> **Canonical Reference — `scripe-cli` v5.1.3**  
+> **Canonical Reference — `scripe-cli` v5.2.0**
 > Enforced by `scripe-cli/src/commands/arch-check.ts`, `arch-check-scanner.ts`, and `arch-check-security-rules.ts`.  
 > **Active Rule Count:** **102 rules** (**50 Backend** `BE-000`–`BE-051`, **47 Frontend** `FE-001`–`FE-050`, **5 Mobile** `MO-001`–`MO-005`; `BE-010`, `BE-011`, `FE-014`, `FE-028`, `FE-029` are retired/reserved).
 

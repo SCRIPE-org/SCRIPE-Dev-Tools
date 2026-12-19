@@ -1,3 +1,4 @@
+import { CLI_VERSION } from "../src/version.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -45,17 +46,17 @@ describe("CLI Architecture & Security Hardening Suite", () => {
   });
 
   describe("1. Compiled binary root -v / --version collision fixes", () => {
-    it("prints 5.1.3 for root --version and -V", () => {
+    it("prints the package version for root --version and -V", () => {
       const res = runCompiledCli(["--version"]);
       expect(res.status).toBe(0);
-      expect(res.stdout.trim()).toBe("5.1.3");
+      expect(res.stdout.trim()).toBe(CLI_VERSION);
     });
 
     it("executes `crypto revoke -t acme -v 2 --confirm` without root -v/--version hijacking", () => {
       const res = runCompiledCli(["crypto", "revoke", "-t", "acme", "-v", "2", "--confirm"]);
       expect(res.status).toBe(0);
       expect(res.stdout).toContain("Version v2 revoked for tenant 'acme'");
-      expect(res.stdout.trim()).not.toBe("5.1.3");
+      expect(res.stdout.trim()).not.toBe(CLI_VERSION);
     });
 
     it("executes `crypto revoke -t acme --key-version 3 --confirm` and `-k 4` cleanly", () => {

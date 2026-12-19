@@ -1,3 +1,4 @@
+import { CLI_VERSION } from "../../version.js";
 import chalk from "chalk";
 import type { CliTheme } from "../types.js";
 
@@ -51,6 +52,6 @@ export const nordicMinimalTheme: CliTheme = {
     "   S C R I P E   C L I",
   ],
   subtitles: [
-    "[ SOFTWARE PLATFORM ENGINE • CORE SYSTEM v5.1 ]",
+    `[ SOFTWARE PLATFORM ENGINE • CORE SYSTEM v${CLI_VERSION} ]`,
   ],
 };

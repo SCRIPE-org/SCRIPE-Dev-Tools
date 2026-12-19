@@ -1,3 +1,4 @@
+import { CLI_VERSION } from "../src/version.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -300,7 +301,7 @@ function determineRegistrar(fullName: string): string {
 
 export function generateManifest(): ManifestOutput {
   const program = new Command();
-  program.name("scripe").version("5.1.3");
+  program.name("scripe").version(CLI_VERSION);
 
   registerDocsCommands(program);
   registerStudioCommand(program);
@@ -431,7 +432,7 @@ export function generateManifest(): ManifestOutput {
   }
 
   return {
-    version: "5.1.3",
+    version: CLI_VERSION,
     schemaVersion: "6.0.0",
     generatedAt: new Date().toISOString(),
     totalNamespaces: topLevelNamespaces.size,
