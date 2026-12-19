@@ -5,7 +5,10 @@
  */
 
 import chalk from "chalk";
-import { loadConfig } from "../config/scripe-config.js";
+import { analyzeViteBuild, asWarning } from "../ui/engine/vite-diagnostics.js";
+import { renderWarningBox } from "../ui/engine/warning-box.js";
+import { renderDiagnosticBox } from "../ui/engine/diagnostic-box.js";
+import { loadConfig, resolveDiagnosticFlags } from "../config/scripe-config.js";
 import { tryRun, tryRunFile } from "../utils/runner.js";
 import { log } from "../utils/logger.js";
 import { getActiveTheme, createStepTree } from "../ui/index.js";
@@ -286,6 +289,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
   const results: StepResult[] = [];
   const stepTree = createStepTree("Universal Monorepo Quality Gate");
   let backendBuildOk = false;
+  let frontendBuild: ReturnType<typeof analyzeViteBuild>;
 
   const isScoped = Boolean(opts?.changed || opts?.base);
   let changedFiles: Partial<Record<QualityRoot, string[]>> | undefined;
@@ -440,14 +444,17 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
   {
     const s = Date.now();
     const be = tryRun(`dotnet build "${config.paths.backend.solutionFile}" --no-restore`, { cwd: config.paths.backend.root });
-    const fe = tryRun("pnpm run build && pnpm run typecheck", { cwd: config.paths.frontend.root });
+    // Capture stderr on success as well. Vite writes its recommendations there.
+    const fe = tryRun("pnpm run build 2>&1 && pnpm run typecheck 2>&1", { cwd: config.paths.frontend.root });
+    frontendBuild = analyzeViteBuild(fe.output.split(/[\r\n]+/));
+    if (!fe.ok && !frontendBuild.errors.length) frontendBuild.errors.push("Frontend build or type check failed. Run scripe build frontend and pnpm typecheck.");
     const docs = tryRun("pnpm run build", { cwd: config.paths.docs.root });
 
     const ok = be.ok && fe.ok && docs.ok;
     backendBuildOk = be.ok;
     const dur = Date.now() - s;
     results.push({ name: "Build", ok, duration: dur, error: !ok ? "Backend, frontend, or docs compilation failure" : undefined });
-    stepTree.addStep("Clean Solution Build (Backend + Frontend + Docs)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
+    stepTree.addStep("Solution Build (Backend + Frontend + Docs)", ok ? "success" : "error", `${(dur / 1000).toFixed(1)}s`);
   }
 
   // Step 4: Tests (skip if --quick)
@@ -637,22 +644,31 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     stepTree.addStep(`2x Idempotent Clean-Seed Gate (${reason})`, "info", "0.0s");
   }
 
+  if (!opts?.json) {
+    const flags = resolveDiagnosticFlags();
+    if (flags.showWarnings) for (const item of frontendBuild.warnings) {
+      renderWarningBox(asWarning(item, process.argv.includes("--verbose")));
+    }
+    if (flags.showErrors) for (const offense of frontendBuild.errors.slice(0, 3)) {
+      renderDiagnosticBox({ title: "Frontend build", offense, suggestion: "Review the frontend build and type check." });
+    }
+  }
   // Render step tree
-  console.log();
-  console.log(stepTree.render());
+  if (!opts?.json) console.log(stepTree.render());
 
   const totalTime = Date.now() - start;
   const allPassed = results.every((r) => r.ok);
 
   if (opts?.json) {
-    console.log(JSON.stringify({ passed: allPassed, results, totalTimeMs: totalTime }, null, 2));
+    console.log(JSON.stringify({ passed: allPassed, results, frontendBuild, totalTimeMs: totalTime }, null, 2));
     process.exit(allPassed ? 0 : 1);
   }
 
   const failedSteps = results.filter((r) => !r.ok);
 
   log.summary("Universal Monorepo Gate Summary", [
-    { label: "Overall Gate Status", value: allPassed ? "100% HEALTHY • READY TO PUSH" : "GATE FAILED" },
+    { label: "Overall Gate Status", value: !allPassed ? "GATE FAILED" : frontendBuild.warnings.length ? "PASSED WITH VITE WARNINGS" : "PASSED" },
+    { label: "Frontend warning groups", value: String(frontendBuild.warnings.length) },
     { label: "Execution Duration", value: `${(totalTime / 1000).toFixed(2)}s` },
     { label: "Passed Checks", value: `${results.filter((r) => r.ok).length} / ${results.length}` },
     ...(failedSteps.length > 0
