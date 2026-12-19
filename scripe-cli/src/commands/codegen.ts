@@ -605,7 +605,7 @@ function Page() {
 
       ensureDir(pageFile);
       writeFileSync(pageFile, content, { encoding: "utf8", flag: "wx" });
-      print.info("Run pnpm build before pnpm typecheck in SCRIPE-Frontend to refresh the typed route tree.");
+      print.info("Run pnpm typecheck in SCRIPE-Frontend to generate route types. On older checkouts run pnpm build first. Commit route sources only.");
       print.done(`Created page: /${route}`);
       print.fileAction("CREATE", pageFile);
 

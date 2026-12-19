@@ -28,6 +28,21 @@ describe("CLI Command Parameter Normalization & Diagnostics Logging", () => {
     }
   });
 
+  it.each([
+    [{}, ["run", "test", "run"]],
+    [{ coverage: true }, ["run", "test", "run", "--coverage"]],
+    [{ watch: true }, ["run", "test"]],
+  ] as const)("uses the frontend test script so TanStack can generate routes (%j)", async (options, args) => {
+    const exec = vi.spyOn(ui, "executeWithTelemetry").mockResolvedValue({
+      ok: true, exitCode: 0, durationMs: 5, stdout: "", stderr: "", errors: [], warnings: [], events: [],
+    });
+    try {
+      await runTestsCommand("frontend", options);
+      expect(exec).toHaveBeenCalledWith(expect.objectContaining({ command: "pnpm", args }));
+    } finally {
+      exec.mockRestore();
+    }
+  });
   it("createStepTree render outputs formatted tree string", () => {
     const tree = ui.createStepTree("Test Step Tree");
     tree.addStep("Compile TypeScript", "success", "1.2s");
