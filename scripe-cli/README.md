@@ -1,6 +1,6 @@
 # 🚀 SCRIPE CLI (`scripe-cli`)
 
-> **v5.3.0** — Sovereign code generation, architecture intelligence, multi-DB & RLS lifecycle management, cryptographic key management, documentation engine, mobile tooling, and quality gates for the SCRIPE modular monolith platform.
+> **v5.3.1** — Sovereign code generation, architecture intelligence, multi-DB & RLS lifecycle management, cryptographic key management, documentation engine, mobile tooling, and quality gates for the SCRIPE modular monolith platform.
 
 **202 leaf commands** across **11 domain categories** (`docs/scripe_cli_manifest.json`), powered by **`@scripe/codegen` v5.0.0** and **111 Handlebars templates**. Scaffolds Clean Architecture `.NET 10` backend modules, `Vite + TanStack Router` / `React 19` MVVM frontend sub-modules, and Flutter BLoC slices with deterministic DI wiring, Undo Journal tracking, and multi-DB safety guardrails.
 
@@ -58,7 +58,7 @@ Saved logs are read locally without running commands. UTF-8 and Windows PowerShe
 
 ## Installation & Setup
 
-The 5.3.0 CLI targets the Vite client and Node session host. Rebuild codegen first, then the CLI. Verify the linked binary with `scripe --version`. Use `scripe dev frontend`, `scripe build frontend` and `scripe new-page 'invoices/$id' --dry-run` from the workspace. Single quotes preserve the parameter name in PowerShell and Bash. After creating a route, run the frontend build before type checking and commit the regenerated tree.
+The 5.3.1 CLI targets the Vite client and Node session host. Rebuild codegen first, then the CLI. Verify the linked binary with `scripe --version`. Use `scripe dev frontend`, `scripe build frontend` and `scripe new-page 'invoices/$id' --dry-run` from the workspace. Single quotes preserve the parameter name in PowerShell and Bash. After creating a route, run `pnpm typecheck` in SCRIPE-Frontend. Commit the source route. The generated tree is ignored.
 
 **Prerequisites:** Node.js `>= 20.0.0`, `pnpm`
 
@@ -334,6 +334,6 @@ pnpm --dir SCRIPE-Dev-Tools/scripe-cli export:manifest # Sync scripe_cli_manifes
 
 Run `scripe dev frontend` for Vite on port 3000. Use `--port 3001` for an alternate port and configure backend CORS accordingly. The docs portal on 3002 and Studio retain their own Next.js tooling.
 
-Run scaffold commands from the SCRIPE workspace root. Keep views in the feature sub-module. New pages are native `createFileRoute` entries under `src/routes/_modules`, alongside existing leaf and index routes. For example, `scripe new-page "billing/invoices/[id]" --permission Billing.View` creates `src/routes/_modules/billing/invoices/$id/index.tsx`. The shared pathless layout is excluded from the public URL and permission keys. Wire the localized view, destination manifest, backend menu and PAGE_PERMISSIONS. The optional permission gate does not grant access. Use `src/shell` for shared layouts and loading boundaries. Run `pnpm build` before `pnpm typecheck` in SCRIPE-Frontend so the Vite plugin refreshes `src/routeTree.gen.ts`. Never edit the typed tree by hand.
+Run scaffold commands from the SCRIPE workspace root. Keep views in the feature sub-module. New pages are native `createFileRoute` entries under `src/routes/_modules`, alongside existing leaf and index routes. For example, `scripe new-page "billing/invoices/[id]" --permission Billing.View` creates `src/routes/_modules/billing/invoices/$id/index.tsx`. The shared pathless layout is excluded from the public URL and permission keys. Wire the localized view, destination manifest, backend menu and PAGE_PERMISSIONS. The optional permission gate does not grant access. Use `src/shell` for shared layouts and loading boundaries. Vite generates the ignored `src/routeTree.gen.ts` on dev and build. From SCRIPE-Frontend, `pnpm routes:generate` runs TanStack generation alone. Both `pnpm typecheck` and `pnpm test` regenerate automatically. The CLI delegates frontend tests to that package script. On older frontend checkouts run `pnpm build` before type checking. Never hand-edit or stage generated output.
 
 Use `VITE_` for public browser settings. Rename old public keys in local and CI profiles, preserving the suffix and its case. Keep relay secrets and internal URLs server-side. Run `scripe build frontend` and deploy `dist/` together with `build-server/host.mjs`. Run `scripe start frontend` with runtime configuration and a trusted proxy only when the proxy boundary has been verified.
