@@ -1738,7 +1738,13 @@ export function scanFrontendFeature(
           });
         }
         // FE-022: TanStack Router Page Route Code Splitting (lazy loading)
-        if (content.includes("import ") && /import\s+[\w\s{},*]+\s+from\s+["'].*?(?:\/views\/|\bView\b).*?["']/.test(content)) {
+        const viewImports = content.matchAll(/\bimport\s+(?!type\b)([\w\s{},*]+?)\s+from\s+["'][^"']*?(?:\/views\/|\bView\b)[^"']*["']/g);
+        const loadsView = [...viewImports].some(([, names]) => {
+          const clause = names.trim();
+          if (!clause.startsWith("{")) return true;
+          return clause.slice(1, -1).split(",").some(part => part.trim() && !/^\s*type\s+/.test(part));
+        });
+        if (loadsView) {
           violations.push({
             id: vid(),
             severity: "warning",

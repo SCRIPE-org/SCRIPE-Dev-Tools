@@ -151,7 +151,8 @@ export function unwireFrontendEnv(frontendRoot: string, naming: NamingContext): 
             const lines = content.split("\n");
             const filtered = lines.filter(line => {
                   const trimmed = line.trim();
-                  if (trimmed.startsWith(envVarName + "=") || trimmed.startsWith(viteName + "=")) return false;
+                  const key = trimmed.split("=", 1)[0].trim();
+                  if (trimmed.includes("=") && (key === envVarName || key === viteName)) return false;
                   if (trimmed.startsWith(commentLine)) return false;
                   return true;
             });

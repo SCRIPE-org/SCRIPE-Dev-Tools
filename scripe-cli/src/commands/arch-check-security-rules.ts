@@ -1405,7 +1405,11 @@ export function scanFrontendSecurityGates(
       if (!wantFe035 || !existsSync(file) || !isPathWithinFrontendRoot(file, frontendRoot)) continue;
       const source = stripTsComments(readFileSync(file, "utf-8"));
       const publicSecret = SECRET_PUBLIC_ENV_RE.test(source);
-      const exposesEnvironment = /["']process\.env["']\s*:\s*(?:JSON\.stringify\(\s*)?(?:process\.env\b|loadEnv\(|env\b)|\.\.\.process\.env\b|envPrefix\s*:\s*["'](?:SCRIPE_|)["']/.test(source);
+      const environment = /["']process\.env["']\s*:\s*(?:JSON\.stringify\(\s*)?([\w$]+)/.exec(source)?.[1];
+      const exposesAlias = environment && [...source.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:process\.env\b(?!\.)|loadEnv\s*\()/g)]
+        .some(([, name]) => name === environment);
+      const exposesEnvironment = exposesAlias ||
+        /["']process\.env["']\s*:\s*(?:JSON\.stringify\(\s*)?(?:process\.env\b|loadEnv\()|\.\.\.process\.env\b|envPrefix\s*:\s*["'](?:SCRIPE_|)["']/.test(source);
       if (publicSecret || exposesEnvironment || /\bsourcemap\s*:\s*(?:true\b|["'](?:hidden|inline)["'])/.test(source)) {
         violations.push({
           id: nextId("FE035"), severity: "critical", module: "SecurityGates",
