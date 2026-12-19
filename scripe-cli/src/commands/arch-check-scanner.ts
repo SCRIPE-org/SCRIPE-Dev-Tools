@@ -617,6 +617,10 @@ function hasAutomaticRouteSplitting(frontendRoot: string): boolean {
   try {
     const source = stripTsComments(readFileSync(vite, "utf8"));
     if (!source.includes("@tanstack/router-plugin/vite") || !/\btanstackRouter\s*\(/.test(source)) return false;
+    // An explicit split plan replaces the router defaults. Splitting only the
+    // loader or error boundary still leaves the page view in the eager bundle.
+    const splitPlan = source.match(/\bcodeSplittingOptions\s*:\s*\{[^{}]*?\bdefaultBehavior\s*:\s*(\[(?:[^\[\]]|\[[^\[\]]*\])*\])/);
+    if (splitPlan && !/["']component["']/.test(splitPlan[1])) return false;
     const explicit = source.match(/autoCodeSplitting\s*:\s*(true|false)\b/);
     if (explicit) return explicit[1] === "true";
     return existsSync(config) && isPathWithinRoot(config, frontendRoot) &&
@@ -1765,7 +1769,7 @@ export function scanFrontendFeature(
             message: `TanStack Router route page ${basename(pagePath)} statically imports the View component (violates performance splitting boundaries)`,
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
-            fix: "Enable autoCodeSplitting with the TanStack Router Vite plugin or isolate the view with React.lazy"
+            fix: "Enable TanStack Router autoCodeSplitting and include component in any custom split plan, or isolate the view with React.lazy"
           });
         }
       }
