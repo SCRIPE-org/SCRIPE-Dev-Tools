@@ -2,7 +2,7 @@
  * Naming Utilities
  *
  * Converts between naming conventions used in backend (PascalCase C#)
- * and frontend (camelCase, kebab-case TypeScript/Next.js).
+ * and frontend (camelCase, kebab-case TypeScript/Vite).
  */
 
 import pluralize from "pluralize";
@@ -101,7 +101,7 @@ export function assertSafeName(name: string, label = "name"): string {
 }
 
 /**
- * Same intent as {@link assertSafeName} but for Next.js-style multi-segment
+ * Same intent as {@link assertSafeName} but for bracket-style multi-segment
  * route paths (e.g. "settings/billing", "invoices/[id]"), which legitimately
  * contain "/" and "[...]" dynamic-segment brackets. Still rejects ".."
  * traversal, drive-letter/absolute-path injection, and shell metacharacters.

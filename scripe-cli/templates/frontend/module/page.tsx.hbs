@@ -1,13 +1,14 @@
-import { Metadata } from "next";
+import { createFileRoute } from "@tanstack/react-router";
+import { routeHead } from "@/shell/route-head";
 {{#if withNoEntity}}
 import { Card, CardHeader, CardTitle, CardDescription } from "@core/ui/card";
 
-export const metadata: Metadata = {
-  title: "{{module.name}} | SCRIPE",
-  description: "Manage {{module.name}}",
-};
+export const Route = createFileRoute("/_modules/{{module.kebabName}}/")({
+  component: {{module.name}}Page,
+  head: () => routeHead({ title: "{{module.name}}", description: "Manage {{module.name}}" }),
+});
 
-export default function {{module.name}}Page() {
+function {{module.name}}Page() {
   return (
     <main className="p-6">
       <Card>
@@ -22,22 +23,15 @@ export default function {{module.name}}Page() {
   );
 }
 {{else}}
-import dynamic from "next/dynamic";
 import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
+import { {{entity.name}}ListView } from "@modules/{{module.kebabName}}/core/src/presentation/views/{{entity.name}}ListView";
 
-// P5.4: Dynamic import with loading skeleton for code splitting
-const {{entity.name}}ListView = dynamic(() =>
-  import("@modules/{{module.kebabName}}/core/src/presentation/views/{{entity.name}}ListView").then((m) => ({
-    default: m.{{entity.name}}ListView,
-  }))
-);
+export const Route = createFileRoute("/_modules/{{module.kebabName}}/")({
+  component: {{module.name}}Page,
+  head: () => routeHead({ title: "{{module.name}}", description: "Manage {{module.name}}" }),
+});
 
-export const metadata: Metadata = {
-  title: "{{module.name}} | SCRIPE",
-  description: "Manage {{module.name}}",
-};
-
-export default function {{module.name}}Page() {
+function {{module.name}}Page() {
   return (
     <main>
       <ModuleErrorBoundary moduleName="{{module.name}}">

@@ -34,7 +34,7 @@ describe("Regression Eval: SCRIPE CLI 5.1.3 Versioning Parity", () => {
 
   it("surfaces v5.1 in theme hero banners", () => {
     const cyberContent = readFileSync(cyberThemePath, "utf-8");
-    expect(cyberContent).toContain("v5.1.3 • CORE RUNTIME: .NET 10 / NEXT 15 • NODE 22");
+    expect(cyberContent).toContain("v5.1.3 • CORE RUNTIME: .NET 10 / REACT 19 • VITE 8");
 
     const nordicContent = readFileSync(nordicThemePath, "utf-8");
     expect(nordicContent).toContain("[ SOFTWARE PLATFORM ENGINE • CORE SYSTEM v5.1 ]");

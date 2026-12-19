@@ -14,7 +14,8 @@ import { loadConfig } from "../config/scripe-config.js";
 import { generateBackendModule } from "../generators/backend/module-generator.js";
 import { generateFrontendModule } from "../generators/frontend/module-generator.js";
 import { log } from "../utils/logger.js";
-import { toPascalCase } from "../utils/naming.js";
+import { assertNewPageAvailable } from "../utils/frontend-routes.js";
+import { createNamingContext, toPascalCase } from "../utils/naming.js";
 import { loadBlueprint, entityToFeatureOptions } from "../utils/blueprint.js";
 import { newFeatureCommand } from "./new-feature.js";
 import { selectPrompt, textPrompt } from "../utils/prompts.js";
@@ -114,6 +115,17 @@ export async function newModuleCommand(
                         );
                   }
                   const bpModule = toPascalCase(name || bp.module.name);
+                  if (!options.backendOnly) {
+                        const root = loadConfig().paths.frontend.root;
+                        const prefix = createNamingContext(bpModule).kebabName;
+                        const planned = new Set<string>();
+                        for (const entity of bp.entities) {
+                              const route = `${prefix}/${createNamingContext(entity.name).kebabNamePlural}`;
+                              assertNewPageAvailable(root, route);
+                              if (planned.has(route)) throw new Error(`Duplicate blueprint route /${route}`);
+                              planned.add(route);
+                        }
+                  }
                   const { fromBlueprint: _ignored, ...rest } = options;
                   await newModuleCommand(bpModule, {
                         ...rest,
@@ -252,6 +264,7 @@ export async function newModuleCommand(
       );
 
       // ── Backend ──
+      if (!options.backendOnly) assertNewPageAvailable(config.paths.frontend.root, createNamingContext(moduleName).kebabName);
       if (!options.frontendOnly) {
             try {
                   const cacheable = !options.noCache;

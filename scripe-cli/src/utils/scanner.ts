@@ -1,3 +1,4 @@
+import { publicRoute, routeFiles } from "./frontend-routes.js";
 /**
  * Shared CLI Scanner Utility
  * Directory/file scanning helpers for module discovery and resource listing.
@@ -105,23 +106,15 @@ function scanEntities(modulePath: string): string[] {
 }
 
 /**
- * Scan Next.js route pages
+ * Scan TanStack route source pages
  */
-export function scanRoutes(appDir: string, prefix = ""): string[] {
-      const routes: string[] = [];
-      if (!existsSync(appDir)) return routes;
-
-      for (const entry of readdirSync(appDir, { withFileTypes: true })) {
-            if (entry.isDirectory()) {
-                  const segment = entry.name.startsWith("(") ? "" : entry.name;
-                  const newPrefix = segment ? `${prefix}/${segment}` : prefix;
-                  routes.push(...scanRoutes(join(appDir, entry.name), newPrefix));
-            } else if (entry.name === "page.tsx" || entry.name === "page.ts") {
-                  routes.push(prefix || "/");
-            }
+export function scanRoutes(routesDir: string): string[] {
+      const routes = new Set<string>();
+      for (const file of routeFiles(routesDir)) {
+            const path = publicRoute(file);
+            if (path) routes.add(path);
       }
-
-      return routes;
+      return [...routes].sort();
 }
 
 /**

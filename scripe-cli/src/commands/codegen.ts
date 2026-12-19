@@ -3,9 +3,10 @@
  * scripe new-event / new-spec / new-validator / new-enum / new-middleware / new-hook / new-component / new-page
  */
 
+import { assertNewPageAvailable } from "../utils/frontend-routes.js";
 import { loadConfig } from "../config/scripe-config.js";
-import { existsSync, readFileSync } from "fs";
-import { emitFile } from "../utils/emit.js";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { emitFile, isCapturing } from "../utils/emit.js";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { ensureDir, parseSimpleProperties as parseProperties, parseValidationProps } from "./codegen-helpers.js";
@@ -328,9 +329,7 @@ export async function newHookCommand(
 
       const hookFile = join(hookDir, `${hookName}.ts`);
 
-      const content = `"use client";
-
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+      const content = `import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEnhancedToast } from "@core/hooks/use-enhanced-toast";
 import { useCurrentTenantId } from "@core/providers/tenant-context-provider";
 
@@ -401,9 +400,7 @@ export async function newComponentCommand(
 function componentTemplate(type: ComponentType, componentName: string): string {
       switch (type) {
             case "form":
-                  return `"use client";
-
-import { useState, type FormEvent } from "react";
+                  return `import { useState, type FormEvent } from "react";
 import { Button } from "@core/ui/button";
 import { Card } from "@core/ui/card";
 import { Input } from "@core/ui/input";
@@ -466,9 +463,7 @@ export function ${componentName}({ fields, initialValues = {}, onSubmit }: ${com
 }
 `;
             case "card":
-                  return `"use client";
-
-import type { ReactNode } from "react";
+                  return `import type { ReactNode } from "react";
 import { Card } from "@core/ui/card";
 
 interface ${componentName}Props {
@@ -486,9 +481,7 @@ export function ${componentName}({ title = "${componentName}", children }: ${com
 }
 `;
             case "list":
-                  return `"use client";
-
-import type { ReactNode } from "react";
+                  return `import type { ReactNode } from "react";
 import { Card } from "@core/ui/card";
 
 interface ${componentName}Props<T> {
@@ -514,9 +507,7 @@ export function ${componentName}<T>({ items, renderItem, emptyText = "No items" 
 }
 `;
             case "dialog":
-                  return `"use client";
-
-import type { ReactNode } from "react";
+                  return `import type { ReactNode } from "react";
 import { Dialog } from "@core/ui/dialog";
 import { Button } from "@core/ui/button";
 
@@ -548,9 +539,7 @@ export function ${componentName}({ open, onClose, title, children }: ${component
             case "ui":
             case "view":
             default:
-                  return `"use client";
-
-import type { ReactNode } from "react";
+                  return `import type { ReactNode } from "react";
 import { Card } from "@core/ui/card";
 
 interface ${componentName}Props {
@@ -570,33 +559,31 @@ export function ${componentName}({ className, children }: ${componentName}Props)
       }
 }
 
-// ── Next.js Page Generator ──
+// ── TanStack Page Generator ──
 
 export async function newPageCommand(
       route: string,
-      opts: { permission?: string; dryRun?: boolean }
+      opts: { permission?: string; dryRun?: boolean },
+      root = loadConfig().paths.frontend.root,
 ): Promise<void> {
-      const config = loadConfig();
-      const pageDir = join(config.paths.frontend.root, "src", "app", "(modules)", ...route.split("/"));
-      const pageFile = join(pageDir, "page.tsx");
+      const native = assertNewPageAvailable(root, route);
+      const pageFile = join(root, "src", "routes", "_modules", native, "index.tsx");
+      const permission = opts.permission;
+      if (permission !== undefined && !/^[\w.:-]+$/.test(permission)) throw new Error("Invalid permission key");
+      const content = `import { createFileRoute } from "@tanstack/react-router";
+import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
+${permission ? 'import { PermissionGate } from "@core/components/permission-gate";\n' : ''}
+export const Route = createFileRoute("/_modules/${native}/")({
+  component: Page,
+});
 
-      const componentName = route.split("/").pop()!
-            .replace(/\[.*\]/g, "")
-            .split("-")
-            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-            .join("") || "Page";
-
-      const content = `import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
-
-export default function ${componentName}Page() {
+function Page() {
   return (
-    <ModuleErrorBoundary moduleName="${componentName}">
-      <main className="min-h-screen bg-nx-ground p-6 text-nx-ink">
-        <h1 className="text-xl font-semibold text-nx-ink">${componentName}</h1>
-        <p className="mt-1 text-sm text-nx-ink-2">
-          Route <code>/${route}</code> is ready — render your view component here.
-        </p>
-      </main>
+    <ModuleErrorBoundary moduleName="${native.split("/")[0]}">
+      ${permission ? `<PermissionGate permission="${permission}">` : ""}
+      {/* Replace the placeholder with the module's localized View. */}
+      <main className="min-h-screen bg-nx-ground p-6 text-nx-ink" />
+      ${permission ? "</PermissionGate>" : ""}
     </ModuleErrorBoundary>
   );
 }
@@ -606,13 +593,19 @@ export default function ${componentName}Page() {
             print.dryRunBanner();
             print.fileAction("CREATE", pageFile);
             if (opts.permission) {
-                  print.fileAction("MODIFY", "src/core/common/types/permissions.ts", `add "${opts.permission}"`);
+                  print.warn(`Register ${opts.permission} manually in permissions.ts and PAGE_PERMISSIONS`);
             }
             return;
       }
 
+      if (isCapturing()) {
+            emitFile(pageFile, content);
+            return;
+      }
+
       ensureDir(pageFile);
-      emitFile(pageFile, content, "utf-8");
+      writeFileSync(pageFile, content, { encoding: "utf8", flag: "wx" });
+      print.info("Run pnpm build before pnpm typecheck in SCRIPE-Frontend to refresh the typed route tree.");
       print.done(`Created page: /${route}`);
       print.fileAction("CREATE", pageFile);
 

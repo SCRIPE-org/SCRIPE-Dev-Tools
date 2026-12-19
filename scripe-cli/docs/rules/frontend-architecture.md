@@ -252,7 +252,7 @@ export function useMyViewModel() {
 4. Register in `src/modules/{module}/di.ts`
 5. Define endpoints in `{sub-module}/src/data/services/{sub-module}.endpoints.ts` (never global monolithic endpoint files)
 6. Add permissions to the module's `permission-constants.ts` and mirror in `@core/common/types/permissions.ts`
-7. Add thin route page in `src/app/(modules)/{route}/page.tsx` and update core/module boundary & query-scope checks (`FE-018`, `FE-039`–`FE-041`)
+7. Add thin route page in `src/routes/_modules/{route}/index.tsx` and update core/module boundary & query-scope checks (`FE-018`, `FE-039`–`FE-041`)
 
 ---
 
@@ -276,7 +276,7 @@ export function useMyViewModel() {
 - **ALWAYS use `buildUrl()` for query param construction** in services
 - **ALWAYS null-coalesce DTO fields in mappers** (`dto.field ?? ""`)
 - **ALWAYS export from barrel files** (`index.ts`, `data/index.ts`, `domain/interfaces/index.ts`)
-- **Use `"use client"` directive** at top of all hooks and interactive components
+- Use standard React components and hooks. Vite builds the client entry and TanStack Router splits file routes.
 - **Use the CLI for new modules:** `scripe new-module` handles auto-wiring
 - **NEVER create root-level `src/` or `locales/` folders** in a module — use sub-modules only
 - **EVERY sub-module owns its own `locales/`** — shared keys go in the primary sub-module

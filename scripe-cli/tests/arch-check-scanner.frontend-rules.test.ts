@@ -332,14 +332,14 @@ describe("arch-check-scanner frontend rules (FE-025, FE-030..FE-033)", () => {
     it("flags sub-module directly imported by 2+ distinct normalized base routes", () => {
       withTempFrontend((root) => {
         const { moduleRoot, srcPath } = createValidFeature(root, "crm", "opportunities");
-        mkdirSync(join(root, "src", "app", "(modules)", "(workspace-crm)", "crm", "opportunities"), { recursive: true });
-        mkdirSync(join(root, "src", "app", "(modules)", "(workspace-crm)", "crm", "pipelines"), { recursive: true });
+        mkdirSync(join(root, "src", "routes", "_modules", "_workspace-crm", "crm", "opportunities"), { recursive: true });
+        mkdirSync(join(root, "src", "routes", "_modules", "_workspace-crm", "crm", "pipelines"), { recursive: true });
         writeFileSync(
-          join(root, "src", "app", "(modules)", "(workspace-crm)", "crm", "opportunities", "page.tsx"),
+          join(root, "src", "routes", "_modules", "_workspace-crm", "crm", "opportunities", "index.tsx"),
           'import { OpportunitiesView } from "@modules/crm/opportunities";\nexport default OpportunitiesView;\n'
         );
         writeFileSync(
-          join(root, "src", "app", "(modules)", "(workspace-crm)", "crm", "pipelines", "page.tsx"),
+          join(root, "src", "routes", "_modules", "_workspace-crm", "crm", "pipelines", "index.tsx"),
           'import { PipelineManagementView } from "@modules/crm/opportunities";\nexport default PipelineManagementView;\n'
         );
         const mods = discoverFrontendModules(root);
@@ -357,12 +357,12 @@ describe("arch-check-scanner frontend rules (FE-025, FE-030..FE-033)", () => {
       withTempFrontend((root) => {
         const { moduleRoot, srcPath } = createValidFeature(root, "crm", "leads");
         for (const sub of ["leads", "leads/[id]", "leads/create", "leads/[id]/edit", "leads/new", "leads/overview"]) {
-          const dir = join(root, "src", "app", "(modules)", "(workspace-crm)", "crm", sub);
+          const dir = join(root, "src", "routes", "_modules", "_workspace-crm", "crm", sub);
           mkdirSync(dir, { recursive: true });
-          writeFileSync(join(dir, "page.tsx"), 'import { LeadsView } from "@modules/crm/leads";\nexport default LeadsView;\n');
+          writeFileSync(join(dir, "index.tsx"), 'import { LeadsView } from "@modules/crm/leads";\nexport default LeadsView;\n');
         }
-        mkdirSync(join(root, "src", "app", "extra"), { recursive: true });
-        writeFileSync(join(root, "src", "app", "extra", "page.tsx"), 'import { CrmShell } from "@modules/crm";\nexport default CrmShell;\n');
+        mkdirSync(join(root, "src", "routes", "extra"), { recursive: true });
+        writeFileSync(join(root, "src", "routes", "extra", "index.tsx"), 'import { CrmShell } from "@modules/crm";\nexport default CrmShell;\n');
         const mods = discoverFrontendModules(root);
         const ctx = { routeOwnershipMap: buildFrontendRouteOwnershipMap(root, mods) };
         const violations = scanFrontendFeature(srcPath, "leads", "crm", "standard", moduleRoot, ctx);

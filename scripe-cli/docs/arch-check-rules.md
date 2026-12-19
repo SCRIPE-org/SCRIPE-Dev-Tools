@@ -116,12 +116,12 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-013` | Service DI | `warning` | Sub-module services/repositories are wired via `di.ts` factory container. |
 | `FE-015` | Barrel Export | `info` | Module/sub-module exposes clean `index.ts` barrel export (auto-fixable with `--fix`). |
 | `FE-016` | DI Container | `critical` | Sub-module defines `di.ts` wiring Services, Repositories, and `getModuleApiService`. |
-| `FE-017` | Page→Data | `critical` | Next.js `src/app/` route pages must not import from `src/data/` directly. |
+| `FE-017` | Page→Data | `critical` | TanStack `src/routes/` entries must not import from `src/data/` directly. |
 | `FE-018` | View→DI | `critical` | Presentation views must not import `di.ts` directly (inject via ViewModel). |
 | `FE-019` | Shared UI Component | `warning` | Enforces `@core/ui/*` primitives (`TanStackCrudTable`, `useEnhancedToast()`, etc.) over legacy/duplicate primitives. |
 | `FE-020` | File Length | `warning` | Flags overly large `.ts`/`.tsx` files that exceed maintainability thresholds. |
 | `FE-021` | Zustand API Cache | `warning` | Prohibits caching server API payloads inside Zustand stores (use TanStack Query). |
-| `FE-022` | Page Code Splitting | `warning` | Encourages thin Next.js App Router `page.tsx` wrappers delegating to client views. |
+| `FE-022` | Page Code Splitting | `warning` | Encourages thin TanStack file routes with automatic Vite splitting or explicit React lazy loading. |
 | `FE-023` | Raw Network Call | `critical` | Prohibits raw `fetch()`, `axios`, or `XMLHttpRequest` inside modules (must use `ApiService`). |
 | `FE-024` | Component Hook Call | `critical` | Enforces React Hook placement and prevents invalid hook usage inside components. |
 | `FE-025` | Hook File Naming | `warning` | Custom hook files follow `use-*.ts` / `use*.ts` naming convention. |
@@ -129,10 +129,10 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-027` | Raw Form Element Prohibited | `warning` | Prohibits raw `<input>`, `<select>`, `<textarea>`, `<button>` when `@core/ui/*` primitives are required. |
 | `FE-030` | Hollow Mapper | `warning` | Mappers must perform genuine schema/field mapping rather than pass-through identity casts. |
 | `FE-031` | Zustand Persist Server State | `critical` | Prohibits persisting server/auth/tenant state into `localStorage` via `zustand/middleware` `persist`. |
-| `FE-032` | Route-to-Submodule 1:1 Ownership | `warning` | Verifies Next.js route pages map cleanly to owning module/sub-module slices. |
+| `FE-032` | Route-to-Submodule 1:1 Ownership | `warning` | Verifies TanStack file routes map cleanly to owning module/sub-module slices. |
 | `FE-033` | React 19 Member Dependency | `warning` | Flags React 19 anti-patterns (unstable deps, removed legacy APIs). |
 | `FE-034` | Domain-First Naming | `critical` | Prohibits `Wave*`, `Phase*`, `Sprint*`, `Task1..N`, `Milestone*` in frontend/E2E filenames. |
-| `FE-035` | Client Bundle Secret & Raw HTML Guard | `critical` | Blocks secrets in `NEXT_PUBLIC_*` / client code, raw `dangerouslySetInnerHTML`, and unsafe JSX `<iframe sandbox>` attributes. |
+| `FE-035` | Client Bundle Secret & Raw HTML Guard | `critical` | Blocks secrets in `VITE_*` settings and client code, raw `dangerouslySetInnerHTML`, and unsafe JSX `<iframe sandbox>` attributes. |
 | `FE-036` | Cross-Origin postMessage Guard | `critical` | Prohibits `postMessage(..., "*")` wildcard origins and unvalidated `message` event listeners. |
 | `FE-037` | Tailwind v4 & Light-Mode Contrast | `critical` | Enforces Tailwind CSS 4.3.5 compliance (bans removed v3 `*-opacity-*`, non-quarter-step spacing, and unbacked `text-white` on light/adaptive surfaces; Tailwind v4 `nx-*/<alpha>` modifiers are valid). |
 | `FE-038` | Data Exchange & Download Hygiene | `critical` | Prohibits `window.open` unauthenticated exports and enforces safe authenticated blob downloads. |
@@ -145,7 +145,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-045` | Bare LoadingSpinner View Hijack Prohibition | `warning` | Prevents full-view unlabelled `LoadingSpinner` replacement when skeleton/accessible region patterns are expected. |
 | `FE-046` | Accessible Loading Region & Workspace Boundary Hygiene | `warning` | Enforces accessible `<LoadingRegion>`, `<PageSkeleton>`, `<output>`, or `role="status"` landmarks and workspace boundary isolation in loading/skeleton views. |
 | `FE-047` | Eager Locale Registry & Permission Key Integrity | `warning` / `critical` | Emits `warning` when a module locale barrel is missing from `module-registry.ts`, and `critical` on `SYSTEM_PERMISSIONS` key collisions (containment checks skip paths outside `SCRIPE-Frontend` root). |
-| `FE-048` | Tailwind v4 Source Scope Guard | `critical` | Requires `@import "tailwindcss" source("../");` (or a narrower path strictly inside `src/`) in `src/app/globals.css`, blocking unscoped imports and root-escaping `source("../../...")` that parse `.md` docs into broken CSS. |
+| `FE-048` | Tailwind v4 Source Scope Guard | `critical` | Requires `@import "tailwindcss" source("../");` (or a narrower path strictly inside `src/`) in `src/shell/globals.css`, blocking unscoped imports and root-escaping `source("../../...")` that parse `.md` docs into broken CSS. |
 | `FE-049` | Zero Full-Page Spinner Regression Guard | `critical` | Enforces `UX-DEC-01` Candidate A by banning non-inline/large `<LoadingSpinner>` in views/layouts/loading/pages/guards, any `fullHeight`/`fullScreen`/`fullPage` `<LoadingSpinner>`, and legacy `<FullPageLoader>`/`<FullPageSpinner>`/`<FullScreenSpinner>`/`<PageSpinner>` tags. |
 | `FE-050` | Record Action Menu Presentation-Mode Prohibition | `critical` | Enforces `V07.1 S05 Amendment A` by banning presentation-mode switchers (`Open in Side Sheet` / `Split View` / `Full Page` / Arabic equivalents / `kind: "presentation-mode"`) outside `RecordDisplayPreferencesPanel.tsx` and `record-presentation-preferences.ts`. |
 

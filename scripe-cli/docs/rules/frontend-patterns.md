@@ -7,7 +7,7 @@ description: "Zustand stores, TanStack Query hooks, useCrudViewModel, and React 
 # SCRIPE Frontend Patterns & State Management Rules
 
 > These rules cover state management, CRUD engine, permissions, providers,
-> and patterns specific to the Next.js frontend.
+> and patterns specific to the Vite frontend.
 
 ---
 
@@ -170,7 +170,7 @@ export function MyView() {
 
 ### Standalone Documentation Portal Architecture (`SCRIPE-Docs-Portal`)
 
-The documentation is housed in the decoupled monorepo portal **`SCRIPE-Docs-Portal`** (`docs.scripe.org` / `localhost:3002`), running on Next.js 16. `SCRIPE-Frontend` performs redirects to `NEXT_PUBLIC_DOCS_URL` and contains zero legacy docs pages.
+The documentation is housed in the decoupled monorepo portal **`SCRIPE-Docs-Portal`** (`docs.scripe.org` / `localhost:3002`), running on Next.js 16. `SCRIPE-Frontend` performs redirects to `VITE_DOCS_URL` and contains zero legacy docs pages.
 
 #### Documentation Toolchain Commands
 ```bash
@@ -197,23 +197,12 @@ All technical and commercial documentation lives inside `SCRIPE-Docs-Portal/`:
 
 ## Route Structure
 
-```
-src/app/
-├── (auth)/         # Public auth routes (login, register)
-│   └── login/
-└── (modules)/      # Protected routes (require auth)
-    ├── admins/
-    ├── dashboard/
-    ├── roles/
-    ├── tenants/
-    └── {new-module}/  # Add via CLI or manually
-```
+Create native TanStack Router entries under `src/routes`. Use `_auth` for public authentication pages and `_modules` for authenticated pages. Pathless layout names are excluded from URLs, menus and permission keys.
 
-### Adding a New Route
-1. Create `src/app/(modules)/{kebab-name}/page.tsx` (server component)
-2. Import and render the view from the module
-3. Add permission mapping in `permissions.ts`
-4. Add menu item or navigation entry
+1. Use `scripe new-page "reports/invoices/[id]" --permission Reports.View` to scaffold `src/routes/_modules/reports/invoices/$id/index.tsx`. Existing leaf files and index routes own their URLs.
+2. Import the localized module View. Keep presentation logic out of the route. Shared layouts and loading boundaries live in `src/shell`.
+3. Register the public path in `PAGE_PERMISSIONS` and the destination manifest. Align the backend menu, permissions and EN/AR dictionaries.
+4. In `SCRIPE-Frontend` run `pnpm build` then `pnpm typecheck`. The Vite plugin owns `src/routeTree.gen.ts`.
 
 ---
 
@@ -233,7 +222,7 @@ src/app/
 
 ## React 19 & React Compiler Memoization Rules
 
-Next.js 15/16 with React 19 uses React Compiler for automatic fine-grained memoization. Manual `useMemo` and `useCallback` must strictly follow these rules to avoid breaking compiler optimization:
+Keep React 19 code compatible with React Compiler. Manual `useMemo` and `useCallback` must strictly follow these rules to avoid breaking compiler optimization:
 
 ### 1. Avoid Unnecessary `useMemo` for Lightweight Derived Values
 Do NOT wrap simple dictionary lookups, array `.find()`, string interpolation, or lightweight conditionals in `useMemo`.

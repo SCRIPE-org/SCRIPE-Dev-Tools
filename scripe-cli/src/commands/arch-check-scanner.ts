@@ -6,6 +6,7 @@
  * Exported and consumed by arch-check.ts.
  */
 
+import { publicRoute } from "../utils/frontend-routes.js";
 import { existsSync, readdirSync, statSync, readFileSync, realpathSync } from "fs";
 import { join, resolve, basename, dirname, relative, sep } from "path";
 
@@ -603,19 +604,35 @@ function resolveFrontendRootFromSrcPath(srcPath: string, moduleRootDir: string):
     cur = parent;
   }
   const candidate = resolve(moduleRootDir, "..", "..", "..");
-  if (existsSync(join(candidate, "src", "app"))) return candidate;
+  if (existsSync(join(candidate, "src", "routes"))) return candidate;
   const fallback = resolve(srcPath, "..", "..");
-  return existsSync(join(fallback, "src", "app")) ? fallback : resolve(srcPath, "..");
+  return existsSync(join(fallback, "src", "routes")) ? fallback : resolve(srcPath, "..");
 }
 
-function normalizeAppBaseRoute(relPagePath: string): string {
-  const normalized = relPagePath.replace(/\\/g, "/").replace(/(?:^|\/)page\.tsx$/, "");
-  const segments = normalized
+/** The router plugin splits file route components, including their static view imports. */
+function hasAutomaticRouteSplitting(frontendRoot: string): boolean {
+  const vite = join(frontendRoot, "vite.config.ts");
+  const config = join(frontendRoot, "tsr.config.json");
+  if (!isPathWithinRoot(vite, frontendRoot) || !existsSync(vite)) return false;
+  try {
+    const source = stripTsComments(readFileSync(vite, "utf8"));
+    if (!source.includes("@tanstack/router-plugin/vite") || !/\btanstackRouter\s*\(/.test(source)) return false;
+    const explicit = source.match(/autoCodeSplitting\s*:\s*(true|false)\b/);
+    if (explicit) return explicit[1] === "true";
+    return existsSync(config) && isPathWithinRoot(config, frontendRoot) &&
+      JSON.parse(readFileSync(config, "utf8")).autoCodeSplitting === true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeRouteBase(relPagePath: string): string {
+  const segments = relPagePath
     .split("/")
     .filter(s => s.length > 0 && !/^\(.*\)$/.test(s));
   while (segments.length > 0) {
     const tail = segments[segments.length - 1].toLowerCase();
-    if (/^\[.*\]$/.test(tail) || tail === "create" || tail === "edit" || tail === "new") {
+    if (tail.startsWith("$") || /^\[.*\]$/.test(tail) || tail === "create" || tail === "edit" || tail === "new") {
       segments.pop();
       continue;
     }
@@ -661,7 +678,7 @@ export function loadFrontendPathAliases(
 }
 
 /**
- * Walks `src/app/**\/page.tsx` once per frontend root and maps each discovered
+ * Walks native routes and retained page views once per frontend root and maps each discovered
  * feature (`module::feature`) to the distinct normalized base routes importing it.
  */
 function resolveDirectoryCycleKey(dir: string): string | null {
@@ -967,8 +984,7 @@ export function buildFrontendRouteOwnershipMap(
   dirCache?: Map<string, CachedDirEntry[]>
 ): Map<string, RouteOwnershipEntry[]> {
   const ownershipMap = new Map<string, RouteOwnershipEntry[]>();
-  const appDir = join(frontendRoot, "src", "app");
-  if (!existsSync(appDir) || !isPathWithinRoot(appDir, frontendRoot)) return ownershipMap;
+  const routesDir = join(frontendRoot, "src", "routes");
 
   const modules = discoveredModules ?? discoverFrontendModules(frontendRoot);
   const featureRoots: Array<{ key: string; module: string; feature: string; root: string }> = [];
@@ -986,27 +1002,31 @@ export function buildFrontendRouteOwnershipMap(
 
   const aliases = loadFrontendPathAliases(frontendRoot);
   const modulesContainmentDir = join(frontendRoot, "src", "modules");
-  const pageFiles: string[] = [];
-  const walkResult = walkBoundedDirectories({
-    rootDir: appDir,
-    containmentRoot: frontendRoot,
-    dirCache,
-    onFile: (full, _parentDir, entryName) => {
-      if (entryName === "page.tsx") {
-        pageFiles.push(full);
-      }
-    },
-  });
-  if (walkResult.truncatedDir && diagnostics && !diagnostics.truncatedDir) {
-    diagnostics.truncatedDir = walkResult.truncatedDir;
+  const pageFiles = new Map<string, string>();
+  if (existsSync(routesDir) && isPathWithinRoot(routesDir, frontendRoot)) {
+    const rootDir = routesDir;
+    const walkResult = walkBoundedDirectories({
+      rootDir,
+      containmentRoot: frontendRoot,
+      dirCache,
+      onFile: (full, _parentDir, entryName) => {
+        const rel = relative(rootDir, full).replaceAll("\\", "/");
+        if (/\.tsx?$/.test(entryName)) {
+          const url = publicRoute(rel);
+          if (url) pageFiles.set(full, url);
+        }
+      },
+    });
+    if (walkResult.truncatedDir && diagnostics && !diagnostics.truncatedDir) {
+      diagnostics.truncatedDir = walkResult.truncatedDir;
+    }
   }
 
   const seenPerFeature = new Map<string, Map<string, RouteOwnershipEntry>>();
 
-  for (const pagePath of pageFiles) {
+  for (const [pagePath, rel] of pageFiles) {
     if (!isPathWithinRoot(pagePath, frontendRoot)) continue;
-    const rel = pagePath.slice(appDir.length + 1).replace(/\\/g, "/");
-    const route = normalizeAppBaseRoute(rel);
+    const route = normalizeRouteBase(rel);
     let rawPage: string;
     try {
       rawPage = readFileSync(pagePath, "utf-8");
@@ -1648,35 +1668,35 @@ export function scanFrontendFeature(
     violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-016: DI Container", message: "No di.ts dependency injection container at module root", file: join(moduleRootDir, "di.ts"), fix: "Create di.ts to register module services and repositories" });
   }
 
-  // ── Next.js Page Route Audit (Page -> View split) ──
+  // ── TanStack Router Page Route Audit (Page -> View split) ──
   const frontendRoot = resolvedFeatureRoot;
 
   if (existsSync(frontendRoot) && !context?.skipPageRoutes) {
     const pageCandidateSet = new Set<string>();
     const folderMatchedPages = new Set<string>();
     const aliasOwnedPages = new Set<string>();
-    const appDir = join(frontendRoot, "src", "app");
+    const rootDir = join(frontendRoot, "src", "routes");
     const nameLower = featureName.toLowerCase();
     const pluralLower = `${nameLower}s`;
     const tsconfigPath = join(frontendRoot, "tsconfig.json");
     const hasTsconfigContainment = existsSync(tsconfigPath) && isPathWithinRoot(tsconfigPath, containmentRoot);
 
-    const pagesWalk = walkBoundedDirectories({
-      rootDir: appDir,
-      containmentRoot,
-      dirCache: context?.dirCache,
-      onFile: (fullPath, parentDir, entryName) => {
-        if (entryName === "page.tsx") {
-          const folderName = basename(parentDir).toLowerCase();
-          if (folderName === nameLower || folderName === pluralLower) {
+    if (existsSync(rootDir)) {
+      const pagesWalk = walkBoundedDirectories({
+        rootDir,
+        containmentRoot,
+        dirCache: context?.dirCache,
+        onFile: (fullPath, _parentDir, entryName) => {
+          const folderName = /\.tsx?$/.test(entryName) ? publicRoute(relative(rootDir, fullPath))?.split("/").at(-1) : undefined;
+          if (folderName?.toLowerCase() === nameLower || folderName?.toLowerCase() === pluralLower) {
             pageCandidateSet.add(fullPath);
             folderMatchedPages.add(fullPath);
           }
-        }
-      },
-    });
-    if (pagesWalk.truncatedDir) {
-      violations.push(createIncompleteAuditViolation(moduleName, pagesWalk.truncatedDir, vid(), featureName));
+        },
+      });
+      if (pagesWalk.truncatedDir) {
+        violations.push(createIncompleteAuditViolation(moduleName, pagesWalk.truncatedDir, vid(), featureName));
+      }
     }
 
     for (const entry of context?.routeOwnershipMap?.get(`${moduleName}::${featureName}`) ?? []) {
@@ -1692,6 +1712,7 @@ export function scanFrontendFeature(
       }
     }
 
+    const automaticSplitting = pageCandidateSet.size > 0 && hasAutomaticRouteSplitting(frontendRoot);
     for (const pagePath of pageCandidateSet) {
       if (existsSync(pagePath) && isPathWithinRoot(pagePath, containmentRoot)) {
         const aliasContributing =
@@ -1708,10 +1729,10 @@ export function scanFrontendFeature(
             module: moduleName,
             feature: featureName,
             rule: "FE-017: Page→Data",
-            message: "Next.js page route directly imports from data, repository, or viewmodel layers (violates Page->View split)",
+            message: "TanStack Router page route directly imports from data, repository, or viewmodel layers (violates Page->View split)",
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
-            fix: "Move data/logic imports to the View or ViewModel; page.tsx should only dynamically import the View component"
+            fix: "Move data/logic imports to the View or ViewModel; route entries should only import the View component"
           });
         }
         if (/import.*(?:IApiService|getModuleApiService|api-factory)/.test(content)) {
@@ -1721,24 +1742,30 @@ export function scanFrontendFeature(
             module: moduleName,
             feature: featureName,
             rule: "FE-017: Page→ApiService",
-            message: "Next.js page route directly imports API service or factory (violates Page->View split)",
+            message: "TanStack Router page route directly imports API service or factory (violates Page->View split)",
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
-            fix: "Next.js route pages should be clean entry points that dynamic load the View layer"
+            fix: "TanStack Router route pages should be clean entry points that dynamic load the View layer"
           });
         }
-        // FE-022: Next.js Page Route Code Splitting (lazy loading)
-        if (content.includes("import ") && /import\s+[\w\s{},*]+\s+from\s+["'].*?(?:\/views\/|\bView\b).*?["']/.test(content) && !content.includes("dynamic(")) {
+        // FE-022: TanStack Router Page Route Code Splitting (lazy loading)
+        const viewImports = content.matchAll(/\bimport\s+(?!type\b)([\w\s{},*]+?)\s+from\s+["'][^"']*?(?:\/views\/|\bView\b)[^"']*["']/g);
+        const loadsView = [...viewImports].some(([, names]) => {
+          const clause = names.trim();
+          if (!clause.startsWith("{")) return true;
+          return clause.slice(1, -1).split(",").some(part => part.trim() && !/^\s*type\s+/.test(part));
+        });
+        if (loadsView && !(automaticSplitting && /\bcreateFileRoute\s*\(/.test(content))) {
           violations.push({
             id: vid(),
             severity: "warning",
             module: moduleName,
             feature: featureName,
             rule: "FE-022: Page Code Splitting",
-            message: `Next.js route page ${basename(pagePath)} statically imports the View component (violates performance splitting boundaries)`,
+            message: `TanStack Router route page ${basename(pagePath)} statically imports the View component (violates performance splitting boundaries)`,
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
-            fix: "Use Next.js dynamic imports (e.g., const View = dynamic(() => import(...))) to split bundle chunks"
+            fix: "Enable autoCodeSplitting with the TanStack Router Vite plugin or isolate the view with React.lazy"
           });
         }
       }
@@ -4863,7 +4890,7 @@ export function scanFrontendNamingGovernance(
       if (isExcludedFrontendDirPath(dirname(file))) {
         continue;
       }
-      const area = topSegment === "core" ? "core" : topSegment === "app" ? "app" : topSegment;
+      const area = topSegment;
       violations.push(...scanFrontendNamingFile(file, srcDir, area, vid));
     }
   }

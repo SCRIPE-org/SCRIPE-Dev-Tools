@@ -5,7 +5,7 @@
 
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
-import { existsSync, rmSync, readdirSync } from "fs";
+import { existsSync, lstatSync, rmSync, readdirSync } from "fs";
 import { join } from "path";
 import * as print from "../utils/printer.js";
 import { dirSize } from "../utils/scanner.js";
@@ -63,45 +63,16 @@ export async function cleanCommand(
     walk(config.paths.backend.root);
   }
 
-  // Frontend: .next/ + .cache/
+  // Only generated directories under the configured frontend.
   if (shouldClean("frontend")) {
-    const nextDir = join(config.paths.frontend.root, ".next");
-    if (existsSync(nextDir)) {
-      targets.push({
-        category: "frontend",
-        label: "Frontend Next.js Build (.next/)",
-        path: nextDir,
-        exists: true,
-        size: dirSize(nextDir),
-      });
-    }
-
-    const cacheDir = join(config.paths.frontend.root, "node_modules", ".cache");
-    if (existsSync(cacheDir)) {
-      targets.push({
-        category: "frontend",
-        label: "Frontend Build Cache (.cache/)",
-        path: cacheDir,
-        exists: true,
-        size: dirSize(cacheDir),
-      });
-    }
-
-    // Deep: also clean node_modules
-    if (opts?.deep) {
-      const nmDir = join(config.paths.frontend.root, "node_modules");
-      if (existsSync(nmDir)) {
-        targets.push({
-          category: "frontend",
-          label: "Frontend Node Modules (node_modules/)",
-          path: nmDir,
-          exists: true,
-          size: dirSize(nmDir),
-        });
-      }
+    for (const name of ["dist", "dist-integration", "build-server", ".tanstack", ...(opts?.deep ? ["node_modules"] : ["node_modules/.vite", "node_modules/.cache"])]) {
+      const path = join(config.paths.frontend.root, name);
+      if (!existsSync(path) || lstatSync(path).isSymbolicLink()) continue;
+      if (name.startsWith("node_modules/") && lstatSync(join(config.paths.frontend.root, "node_modules")).isSymbolicLink()) continue;
+      targets.push({ category: "frontend", label: "Frontend " + name, path, exists: true, size: dirSize(path) });
     }
   }
- 
+
   // Docs: .next/ + .cache/
   if (shouldClean("docs")) {
     const nextDir = join(config.paths.docs.root, ".next");

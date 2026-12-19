@@ -64,7 +64,7 @@ Maintain a strict distinction between:
 ## 2. Real Browser Founder UAT
 
 Every functional slice must be verified in a real, unmocked browser environment:
-1. Launch the actual development API (`:5035`) and Next.js frontend (`:3000`).
+1. Launch the actual development API (`:5035`) and Vite frontend (`:3000`).
 2. Verify the complete end-to-end user journey across all implemented pages and states.
 3. Test that seeded data appears correctly after hard page refreshes (verifying persistence).
 4. Verify navigation, role permissions, feature activation, validation errors, and bilingual English/Arabic (RTL) layouts.
@@ -78,7 +78,7 @@ Every functional slice must be verified in a real, unmocked browser environment:
 
 For every functional vertical slice or feature deliverable, completion strictly requires:
 
-1. **Code implemented** — Clean Architecture .NET 10 backend + Next.js 16 MVVM frontend matching all invariants.
+1. **Code implemented** — Clean Architecture .NET 10 backend + React 19 MVVM frontend matching all invariants.
 2. **Builds and automated tests passing** — `scripe build backend` (0 errors), `scripe build frontend` (0 errors), unit tests passing.
 3. **Database migrations verified** — EF Core migrations applied safely across targeted database providers.
 4. **Permissions registered and assigned** — Registered in `IModulePermissionProvider`, seeded into roles, and enforced on endpoints/routes.

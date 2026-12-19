@@ -28,7 +28,7 @@ export const DEFAULT_BASE_REF_CANDIDATES = [
 export const DEFAULT_MAX_FILES_PER_BATCH = 60;
 export const DEFAULT_MAX_CHARS_PER_BATCH = 6000;
 
-const IGNORED_SEGMENT_RE = /(^|\/)(bin|obj|node_modules|\.next|dist|coverage)\//i;
+const IGNORED_SEGMENT_RE = /(^|\/)(bin|obj|node_modules|\.next|dist|dist-integration|build-server|\.tanstack|coverage)\//i;
 const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@~^{}-]+$/;
 
 export type ScopedQualityRoot = "frontend" | "docs" | "backend" | "mobile";

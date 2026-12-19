@@ -3,6 +3,7 @@
  */
 
 import chalk from "chalk";
+import { frontendDevLaunch } from "../utils/frontend-dev.js";
 import { loadConfig } from "../config/scripe-config.js";
 import { spawnPrefixed, validatePortNumber } from "../utils/runner.js";
 import * as print from "../utils/printer.js";
@@ -18,7 +19,7 @@ export interface DevAllOptions {
       docsPort?: string;
 }
 
-export function buildDevAllLaunchSpecs(opts: DevAllOptions): {
+export function buildDevAllLaunchSpecs(opts: DevAllOptions, frontendRoot?: string): {
       beArgs: string[];
       bePort?: string;
       suppressBrowser: boolean;
@@ -35,8 +36,7 @@ export function buildDevAllLaunchSpecs(opts: DevAllOptions): {
       }
 
       const rawFePort = opts.frontendPort || opts.port;
-      const fePort = rawFePort ? validatePortNumber(rawFePort, "-p/--port/--frontend-port") : "3000";
-      const feArgs = rawFePort ? ["run", "dev", "--", "-p", fePort] : ["run", "dev"];
+      const { port: fePort, args: feArgs } = frontendDevLaunch(frontendRoot, rawFePort);
 
       const docsPort = opts.docsPort ? validatePortNumber(opts.docsPort, "--docs-port") : "3002";
       const docsArgs = opts.docsPort ? ["exec", "next", "dev", "-p", docsPort] : ["run", "dev"];
@@ -53,7 +53,7 @@ export async function devAllCommand(opts: DevAllOptions): Promise<void> {
       print.header("Starting Development Servers", `[${resolved.label}]`);
 
       const children: ReturnType<typeof spawnPrefixed>[] = [];
-      const specs = buildDevAllLaunchSpecs(opts);
+      const specs = buildDevAllLaunchSpecs(opts, config.paths.frontend.root);
 
       // Optionally start Docker services first
       if (opts.docker) {

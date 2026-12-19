@@ -120,8 +120,8 @@ export async function runTestsCommand(
 
     const feRes = await executeWithTelemetry({
       title: "SCRIPE Frontend Vitest Suites",
-      command: "npx",
-      args: ["vitest", ...vitestArgs],
+      command: "pnpm",
+      args: ["exec", "vitest", ...vitestArgs],
       mode: "generic",
       cwd: config.paths.frontend.root,
     });
@@ -142,8 +142,8 @@ export async function runTestsCommand(
 
     const docsRes = await executeWithTelemetry({
       title: "SCRIPE Docs Portal Vitest Suites",
-      command: "npx",
-      args: ["vitest", ...vitestArgs],
+      command: "pnpm",
+      args: ["exec", "vitest", ...vitestArgs],
       mode: "generic",
       cwd: config.paths.docs.root,
     });
@@ -188,8 +188,8 @@ export async function runTestsCommand(
 
     const e2eRes = await executeWithTelemetry({
       title: "SCRIPE Playwright E2E Verification",
-      command: "npx",
-      args: playwrightArgs,
+      command: "pnpm",
+      args: ["exec", ...playwrightArgs],
       mode: "generic",
       cwd: config.paths.frontend.root,
     });

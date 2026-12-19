@@ -344,7 +344,7 @@ export async function searchCommand(
     // and can never be interpreted as extra shell commands this way.
     const result = execFileSync(
       "grep",
-      ["-rnI", ...exts, "--exclude-dir=node_modules", "--exclude-dir=bin", "--exclude-dir=obj", "--exclude-dir=.next", "--exclude-dir=.git", query, "."],
+      ["-rnI", ...exts, "--exclude-dir=node_modules", "--exclude-dir=bin", "--exclude-dir=obj", "--exclude-dir=.next", "--exclude-dir=dist", "--exclude-dir=dist-integration", "--exclude-dir=build-server", "--exclude-dir=.tanstack", "--exclude-dir=.git", query, "."],
       { encoding: "utf-8", cwd: searchDir, maxBuffer: 10 * 1024 * 1024 }
     ).trim();
     const lines = result.split("\n").slice(0, maxResults);

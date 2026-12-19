@@ -25,7 +25,7 @@ export interface SecretDefinition {
       bytes?: number;          // default: 32
       format?: "base64" | "hex"; // default: base64
       generatable: boolean;    // true for crypto keys/certs, false for external API keys/tokens
-      frontendEnvKey?: string; // optional companion env key for shared S2S secrets (e.g., Next.js BFF relay)
+      frontendEnvKey?: string; // optional companion env key for shared S2S secrets (e.g., Node session relay)
       optional?: boolean;      // optional or fallback-derived in backend config (audit won't fail if absent)
       kind?: "random" | "pfx"; // default: random
       pfxSubject?: string;     // X.509 CN when kind === "pfx"
@@ -657,7 +657,7 @@ export async function secretsGenerateCommand(opts: {
                   }
                   const feSecrets = secrets.filter((s) => s.frontendEnvKey);
                   if (feSecrets.length > 0) {
-                        console.log("\n# ── Frontend (Vercel / Next.js) ──");
+                        console.log("\n# ── Frontend (Node host) ──");
                         for (const s of feSecrets) {
                               console.log(`${s.frontendEnvKey}=${s.value}`);
                         }

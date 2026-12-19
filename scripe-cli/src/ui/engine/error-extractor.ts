@@ -2,7 +2,7 @@
  * SCRIPE CLI — Actionable Error & Diagnostic Extractor
  *
  * Intelligently analyzes stdout/stderr from child processes (EF Core, MSBuild,
- * dotnet test, pnpm Next.js Turbopack) and translates raw compiler/database
+ * dotnet test, pnpm Vite / docs Turbopack) and translates raw compiler/database
  * exceptions into structured, actionable diagnostics with root causes,
  * code locations, and concrete remediation suggestions.
  */

@@ -123,7 +123,7 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
     id: "scripe-scaffolding",
     name: "SCRIPE Scaffolding Engine",
     domain: "Architecture & Tactical DDD",
-    description: "End-to-end full-stack feature and module generator across .NET 10 backend, Next.js 16 frontend, and Flutter mobile.",
+    description: "End-to-end full-stack feature and module generator across .NET 10 backend, React + Vite + TanStack Router frontend, and Flutter mobile.",
     path: ".agents/skills/scripe-scaffolding/SKILL.md",
     triggers: ["new_module", "new_feature", "scaffolding", "evolve_entity", "crud", "property", "entity"],
     keyCommands: ["scripe new-module", "scripe new-feature", "scripe evolve-entity"],
@@ -197,11 +197,11 @@ export const SCRIPE_SKILLS_CATALOG: SkillEntry[] = [
   // Domain 4: Frontend & Mobile Clients
   {
     id: "scripe-frontend",
-    name: "SCRIPE Next.js 16 MVVM & Design System",
+    name: "SCRIPE React + Vite + TanStack Router MVVM & Design System",
     domain: "Frontend & Mobile Clients",
     description: "Strict sub-module MVVM presentation, 100% @core/ui/* library mandate, Nexus design tokens, flat card anatomy, and React 19 safety.",
     path: ".agents/skills/scripe-frontend/SKILL.md",
-    triggers: ["frontend", "nextjs", "react", "mvvm", "viewmodel", "ui", "tailwind", "nexus", "component", "hook", "workflow"],
+    triggers: ["frontend", "vite", "tanstack", "react", "mvvm", "viewmodel", "ui", "tailwind", "nexus", "component", "hook", "workflow"],
     keyCommands: ["scripe new-component", "scripe new-hook", "scripe build frontend"],
   },
   {
@@ -589,8 +589,8 @@ const SYNONYM_MAP: Record<string, string[]> = {
   validation: ["validator", "new-validator", "codegen"],
   mobile: ["flutter", "dart", "screen", "new-screen", "coach", "offline"],
   flutter: ["mobile", "coach", "dart", "screen", "new-screen", "widget"],
-  ui: ["frontend", "component", "new-component", "nextjs", "react", "view", "hook", "tailwind", "nexus"],
-  frontend: ["nextjs", "react", "mvvm", "component", "new-component", "new-hook", "new-feature", "ui"],
+  ui: ["frontend", "component", "new-component", "vite", "tanstack", "react", "view", "hook", "tailwind", "nexus"],
+  frontend: ["vite", "tanstack", "react", "mvvm", "component", "new-component", "new-hook", "new-feature", "ui"],
   workflow: ["feature", "new-feature", "mvvm", "component", "hook"],
   api: ["controller", "endpoint", "cqrs", "handler", "request", "dto"],
   test: ["quality", "check", "arch-check", "vitest", "unit"],
@@ -716,7 +716,7 @@ const INTENT_BOOST_RULES: IntentBoostRule[] = [
       t.has("viewmodel") ||
       t.has("nexus") ||
       q.includes("@core/ui") ||
-      (t.has("nextjs") && (t.has("component") || t.has("hook") || t.has("view") || t.has("workflow"))),
+      ((t.has("vite") || t.has("tanstack")) && (t.has("component") || t.has("hook") || t.has("view") || t.has("workflow"))),
     skillBoosts: {
       "scripe-frontend": 140,
       "scripe-scaffolding": 85,

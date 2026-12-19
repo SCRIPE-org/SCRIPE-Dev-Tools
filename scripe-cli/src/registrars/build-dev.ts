@@ -3,6 +3,7 @@
 
 import type { Command } from "commander";
 import { mergeCommandOptions } from "../utils/command-options.js";
+import { frontendDevLaunch } from "../utils/frontend-dev.js";
 import { devAllCommand } from "../commands/dev-all.js";
 import { cleanCommand } from "../commands/clean.js";
 import { startCommand } from "../commands/start.js";
@@ -76,12 +77,13 @@ export function resolveDevCommandOptions<T extends { browser?: boolean; port?: s
 export function buildDevInvocation(
   target: "frontend" | "docs" | "backend",
   opts: { browser?: boolean; port?: string },
-  baseEnv: NodeJS.ProcessEnv = process.env
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  frontendRoot?: string
 ): DevCommandInvocation {
   if (target === "frontend") {
-    const port = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3000";
+    const { port, args } = frontendDevLaunch(frontendRoot, opts.port);
     return {
-      command: opts.port ? `pnpm run dev -- -p ${port}` : "pnpm run dev",
+      command: `pnpm ${args.join(" ")}`,
       port,
       env: { ...baseEnv, PORT: port },
     };
@@ -122,11 +124,11 @@ export function registerBuildDevCommands(program: Command): void {
       await buildBackendCommand(opts);
     });
 
-  build.command("frontend").description("Next.js production build")
+  build.command("frontend").description("Vite client and Node host build")
     .action(async () => {
       const { executeWithTelemetry } = await import("../ui/index.js");
       const res = await executeWithTelemetry({
-        title: "SCRIPE Frontend Production Build (Turbopack)",
+        title: "SCRIPE Frontend Production Build (Vite + Node)",
         command: "pnpm",
         args: ["run", "build"],
         mode: "pnpm-build",
@@ -174,7 +176,7 @@ export function registerBuildDevCommands(program: Command): void {
       const { executeWithTelemetry } = await import("../ui/index.js");
 
       const feRes = await executeWithTelemetry({
-        title: "SCRIPE Frontend Production Build (Turbopack)",
+        title: "SCRIPE Frontend Production Build (Vite + Node)",
         command: "pnpm",
         args: ["run", "build"],
         mode: "pnpm-build",
@@ -241,19 +243,20 @@ export function registerBuildDevCommands(program: Command): void {
     .option("-p, --port <port>", "Custom port for the selected target")
     .option("-e, --env <environment>", "Target environment (production, development, local)");
 
-  dev.command("frontend").description("Next.js dev server")
+  dev.command("frontend").description("Vite dev server")
     .option("--no-browser", "Don't auto-open browser")
     .option("-p, --port <port>", "Port to listen on (default: 3000)")
     .action(async (rawOpts: { browser?: boolean; port?: string }, command: Command) => {
       const opts = resolveDevCommandOptions(rawOpts, command);
       const { execSync } = await import("child_process");
-      const invocation = buildDevInvocation("frontend", opts);
+      const frontendRoot = loadConfig().paths.frontend.root;
+      const invocation = buildDevInvocation("frontend", opts, process.env, frontendRoot);
       if (opts.browser !== false && invocation.port) {
         setTimeout(() => openBrowser(`http://localhost:${invocation.port}`), 3000).unref();
       }
       execSync(invocation.command, {
         stdio: "inherit",
-        cwd: loadConfig().paths.frontend.root,
+        cwd: frontendRoot,
         env: invocation.env,
       });
     });

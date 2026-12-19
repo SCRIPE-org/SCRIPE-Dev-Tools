@@ -726,7 +726,7 @@ export function renderFeature(
       status: "NEW",
     });
     files.push({
-      path: `SCRIPE-Frontend/src/app/(modules)/${moduleNaming.kebabName}/${entityNaming.kebabNamePlural}/page.tsx`,
+      path: `SCRIPE-Frontend/src/routes/_modules/${moduleNaming.kebabName}/${entityNaming.kebabNamePlural}/index.tsx`,
       content: renderBundledTemplate("frontend/feature/FeaturePage.tsx.hbs", templateContext),
       status: "NEW",
     });

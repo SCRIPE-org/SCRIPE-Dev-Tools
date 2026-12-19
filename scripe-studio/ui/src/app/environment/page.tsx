@@ -300,9 +300,9 @@ export default function EnvironmentPage() {
             <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-emerald-500/5 border border-emerald-500/10">
               <Globe className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
               <div>
-                <p className="text-xs text-emerald-300 font-medium">Next.js Frontend Environment</p>
+                <p className="text-xs text-emerald-300 font-medium">Vite Frontend Environment</p>
                 <p className="text-[11px] text-[rgb(var(--text-muted))] mt-0.5">
-                  Read from <span className="font-mono text-emerald-400/70">.env</span> files — Variables prefixed with <span className="font-mono text-emerald-400/70">NEXT_PUBLIC_</span> are
+                  Read from <span className="font-mono text-emerald-400/70">.env</span> files — Variables prefixed with <span className="font-mono text-emerald-400/70">VITE_ or NEXT_PUBLIC_</span> are
                   exposed to the browser. Controls API URLs, module endpoints, and feature flags. Changes require a frontend dev server restart.
                 </p>
               </div>

@@ -3,6 +3,7 @@
 
 import type { Request, Response } from "express";
 import type { IController, ControllerContext } from "../interfaces/index.js";
+import { scanConfig } from "../services/config-scanner.js";
 import { executeCommand } from "../services/cli-executor.js";
 import { sanitizeArg, sanitizeArgs, validateTarget, validateUrl } from "../utils/sanitize.js";
 
@@ -28,14 +29,16 @@ export class ActionsController implements IController {
     action("build-cli", () => ["build", "cli"]);
 
     // Dev servers
-    action("dev-frontend", () => ["dev", "frontend"]);
+    // Use the same port as the health probe and Studio's Open URL button.
+    const frontendPort = () => String(scanConfig(scripeRoot).frontendPort ?? 3000);
+    action("dev-frontend", () => ["dev", "frontend", "--port", frontendPort()]);
     action("dev-backend", (b) => {
       const a = ["dev", "backend"];
       if (b.env) a.push("-e", validateTarget(String(b.env), ["production", "development", "local"], "env"));
       return a;
     });
     action("dev-all", (b) => {
-      const a = ["dev", "all"];
+      const a = ["dev", "all", "--port", frontendPort()];
       if (b.env) a.push("-e", validateTarget(String(b.env), ["production", "development", "local"], "env"));
       return a;
     });

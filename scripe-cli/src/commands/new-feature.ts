@@ -14,7 +14,8 @@ import { generateBackendFeature } from "../generators/backend/feature-generator.
 import { generateFrontendFeature } from "../generators/frontend/feature-generator.js";
 import { parseProperties } from "../parsers/property-parser.js";
 import { log } from "../utils/logger.js";
-import { toPascalCase, toCamelCase } from "../utils/naming.js";
+import { assertNewPageAvailable } from "../utils/frontend-routes.js";
+import { createNamingContext, toPascalCase, toCamelCase } from "../utils/naming.js";
 import { runFeatureWizard } from "../prompts/feature-wizard.js";
 import { selectPrompt, textPrompt } from "../utils/prompts.js";
 import { parseStateMachine } from "../utils/state-machine.js";
@@ -262,6 +263,7 @@ export async function newFeatureCommand(
       let modifiedCount = 0;
 
       // ── Backend ──
+      if (!opts.backendOnly) assertNewPageAvailable(config.paths.frontend.root, `${createNamingContext(moduleName).kebabName}/${createNamingContext(entityName).kebabNamePlural}`);
       if (!opts.frontendOnly) {
             try {
                   const result = await generateBackendFeature(

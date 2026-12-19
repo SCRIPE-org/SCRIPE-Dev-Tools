@@ -1,7 +1,7 @@
 /**
  * Naming Utilities
  * Converts between naming conventions used in backend (PascalCase C#)
- * and frontend (camelCase, kebab-case TypeScript/Next.js).
+ * and frontend (camelCase, kebab-case TypeScript/React).
  */
 
 import pluralize from "pluralize";

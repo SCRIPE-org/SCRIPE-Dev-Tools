@@ -251,14 +251,14 @@ describe("git-changed-files utility", () => {
 
     it("supports includeDeleted for boundary deletion checks and resolves nested scan roots under a shared parent git repo", () => {
       const monoRoot = createTempGitRepo("development");
-      writeRel(monoRoot, "frontend/src/app/loading.tsx", "export default () => null;\n");
+      writeRel(monoRoot, "frontend/src/shell/Loading.tsx", "export default () => null;\n");
       writeRel(monoRoot, "backend/src/Base.cs", "class Base {}\n");
       runGit(monoRoot, ["add", "."]);
       runGit(monoRoot, ["commit", "-m", "base"]);
 
       runGit(monoRoot, ["checkout", "-b", "feat/nested"]);
       writeRel(monoRoot, "frontend/src/core/NewFrame.tsx", "<iframe />\n");
-      runGit(monoRoot, ["rm", "frontend/src/app/loading.tsx"]);
+      runGit(monoRoot, ["rm", "frontend/src/shell/Loading.tsx"]);
       runGit(monoRoot, ["add", "."]);
       runGit(monoRoot, ["commit", "-m", "frontend nested commit"]);
 
@@ -274,7 +274,7 @@ describe("git-changed-files utility", () => {
         base: "development",
         includeDeleted: true,
       });
-      expect(feWithDeleted.files).toEqual(["src/app/loading.tsx", "src/core/NewFrame.tsx"]);
+      expect(feWithDeleted.files).toEqual(["src/core/NewFrame.tsx", "src/shell/Loading.tsx"]);
 
       const beScoped = resolveChangedFiles({ cwd: beDir, base: "development" });
       expect(beScoped.files).toEqual([]);
@@ -298,7 +298,7 @@ describe("git-changed-files utility", () => {
 
     it("uses NUL-delimited literal paths (-z) and retains both sides of renames and T type-changes in includeDeleted mode", () => {
       const repo = createTempGitRepo("development");
-      writeRel(repo, "src/app/(workspace-a)/loading.tsx", "export default () => null;\n");
+      writeRel(repo, "src/shell/workspace-a/Loading.tsx", "export default () => null;\n");
       writeRel(repo, "src/keep.ts", "export const k = 1;\n");
       const targetBlob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
         cwd: repo,
@@ -310,8 +310,8 @@ describe("git-changed-files utility", () => {
       runGit(repo, ["commit", "-m", "base"]);
 
       runGit(repo, ["checkout", "-b", "feat/round2-git"]);
-      fs.mkdirSync(path.join(repo, "src/app/(workspace-b)"), { recursive: true });
-      runGit(repo, ["mv", "src/app/(workspace-a)/loading.tsx", "src/app/(workspace-b)/loading.tsx"]);
+      fs.mkdirSync(path.join(repo, "src/shell/workspace-b"), { recursive: true });
+      runGit(repo, ["mv", "src/shell/workspace-a/Loading.tsx", "src/shell/workspace-b/Loading.tsx"]);
       // Simulate tracked symlink (120000) replaced by a regular source file (100644) -> git status 'T'
       writeRel(repo, "src/type-changed.ts", "export const realSource = true;\n");
       const regularBlob = runGit(repo, ["hash-object", "-w", "src/type-changed.ts"]);
@@ -326,8 +326,8 @@ describe("git-changed-files utility", () => {
 
       const standard = resolveChangedFiles({ cwd: repo, base: "development" });
       expect(standard.files).toEqual([
-        "src/app/(workspace-b)/loading.tsx",
         "src/café-widget.tsx",
+        "src/shell/workspace-b/Loading.tsx",
         "src/type-changed.ts",
       ]);
 
@@ -337,9 +337,9 @@ describe("git-changed-files utility", () => {
         includeDeleted: true,
       });
       expect(withDeleted.files).toEqual([
-        "src/app/(workspace-a)/loading.tsx",
-        "src/app/(workspace-b)/loading.tsx",
         "src/café-widget.tsx",
+        "src/shell/workspace-a/Loading.tsx",
+        "src/shell/workspace-b/Loading.tsx",
         "src/type-changed.ts",
       ]);
 

@@ -359,7 +359,7 @@ export default function DashboardPage() {
     : "Connect engine to see";
 
   const frontendDetail = connected && config
-    ? `Port ${config.frontendPort ?? "?"} · Next.js`
+    ? `Port ${config.frontendPort ?? "?"} · Vite`
     : "Connect engine to see";
 
   let dbDetail: string;

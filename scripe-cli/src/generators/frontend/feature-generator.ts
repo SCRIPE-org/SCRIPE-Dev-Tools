@@ -242,14 +242,13 @@ export async function generateFrontendFeature(
 
       // ── Route Page ──
       const routeDir = join(
-            config.paths.frontend.appDir,
-            "(modules)",
+            config.paths.frontend.root, "src", "routes", "_modules",
             moduleNaming.kebabName,
             entityNaming.kebabNamePlural
       );
       createFrontendFile(
             routeDir,
-            "page.tsx",
+            "index.tsx",
             "frontend/feature/FeaturePage.tsx.hbs",
             context, templatesDir, result, dryRun
       );

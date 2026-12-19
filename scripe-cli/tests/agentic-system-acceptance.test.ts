@@ -210,7 +210,7 @@ describe("SCRIPE Agentic Engineering System v6.0 Acceptance Scenarios", () => {
       for (const [filePath, beforeContent] of beforeSnapshots.entries()) {
         expect(readFileSync(filePath, "utf8")).toBe(beforeContent);
       }
-      expect(existsSync(join(liveConfig.paths.frontend.appDir, "(modules)", "sandbox-check"))).toBe(false);
+      expect(existsSync(join(liveConfig.paths.frontend.appDir, "_modules", "sandbox-check"))).toBe(false);
       expect(existsSync(join(liveConfig.paths.backend.modulesDir, "SandboxCheck"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
