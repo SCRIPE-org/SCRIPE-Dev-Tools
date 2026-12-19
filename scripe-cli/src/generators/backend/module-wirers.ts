@@ -392,7 +392,13 @@ export function wireFrontendEnv(frontendRoot: string, naming: NamingContext, por
       writeFileSync(filePath, baseEnvContent + `${commentLine}\n${envLine}\n`, "utf-8");
     } else {
       let c = readFileSync(filePath, "utf-8");
-      if (!c.includes(envVarName) && !c.includes(viteName)) {
+      const activeKey = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${viteName}[ \\t]*=`, "m");
+      const oldKey = new RegExp(`^([ \\t]*(?:export[ \\t]+)?)${envVarName}(?=[ \\t]*=)`, "gm");
+      if (activeKey.test(c)) return;
+      const migrated = c.replace(oldKey, "$1" + viteName);
+      if (migrated !== c) {
+        writeFileSync(filePath, migrated, "utf-8");
+      } else {
         if (!c.endsWith("\n")) c += "\n";
         c += `\n${commentLine}\n${envLine}\n`;
         writeFileSync(filePath, c, "utf-8");

@@ -3143,7 +3143,7 @@ function scanGlobalsCssStagger(
   nextId: (prefix: string) => string
 ): Violation[] {
   const violations: Violation[] = [];
-  const globalsPath = join(srcDir, "app", "globals.css");
+  const globalsPath = join(srcDir, "shell", "globals.css");
   if (!existsSync(globalsPath) || !isPathWithinFrontendRoot(globalsPath, frontendRoot)) {
     return violations;
   }
@@ -3158,11 +3158,11 @@ function scanGlobalsCssStagger(
       severity: "warning",
       module: "Styling",
       rule: "FE-042: Mount-Time Write & Global Opacity-0 Stagger Guard",
-      message: `Unable to read in-root app/globals.css to verify stagger safety (${detail}).`,
+      message: `Unable to read in-root shell/globals.css to verify stagger safety (${detail}).`,
       file: globalsPath,
       contributingFiles: linkedTargets,
-      expected: "Readable app/globals.css without global moderate/high opacity-0 stagger cascades",
-      fix: "Ensure app/globals.css is readable and contains no global moderate/high stagger cascades.",
+      expected: "Readable shell/globals.css without global moderate/high opacity-0 stagger cascades",
+      fix: "Ensure shell/globals.css is readable and contains no global moderate/high stagger cascades.",
     });
     return violations;
   }
@@ -3688,7 +3688,7 @@ function scanQueryLoadingAndSpinners(
   // FE-045: Bare <LoadingSpinner> view hijack
   const isFe045Target =
     /(?:^|\/)presentation\/views\/.*View\.tsx$/.test(rel) ||
-    /^app\/(?:.*\/)?loading\.tsx$/.test(rel) ||
+    /^shell\/(?:.*\/)?Loading\.tsx$/.test(rel) ||
     rel === "core/crud/components/generic-crud-view.tsx";
   if (isFe045Target && raw.includes("LoadingSpinner")) {
     const spinnerRe = /<LoadingSpinner\b/g;
@@ -4445,7 +4445,7 @@ function scanLoadingAccessibilityAndBoundaries(
     const base = basename(file);
     if (FE046_EXCLUDED_BASENAMES.has(base)) continue;
 
-    const isLoadingFile = /(?:^|\/)loading\.tsx$/.test(rel);
+    const isLoadingFile = /(?:^|\/)Loading\.tsx$/.test(rel);
     const isSkeletonFile = /Skeleton[^/]*\.tsx$/.test(base);
     if (!isLoadingFile && !isSkeletonFile) continue;
 
@@ -4479,7 +4479,7 @@ function scanLoadingAccessibilityAndBoundaries(
     }
 
     const rootTag = rootIsFragment ? null : extractJsxOpeningTag(stripped, rootTagOffset);
-    const moduleLabel = rel.startsWith("app/") ? "AppRoutes" : deriveModuleLabel(rel);
+    const moduleLabel = rel.startsWith("shell/") ? "AppRoutes" : deriveModuleLabel(rel);
 
     if (rootTag && /\baria-hidden\s*(?:=\s*(?:"true"|'true'|\{\s*true\s*\})|(?=\s|>))/.test(rootTag.tagText)) {
       const lineNum = stripped.slice(0, rootTagOffset).split("\n").length;
@@ -4531,7 +4531,7 @@ function scanLoadingAccessibilityAndBoundaries(
       }
     }
 
-    if (/^app\/.*\(workspace-[^)]+\)\/loading\.tsx$/.test(rel) && rootTag) {
+    if (/^shell\/.*workspace-[^/]+\/Loading\.tsx$/.test(rel) && rootTag) {
       const hasOuterP6 = /\bclassName\s*=\s*(?:["'][^"']*\bp-6\b[^"']*["']|\{[^}]*["'`][^"'`]*\bp-6\b[^"'`]*["'`][^}]*\})/.test(
         rootTag.tagText
       );
@@ -4547,23 +4547,23 @@ function scanLoadingAccessibilityAndBoundaries(
             file,
             line: lineNum,
             actual: (rawLines[lineNum - 1] ?? rootTag.tagText).trim(),
-            expected: "No redundant outer p-6 on (workspace-*)/loading.tsx root",
-            fix: "Remove outer p-6 from (workspace-*)/loading.tsx or delegate directly to <ModulesLoadingSkeleton />.",
+            expected: "No redundant outer p-6 on workspace-*/Loading.tsx root",
+            fix: "Remove outer p-6 from workspace-*/Loading.tsx or delegate directly to <ModulesLoadingSkeleton />.",
           });
         }
       }
     }
   }
 
-  const modulesAppDir = join(srcDir, "app", "(modules)");
+  const modulesAppDir = join(srcDir, "shell", "modules");
   if (existsSync(modulesAppDir)) {
     for (const entry of readdirSync(modulesAppDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^\(workspace-[^)]+\)$/.test(entry.name)) continue;
-      const wsRel = `app/(modules)/${entry.name}`;
+      if (!entry.isDirectory() || !/^workspace-[^/]+$/.test(entry.name)) continue;
+      const wsRel = `shell/modules/${entry.name}`;
       if (!shouldIncludeFrontendFile(wsRel, opts)) continue;
       const wsDir = join(modulesAppDir, entry.name);
-      const loadingPath = join(wsDir, "loading.tsx");
-      const errorPath = join(wsDir, "error.tsx");
+      const loadingPath = join(wsDir, "Loading.tsx");
+      const errorPath = join(wsDir, "Error.tsx");
 
       if (!existsSync(loadingPath)) {
         violations.push({
@@ -4571,24 +4571,24 @@ function scanLoadingAccessibilityAndBoundaries(
           severity: "warning",
           module: "AppRoutes",
           rule: "FE-046: Accessible Loading Region & Workspace Boundary Hygiene",
-          message: `Workspace route group ${entry.name} is missing loading.tsx boundary.`,
+          message: `Workspace route group ${entry.name} is missing Loading.tsx boundary.`,
           file: wsDir,
-          actual: `${wsRel}/loading.tsx (missing)`,
-          expected: `${wsRel}/loading.tsx with accessible <ModulesLoadingSkeleton /> or <LoadingRegion>`,
-          fix: `Add ${wsRel}/loading.tsx rendering an accessible workspace skeleton.`,
+          actual: `${wsRel}/Loading.tsx (missing)`,
+          expected: `${wsRel}/Loading.tsx with accessible <ModulesLoadingSkeleton /> or <LoadingRegion>`,
+          fix: `Add ${wsRel}/Loading.tsx rendering an accessible workspace skeleton.`,
         });
       }
-      if (!existsSync(errorPath)) {
+      if (!existsSync(errorPath) && !existsSync(join(modulesAppDir, "Error.tsx"))) {
         violations.push({
           id: nextId("FE046"),
           severity: "warning",
           module: "AppRoutes",
           rule: "FE-046: Accessible Loading Region & Workspace Boundary Hygiene",
-          message: `Workspace route group ${entry.name} is missing error.tsx boundary.`,
+          message: `Workspace route group ${entry.name} is missing Error.tsx boundary.`,
           file: wsDir,
-          actual: `${wsRel}/error.tsx (missing)`,
-          expected: `${wsRel}/error.tsx ("use client") route error boundary`,
-          fix: `Add ${wsRel}/error.tsx to isolate runtime failures inside this workspace.`,
+          actual: `${wsRel}/Error.tsx (missing)`,
+          expected: `${wsRel}/Error.tsx route error boundary`,
+          fix: `Add ${wsRel}/Error.tsx or wire the shared modules/Error.tsx boundary.`,
         });
       }
     }
@@ -5371,7 +5371,7 @@ function scanGlobalsCssTailwindSourceScope(
   nextId: (prefix: string) => string
 ): Violation[] {
   const violations: Violation[] = [];
-  const globalsPath = join(srcDir, "app", "globals.css");
+  const globalsPath = join(srcDir, "shell", "globals.css");
   if (!existsSync(globalsPath) || !isPathWithinFrontendRoot(globalsPath, frontendRoot)) {
     return violations;
   }
@@ -5386,11 +5386,11 @@ function scanGlobalsCssTailwindSourceScope(
       severity: "critical",
       module: "Styling",
       rule: "FE-048: Tailwind v4 Source Scope Guard",
-      message: `Unable to read in-root app/globals.css to verify Tailwind v4 source(...) scope (${detail}).`,
+      message: `Unable to read in-root shell/globals.css to verify Tailwind v4 source(...) scope (${detail}).`,
       file: globalsPath,
       contributingFiles: linkedTargets,
       expected: '@import "tailwindcss" source("../");',
-      fix: 'Ensure src/app/globals.css is readable and scopes Tailwind v4 with source("../").',
+      fix: 'Ensure src/shell/globals.css is readable and scopes Tailwind v4 with source("../").',
     });
     return violations;
   }
@@ -5413,7 +5413,7 @@ function scanGlobalsCssTailwindSourceScope(
         module: "Styling",
         rule: "FE-048: Tailwind v4 Source Scope Guard",
         message:
-          'Unscoped @import "tailwindcss"; in app/globals.css allows Tailwind v4 to scan repo-root markdown/docs into broken CSS utilities.',
+          'Unscoped @import "tailwindcss"; in shell/globals.css allows Tailwind v4 to scan repo-root markdown/docs into broken CSS utilities.',
         file: globalsPath,
         line: lineNum,
         contributingFiles: linkedTargets,
@@ -5431,7 +5431,7 @@ function scanGlobalsCssTailwindSourceScope(
         severity: "critical",
         module: "Styling",
         rule: "FE-048: Tailwind v4 Source Scope Guard",
-        message: `Tailwind v4 source("${declaredSource}") in app/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
+        message: `Tailwind v4 source("${declaredSource}") in shell/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
         file: globalsPath,
         line: lineNum,
         contributingFiles: linkedTargets,
@@ -5455,7 +5455,7 @@ function scanGlobalsCssTailwindSourceScope(
         severity: "critical",
         module: "Styling",
         rule: "FE-048: Tailwind v4 Source Scope Guard",
-        message: `Tailwind v4 @source "${declaredSource}" in app/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
+        message: `Tailwind v4 @source "${declaredSource}" in shell/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
         file: globalsPath,
         line: lineNum,
         contributingFiles: linkedTargets,
@@ -5656,10 +5656,10 @@ export function scanFrontendModernizationGates(
       )
     : [];
 
-  if (wantFe042 && shouldIncludeFrontendFile("app/globals.css", opts)) {
+  if (wantFe042 && shouldIncludeFrontendFile("shell/globals.css", opts)) {
     violations.push(...scanGlobalsCssStagger(frontendRoot, srcDir, nextId));
   }
-  if (wantFe048 && shouldIncludeFrontendFile("app/globals.css", opts)) {
+  if (wantFe048 && shouldIncludeFrontendFile("shell/globals.css", opts)) {
     violations.push(...scanGlobalsCssTailwindSourceScope(frontendRoot, srcDir, nextId));
   }
 

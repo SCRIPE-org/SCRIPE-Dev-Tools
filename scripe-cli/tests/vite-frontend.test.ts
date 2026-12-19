@@ -43,7 +43,7 @@ describe("operations frontend", () => {
     const source = readFileSync(join(root, "src/routes/_modules/billing/$id/index.tsx"), "utf8");
     expect(source).toContain('createFileRoute("/_modules/billing/$id/")');
     expect(source).toContain('<PermissionGate permission="Billing.View">');
-    expect(existsSync(join(root, "src/app"))).toBe(false);
+    expect(source).not.toContain("use client");
     expect(existsSync(join(root, "src/routeTree.gen.ts"))).toBe(false);
   });
 
@@ -126,46 +126,57 @@ describe("operations frontend", () => {
 
   it("includes retained flat and grouped module pages, their imports and tests only", () => {
     fixture();
-    const app = "src/app/(modules)/";
-    const retained = "(workspace-hrms)/hrms/";
+    const app = "src/shell/modules/";
+    const retained = "workspace-hrms/hrms/";
     const route = "src/routes/_modules/hrms/index.tsx";
-    put(route, 'import Page from "@/app/(modules)/(workspace-hrms)/hrms/HrmsPage";');
+    put(route, 'import Page from "@/shell/modules/workspace-hrms/hrms/HrmsPage";');
     put(app + retained + "HrmsPage.tsx", 'import { View } from "@/modules/hrms/hrms/overview/src/View";');
-    put(app + retained + "__tests__/page.test.tsx", 'import Page from "../HrmsPage";');
-    put("src/routes/_modules/hrms/jobs.tsx", 'import { redirectPage } from "@/app/(modules)/(workspace-hrms)/hrms/jobs/redirect";');
+    put(app + retained + "__tests__/HrmsPage.test.tsx", 'import Page from "../HrmsPage";');
+    put("src/routes/_modules/hrms/jobs.tsx", 'import { redirectPage } from "@/shell/modules/workspace-hrms/hrms/jobs/redirect";');
     put(app + retained + "jobs/redirect.ts");
-    put("src/app/__tests__/RouteParity.test.ts", 'import { redirectPage } from "../(modules)/(workspace-hrms)/hrms/jobs/redirect";');
+    put("src/shell/__tests__/RouteParity.test.ts", 'import { redirectPage } from "../modules/workspace-hrms/hrms/jobs/redirect";');
     put(app + retained + "notes.md");
     put(app + retained + "theme.css");
     put(app + retained + "helper.ts");
     put(app + retained + "UnrelatedPage.tsx");
-    put(app + "(workspace-hrms)/loading.tsx");
-    put(app + "hrms-admin/page.tsx");
-    put(app + "crm/page.tsx", 'const View = dynamic(() => import("@modules/crm/core/src/presentation/views/View"));');
-    put(app + "crm/invoices/page.tsx", 'import { Invoice } from "@modules/crm/invoice/src/View";');
+    put(app + "workspace-hrms/Loading.tsx");
+    put(app + "hrms-admin/HrmsAdminPage.tsx");
+    put(app + "crm/CrmPage.tsx", 'const View = dynamic(() => import("@modules/crm/core/src/presentation/views/View"));');
+    put(app + "crm/invoices/InvoicesPage.tsx", 'import { Invoice } from "@modules/crm/invoice/src/View";');
     put(app + "crm/notes.ts");
     const expected = (...paths: string[]) => paths.map(path => join(root, path)).sort();
     expect(moduleRoutePaths(root, "hrms").sort()).toEqual(expected(
-      route, "src/routes/_modules/hrms/jobs.tsx", app + retained + "HrmsPage.tsx", app + retained + "__tests__/page.test.tsx"
+      route, "src/routes/_modules/hrms/jobs.tsx", app + retained + "HrmsPage.tsx", app + retained + "__tests__/HrmsPage.test.tsx"
     ));
-    expect(moduleRoutePaths(root, "crm").sort()).toEqual(expected(app + "crm/page.tsx", app + "crm/invoices/page.tsx"));
-    expect(moduleRoutePaths(root, "crm", "invoices")).toEqual(expected(app + "crm/invoices/page.tsx"));
+    expect(moduleRoutePaths(root, "crm").sort()).toEqual(expected(app + "crm/CrmPage.tsx", app + "crm/invoices/InvoicesPage.tsx"));
+    expect(moduleRoutePaths(root, "crm", "invoices")).toEqual(expected(app + "crm/invoices/InvoicesPage.tsx"));
+  });
+
+  it("limits native route removal to owned grouped shell files and leaves unrelated views alone", () => {
+    fixture();
+    const route = "src/routes/_modules/crm/accounts/$id.tsx";
+    const page = "src/shell/modules/workspace-crm/crm/accounts/detail-id/Loading.tsx";
+    put(route, 'import Loading from "@/shell/modules/workspace-crm/crm/accounts/detail-id/Loading";');
+    put(page, "export default function Loading() { return null; }");
+    put("src/shell/modules/workspace-crm/Loading.tsx");
+    put("src/shell/modules/workspace-crm/crm/accounts/UnrelatedPage.tsx");
+    expect(moduleRoutePaths(root, "crm", "accounts").sort()).toEqual([join(root, route), join(root, page)].sort());
   });
 
   it("preserves retained boundaries used by surviving native routes", () => {
     fixture();
     const route = "src/routes/_modules.crm.tsx";
-    put(route, 'import Loading from "@/app/(modules)/crm/loading";');
-    put("src/routes/_modules/accounts.tsx", 'import Loading from "../../app/(modules)/crm/loading";');
-    put("src/app/(modules)/crm/loading.tsx", "export default function Loading() { return null; }");
+    put(route, 'import Loading from "@/shell/modules/crm/Loading";');
+    put("src/routes/_modules/accounts.tsx", 'import Loading from "../../shell/modules/crm/Loading";');
+    put("src/shell/modules/crm/Loading.tsx", "export default function Loading() { return null; }");
     expect(moduleRoutePaths(root, "crm")).toEqual([join(root, route)]);
   });
 
   it("blocks removal if a surviving route still needs a module-dependent retained view", () => {
     fixture();
-    put("src/routes/_modules/accounts.tsx", 'import Layout from "@/app/(modules)/crm/layout";');
-    put("src/app/(modules)/crm/layout.tsx", 'import Page from "./CrmPage";');
-    put("src/app/(modules)/crm/CrmPage.tsx", 'import { View } from "@modules/crm/core/src/presentation/views/View";');
+    put("src/routes/_modules/accounts.tsx", 'import Layout from "@/shell/modules/crm/Layout";');
+    put("src/shell/modules/crm/Layout.tsx", 'import Page from "./CrmPage";');
+    put("src/shell/modules/crm/CrmPage.tsx", 'import { View } from "@modules/crm/core/src/presentation/views/View";');
     expect(() => moduleRoutePaths(root, "crm")).toThrow(/Shared view .* still imports crm/);
   });
 
@@ -218,6 +229,22 @@ describe("operations frontend", () => {
     expect(findings()).toHaveLength(1);
   });
 
+  it("recognizes native Vite splitting and honors an explicit opt-out", () => {
+    fixture();
+    const dir = "src/modules/billing/invoice/src";
+    put(dir + "/presentation/views/ListView.tsx");
+    put("src/routes/_modules/billing/invoices.tsx", 'import { ListView } from "@modules/billing/invoice/src/presentation/views/ListView"; export const Route = createFileRoute("/_modules/billing/invoices")({ component: ListView });');
+    const findings = () => scanFrontendFeature(join(root, dir), "invoice", "billing", "standard")
+      .filter(finding => finding.rule.startsWith("FE-022"));
+    put("tsr.config.json", JSON.stringify({ autoCodeSplitting: true }));
+    expect(findings()).toHaveLength(1);
+    const plugin = 'import { tanstackRouter } from "@tanstack/router-plugin/vite";';
+    put("vite.config.ts", plugin + 'export default {plugins:[tanstackRouter()]};');
+    expect(findings()).toHaveLength(0);
+    put("vite.config.ts", plugin + 'export default {plugins:[tanstackRouter({autoCodeSplitting:false})]};');
+    expect(findings()).toHaveLength(1);
+  });
+
   it("rejects reserved TanStack segments before creating any folders", async () => {
     fixture();
     for (const route of ["-ignored", "_layout", "crm/-ignored", "crm/_layout", "crm/index", "crm/route"]) {
@@ -237,11 +264,21 @@ describe("operations frontend", () => {
     for (let i = 0; i < 2; i++) wireFrontendEnv(root, naming, 5035);
     expect(read(factory).match(/GADGET: process\.env\.VITE_GADGET_API_URL/g)).toHaveLength(1);
     expect(read(".env.example")).toContain("VITE_GADGET_API_URL=http://localhost:5035/api");
-    expect(read(".env")).toBe("NEXT_PUBLIC_GADGET_API_URL = http://localhost:5099/api\n");
+    expect(read(".env")).toBe("VITE_GADGET_API_URL = http://localhost:5099/api\n");
     unwireFrontendEnv(root, naming);
     expect(read(factory)).toBe(base);
     expect(read(".env.example")).not.toContain("GADGET_API_URL");
     expect(read(".env")).toBe("");
+  });
+
+  it("does not treat comments or other modules as active environment entries", () => {
+    fixture();
+    const naming = createNamingContext("Gadget");
+    put(".env", "# VITE_GADGET_API_URL=example\nexport NEXT_PUBLIC_GADGET_API_URL='kept'\nVITE_OTHER_API_URL=other\n");
+    wireFrontendEnv(root, naming, 5035);
+    expect(readFileSync(join(root, ".env"), "utf8")).toContain("export VITE_GADGET_API_URL='kept'");
+    unwireFrontendEnv(root, naming);
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe("# VITE_GADGET_API_URL=example\nVITE_OTHER_API_URL=other\n");
   });
 
   it("checks both public prefixes, production maps and environment exposure", () => {

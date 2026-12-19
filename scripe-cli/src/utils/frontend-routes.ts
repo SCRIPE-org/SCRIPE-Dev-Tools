@@ -62,7 +62,7 @@ function viewReferences(src: string, file: string): string[] {
   const content = readFileSync(file, "utf8");
   for (const [, spec] of content.matchAll(/\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)["']([^"']+)["']/g)) {
     const path = spec.startsWith("@/") ? join(src, spec.slice(2))
-      : spec.startsWith("@app/") ? join(src, "app", spec.slice(5))
+      : spec.startsWith("@shell/") ? join(src, "shell", spec.slice(7))
       : spec.startsWith("@modules/") ? join(src, "modules", spec.slice(9))
       : spec.startsWith(".") ? resolve(dirname(file), spec) : undefined;
     if (path) refs.push(path.replace(/\.[jt]sx?$/, ""));
@@ -70,23 +70,23 @@ function viewReferences(src: string, file: string): string[] {
   return refs;
 }
 
-/** Retained views are selected by protected URL scope and ownership, never by deleting an app directory. */
+/** Retained views are selected by protected URL scope and ownership, never by deleting a shell directory. */
 function retainedViews(src: string, target: string, module: string, removed: string[]): string[] {
-  const app = join(src, "app");
-  if (!existsSync(app) || !lstatSync(app).isDirectory()) return [];
+  const shell = join(src, "shell");
+  if (!existsSync(shell) || !lstatSync(shell).isDirectory()) return [];
   const candidates = new Map<string, string>();
   const kept = new Set<string>();
   const owned = new Set<string>();
   const collect = (file: string, refs: Set<string>) => {
     for (const ref of viewReferences(src, file)) refs.add(ref);
   };
-  for (const file of routeFiles(app)) {
-    const path = join(app, file);
+  for (const file of routeFiles(shell)) {
+    const path = join(shell, file);
     const parts = file.split("/");
     const name = parts.pop()!;
-    const url = "/" + parts.filter(segment => !/^\(.+\)$/.test(segment)).join("/");
-    if (file.startsWith("(modules)/") && (url === target || url.startsWith(target + "/")) &&
-        /^(?:page|[\w-]+Page|layout|loading|error|not-found|redirect)(?:\.(?:test|spec))?\.[jt]sx?$/.test(name)) {
+    const url = "/" + parts.slice(parts[1]?.startsWith("workspace-") ? 2 : 1).join("/");
+    if (file.startsWith("modules/") && (url === target || url.startsWith(target + "/")) &&
+        /^(?:[\w-]+Page|Layout|Loading|Error|NotFound|redirect)(?:\.(?:test|spec))?\.[jt]sx?$/.test(name)) {
       candidates.set(path.replace(/\.[jt]sx?$/, ""), path);
     } else {
       collect(path, kept);
@@ -100,7 +100,7 @@ function retainedViews(src: string, target: string, module: string, removed: str
     collect(path, removedRoutes.has(path) ? owned : kept);
   }
   const imports = new Map([...candidates].map(([key, path]) => [key, viewReferences(src, path)]));
-  // A surviving app file or route can share a boundary or depend on a
+  // A surviving shell file or route can share a boundary or depend on a
   // retained view indirectly. Keep the entire referenced chain intact.
   for (const key of kept) {
     for (const ref of imports.get(key) ?? []) kept.add(ref);
@@ -112,7 +112,7 @@ function retainedViews(src: string, target: string, module: string, removed: str
     if (referencesModule && kept.has(key)) {
       throw new Error(`Shared view ${key} still imports ${module}. Move the dependency before removal.`);
     }
-    if (!kept.has(key) && (owned.has(key) || referencesModule || basename(key) === "page")) selected.add(key);
+    if (!kept.has(key) && (owned.has(key) || referencesModule)) selected.add(key);
   }
   for (const [key, refs] of imports) {
     if (!kept.has(key) && /\.(?:test|spec)$/.test(key) && refs.some(ref => selected.has(ref))) selected.add(key);

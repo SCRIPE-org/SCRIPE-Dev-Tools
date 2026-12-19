@@ -1,6 +1,6 @@
 /**
  * Regression test suite for permanent SCRIPE-786 modernization gates:
- * - FE-048: Tailwind v4 source("../") scope guard on src/app/globals.css
+ * - FE-048: Tailwind v4 source("../") scope guard on src/shell/globals.css
  * - FE-049: UX-DEC-01 zero-full-page-spinner regression guard across views, layouts, pages, and guards
  * - FE-050: V07.1 S05 Amendment A record/row action menu presentation-mode prohibition
  */
@@ -36,38 +36,38 @@ afterEach(() => {
 describe("FE-048: Tailwind v4 Source Scope Guard", () => {
   it("allows source(\"../\") and narrower paths inside src/", () => {
     const root = createFrontendFixture();
-    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source("../");\n@import "tw-animate-css";\n');
+    writeFixture(root, "src/shell/globals.css", '@import "tailwindcss" source("../");\n@import "tw-animate-css";\n');
     expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
 
-    writeFixture(root, "src/app/globals.css", "@import 'tailwindcss' layer(base) source(\"../modules\");\n");
+    writeFixture(root, "src/shell/globals.css", "@import 'tailwindcss' layer(base) source(\"../modules\");\n");
     expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
 
-    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source(none);\n@source "../modules";\n');
+    writeFixture(root, "src/shell/globals.css", '@import "tailwindcss" source(none);\n@source "../modules";\n');
     expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
 
-    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source("../..cache");\n');
+    writeFixture(root, "src/shell/globals.css", '@import "tailwindcss" source("../..cache");\n');
     expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
   });
 
   it("blocks unscoped @import, url() import, root-escaping source(), and widening @source", () => {
     const root = createFrontendFixture();
-    writeFixture(root, "src/app/globals.css", '/* @import "tailwindcss" source("../"); */\n@import "tailwindcss";\n');
+    writeFixture(root, "src/shell/globals.css", '/* @import "tailwindcss" source("../"); */\n@import "tailwindcss";\n');
     const unscopedHits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
     expect(unscopedHits).toHaveLength(1);
     expect(unscopedHits[0].severity).toBe("critical");
     expect(unscopedHits[0].rule).toContain("FE-048");
     expect(unscopedHits[0].line).toBe(2);
 
-    writeFixture(root, "src/app/globals.css", '@import url("tailwindcss");\n');
+    writeFixture(root, "src/shell/globals.css", '@import url("tailwindcss");\n');
     expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(1);
 
-    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source("../../");\n');
+    writeFixture(root, "src/shell/globals.css", '@import "tailwindcss" source("../../");\n');
     const escapedHits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
     expect(escapedHits).toHaveLength(1);
     expect(escapedHits[0].severity).toBe("critical");
     expect(escapedHits[0].message).toContain("escapes src/");
 
-    writeFixture(root, "src/app/globals.css", '@import "tailwindcss" source("../");\n@source "../../docs";\n');
+    writeFixture(root, "src/shell/globals.css", '@import "tailwindcss" source("../");\n@source "../../docs";\n');
     const wideSourceHits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
     expect(wideSourceHits).toHaveLength(1);
     expect(wideSourceHits[0].message).toContain("@source");
@@ -77,7 +77,7 @@ describe("FE-048: Tailwind v4 Source Scope Guard", () => {
     const root = createFrontendFixture();
     writeFixture(
       root,
-      "src/app/globals.css",
+      "src/shell/globals.css",
       '/* @arch-exception FE-048: intentional test fixture */\n@import "tailwindcss";\n'
     );
     expect(scanFrontendSecurityGates(root, { rules: ["FE-048"] })).toHaveLength(0);
@@ -89,7 +89,7 @@ describe("FE-049: Zero Full-Page Spinner Regression Guard (UX-DEC-01)", () => {
     const root = createFrontendFixture();
     writeFixture(
       root,
-      "src/app/(modules)/orders/layout.tsx",
+      "src/shell/modules/orders/layout.tsx",
       "export default function OrdersLayout() { return <LoadingSpinner />; }\n"
     );
     writeFixture(
@@ -157,12 +157,12 @@ describe("FE-049: Zero Full-Page Spinner Regression Guard (UX-DEC-01)", () => {
     );
     writeFixture(
       root,
-      "src/app/(modules)/billing/page.tsx",
+      "src/shell/modules/billing/index.tsx",
       "// @arch-exception FE-049: temporary migration bridge\nexport default function BillingPage() { return <LoadingSpinner />; }\n"
     );
     writeFixture(
       root,
-      "src/app/(modules)/orders/loading.tsx",
+      "src/shell/modules/orders/Loading.tsx",
       "export default function OrdersLoading() { return <LoadingRegion><Skeleton /></LoadingRegion>; }\n"
     );
 

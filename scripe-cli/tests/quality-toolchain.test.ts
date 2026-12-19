@@ -90,13 +90,13 @@ describe("quality plan", () => {
     const scopedGate = gatePlan({
       solutionFile: SLN,
       changedFiles: {
-        frontend: ["src/app/page.tsx"],
+        frontend: ["src/routes/index.tsx"],
         docs: [],
         backend: ["src/A.cs"],
       },
     });
     expect(scopedGate.lint.map((s) => describeStep(s))).toEqual([
-      "pnpm exec oxlint --quiet src/app/page.tsx",
+      "pnpm exec oxlint --quiet src/routes/index.tsx",
       `dotnet roslynator analyze "${SLN}" --severity-level error`,
     ]);
     expect(describeStep(scopedGate.format[0])).toBe("dotnet csharpier check src/A.cs");
@@ -123,11 +123,11 @@ describe("quality plan", () => {
     const writeSteps = formatPlan("frontend", {
       check: false,
       oxfmtTargets: { frontend: true },
-      changedFiles: { frontend: ["src/app/page.tsx"] },
+      changedFiles: { frontend: ["src/routes/index.tsx"] },
     });
     expect(writeSteps.map((s) => describeStep(s))).toEqual([
-      "pnpm exec oxlint --fix --quiet src/app/page.tsx",
-      "pnpm exec oxfmt src/app/page.tsx",
+      "pnpm exec oxlint --fix --quiet src/routes/index.tsx",
+      "pnpm exec oxfmt src/routes/index.tsx",
     ]);
 
     const gate = gatePlan({ solutionFile: SLN, oxfmtTargets: { frontend: true, docs: true } });
@@ -165,7 +165,7 @@ describe("compiled CLI --changed & --base behavior", () => {
       frontend: {
         root: "SCRIPE-Frontend",
         modulesDir: "src/modules",
-        appDir: "src/app",
+        appDir: "src/routes",
         coreDir: "src/core",
         localesDir: "src/locales",
       },
