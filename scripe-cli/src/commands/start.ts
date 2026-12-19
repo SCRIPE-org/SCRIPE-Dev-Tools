@@ -1,8 +1,8 @@
 /**
  * scripe start Start production servers
  *
- * scripe start frontend next start
- * scripe start frontend --published (same Next.js uses .next/)
+ * scripe start frontend pnpm run start
+ * scripe start frontend --published (same Node host and dist/)
  * scripe start backend dotnet run --configuration Release
  * scripe start backend --published dotnet <Host>.dll from published output
  * scripe start all both concurrently
@@ -90,7 +90,7 @@ export function buildStartInvocation(
 
   const fePort = resolveFrontendPort(opts.port);
   return {
-    command: `pnpm exec next start -p ${fePort}`,
+    command: "pnpm run start",
     port: fePort,
   };
 }
@@ -108,11 +108,25 @@ export function buildStartAllLaunchSpecs(opts: StartOptions): {
 
   return {
     fePort,
-    feArgs: ["exec", "next", "start", "-p", fePort],
+    feArgs: ["run", "start"],
     docsPort,
     docsArgs: ["exec", "next", "start", "-p", docsPort],
     bePort,
   };
+}
+
+/** Reject incomplete releases before launching any sibling process. */
+export function assertFrontendBuild(root: string): void {
+  const index = join(root, "dist", "index.html");
+  if (!existsSync(index) || !existsSync(join(root, "build-server", "host.mjs"))) {
+    throw new Error("Missing frontend client or Node host. Run scripe build frontend.");
+  }
+  const html = readFileSync(index, "utf8");
+  const assets = [...html.matchAll(/(?:src|href)=["']\/(assets\/[\w.-]+)["']/g)];
+  if (!assets.some(([, file]) => file.endsWith(".js")) ||
+      assets.some(([, file]) => !existsSync(join(root, "dist", file)))) {
+    throw new Error("Incomplete Vite assets. Run scripe build frontend.");
+  }
 }
 
 export async function startCommand(
@@ -125,6 +139,10 @@ export async function startCommand(
   }
 
   const config = loadConfig();
+  if (target === "frontend" || target === "all") assertFrontendBuild(config.paths.frontend.root);
+  if ((target === "docs" || target === "all") && !existsSync(join(config.paths.docs.root, ".next", "BUILD_ID"))) {
+    throw new Error("Docs portal not built. Run scripe build docs first.");
+  }
   if ((target === "backend" || target === "all") && !opts.published) {
     ensureRestore();
   }
@@ -140,12 +158,12 @@ export async function startCommand(
     const dashboardLines: string[] = [
       `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION TRIPLE-STACK SERVER (ALL)")}`,
       `${theme.colors.muted("Backend    :")} ${theme.colors.success(`Kestrel (.NET 10) [${resolved.label}]`)}`,
-      `${theme.colors.muted("Frontend   :")} ${theme.colors.primary(`Next.js (Port ${port})`)}`,
+      `${theme.colors.muted("Frontend   :")} ${theme.colors.primary(`Node host (Port ${port})`)}`,
       `${theme.colors.muted("Docs       :")} ${theme.colors.secondary(`Next.js (Port ${docsPort})`)}`,
       `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
       `${theme.colors.muted("Docs URL   :")} ${theme.colors.secondary(`http://localhost:${docsPort}`)}`,
       `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
-      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • LISTENING FOR TRAFFIC")}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("STARTING SERVICES")}`,
       `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop all servers")}`,
     ];
     console.log();
@@ -197,27 +215,19 @@ export async function startCommand(
     }
 
     // Frontend
-    console.log(chalk.blue(`  [FE] `) + chalk.dim(`next start -p ${port}`));
+    console.log(chalk.blue(`  [FE] `) + chalk.dim(`PORT=${port} pnpm run start`));
 
-    if (!existsSync(join(config.paths.frontend.root, ".next", "BUILD_ID"))) {
-      console.error(chalk.red(" Frontend not built. Run `scripe build frontend` first."));
-      process.exit(1);
-    }
 
     children.push(spawnPrefixed("pnpm", specs.feArgs, {
       cwd: config.paths.frontend.root,
       prefix: "FE",
       color: chalk.blue,
-      env: resolved.envVars,
+      env: { ...resolved.envVars, PORT: port },
     }));
 
     // Docs Portal
     console.log(chalk.cyan(`  [DOCS] `) + chalk.dim(`next start -p ${docsPort}`));
 
-    if (!existsSync(join(config.paths.docs.root, ".next", "BUILD_ID"))) {
-      console.error(chalk.red(" Docs portal not built. Run `scripe build docs` first."));
-      process.exit(1);
-    }
 
     children.push(spawnPrefixed("pnpm", specs.docsArgs, {
       cwd: config.paths.docs.root,
@@ -258,20 +268,16 @@ export async function startCommand(
   // ── Single target ──
 
   if (target === "frontend") {
-    if (!existsSync(join(config.paths.frontend.root, ".next", "BUILD_ID"))) {
-      console.error(chalk.red(" Frontend not built. Run `scripe build frontend` first."));
-      process.exit(1);
-    }
 
     const feInvocation = buildStartInvocation("frontend", opts);
     const port = feInvocation.port;
     const theme = getActiveTheme();
     const feDashboardLines: string[] = [
-      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION NEXT.JS SERVER")}`,
+      `${theme.colors.muted("Mode       :")} ${theme.colors.highlight("PRODUCTION NODE HOST")}`,
       `${theme.colors.muted("Local URL  :")} ${theme.colors.primary(`http://localhost:${port}`)}`,
       `${theme.colors.muted("Directory  :")} ${theme.colors.muted(config.paths.frontend.root)}`,
       `${theme.colors.muted("Theme      :")} ${theme.colors.text(theme.name)} ${theme.colors.muted(`[Direction ${theme.directionNumber}/20]`)}`,
-      `${theme.colors.muted("Status     :")} ${theme.colors.success("● ONLINE • SERVING TURBOPACK BUNDLES")}`,
+      `${theme.colors.muted("Status     :")} ${theme.colors.success("STARTING NODE HOST")}`,
       `${theme.colors.muted("Control    :")} ${theme.colors.muted("Press Ctrl+C to stop server")}`,
     ];
     console.log();
@@ -291,7 +297,7 @@ export async function startCommand(
       cwd: config.paths.frontend.root,
       stdio: "inherit",
       shell: true,
-      env: { ...cleanEnv(), ...resolved.envVars },
+      env: { ...cleanEnv(), ...resolved.envVars, PORT: port },
     });
 
     fe.on("error", (err) => {
@@ -299,15 +305,11 @@ export async function startCommand(
       process.exit(1);
     });
 
-    await new Promise<void>((resolve) => fe.on("close", resolve));
+    process.exitCode = await new Promise<number>((resolve) => fe.on("close", code => resolve(code ?? 1)));
     return;
   }
 
   if (target === "docs") {
-    if (!existsSync(join(config.paths.docs.root, ".next", "BUILD_ID"))) {
-      console.error(chalk.red(" Docs portal not built. Run `scripe build docs` first."));
-      process.exit(1);
-    }
 
     const docsInvocation = buildStartInvocation("docs", opts);
     const docsPort = docsInvocation.port;

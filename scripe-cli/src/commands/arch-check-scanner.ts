@@ -1648,7 +1648,7 @@ export function scanFrontendFeature(
     violations.push({ id: vid(), severity: "critical", module: moduleName, feature: featureName, rule: "FE-016: DI Container", message: "No di.ts dependency injection container at module root", file: join(moduleRootDir, "di.ts"), fix: "Create di.ts to register module services and repositories" });
   }
 
-  // ── Next.js Page Route Audit (Page -> View split) ──
+  // ── TanStack Router Page Route Audit (Page -> View split) ──
   const frontendRoot = resolvedFeatureRoot;
 
   if (existsSync(frontendRoot) && !context?.skipPageRoutes) {
@@ -1708,7 +1708,7 @@ export function scanFrontendFeature(
             module: moduleName,
             feature: featureName,
             rule: "FE-017: Page→Data",
-            message: "Next.js page route directly imports from data, repository, or viewmodel layers (violates Page->View split)",
+            message: "TanStack Router page route directly imports from data, repository, or viewmodel layers (violates Page->View split)",
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
             fix: "Move data/logic imports to the View or ViewModel; page.tsx should only dynamically import the View component"
@@ -1721,24 +1721,24 @@ export function scanFrontendFeature(
             module: moduleName,
             feature: featureName,
             rule: "FE-017: Page→ApiService",
-            message: "Next.js page route directly imports API service or factory (violates Page->View split)",
+            message: "TanStack Router page route directly imports API service or factory (violates Page->View split)",
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
-            fix: "Next.js route pages should be clean entry points that dynamic load the View layer"
+            fix: "TanStack Router route pages should be clean entry points that dynamic load the View layer"
           });
         }
-        // FE-022: Next.js Page Route Code Splitting (lazy loading)
-        if (content.includes("import ") && /import\s+[\w\s{},*]+\s+from\s+["'].*?(?:\/views\/|\bView\b).*?["']/.test(content) && !content.includes("dynamic(")) {
+        // FE-022: TanStack Router Page Route Code Splitting (lazy loading)
+        if (content.includes("import ") && /import\s+[\w\s{},*]+\s+from\s+["'].*?(?:\/views\/|\bView\b).*?["']/.test(content)) {
           violations.push({
             id: vid(),
             severity: "warning",
             module: moduleName,
             feature: featureName,
             rule: "FE-022: Page Code Splitting",
-            message: `Next.js route page ${basename(pagePath)} statically imports the View component (violates performance splitting boundaries)`,
+            message: `TanStack Router route page ${basename(pagePath)} statically imports the View component (violates performance splitting boundaries)`,
             file: pagePath,
             ...(aliasContributing ? { contributingFiles: aliasContributing } : {}),
-            fix: "Use Next.js dynamic imports (e.g., const View = dynamic(() => import(...))) to split bundle chunks"
+            fix: "Use @core/routing/dynamic (e.g., const View = dynamic(() => import(...))) to split bundle chunks"
           });
         }
       }

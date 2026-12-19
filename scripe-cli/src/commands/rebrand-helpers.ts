@@ -17,7 +17,7 @@ export const REPLACEABLE_EXTENSIONS = new Set([
 
 /** Directories to skip */
 export const SKIP_DIRS = new Set([
-  "node_modules", ".git", ".next", "dist", "bin", "obj",
+  "node_modules", ".git", ".next", "dist", "dist-integration", "build-server", ".tanstack", "bin", "obj",
   ".vs", ".idea", "coverage", ".nuget", "packages", ".cache", ".turbo"
 ]);
 

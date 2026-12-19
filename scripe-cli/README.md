@@ -2,7 +2,7 @@
 
 > **v5.1.3** — Sovereign code generation, architecture intelligence, multi-DB & RLS lifecycle management, cryptographic key management, documentation engine, mobile tooling, and quality gates for the SCRIPE modular monolith platform.
 
-**202 leaf commands** across **11 domain categories** (`docs/scripe_cli_manifest.json`), powered by **`@scripe/codegen` v5.0.0** and **111 Handlebars templates**. Scaffolds Clean Architecture `.NET 10` backend modules, `Next.js 16` / `React 19` MVVM frontend sub-modules, and Flutter BLoC slices with deterministic DI wiring, Undo Journal tracking, and multi-DB safety guardrails.
+**202 leaf commands** across **11 domain categories** (`docs/scripe_cli_manifest.json`), powered by **`@scripe/codegen` v5.0.0** and **111 Handlebars templates**. Scaffolds Clean Architecture `.NET 10` backend modules, `Vite + TanStack Router` / `React 19` MVVM frontend sub-modules, and Flutter BLoC slices with deterministic DI wiring, Undo Journal tracking, and multi-DB safety guardrails.
 
 ---
 
@@ -124,7 +124,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
 
 | Command | Tier | Description & Key Options |
 |---|---|---|
-| `scripe new-module <name>` | `GENERATIVE` | Full-stack 3-project backend + Next.js MVVM module. Supports `--from-blueprint <file>`, `--backend-only`, `--frontend-only`, `--entity <name>`, `--with-no-entity`, `--no-cache`, `--no-cleaner-bg-service`, `--no-custom-fields`, `--with-webhooks`, `--idempotent`, `--lookup-provider`, `--import-export`, `--workspace-type`, `--context-scope`, `--feature-flag`, `--home-route`, `--platform-home-route`, `--required-permission`, `--color-hue`, `--workspace`, `--dry-run`. |
+| `scripe new-module <name>` | `GENERATIVE` | Full-stack 3-project backend + React MVVM module. Supports `--from-blueprint <file>`, `--backend-only`, `--frontend-only`, `--entity <name>`, `--with-no-entity`, `--no-cache`, `--no-cleaner-bg-service`, `--no-custom-fields`, `--with-webhooks`, `--idempotent`, `--lookup-provider`, `--import-export`, `--workspace-type`, `--context-scope`, `--feature-flag`, `--home-route`, `--platform-home-route`, `--required-permission`, `--color-hue`, `--workspace`, `--dry-run`. |
 | `scripe new-feature [module] [entity]` | `GENERATIVE` | Full CRUD slice (18 backend + 10 frontend files). Supports `-p <props>`, `--from-blueprint <file>`, `--backend-only`, `--frontend-only`, `--no-controller`, `--no-cache`, `--no-cleaner-bg-service`, `--no-custom-fields`, `--with-webhooks`, `--idempotent`, `--lookup-provider`, `--lookup-display-field`, `--lookup-search-fields`, `--import-export`, `--requires-tenant-context`, `--requires-platform-context`, `--feature-flag`, `--paradigm`, `--state-machine`, `--with-mobile`, `--permission-preset`, `--no-tests`, `--dry-run`. |
 | `scripe remove-module [name]` | `DESTRUCTIVE` | Unwire and delete module (`--last`, `--backend-only`, `--frontend-only`, `--dry-run`, `--confirm`). Protected: `Identity`, `_template`, `auth`, `docs`, `home`, `profile`, `system`. |
 | `scripe remove-feature <module> <entity>` | `DESTRUCTIVE` | Remove CRUD entity across backend & frontend (`--backend-only`, `--frontend-only`, `--dry-run`, `--confirm`). |
@@ -157,7 +157,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
 | `scripe new-integration-test <mod>` | `WebApplicationFactory` integration test project |
 | `scripe new-hook <mod> <name>` | TanStack Query hook |
 | `scripe new-component <mod> <name>` | `@core/ui/*` React component (`-t ui\|view\|form\|card\|list\|dialog`) |
-| `scripe new-page <route>` | Next.js App Router page with PBAC gate (`--permission`) |
+| `scripe new-page <route>` | TanStack page with manual permission registration (`--permission`) |
 | `scripe new-zod-schema <mod> <entity>` | Create/update Zod schemas from Property DSL (`-p`) |
 | `scripe new-zustand-store <mod> <name>` | Zustand v5 UI store (selection, search, filters) |
 | `scripe new-storybook <mod> <component>` | Storybook CSF3 stories (including RTL Arabic) |
@@ -302,3 +302,11 @@ pnpm --dir SCRIPE-Dev-Tools/scripe-cli test           # Run 76 Vitest test suite
 pnpm --dir SCRIPE-Dev-Tools/scripe-cli lint           # Run oxlint
 pnpm --dir SCRIPE-Dev-Tools/scripe-cli export:manifest # Sync scripe_cli_manifest.json
 ```
+
+## Operations frontend
+
+Run `scripe dev frontend` for Vite on port 3000. Use `--port 3001` for an alternate port and configure backend CORS accordingly. The docs portal on 3002 and Studio retain their own Next.js tooling.
+
+Keep feature views in their sub-module and route entries in `src/app`. The CLI refreshes generated TanStack wrappers when scaffolding changes pages. For manual changes run `pnpm run routes` in SCRIPE-Frontend, then `pnpm run routes:check` and `pnpm run typecheck`. Review the destination manifest, backend menu, permission declarations and EN/AR locale parity. The `new-page --permission` option prints a reminder and does not grant access.
+
+Use `VITE_` for public browser settings. The compatibility layer still reads `NEXT_PUBLIC_`. Keep relay secrets and internal URLs server-side. Run `scripe build frontend` and deploy `dist/` together with `build-server/host.mjs`. Run `scripe start frontend` with runtime configuration and a trusted proxy only when the proxy boundary has been verified.

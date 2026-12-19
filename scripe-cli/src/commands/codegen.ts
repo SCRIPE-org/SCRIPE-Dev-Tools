@@ -3,6 +3,7 @@
  * scripe new-event / new-spec / new-validator / new-enum / new-middleware / new-hook / new-component / new-page
  */
 
+import { assertSafeRoutePath } from "../utils/naming.js";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readFileSync } from "fs";
 import { emitFile } from "../utils/emit.js";
@@ -570,21 +571,25 @@ export function ${componentName}({ className, children }: ${componentName}Props)
       }
 }
 
-// ── Next.js Page Generator ──
+// ── TanStack Page Generator ──
 
 export async function newPageCommand(
       route: string,
       opts: { permission?: string; dryRun?: boolean }
 ): Promise<void> {
       const config = loadConfig();
+      assertSafeRoutePath(route);
+      if (!route.split("/").every((part) => /^(?:[\w-]+|\[\w+\])$/.test(part))) {
+            throw new Error("Expected path segments such as reports/invoices/[id]");
+      }
       const pageDir = join(config.paths.frontend.root, "src", "app", "(modules)", ...route.split("/"));
       const pageFile = join(pageDir, "page.tsx");
 
-      const componentName = route.split("/").pop()!
-            .replace(/\[.*\]/g, "")
+      if (existsSync(pageFile)) throw new Error(`Page already exists: ${pageFile}`);
+      const componentName = route.split("/").reverse().find((part) => !part.startsWith("["))?.replace(/^([0-9])/, "Route$1")
             .split("-")
             .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-            .join("") || "Page";
+            .join("") || "Route";
 
       const content = `import { ModuleErrorBoundary } from "@core/ui/module-error-boundary";
 
@@ -606,7 +611,7 @@ export default function ${componentName}Page() {
             print.dryRunBanner();
             print.fileAction("CREATE", pageFile);
             if (opts.permission) {
-                  print.fileAction("MODIFY", "src/core/common/types/permissions.ts", `add "${opts.permission}"`);
+                  print.warn(`Register ${opts.permission} manually in permissions.ts and PAGE_PERMISSIONS`);
             }
             return;
       }

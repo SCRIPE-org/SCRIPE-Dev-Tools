@@ -146,11 +146,12 @@ export function unwireFrontendEnv(frontendRoot: string, naming: NamingContext): 
             const filePath = join(frontendRoot, fileName);
             if (!existsSync(filePath)) continue;
             let content = readFileSync(filePath, "utf-8");
-            if (!content.includes(envVarName)) continue;
+            const viteName = envVarName.replace("NEXT_PUBLIC_", "VITE_");
+            if (!content.includes(envVarName) && !content.includes(viteName)) continue;
             const lines = content.split("\n");
             const filtered = lines.filter(line => {
                   const trimmed = line.trim();
-                  if (trimmed.startsWith(envVarName)) return false;
+                  if (trimmed.startsWith(envVarName + "=") || trimmed.startsWith(viteName + "=")) return false;
                   if (trimmed.startsWith(commentLine)) return false;
                   return true;
             });

@@ -187,7 +187,7 @@ describe("Port Option Configuration & Validation Suite", () => {
 
       const feCustom = buildStartInvocation("frontend", { port: "3008" });
       expect(feCustom).toEqual({
-        command: "pnpm exec next start -p 3008",
+        command: "pnpm run start",
         port: "3008",
       });
 
@@ -198,7 +198,7 @@ describe("Port Option Configuration & Validation Suite", () => {
       });
       expect(allSpecs).toEqual({
         fePort: "3008",
-        feArgs: ["exec", "next", "start", "-p", "3008"],
+        feArgs: ["run", "start"],
         docsPort: "3015",
         docsArgs: ["exec", "next", "start", "-p", "3015"],
         bePort: "5035",
@@ -209,7 +209,7 @@ describe("Port Option Configuration & Validation Suite", () => {
   describe("buildDevInvocation & buildDevAllLaunchSpecs", () => {
     it("builds valid frontend, docs, and backend dev commands without unsupported flags", () => {
       const fe = buildDevInvocation("frontend", { port: "3005" }, {});
-      expect(fe.command).toBe("pnpm run dev -- -p 3005");
+      expect(fe.command).toBe("pnpm run dev --port 3005 --strictPort");
       expect(fe.env.PORT).toBe("3005");
 
       const docs = buildDevInvocation("docs", { port: "3012" }, {});
@@ -231,7 +231,7 @@ describe("Port Option Configuration & Validation Suite", () => {
         docsPort: "3012",
       });
       expect(specs.suppressBrowser).toBe(true);
-      expect(specs.feArgs).toEqual(["run", "dev", "--", "-p", "3005"]);
+      expect(specs.feArgs).toEqual(["run", "dev", "--port", "3005", "--strictPort"]);
       expect(specs.feArgs).not.toContain("--no-open");
       expect(specs.docsArgs).toEqual(["exec", "next", "dev", "-p", "3012"]);
       expect(specs.docsArgs).not.toContain("--no-open");

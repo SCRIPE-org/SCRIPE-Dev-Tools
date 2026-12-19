@@ -3,6 +3,7 @@
  * scripe storybook / e2e / restore / deps / analyze / release / locale / health / logs
  */
 
+import { gzipSync } from "node:zlib";
 import chalk from "chalk";
 import { loadConfig } from "../config/scripe-config.js";
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "fs";
@@ -192,15 +193,24 @@ export async function analyzeCommand(target?: "frontend" | "backend", opts?: { s
       print.header("Analysis", "");
 
       if ((!target || target === "frontend") && !opts?.deps) {
-            await executeWithTelemetry({
-                  title: "Next.js Production Bundle Analysis (ANALYZE=true)",
+            const built = await executeWithTelemetry({
+                  title: "Vite client and Node host analysis",
                   command: "pnpm",
                   args: ["run", "build"],
                   mode: "pnpm-build",
                   cwd: config.paths.frontend.root,
-                  env: { ...process.env, ANALYZE: "true" },
                   totalEstimatedSteps: 20,
             });
+            if (!built.ok) throw new Error("Frontend build failed");
+            const root = config.paths.frontend.root;
+            const assets = join(root, "dist", "assets");
+            let bytes = 0, gzip = 0;
+            for (const file of readdirSync(assets).filter(file => /\.(m?js|css)$/.test(file))) {
+                  const data = readFileSync(join(assets, file));
+                  bytes += data.length;
+                  gzip += gzipSync(data).length;
+            }
+            console.log(`JS and CSS: ${bytes} bytes (${gzip} gzip). Node host: ${readFileSync(join(root, "build-server", "host.mjs")).length} bytes.`);
       }
 
       if ((!target || target === "backend") && !opts?.deps) {

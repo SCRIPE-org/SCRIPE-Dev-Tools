@@ -81,7 +81,7 @@ export function buildDevInvocation(
   if (target === "frontend") {
     const port = opts.port ? validatePortNumber(opts.port, "-p/--port") : "3000";
     return {
-      command: opts.port ? `pnpm run dev -- -p ${port}` : "pnpm run dev",
+      command: `pnpm run dev --port ${port} --strictPort`,
       port,
       env: { ...baseEnv, PORT: port },
     };
@@ -122,11 +122,11 @@ export function registerBuildDevCommands(program: Command): void {
       await buildBackendCommand(opts);
     });
 
-  build.command("frontend").description("Next.js production build")
+  build.command("frontend").description("Vite client and Node host build")
     .action(async () => {
       const { executeWithTelemetry } = await import("../ui/index.js");
       const res = await executeWithTelemetry({
-        title: "SCRIPE Frontend Production Build (Turbopack)",
+        title: "SCRIPE Frontend Production Build (Vite + Node)",
         command: "pnpm",
         args: ["run", "build"],
         mode: "pnpm-build",
@@ -174,7 +174,7 @@ export function registerBuildDevCommands(program: Command): void {
       const { executeWithTelemetry } = await import("../ui/index.js");
 
       const feRes = await executeWithTelemetry({
-        title: "SCRIPE Frontend Production Build (Turbopack)",
+        title: "SCRIPE Frontend Production Build (Vite + Node)",
         command: "pnpm",
         args: ["run", "build"],
         mode: "pnpm-build",
@@ -241,7 +241,7 @@ export function registerBuildDevCommands(program: Command): void {
     .option("-p, --port <port>", "Custom port for the selected target")
     .option("-e, --env <environment>", "Target environment (production, development, local)");
 
-  dev.command("frontend").description("Next.js dev server")
+  dev.command("frontend").description("Vite dev server")
     .option("--no-browser", "Don't auto-open browser")
     .option("-p, --port <port>", "Port to listen on (default: 3000)")
     .action(async (rawOpts: { browser?: boolean; port?: string }, command: Command) => {

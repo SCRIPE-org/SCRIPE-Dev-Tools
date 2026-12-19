@@ -25,7 +25,7 @@
       "docs": {
             "root": "./SCRIPE-Docs-Portal",
             "contentDir": "src/data/content",
-            "localesDir": "src/locales"
+            "localesDir": "src/core/locales"
       },
       "defaults": {
             "targetFramework": "net10.0",

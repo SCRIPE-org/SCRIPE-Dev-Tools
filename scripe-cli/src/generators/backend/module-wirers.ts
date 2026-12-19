@@ -11,7 +11,7 @@
  * - wireDockerCompose         → adds service block to docker-compose.yml
  * - wireServiceDiscovery      → registers module URL in ServiceDiscovery config
  * - wireGatewayDockerEnv      → adds env vars to gateway service in docker-compose.yml
- * - wireFrontendEnv           → adds NEXT_PUBLIC_* env vars to .env / .env.example
+ * - wireFrontendEnv           → adds VITE_* env vars to .env / .env.example
  */
 
 import { join } from "path";
@@ -370,8 +370,9 @@ export function wireFrontendEnv(frontendRoot: string, naming: NamingContext, por
   const envExamplePath = join(frontendRoot, ".env.example");
   const envVarName = `NEXT_PUBLIC_${naming.name.toUpperCase()}_API_URL`;
   const envValue = port ? `http://localhost:${port}/api` : "";
-  const envLine = `${envVarName}=${envValue}`;
-  const commentLine = `# ${naming.name} Module (leave empty to use NEXT_PUBLIC_API_URL as fallback)`;
+  const viteName = envVarName.replace("NEXT_PUBLIC_", "VITE_");
+  const envLine = `${viteName}=${envValue}`;
+  const commentLine = `# ${naming.name} Module (leave empty to use VITE_API_URL as fallback)`;
 
   const baseEnvContent = [
     "# ============================================",
@@ -379,10 +380,10 @@ export function wireFrontendEnv(frontendRoot: string, naming: NamingContext, por
     "# ============================================",
     "",
     "# Base API URL (monolith mode - all modules use this)",
-    "NEXT_PUBLIC_API_URL=https://localhost:5035/api",
+    "VITE_API_URL=http://localhost:5035/api",
     "",
     "# ── Module-Specific API URLs (microservice mode) ──",
-    "# Leave empty to use NEXT_PUBLIC_API_URL as fallback",
+    "# Leave empty to use VITE_API_URL as fallback",
     "",
   ].join("\n");
 
@@ -391,7 +392,7 @@ export function wireFrontendEnv(frontendRoot: string, naming: NamingContext, por
       writeFileSync(filePath, baseEnvContent + `${commentLine}\n${envLine}\n`, "utf-8");
     } else {
       let c = readFileSync(filePath, "utf-8");
-      if (!c.includes(envVarName)) {
+      if (!c.includes(envVarName) && !c.includes(viteName)) {
         if (!c.endsWith("\n")) c += "\n";
         c += `\n${commentLine}\n${envLine}\n`;
         writeFileSync(filePath, c, "utf-8");

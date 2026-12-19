@@ -95,7 +95,7 @@ export function walkForUsage(
   for (const entry of entries) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (["node_modules", ".next", "dist", ".git", "locales"].includes(entry.name)) continue;
+      if (["node_modules", ".next", "dist", "dist-integration", "build-server", ".tanstack", ".git", "locales"].includes(entry.name)) continue;
       walkForUsage(fullPath, out, rootDir);
     } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
       extractUsageFromFile(fullPath, relative(rootDir, fullPath), out);

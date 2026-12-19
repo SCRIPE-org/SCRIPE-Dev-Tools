@@ -188,7 +188,7 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
 
   describe("Live Progress Telemetry Engine & Responsive Ticker", () => {
     it("returns appropriate initial status for each telemetry mode", () => {
-      expect(getInitialTelemetryStatus("pnpm-build", "Build Frontend")).toContain("Compiling Next.js modules");
+      expect(getInitialTelemetryStatus("pnpm-build", "Build Frontend")).toContain("Compiling modules");
       expect(getInitialTelemetryStatus("dotnet-build", "Build Backend")).toContain("Compiling .NET solution");
       expect(getInitialTelemetryStatus("dotnet-test", "Run Tests")).toContain("Executing test suites");
       expect(getInitialTelemetryStatus("dotnet-ef", "Migrate DB")).toContain("Applying database schema");
@@ -203,7 +203,7 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
         "[██████████          ]  45%",
         "[00:45 elapsed]",
         "●",
-        "Compiling Next.js modules",
+        "Compiling modules",
         "45s elapsed",
         theme,
         100
@@ -213,7 +213,7 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
       expect(stripped).toContain("[██████████          ]  45%");
       expect(stripped).toContain("[00:45 elapsed]");
       expect(stripped).toContain("[●]");
-      expect(stripped).toContain("Compiling Next.js modules");
+      expect(stripped).toContain("Compiling modules");
       expect(stripped).toContain("45s elapsed");
       expect(stripped.length).toBeLessThanOrEqual(100);
     });
@@ -224,7 +224,7 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
         "[██████████          ]  45%",
         "[00:45 elapsed]",
         "●",
-        "Compiling Next.js modules and optimizing Turbopack packages",
+        "Compiling modules and optimizing Turbopack packages",
         "45s elapsed",
         theme,
         80

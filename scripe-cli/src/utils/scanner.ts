@@ -105,7 +105,7 @@ function scanEntities(modulePath: string): string[] {
 }
 
 /**
- * Scan Next.js route pages
+ * Scan TanStack route source pages
  */
 export function scanRoutes(appDir: string, prefix = ""): string[] {
       const routes: string[] = [];

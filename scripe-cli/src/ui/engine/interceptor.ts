@@ -2,7 +2,7 @@
  * SCRIPE CLI — Universal Command Telemetry Stream Interceptor (UTSI)
  *
  * Intercepts raw child-process stdout/stderr streams (MSBuild, dotnet test,
- * EF Core migrations, pnpm Next.js Turbopack) and translates them in real-time
+ * EF Core migrations, pnpm Vite / docs Turbopack) and translates them in real-time
  * into active theme-styled progress bars, animated step trees, and diagnostic boxes.
  */
 
@@ -201,11 +201,15 @@ export function parseDotnetEfLine(rawLine: string): TelemetryEvent | null {
 }
 
 /**
- * Parse Next.js / frontend build output lines
+ * Parse Vite / docs build output lines
  */
 export function parseNextBuildLine(rawLine: string): TelemetryEvent | null {
   const line = stripAnsi(rawLine).trim();
   if (!line) return null;
+
+  if (/^vite v\S+ building/i.test(line)) return { type: "phase", label: line };
+  if (/^(transforming|rendering chunks|computing gzip size)/i.test(line)) return { type: "phase", label: line };
+  if (/^(?:✓ )?(?:[\d,]+ modules transformed|built in )/i.test(line)) return { type: "phase", label: line };
 
   if (/checking validity of types/i.test(line)) {
     return { type: "phase", label: "Checking validity of types & ESLint compliance" };
@@ -462,7 +466,7 @@ export function getInitialTelemetryStatus(mode: TelemetryMode, title: string): s
   switch (mode) {
     case "pnpm-build":
     case "pnpm-next":
-      return "Compiling Next.js modules & bundling routes";
+      return "Compiling modules & bundling routes";
     case "dotnet-build":
       return "Compiling .NET solution & project references";
     case "dotnet-test":
@@ -483,7 +487,7 @@ export function getInitialTelemetryStatus(mode: TelemetryMode, title: string): s
 
 /**
  * Formats a single responsive live telemetry ticker line:
- * [progress bar] [00:45 elapsed] [●] Compiling Next.js modules • 45s elapsed
+ * [progress bar] [00:45 elapsed] [●] Compiling modules • 45s elapsed
  * Guarantees zero line wrapping across any terminal width.
  */
 export function formatLiveTelemetryLine(

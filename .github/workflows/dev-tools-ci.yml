@@ -54,6 +54,12 @@ jobs:
           fi
           test -f node_modules/@scripe/codegen/dist/index.js
 
+      - name: Test shared generators and guard Vite templates
+        run: |
+          pnpm --dir ../scripe-codegen exec vitest run
+          if grep -REn "from ['\"]next(/|['\"])" templates/frontend; then exit 1; fi
+          grep -F '@core/routing/dynamic' templates/frontend/feature/FeaturePage.tsx.hbs
+
       - name: Compile CLI (TypeScript)
         run: pnpm run build
 

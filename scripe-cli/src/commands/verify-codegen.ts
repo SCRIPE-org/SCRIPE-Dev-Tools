@@ -414,7 +414,7 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
     const l3Duration = ((Date.now() - l3Start) / 1000).toFixed(1);
     const l3Ok = beRes.ok && feRes.ok;
     stepTree.addStep(
-      `Layer 3: Compilation Gate (.NET 10 Solution + Next.js TypeScript)`,
+      `Layer 3: Compilation Gate (.NET 10 Solution + Vite TypeScript)`,
       l3Ok ? "success" : "error",
       `${l3Duration}s`
     );

@@ -196,7 +196,7 @@ ${t.from.map((f) => `        ${entity}StateMachine.CanApply(${enumType}.${f}, "$
 }
 
 export function renderStorybook(component: string): string {
-      return `import type { Meta, StoryObj } from "@storybook/nextjs-vite";
+      return `import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ${component} } from "./${component}";
 
 const meta = {
@@ -532,7 +532,7 @@ export const GENERATOR_CATALOG: CatalogEntry[] = [
       { id: "evolve-entity", command: "evolve-entity", title: "Evolve entity", description: "Add properties/configuration; migrations use scripe db, and derived search-index policy is module-owned", group: "Backend", fields: [mod, ent, props(true)], preview: "files" },
       { id: "hook", command: "new-hook", title: "React hook", description: "TanStack Query hook; write retry requires server-declared safe intent; see docs/shared-foundations-generation.md", group: "Frontend", fields: [mod, { name: "name", label: "Hook", kind: "identifier", required: true, placeholder: "useAnalytics" }, { name: "kind", label: "Hook Pattern", kind: "select", options: ["QueryAndMutation", "InfiniteQuery", "OptimisticMutation"] }], preview: "files" },
       { id: "component", command: "new-component", title: "Component", description: "ui / view / form / card / list / dialog via @core/ui/*", group: "Frontend", fields: [mod, { name: "name", label: "Name", kind: "identifier", required: true, placeholder: "InvoiceSummaryCard" }, { name: "type", label: "Type", kind: "select", options: ["ui", "view", "form", "card", "list", "dialog"] }, props()], preview: "files" },
-      { id: "page", command: "new-page", title: "Page", description: "Next.js App Router page with PBAC & breadcrumbs", group: "Frontend", fields: [{ name: "route", label: "Route", kind: "text", required: true, placeholder: "reports" }, { name: "permission", label: "Permission", kind: "text", placeholder: "Reports.View" }, { name: "layout", label: "Page Layout", kind: "select", options: ["StandardHeader", "SplitWorkspace", "TabbedDashboard"] }], preview: "files" },
+      { id: "page", command: "new-page", title: "Page", description: "TanStack Router page with manual PBAC registration", group: "Frontend", fields: [{ name: "route", label: "Route", kind: "text", required: true, placeholder: "reports" }, { name: "permission", label: "Permission", kind: "text", placeholder: "Reports.View" }, { name: "layout", label: "Page Layout", kind: "select", options: ["StandardHeader", "SplitWorkspace", "TabbedDashboard"] }], preview: "files" },
       { id: "zod-schema", command: "new-zod-schema", title: "Zod schema", description: "Create/update Zod schemas from the property DSL", group: "Frontend", fields: [mod, ent, props(true)], preview: "files" },
       { id: "zustand-store", command: "new-zustand-store", title: "Zustand store", description: "Selection/search/filter UI store with optional persistence", group: "Frontend", fields: [mod, { name: "name", label: "Name", kind: "identifier", required: true, placeholder: "Invoice" }, { name: "persist", label: "Persist to localStorage", kind: "boolean" }], preview: "files" },
       { id: "storybook", command: "new-storybook", title: "Storybook story", description: "CSF3 stories (Default, Loading, Empty, Error, RTL Arabic)", group: "Quality", fields: [mod, { name: "component", label: "Component", kind: "identifier", required: true, placeholder: "InvoiceTable" }, { name: "includeRtlStory", label: "Include Arabic RTL Story", kind: "boolean" }], preview: "files" },

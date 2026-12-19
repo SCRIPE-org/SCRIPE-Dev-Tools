@@ -71,9 +71,9 @@ export function registerCodegenCommands(program: Command): void {
     .option("--dry-run", "Preview files")
     .action((m, n, o) => newComponentCommand(m, n, o));
 
-  program.command("new-page").description("Generate Next.js route page")
+  program.command("new-page").description("Generate TanStack Router page")
     .argument("<route>", "Route path (e.g., reports, settings/billing, invoices/[id])")
-    .option("--permission <perm>", "Permission to add to PAGE_PERMISSIONS")
+    .option("--permission <perm>", "Permission to register manually in PAGE_PERMISSIONS")
     .option("--dry-run", "Preview files")
     .action((r, o) => newPageCommand(r, o));
 

@@ -1381,7 +1381,7 @@ export function scanBackendDataExchangeControllerGates(
 }
 
 const SECRET_PUBLIC_ENV_RE =
-  /\bNEXT_PUBLIC_[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|DATABASE_URL|WEBHOOK_SECRET|HMAC|CLIENT_SECRET|API_SECRET|JWT_SECRET|SMTP_PASS|AUTH_TOKEN)\b/;
+  /\b(?:NEXT_PUBLIC_|VITE_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|DATABASE_URL|WEBHOOK_SECRET|HMAC|CLIENT_SECRET|API_SECRET|JWT_SECRET|SMTP_PASS|AUTH_TOKEN)\b/;
 
 /**
  * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, postMessage, boundary, and modernization gates (`FE-035`..`FE-050`).
@@ -1399,6 +1399,22 @@ export function scanFrontendSecurityGates(
   const wantFe036 = !ruleSet || ruleSet.has("FE-036");
 
   if (wantFe035 || wantFe036) {
+    // Inspect the browser build configuration separately from the Node host.
+    for (const name of ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"]) {
+      const file = join(frontendRoot, name);
+      if (!wantFe035 || !existsSync(file) || !isPathWithinFrontendRoot(file, frontendRoot)) continue;
+      const source = stripTsComments(readFileSync(file, "utf-8"));
+      const publicSecret = SECRET_PUBLIC_ENV_RE.test(source);
+      const exposesEnvironment = /["']process\.env["']\s*:\s*(?:JSON\.stringify\(\s*)?(?:process\.env\b|loadEnv\(|env\b)|\.\.\.process\.env\b|envPrefix\s*:\s*["'](?:SCRIPE_|)["']/.test(source);
+      if (publicSecret || exposesEnvironment || /\bsourcemap\s*:\s*(?:true\b|["'](?:hidden|inline)["'])/.test(source)) {
+        violations.push({
+          id: nextId("FE035"), severity: "critical", module: "SecurityGates",
+          rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
+          message: "Vite config enables production source maps or exposes sensitive environment data.",
+          file, fix: "Keep maps disabled and restrict browser values to approved public variables.",
+        });
+      }
+    }
     const nextConfigPath = join(frontendRoot, "next.config.ts");
     if (wantFe035 && existsSync(nextConfigPath) && isPathWithinFrontendRoot(nextConfigPath, frontendRoot)) {
       const linkedTargets = expandInRootLinkedTargets([nextConfigPath], frontendRoot);
@@ -1442,7 +1458,7 @@ export function scanFrontendSecurityGates(
       const raw = readFileSync(file, "utf-8");
       const rawLower = raw.toLowerCase();
       if (
-        !raw.includes("NEXT_PUBLIC_") &&
+        !raw.includes("NEXT_PUBLIC_") && !raw.includes("VITE_") &&
         !raw.includes("dangerouslySetInnerHTML") &&
         !raw.includes("postMessage") &&
         !raw.includes("addEventListener") &&
@@ -1504,11 +1520,11 @@ export function scanFrontendSecurityGates(
               severity: "critical",
               module: "SecurityGates",
               rule: "FE-035: Client Bundle Secret & Raw HTML Guard",
-              message: `Secret-named env var '${secretEnvMatch[0]}' must never use NEXT_PUBLIC_ prefix (inlined into browser bundles).`,
+              message: `Secret-named env var '${secretEnvMatch[0]}' must never use a public environment prefix (inlined into browser bundles).`,
               file,
               line: i + 1,
               actual: secretEnvMatch[0],
-              fix: "Move server secrets to non-NEXT_PUBLIC_ server-only environment variables.",
+              fix: "Move server secrets to unprefixed server-only environment variables.",
             });
           }
 
@@ -4567,7 +4583,7 @@ function scanLoadingAccessibilityAndBoundaries(
           message: `Workspace route group ${entry.name} is missing error.tsx boundary.`,
           file: wsDir,
           actual: `${wsRel}/error.tsx (missing)`,
-          expected: `${wsRel}/error.tsx ("use client") Next.js App Router error boundary`,
+          expected: `${wsRel}/error.tsx ("use client") route error boundary`,
           fix: `Add ${wsRel}/error.tsx to isolate runtime failures inside this workspace.`,
         });
       }

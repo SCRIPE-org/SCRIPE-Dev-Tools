@@ -57,7 +57,7 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean; fix?
       if (opts.fix) {
             if (!existsSync(envExample)) {
                   try {
-                        writeFileSync(envExample, "NEXT_PUBLIC_API_URL=https://localhost:5001\n", "utf-8");
+                        writeFileSync(envExample, "VITE_API_URL=http://localhost:5035/api\n", "utf-8");
                         fixesApplied.push("Created default .env.example");
                   } catch { }
             }
@@ -67,7 +67,7 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean; fix?
                               copyFileSync(envExample, envFile);
                               fixesApplied.push("Auto-created .env from .env.example");
                         } else {
-                              writeFileSync(envFile, "NEXT_PUBLIC_API_URL=https://localhost:5001\n", "utf-8");
+                              writeFileSync(envFile, "VITE_API_URL=http://localhost:5035/api\n", "utf-8");
                               fixesApplied.push("Generated default .env file");
                         }
                   } catch { }

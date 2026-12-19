@@ -42,7 +42,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
                   cli: cliPkg?.version,
                   dotnet: dotnetVer,
                   node: nodeVer,
-                  frontend: fePkg?.dependencies?.next ? `Next.js ${fePkg.dependencies.next}` : "unknown",
+                  frontend: frontendStack(fePkg),
                   docs: docsPkg?.dependencies?.next ? `Next.js ${docsPkg.dependencies.next}` : "unknown",
                   database: { provider: dbProvider, mode: dbMode },
                   backgroundJobs: bgProvider,
@@ -66,7 +66,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
 
       const runtimeLines: string[] = [
             `${theme.colors.muted("Backend Runtime  :")} ${theme.colors.highlight(`.NET ${dotnetVer} (C# 13 / Clean Architecture)`)}`,
-            `${theme.colors.muted("Frontend Stack   :")} ${theme.colors.primary(`Next.js ${fePkg?.dependencies?.next ?? "?"} / React 19 / Tailwind`)}`,
+            `${theme.colors.muted("Frontend Stack   :")} ${theme.colors.primary(`${frontendStack(fePkg)}`)}`,
             `${theme.colors.muted("Docs Portal      :")} ${theme.colors.primary(`Next.js ${docsPkg?.dependencies?.next ?? "?"} / Turbopack (:3002)`)}`,
             `${theme.colors.muted("CLI Engine       :")} ${theme.colors.text(`scripe-cli v${cliPkg?.version ?? "?"}`)}`,
             `${theme.colors.muted("Database Engine  :")} ${theme.colors.accent(`${dbProvider} (${dbMode} Mode)`)}`,
@@ -85,7 +85,7 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
             `${theme.colors.muted("Backend Modules  :")} ${theme.colors.highlight(`${backendMods.length} modules`)} ${theme.colors.muted(`(${backendMods.map(m => m.name).join(", ")})`)}`,
             `${theme.colors.muted("Frontend Modules :")} ${theme.colors.highlight(`${frontendMods.length} modules`)} ${theme.colors.muted(`(${frontendMods.map(m => m.name).join(", ")})`)}`,
             `${theme.colors.muted("Docs Knowledge   :")} ${theme.colors.highlight("261+ pages across 7 native locales")}`,
-            `${theme.colors.muted("Next.js Routes   :")} ${theme.colors.text(`${routes.length} pages`)}`,
+            `${theme.colors.muted("TanStack Routes   :")} ${theme.colors.text(`${routes.length} pages`)}`,
             `${theme.colors.muted("ASP.NET Pipeline :")} ${theme.colors.text(`${middleware.length} middleware components`)}`,
             `${theme.colors.muted("Background Tasks :")} ${theme.colors.text(`${bgJobs.length} workers`)}`,
             `${theme.colors.muted("Database Seeders :")} ${theme.colors.text(`${seeders.length} seeders`)}`,
@@ -107,4 +107,10 @@ function readJson(path: string): any {
             content = content.replace(/\/\/.*$/gm, "");
             return JSON.parse(content);
       } catch { return null; }
+}
+
+function frontendStack(pkg: unknown): string {
+  const fe = pkg as { dependencies?: Record<string,string>; devDependencies?: Record<string,string> } | undefined;
+  const deps = { ...fe?.dependencies, ...fe?.devDependencies };
+  return `React ${deps.react ?? "?"} / Vite ${deps.vite ?? "?"} / TanStack Router ${deps["@tanstack/react-router"] ?? "?"}`;
 }

@@ -39,7 +39,7 @@ export function scanForSecrets(
   root: string,
   onFound: (file: string, pattern: { name: string; regex: RegExp }, lineNum: number) => void
 ) {
-  const skip = ["node_modules", "bin", "obj", ".git", ".next", "dist", "Migrations"];
+  const skip = ["node_modules", "bin", "obj", ".git", ".next", "dist", "dist-integration", "build-server", ".tanstack", "Migrations"];
   try {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, e.name);

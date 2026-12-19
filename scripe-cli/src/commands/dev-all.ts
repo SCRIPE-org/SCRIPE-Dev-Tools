@@ -36,7 +36,7 @@ export function buildDevAllLaunchSpecs(opts: DevAllOptions): {
 
       const rawFePort = opts.frontendPort || opts.port;
       const fePort = rawFePort ? validatePortNumber(rawFePort, "-p/--port/--frontend-port") : "3000";
-      const feArgs = rawFePort ? ["run", "dev", "--", "-p", fePort] : ["run", "dev"];
+      const feArgs = ["run", "dev", "--port", fePort, "--strictPort"];
 
       const docsPort = opts.docsPort ? validatePortNumber(opts.docsPort, "--docs-port") : "3002";
       const docsArgs = opts.docsPort ? ["exec", "next", "dev", "-p", docsPort] : ["run", "dev"];
