@@ -1,6 +1,6 @@
 # 🚀 SCRIPE CLI (`scripe-cli`)
 
-> **v5.2.0** — Sovereign code generation, architecture intelligence, multi-DB & RLS lifecycle management, cryptographic key management, documentation engine, mobile tooling, and quality gates for the SCRIPE modular monolith platform.
+> **v5.3.0** — Sovereign code generation, architecture intelligence, multi-DB & RLS lifecycle management, cryptographic key management, documentation engine, mobile tooling, and quality gates for the SCRIPE modular monolith platform.
 
 **202 leaf commands** across **11 domain categories** (`docs/scripe_cli_manifest.json`), powered by **`@scripe/codegen` v5.0.0** and **111 Handlebars templates**. Scaffolds Clean Architecture `.NET 10` backend modules, `Vite + TanStack Router` / `React 19` MVVM frontend sub-modules, and Flutter BLoC slices with deterministic DI wiring, Undo Journal tracking, and multi-DB safety guardrails.
 
@@ -31,9 +31,34 @@
 
 ---
 
+### Frontend build diagnostics
+
+Run `scripe build frontend` to see Vite phases, errors, warning groups and recommended actions. Add `--verbose` for all affected paths. The build keeps its original failure code. Warnings alone allow success by default. Add `--strict` to return 2 on a successful build with warnings.
+
+```powershell
+scripe build frontend --strict
+scripe build frontend --json
+# From SCRIPE-Frontend, save both output streams for later inspection.
+pnpm build *> build.log
+scripe build frontend --from-log build.log
+scripe build frontend --from-log build.log --json --strict
+```
+
+Saved logs are read locally without running commands. UTF-8 and Windows PowerShell UTF-16LE logs with a byte-order mark are supported. An unreadable log, missing completion or recognized build error returns 1. A log can omit output and cannot prove the original exit code. Use the live command for CI. JSON includes `source`, `exitCode`, `builds`, `errors` and `warnings`. Review file paths and compiler messages before sharing reports.
+
+| Finding | First action |
+| --- | --- |
+| NATIVE_CONFIG | Follow the exact config import locations and verify the native loader. |
+| LARGE_CHUNKS | Inspect the largest bundled JS files above the reported limit. Check route transfer size and request count. |
+| INEFFECTIVE_DYNAMIC_IMPORT | Trace both static and dynamic importers, including barrel exports. |
+| MODULE_LEVEL_DIRECTIVE | Verify the package entry and runtime compatibility. |
+| PLUGIN_TIMINGS | Profile the highest-cost hook on a repeat build. Machine load affects timings. |
+
+`scripe build all` and `scripe analyze frontend` share the build reporter. `scripe check --json` includes frontend build findings under `frontendBuild`. A passing gate with Vite warnings identifies those warnings separately. The parser recognizes common Vite output and uses the gzip column to distinguish standard JS chunks from URL assets. Nonstandard reporters may omit those details.
+
 ## Installation & Setup
 
-The 5.2.0 CLI targets the Vite client and Node session host. Rebuild codegen first, then the CLI. Verify the linked binary with `scripe --version`. Use `scripe dev frontend`, `scripe build frontend` and `scripe new-page 'invoices/$id' --dry-run` from the workspace. Single quotes preserve the parameter name in PowerShell and Bash. After creating a route, run the frontend build before type checking and commit the regenerated tree.
+The 5.3.0 CLI targets the Vite client and Node session host. Rebuild codegen first, then the CLI. Verify the linked binary with `scripe --version`. Use `scripe dev frontend`, `scripe build frontend` and `scripe new-page 'invoices/$id' --dry-run` from the workspace. Single quotes preserve the parameter name in PowerShell and Bash. After creating a route, run the frontend build before type checking and commit the regenerated tree.
 
 **Prerequisites:** Node.js `>= 20.0.0`, `pnpm`
 
