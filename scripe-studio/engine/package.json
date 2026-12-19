@@ -14,7 +14,7 @@
     "@scripe/codegen": "workspace:*",
     "better-sqlite3": "^13.2.0",
     "chalk": "^6.0.1",
-    "chokidar": "^6.0.0",
+    "chokidar": "^6.0.1",
     "cors": "^2.8.5",
     "docx": "^9.6.1",
     "express": "^5.1.0",

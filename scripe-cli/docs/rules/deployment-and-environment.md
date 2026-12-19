@@ -172,3 +172,20 @@ Switching between Single Mode and Multi Mode requires **zero code changes**—on
 ### Switching Providers
 Just change `Database.Provider` in `appsettings.json` — no code changes needed.
 Run `scripe db update -m <Module> -p <Provider>` to apply migrations.
+
+---
+
+## Multi-DB Migration & Configuration Parity (`BE-043` + Dynamic Gates)
+
+All modules with EF Core persistence MUST satisfy both static **`BE-043`** (`scripe arch-check`) and dynamic EF runtime checks (`scripe db` / `scripe check`):
+
+1. **`.Designer.cs` `[DbContext]` & `BuildTargetModel` Invariant (`BE-043`):**
+   - Every `Migrations/<Provider>/*.Designer.cs` file MUST declare `[DbContext(typeof(<Provider><Module>DbContext))]` (e.g., `[DbContext(typeof(PostgreSqlAcademyDbContext))]`, never the base `<Module>DbContext`).
+   - Every `.Designer.cs` `BuildTargetModel(ModelBuilder)` MUST contain a complete, non-empty entity model (`modelBuilder.Entity(...)` mappings), never an empty stub.
+2. **3-Provider Migration Count Parity (`BE-043`):**
+   - `Migrations/SqlServer/`, `Migrations/PostgreSql/`, and `Migrations/Oracle/` MUST exist and maintain identical migration counts (`BE-043` flags missing provider folders whenever at least one provider folder exists; verify `Migrations/` presence separately for modules with new `DbContext`s). Always generate migrations across all 3 providers via `scripe db add-migration <Name> -m <Module>`.
+3. **Provider-Neutral Shared EF Configurations (`BE-043`):**
+   - Shared `IEntityTypeConfiguration<T>` classes under `Persistence/Configurations/` or `Persistence/EntityConfigurations/` MUST NOT hardcode provider-specific column types (e.g. `.HasColumnType("jsonb")`) without an explicit provider guard (`IsNpgsql` / `IsSqlServer` / `IsOracle`), and MUST NOT hardcode schema strings in `.ToTable("TableName", "schema")` (let each provider `DbContext` apply its canonical schema casing).
+4. **Dynamic Model-Drift & 2x Idempotent Seed Gates (`scripe db` / `scripe check`):**
+   - Run `scripe db diff --all-providers` (executes `dotnet ef migrations has-pending-model-changes` across `SqlServer`, `PostgreSql`, and `Oracle`) before PRs.
+   - Run single-pass `scripe db seed --dev -m <Module>` twice consecutively against a disposable non-production database, inspecting database table counts and rows after the first pass and verifying zero duplicates or constraint failures after the second pass (do not use `--verify-idempotent` or `scripe check --verify-seed` for mid-run state inspection, as they execute both passes back-to-back without pausing; dynamic DB checks live outside static `scripe arch-check`).

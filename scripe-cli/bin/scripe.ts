@@ -3,7 +3,7 @@
 /**
  * SCRIPE CLI v5.1.3 — Enterprise Platform Management
  *
- * 176 commands across 11 categories.
+ * 202 commands across 11 categories.
  * Architecture: Each category has its own registrar in src/registrars/.
  *
  * Categories:
@@ -55,7 +55,7 @@ function getManifestCommandCount(): number {
   } catch {
     // fallback to verified count
   }
-  return 176;
+  return 202;
 }
 
 const totalCommands = getManifestCommandCount();

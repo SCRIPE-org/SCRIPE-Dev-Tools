@@ -3,7 +3,14 @@
  * Zero Node I/O: produces rendered files and wiring intents completely in memory.
  */
 
-import type { BlueprintV1, RepoLayout, RenderOutput, RenderedFile, EntitySpec } from "../types.js";
+import {
+  SUPPORTED_ROW_FILTERS,
+  type BlueprintV1,
+  type RepoLayout,
+  type RenderOutput,
+  type RenderedFile,
+  type EntitySpec,
+} from "../types.js";
 import { DEFAULT_LAYOUT } from "../types.js";
 import type { WiringIntent } from "../wiring-intents.js";
 import { createNamingContext, toCamelCase } from "../utils/naming.js";
@@ -56,6 +63,14 @@ function rejectUnknownCapabilityOptions(entitySpec: EntitySpec, entityName: stri
     throw new Error(
       `Entity "${entityName}" requests unsupported security option(s): ${unsupportedSecurityOptions.join(", ")}. ` +
       "The current template schema does not generate these capabilities; generation is refused instead of silently dropping the selection."
+    );
+  }
+
+  const rawRowFilter = entitySpec.security?.rowFilter;
+  if (rawRowFilter !== undefined && !(SUPPORTED_ROW_FILTERS as readonly string[]).includes(rawRowFilter)) {
+    throw new Error(
+      `Entity "${entityName}" requests unsupported security.rowFilter "${String(rawRowFilter)}". ` +
+      `Supported rowFilter values: ${SUPPORTED_ROW_FILTERS.join(", ")}.`
     );
   }
 }

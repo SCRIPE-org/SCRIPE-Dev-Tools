@@ -4,7 +4,14 @@
  */
 
 import { z } from "zod";
-import type { BlueprintV1, Diagnostic, EntitySpec, PropertySpec, RelationSpec } from "./types.js";
+import {
+  SUPPORTED_ROW_FILTERS,
+  type BlueprintV1,
+  type Diagnostic,
+  type EntitySpec,
+  type PropertySpec,
+  type RelationSpec,
+} from "./types.js";
 import { getUnsupportedBlueprintDiagnostics } from "./capabilities.js";
 
 const pascalCaseRegex = /^[A-Z][a-zA-Z0-9]*$/;
@@ -108,7 +115,7 @@ export const SecuritySpecSchema = z.object({
   distributedLock: z.boolean().optional(),
   idempotent: z.boolean().optional(),
   adminOnly: z.boolean().optional(),
-  rowFilter: z.enum(["None", "TenantOnly", "OwnerOnly", "Department", "DepartmentScoped", "TenantAndOwner"]).optional(),
+  rowFilter: z.enum(SUPPORTED_ROW_FILTERS).optional(),
 }).strict().optional();
 
 export const LookupSpecSchema = z.union([

@@ -64,17 +64,26 @@ describe("SCRIPE Skill Discovery Engine (scripe skill find)", () => {
     expect(cqrsCmd?.syntax).toContain("scripe new-cqrs");
   });
 
-  it("should list all 19 SCRIPE skills across 6 domains", () => {
-    expect(SCRIPE_SKILLS_CATALOG.length).toBe(19);
+  it("should list all 27 SCRIPE skills across 7 domains", () => {
+    expect(SCRIPE_SKILLS_CATALOG.length).toBe(27);
     expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-swarm")).toBe(true);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-git-pr")).toBe(true);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-issue-sync")).toBe(true);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-coderabbit-triage")).toBe(true);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-superpowers")).toBe(true);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-uat-evidence")).toBe(true);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-egm-contracts")).toBe(true);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-root-cause")).toBe(true);
+    expect(SCRIPE_SKILLS_CATALOG.some(s => s.id === "scripe-devops-infra")).toBe(true);
     const domains = new Set(SCRIPE_SKILLS_CATALOG.map(s => s.domain));
-    expect(domains.size).toBe(6);
+    expect(domains.size).toBe(7);
     expect(domains.has("Core Orchestration & Discovery")).toBe(true);
     expect(domains.has("Architecture & Tactical DDD")).toBe(true);
     expect(domains.has("Backend & Database Operations")).toBe(true);
     expect(domains.has("Frontend & Mobile Clients")).toBe(true);
     expect(domains.has("Quality, Reliability & Observability")).toBe(true);
     expect(domains.has("Continuous Evolution & Evaluation")).toBe(true);
+    expect(domains.has("Delivery, Governance & Tracker Sync")).toBe(true);
   });
 
   it("should rank scripe-swarm #1 for super multi-agent and swarm setup queries", () => {
@@ -83,8 +92,18 @@ describe("SCRIPE Skill Discovery Engine (scripe skill find)", () => {
     expect(result.recommendedSkills[0].id).toBe("scripe-swarm");
   });
 
-  it("should index all 12 architecture rules from .agents/rules", () => {
-    expect(SCRIPE_RULES_CATALOG.length).toBe(12);
+  it("should rank all 7 new super skills #1 for their target domain queries", () => {
+    expect(findCapabilities("pull request description commit slices branch naming").recommendedSkills[0].id).toBe("scripe-git-pr");
+    expect(findCapabilities("jira linear subtask transition code review twg").recommendedSkills[0].id).toBe("scripe-issue-sync");
+    expect(findCapabilities("coderabbit review threads codeql ci triage").recommendedSkills[0].id).toBe("scripe-coderabbit-triage");
+    expect(findCapabilities("uat evidence pack founder handoff screenshots").recommendedSkills[0].id).toBe("scripe-uat-evidence");
+    expect(findCapabilities("egm bootstrap living contracts drift report").recommendedSkills[0].id).toBe("scripe-egm-contracts");
+    expect(findCapabilities("root cause debugging sibling sweep regression").recommendedSkills[0].id).toBe("scripe-root-cause");
+    expect(findCapabilities("using superpowers anti rationalization skill discipline").recommendedSkills[0].id).toBe("scripe-superpowers");
+  });
+
+  it("should index all 19 architecture rules from .agents/rules", () => {
+    expect(SCRIPE_RULES_CATALOG.length).toBe(19);
     expect(SCRIPE_RULES_CATALOG.some(r => r.id === "cli-tools")).toBe(true);
     expect(SCRIPE_RULES_CATALOG.some(r => r.id === "cli-feedback-and-evolution")).toBe(true);
     expect(SCRIPE_RULES_CATALOG.some(r => r.id === "backend-architecture")).toBe(true);
@@ -97,5 +116,10 @@ describe("SCRIPE Skill Discovery Engine (scripe skill find)", () => {
     expect(SCRIPE_RULES_CATALOG.some(r => r.id === "deployment-and-environment")).toBe(true);
     expect(SCRIPE_RULES_CATALOG.some(r => r.id === "shared-foundations-generation")).toBe(true);
     expect(SCRIPE_RULES_CATALOG.some(r => r.id === "code-documentation")).toBe(true);
+    expect(SCRIPE_RULES_CATALOG.some(r => r.id === "git-branching-and-pr-workflow")).toBe(true);
+    expect(SCRIPE_RULES_CATALOG.some(r => r.id === "issue-tracker-lifecycle-sync")).toBe(true);
+    expect(SCRIPE_RULES_CATALOG.some(r => r.id === "scripe-superpowers-enforcement")).toBe(true);
+    expect(SCRIPE_RULES_CATALOG.some(r => r.id === "naming-conventions")).toBe(true);
+    expect(SCRIPE_RULES_CATALOG.some(r => r.id === "uat-readiness-and-seeding")).toBe(true);
   });
 });

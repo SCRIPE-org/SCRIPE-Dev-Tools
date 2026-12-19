@@ -70,10 +70,10 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     };
   }
 
-  it("ensures .agents/rules directory exists and contains all 17 platform rules", () => {
+  it("ensures .agents/rules directory exists and contains all 19 platform rules", () => {
     expect(existsSync(rulesDir)).toBe(true);
     const ruleFiles = readdirSync(rulesDir).filter((f) => f.endsWith(".md"));
-    expect(ruleFiles.length).toBe(17);
+    expect(ruleFiles.length).toBe(19);
 
     const expectedRules = [
       "api-conventions.md",
@@ -88,7 +88,9 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       "frontend-architecture.md",
       "frontend-patterns.md",
       "git-branching-and-pr-workflow.md",
+      "issue-tracker-lifecycle-sync.md",
       "naming-conventions.md",
+      "scripe-superpowers-enforcement.md",
       "security-and-infrastructure.md",
       "shared-foundations-generation.md",
       "uat-readiness-and-seeding.md",
@@ -98,6 +100,12 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
     for (const rule of expectedRules) {
       expect(ruleFiles).toContain(rule);
     }
+
+    // Keep bundled standalone fallback rules/ in exact parity with .agents/rules/
+    const bundledRulesDir = candidateDirs[1];
+    expect(existsSync(bundledRulesDir)).toBe(true);
+    const bundledFiles = readdirSync(bundledRulesDir).filter((f) => f.endsWith(".md")).sort();
+    expect(bundledFiles).toEqual([...expectedRules].sort());
   });
 
   it("guarantees no rule file contains a UTF-8 BOM", () => {
@@ -153,7 +161,9 @@ describe("Antigravity Rule Frontmatter & Effective Context Activation", () => {
       "cli-feedback-and-evolution.md",
       "cli-tools.md",
       "git-branching-and-pr-workflow.md",
+      "issue-tracker-lifecycle-sync.md",
       "naming-conventions.md",
+      "scripe-superpowers-enforcement.md",
       "uat-readiness-and-seeding.md",
     ];
 
