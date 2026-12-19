@@ -58,9 +58,11 @@ jobs:
         run: |
           pnpm --dir ../scripe-codegen exec vitest run
           if grep -REn "from ['\"]next(/|['\"])" templates/frontend; then exit 1; fi
-          grep -F '@core/routing/dynamic' templates/frontend/feature/FeaturePage.tsx.hbs
+          if grep -REn "use client|@core/routing/dynamic|@/app/" templates/frontend; then exit 1; fi
           for template in templates/frontend/{feature/FeaturePage,module/page}.tsx.hbs; do
             grep -F 'createFileRoute("/_modules/' "$template"
+            grep -F 'from "@/shell/route-head"' "$template"
+            grep -F 'ListView } from "@modules/' "$template"
           done
 
       - name: Compile CLI (TypeScript)
