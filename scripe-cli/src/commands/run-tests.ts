@@ -121,7 +121,8 @@ export async function runTestsCommand(
     const feRes = await executeWithTelemetry({
       title: "SCRIPE Frontend Vitest Suites",
       command: "pnpm",
-      args: ["exec", "vitest", ...vitestArgs],
+      // Let the package generate its ignored route tree before Vitest.
+      args: ["run", "test", ...vitestArgs],
       mode: "generic",
       cwd: config.paths.frontend.root,
     });

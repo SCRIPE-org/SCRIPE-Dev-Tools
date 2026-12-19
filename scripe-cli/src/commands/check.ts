@@ -480,7 +480,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     }
 
     const be = tryRunFile("dotnet", backendTestArgs, { cwd: config.paths.backend.root });
-    const fe = tryRun("pnpm exec vitest run", { cwd: config.paths.frontend.root });
+    const fe = tryRun("pnpm run test run", { cwd: config.paths.frontend.root });
     const docs = tryRun("pnpm exec vitest run", { cwd: config.paths.docs.root });
 
     let testsOk = be.ok && fe.ok && docs.ok;
