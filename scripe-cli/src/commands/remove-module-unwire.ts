@@ -162,13 +162,13 @@ export function unwireFrontendEnv(frontendRoot: string, naming: NamingContext): 
 
       const apiFactoryPath = join(frontendRoot, "src", "core", "services", "api-factory.ts");
       if (existsSync(apiFactoryPath)) {
-            let content = readFileSync(apiFactoryPath, "utf-8");
-            const mapEntry = `${naming.name.toUpperCase()}: process.env.${envVarName}`;
-            if (content.includes(mapEntry)) {
-                  const pattern = new RegExp(`\\n\\s*${naming.name.toUpperCase()}:\\s*process\\.env\\.${envVarName},?\\s*`, "");
-                  content = content.replace(pattern, "\n");
-                  writeFileSync(apiFactoryPath, content, "utf-8");
-            }
+            const content = readFileSync(apiFactoryPath, "utf-8");
+            const moduleKey = naming.name.toUpperCase();
+            const pattern = new RegExp(
+                  `^[ \\t]*${moduleKey}:\\s*process\\.env\\.(?:VITE_|NEXT_PUBLIC_)${moduleKey}_API_URL,?[ \\t]*\\r?\\n`, "gm"
+            );
+            const result = content.replace(pattern, "");
+            if (result !== content) writeFileSync(apiFactoryPath, result, "utf-8");
       }
 }
 

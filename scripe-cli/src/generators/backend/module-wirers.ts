@@ -407,12 +407,17 @@ export function wireFrontendEnv(frontendRoot: string, naming: NamingContext, por
   const apiFactoryPath = join(frontendRoot, "src", "core", "services", "api-factory.ts");
   if (existsSync(apiFactoryPath)) {
     let c = readFileSync(apiFactoryPath, "utf-8");
-    const mapEntry = `${naming.name.toUpperCase()}: process.env.${envVarName}`;
+    const mapEntry = `${naming.name.toUpperCase()}: process.env.${viteName}`;
+    const legacyEntry = `${naming.name.toUpperCase()}: process.env.${envVarName}`;
+    if (c.includes(legacyEntry)) {
+      c = c.replace(legacyEntry, mapEntry);
+      writeFileSync(apiFactoryPath, c, "utf-8");
+    }
     if (!c.includes(mapEntry)) {
       const marker = "// ── Add new modules below this line ──";
       const markerIdx = c.indexOf(marker);
       if (markerIdx !== -1) {
-        c = c.slice(0, markerIdx + marker.length) + `\n      ${mapEntry},` + c.slice(markerIdx + marker.length);
+        c = c.slice(0, markerIdx + marker.length) + `\n  ${mapEntry},` + c.slice(markerIdx + marker.length);
         writeFileSync(apiFactoryPath, c, "utf-8");
       }
     }
