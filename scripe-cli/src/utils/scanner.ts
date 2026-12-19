@@ -1,4 +1,4 @@
-import { publicRoute } from "./frontend-routes.js";
+import { publicRoute, routeFiles } from "./frontend-routes.js";
 /**
  * Shared CLI Scanner Utility
  * Directory/file scanning helpers for module discovery and resource listing.
@@ -110,9 +110,7 @@ function scanEntities(modulePath: string): string[] {
  */
 export function scanRoutes(routesDir: string): string[] {
       const routes = new Set<string>();
-      if (!existsSync(routesDir)) return [];
-      for (const file of readdirSync(routesDir, { recursive: true, encoding: "utf8" })) {
-            if (!/\.tsx?$/.test(file)) continue;
+      for (const file of routeFiles(routesDir)) {
             const path = publicRoute(file);
             if (path) routes.add(path);
       }

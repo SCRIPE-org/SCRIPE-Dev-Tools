@@ -23,6 +23,7 @@ import {
   unwireEntityTypeCatalogEntry, unwireEntityExistenceCheckerEntry, unwireEntityTypeRegistryDI,
   unwireApplicationMappingRule,
 } from "./remove-feature-helpers.js";
+import { moduleRoutePaths } from "../utils/frontend-routes.js";
 import { resolveFrontendModulePath } from "../utils/scanner.js";
 
 interface RemoveFeatureOptions {
@@ -180,7 +181,7 @@ export async function removeFeatureCommand(
                   join(frontendModuleDir, "src", "presentation", "viewmodels", `use${entity.name}Queries.ts`),
                   join(frontendModuleDir, "src", "presentation", "viewmodels", `use${entity.name}ViewModel.ts`),
                   join(frontendModuleDir, "src", "presentation", "views", `${entity.name}ListView.tsx`),
-                  join(config.paths.frontend.root, "src", "routes", "_modules", module.kebabName, entity.kebabNamePlural, "index.tsx"),
+                  ...moduleRoutePaths(config.paths.frontend.root, module.kebabName, entity.kebabNamePlural),
                   // Submodule presentation
                   join(frontendModuleDir, entity.kebabName, "src", "presentation", "schemas", `${entity.name}Schema.ts`),
                   join(frontendModuleDir, entity.kebabName, "src", "presentation", "stores", `use${entity.name}Store.ts`),

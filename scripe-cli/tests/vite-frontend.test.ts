@@ -85,13 +85,43 @@ describe("operations frontend", () => {
     expect(existsSync(join(root, "src/routes/_modules/reports_"))).toBe(false);
   });
 
-  it("plans removal of leaf and directory routes under pathless groups only", () => {
+  it("plans only the selected module or feature across flat, nested and pathless route files", () => {
     fixture();
-    const base = "src/routes/_modules/";
-    const routes = ["crm", "_workspace-crm/crm.tsx", "_workspace-crm/crm.lazy.tsx", "_workspace-crm/_nested/crm"];
-    for (const path of routes) put(base + path + (path.endsWith(".tsx") ? "" : "/index.tsx"));
-    for (const other of ["crm-tools.tsx", "billing/crm.tsx", "_workspace-crm.tsx", "_workspace-crm/orders.tsx"]) put(base + other);
-    expect(moduleRoutePaths(root, "crm").sort()).toEqual(routes.map(path => join(root, base, path)).sort());
+    const base = "src/routes/";
+    const invoices = [
+      "_modules/crm.invoices.tsx",
+      "_modules.crm.invoices.$id.lazy.tsx",
+      "_modules._workspace-crm.crm._protected.invoices.index.tsx",
+      "_modules/_workspace-crm/crm/invoices/route.tsx",
+      "_modules/crm/invoices/index.tsx",
+      "_modules.crm/invoices/$id.tsx",
+      "_modules/crm_.invoices.tsx",
+    ];
+    const routes = [
+      ...invoices, "_modules.crm.tsx", "_modules/crm/index.tsx", "_modules/_workspace-crm/crm.tsx",
+      "_modules/_workspace-crm/crm.lazy.tsx", "_modules/_workspace-crm/_nested/crm/index.tsx",
+      "_modules/crm.invoice-summary.ts", "_modules.crm.invoices-old.tsx", "_modules/(admin)/crm.contacts.tsx",
+    ];
+    const untouched = [
+      "_modules/crm-tools.tsx", "_modules/billing/crm.tsx", "_modules/_workspace-crm.tsx",
+      "_modules/_workspace-crm/orders.tsx", "_modules.billing.crm.tsx", "_auth.crm.tsx",
+      "crm.tsx", "_modules/crm/notes.md", "_modules/crm/-scratch.tsx", "_modules/crm/-draft/view.tsx",
+      "_modules/crm/types.d.ts", "_modules/-crm.invoices.tsx", "_modules.crm.json",
+    ];
+    for (const path of [...routes, ...untouched]) put(base + path);
+    const expected = (files: string[]) => files.map(path => join(root, base, path)).sort();
+    expect(moduleRoutePaths(root, "crm").sort()).toEqual(expected(routes));
+    expect(moduleRoutePaths(root, "crm", "invoices").sort()).toEqual(expected(invoices));
+    expect(moduleRoutePaths(root, "missing")).toEqual([]);
+  });
+
+  it("finds fully flat routes when there is no _modules directory", async () => {
+    fixture();
+    const file = "src/routes/_modules._workspace-crm.crm.invoices.tsx";
+    put(file);
+    expect(moduleRoutePaths(root, "crm")).toEqual([join(root, file)]);
+    expect(scanRoutes(join(root, "src/routes"))).toEqual(["/crm/invoices"]);
+    await expect(newPageCommand("crm/invoices", {}, root)).rejects.toThrow(/already exists/);
   });
 
   it("uses the Vite script port for both development launchers and respects overrides", () => {
