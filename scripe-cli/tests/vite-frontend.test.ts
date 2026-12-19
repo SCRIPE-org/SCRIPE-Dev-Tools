@@ -180,6 +180,25 @@ describe("operations frontend", () => {
     expect(() => moduleRoutePaths(root, "crm")).toThrow(/Shared view .* still imports crm/);
   });
 
+  it("blocks removal when an unowned page needs a removed module through a candidate", () => {
+    fixture();
+    put("src/routes/_modules.crm.tsx", 'import Page from "@/shell/modules/crm/CrmPage";');
+    put("src/shell/modules/crm/UnrelatedPage.tsx", 'import Page from "./CrmPage";');
+    put("src/shell/modules/crm/CrmPage.tsx", 'import { View } from "@modules/crm/core/src/View";');
+    expect(() => moduleRoutePaths(root, "crm")).toThrow(/Shared view .*CrmPage still imports crm/);
+  });
+
+  it("preserves indirect and cyclic dependencies of surviving candidates and their tests", () => {
+    fixture();
+    const route = "src/routes/_modules.crm.tsx";
+    put(route, 'import Loading from "@/shell/modules/crm/Loading";');
+    put("src/shell/modules/crm/UnrelatedPage.tsx", 'import Layout from "./Layout";');
+    put("src/shell/modules/crm/Layout.tsx", 'import Loading from "./Loading";');
+    put("src/shell/modules/crm/Loading.tsx", 'import Layout from "./Layout";');
+    put("src/shell/modules/crm/__tests__/Loading.spec.ts", 'import Loading from "../Loading";');
+    expect(moduleRoutePaths(root, "crm")).toEqual([join(root, route)]);
+  });
+
   it("uses the Vite script port for both development launchers and respects overrides", () => {
     fixture();
     put("package.json", JSON.stringify({ scripts: { dev: "vite --port 3100" } }));

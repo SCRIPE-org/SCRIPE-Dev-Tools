@@ -100,24 +100,38 @@ function retainedViews(src: string, target: string, module: string, removed: str
     collect(path, removedRoutes.has(path) ? owned : kept);
   }
   const imports = new Map([...candidates].map(([key, path]) => [key, viewReferences(src, path)]));
-  // A surviving shell file or route can share a boundary or depend on a
-  // retained view indirectly. Keep the entire referenced chain intact.
-  for (const key of kept) {
-    for (const ref of imports.get(key) ?? []) kept.add(ref);
-  }
-  const selected = new Set<string>();
   const modulePrefix = join(src, "modules", module);
+  const moduleUsers = new Set<string>();
+  const tests = new Set<string>();
   for (const [key, refs] of imports) {
-    const referencesModule = refs.some(ref => ref === modulePrefix || ref.startsWith(modulePrefix + sep));
-    if (referencesModule && kept.has(key)) {
-      throw new Error(`Shared view ${key} still imports ${module}. Move the dependency before removal.`);
+    if (refs.some(ref => ref === modulePrefix || ref.startsWith(modulePrefix + sep))) {
+      moduleUsers.add(key);
+    } else if (!owned.has(key)) {
+      // Unowned pages survive even when no native route imports them.
+      if (/\.(?:test|spec)$/.test(key)) tests.add(key);
+      else kept.add(key);
     }
-    if (!kept.has(key) && (owned.has(key) || referencesModule)) selected.add(key);
   }
-  for (const [key, refs] of imports) {
-    if (!kept.has(key) && /\.(?:test|spec)$/.test(key) && refs.some(ref => selected.has(ref))) selected.add(key);
-  }
-  return [...selected].map(key => candidates.get(key)!);
+
+  // Include all surviving dependencies, even across cycles. A test only
+  // follows a removed view while the view itself is still being removed.
+  let previousSize: number;
+  do {
+    previousSize = kept.size;
+    for (const key of kept) {
+      if (moduleUsers.has(key)) {
+        throw new Error(`Shared view ${key} still imports ${module}. Move the dependency before removal.`);
+      }
+      for (const ref of imports.get(key) ?? []) kept.add(ref);
+    }
+    for (const key of tests) {
+      const followsRemoval = imports.get(key)!.some(ref =>
+        candidates.has(ref) && !kept.has(ref) && (owned.has(ref) || moduleUsers.has(ref))
+      );
+      if (!followsRemoval) kept.add(key);
+    }
+  } while (kept.size !== previousSize);
+  return [...candidates].filter(([key]) => !kept.has(key)).map(([, path]) => path);
 }
 
 /**
