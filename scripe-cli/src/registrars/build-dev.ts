@@ -125,16 +125,12 @@ export function registerBuildDevCommands(program: Command): void {
     });
 
   build.command("frontend").description("Vite client and Node host build")
-    .action(async () => {
-      const { executeWithTelemetry } = await import("../ui/index.js");
-      const res = await executeWithTelemetry({
-        title: "SCRIPE Frontend Production Build (Vite + Node)",
-        command: "pnpm",
-        args: ["run", "build"],
-        mode: "pnpm-build",
-        cwd: loadConfig().paths.frontend.root,
-      });
-      if (!res.ok) process.exit(res.exitCode);
+    .option("--from-log <path>", "Read a saved Vite build log without starting a build")
+    .option("--json", "Emit structured build diagnostics for CI")
+    .option("--strict", "Return exit code 2 for a successful build with warnings")
+    .action(async (opts, command) => {
+      const { frontendBuild } = await import("../commands/frontend-build.js");
+      process.exitCode = await frontendBuild(mergeCommandOptions(opts, command));
     });
 
   build.command("docs").description("Next.js documentation portal build")

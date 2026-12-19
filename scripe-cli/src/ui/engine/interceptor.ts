@@ -7,6 +7,7 @@
  */
 
 import { spawn, type ChildProcess } from "child_process";
+import { analyzeViteBuild, asWarning, type BuildReport } from "./vite-diagnostics.js";
 import readline from "readline";
 import { getActiveTheme } from "../index.js";
 import { createStepTree, type StepTree } from "./step-manager.js";
@@ -438,6 +439,7 @@ export interface TelemetryExecutionOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   shell?: boolean;
+  captureOnly?: boolean;
   silentRaw?: boolean;
   totalEstimatedSteps?: number;
   showErrors?: boolean;
@@ -456,6 +458,7 @@ export interface TelemetryExecutionResult {
   stderr: string;
   events: TelemetryEvent[];
   errors: DiagnosticOptions[];
+  buildReport?: BuildReport;
   warnings: WarningOptions[];
 }
 
@@ -547,9 +550,10 @@ export async function executeWithTelemetry(
   const start = Date.now();
 
   const flags = resolveDiagnosticFlags(options);
-  const isShowErrors = flags.showErrors;
-  const isShowWarnings = flags.showWarnings;
-  const isShowSummary = flags.showSummary;
+  const display = !options.captureOnly;
+  const isShowErrors = display && flags.showErrors;
+  const isShowWarnings = display && flags.showWarnings;
+  const isShowSummary = display && flags.showSummary;
   const isVerbose =
     options.verbose === true ||
     process.argv.includes("--verbose") ||
@@ -563,7 +567,8 @@ export async function executeWithTelemetry(
   let stderrAccum = "";
 
   const termWidth = Math.min(getTerminalWidth(80, 60, 100), 100);
-  const isTTY = Boolean(process.stdout.isTTY);
+  const isTTY = display && Boolean(process.stdout.isTTY);
+  const buildLines = mode === "pnpm-build" ? [] as string[] : undefined;
 
   let currentProjectCount = 0;
   let completedItems = 0;
@@ -579,7 +584,7 @@ export async function executeWithTelemetry(
   const HEARTBEAT_PULSES = ["●", "◉", "○", "◉"];
 
   const renderActiveTick = () => {
-    if (isFinished) return;
+    if (isFinished || !display) return;
     tickCount++;
 
     const elapsedMs = Date.now() - start;
@@ -682,6 +687,7 @@ export async function executeWithTelemetry(
     if (child.stdout) {
       const rlOut = readline.createInterface({ input: child.stdout });
       rlOut.on("line", (raw) => {
+        buildLines?.push(raw);
         stdoutAccum += raw + "\n";
         const event = filterTelemetryLine(raw, mode);
 
@@ -808,6 +814,7 @@ export async function executeWithTelemetry(
     if (child.stderr) {
       const rlErr = readline.createInterface({ input: child.stderr });
       rlErr.on("line", (raw) => {
+        buildLines?.push(raw);
         stderrAccum += raw + "\n";
         const line = stripAnsi(raw).trim();
         if (!line) return;
@@ -845,9 +852,18 @@ export async function executeWithTelemetry(
         process.stdout.write("\r" + " ".repeat(clearLen) + "\r");
       }
 
+      const buildReport = buildLines ? analyzeViteBuild(buildLines) : undefined;
+      for (const finding of buildReport?.warnings ?? []) {
+        if (warnings.some(w => w.warning === finding.message)) continue;
+        const event: TelemetryEvent = { type: "warning", code: finding.code, message: finding.message };
+        events.push(event);
+        options.onEvent?.(event);
+        warnings.push(asWarning(finding, isVerbose));
+      }
+
       // Render the final step tree
-      console.log();
-      console.log(stepTree.render());
+      if (display) console.log();
+      if (display) console.log(stepTree.render());
 
       // If execution failed but no specific compiler/build errors were parsed, extract actionable error from outputs
       if (!ok && errors.length === 0) {
@@ -902,24 +918,26 @@ export async function executeWithTelemetry(
             ? ["Detailed diagnostic callstacks were surfaced above. Run with --no-errors to suppress."]
             : undefined,
         });
-      } else {
+      } else if (display && !flags.quiet) {
         // Minimal framed summary card fallback if --no-summary is explicitly set
         const summaryRows = [
           `Command:  ${theme.colors.highlight(`${options.command} ${options.args.slice(0, 3).join(" ")}...`)}`,
           `Duration: ${theme.colors.highlight(`${(durationMs / 1000).toFixed(2)}s`)}`,
-          `Status:   ${ok ? theme.colors.success("100% HEALTHY • SUCCESS") : theme.colors.error("EXECUTION FAILED")}`,
+          `Status:   ${!ok ? theme.colors.error("EXECUTION FAILED") : warnings.length ? theme.colors.warning("COMPLETED WITH WARNINGS") : theme.colors.success("SUCCESS")}`,
         ];
 
+        if (warnings.length) summaryRows.push(`Warnings: ${warnings.length}`);
         if (errors.length > 0) {
           summaryRows.push(`Errors:   ${theme.colors.error(String(errors.length))}`);
         }
 
         console.log(buildFramedCardString(`${options.title} Summary`, summaryRows, theme));
-        console.log();
+        if (display) console.log();
       }
 
       finish({
         ok,
+        buildReport,
         exitCode: exitCode ?? 1,
         durationMs,
         stdout: stdoutAccum,
@@ -939,9 +957,9 @@ export async function executeWithTelemetry(
         const clearLen = Math.min(termWidth - 1, Math.max(lastVisibleLen, 10));
         process.stdout.write("\r" + " ".repeat(clearLen) + "\r");
       }
-      console.log();
+      if (display) console.log();
       stepTree.addStep(`Failed to launch process '${options.command}': ${err.message}`, "error");
-      console.log(stepTree.render());
+      if (display) console.log(stepTree.render());
 
       const isPnpmOnWindows = isWindows && options.command.toLowerCase() === "pnpm";
       errors.push({

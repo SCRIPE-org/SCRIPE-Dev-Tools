@@ -45,7 +45,7 @@ vi.mock("../src/config/scripe-config.js", () => ({
 }));
 
 vi.mock("../src/utils/runner.js", () => ({
-  tryRun: () => ({ ok: true, output: "" }),
+  tryRun: (cmd: string) => ({ ok: true, output: cmd.includes("pnpm run build 2>&1") ? "[PLUGIN_TIMINGS] Callback time 81%" : "" }),
   tryRunFile: () => ({ ok: true, output: "" }),
 }));
 
@@ -94,9 +94,11 @@ describe("checkCommand Step 5c FrontendArchCheck error handling", () => {
     expect(jsonLine).toBeDefined();
     const parsed = JSON.parse(jsonLine!) as {
       passed: boolean;
+      frontendBuild: { warnings: { code: string }[] };
       results: Array<{ name: string; ok: boolean; error?: string }>;
     };
     expect(parsed.passed).toBe(false);
+    expect(parsed.frontendBuild.warnings[0].code).toBe("PLUGIN_TIMINGS");
     const feStage = parsed.results.find((r) => r.name === "FrontendArchCheck");
     expect(feStage).toBeDefined();
     expect(feStage?.ok).toBe(false);
