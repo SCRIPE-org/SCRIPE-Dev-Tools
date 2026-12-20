@@ -15,6 +15,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI_ROOT = resolve(__dirname, "..");
 const SCRIPT = resolve(CLI_ROOT, "src/generators/docs-sync.ts");
 const COMMAND_FILE = resolve(CLI_ROOT, "src/commands/docs-sync.ts");
+const STUDIO_DOCS_CONTROLLER = resolve(CLI_ROOT, "../scripe-studio/engine/src/controllers/docs.controller.ts");
 const HAS_DOCS_PORTAL = existsSync(
   resolve(CLI_ROOT, "../../SCRIPE-Docs-Portal/src/data/content/registry.ts")
 );
@@ -46,10 +47,15 @@ describe("scripe docs validate/ci read-only contract (standalone)", () => {
     expect(genSource).toContain("(OPT_VALIDATE && !OPT_SYNC)");
     expect(genSource).toContain("OPT_CI");
     expect(genSource).toContain("OPT_FAIL_ON_DRIFT    = OPT_CI && !hasFlag('--no-fail-on-drift')");
+    expect(genSource).toContain("if (!IS_READ_ONLY && !OPT_OUT)");
     const cmdSource = readFileSync(COMMAND_FILE, "utf-8");
     expect(cmdSource).toContain("'--sync'");
     expect(cmdSource).toContain("'--no-fail-on-drift'");
     expect(cmdSource).toContain("'--out <dir>'");
+    if (existsSync(STUDIO_DOCS_CONTROLLER)) {
+      const studioSource = readFileSync(STUDIO_DOCS_CONTROLLER, "utf-8");
+      expect(studioSource).toContain('if (b.failOnDrift === false) a.push("--no-fail-on-drift")');
+    }
   });
 });
 
@@ -95,7 +101,11 @@ describe.skipIf(!HAS_DOCS_PORTAL)("scripe docs validate/ci read-only safety", ()
     const run = spawnSync(
       process.execPath,
       [resolveTsxCli(), SCRIPT, "--validate", "--sync", "--no-readme", "--category", "architecture/overview", "--json", "--out", outDir],
-      { cwd: resolve(CLI_ROOT, "../.."), encoding: "utf-8" }
+      {
+        cwd: resolve(CLI_ROOT, "../.."),
+        env: { ...process.env, STUDIO_ENGINE_PORT: "0" },
+        encoding: "utf-8",
+      }
     );
 
     expect(run.status).toBe(0);
@@ -103,5 +113,28 @@ describe.skipIf(!HAS_DOCS_PORTAL)("scripe docs validate/ci read-only safety", ()
     const parsed = JSON.parse(run.stdout) as { created: Array<{ path: string }> };
     expect(parsed.created.length).toBeGreaterThan(0);
     expect(parsed.created.every((c) => existsSync(c.path))).toBe(true);
+  });
+
+  it("ignores out-of-scope commercial files on --ci --scope tech --fail-on-orphans and detects category README drift read-only", () => {
+    const outDir = makeTempOut();
+    const commFile = join(outDir, "en", "commercial-docs", "01-overview", "01-pitch.md");
+    const techOrphan = join(outDir, "en", "technical-docs", "01-architecture", "99-orphan.md");
+    mkdirSync(dirname(commFile), { recursive: true });
+    mkdirSync(dirname(techOrphan), { recursive: true });
+    writeFileSync(commFile, "# Commercial page\n", "utf-8");
+    writeFileSync(techOrphan, "# Orphaned tech page\n", "utf-8");
+
+    const run = spawnSync(
+      process.execPath,
+      [resolveTsxCli(), SCRIPT, "--ci", "--scope", "tech", "--no-fail-on-drift", "--fail-on-orphans", "--json", "--out", outDir],
+      { cwd: resolve(CLI_ROOT, "../.."), env: { ...process.env, STUDIO_ENGINE_PORT: "0" }, encoding: "utf-8" }
+    );
+
+    expect(run.status).toBe(1);
+    const parsed = JSON.parse(run.stdout) as { orphaned: string[]; created: Array<{ path: string }> };
+    expect(parsed.orphaned.some((f) => f.replace(/\\/g, "/").endsWith("commercial-docs/01-overview/01-pitch.md"))).toBe(false);
+    expect(parsed.orphaned.some((f) => f.replace(/\\/g, "/").endsWith("technical-docs/01-architecture/99-orphan.md"))).toBe(true);
+    expect(parsed.created.some((c) => c.path.replace(/\\/g, "/").endsWith("/README.md"))).toBe(true);
+    expect(existsSync(join(outDir, "en", "README.md"))).toBe(false);
   });
 });

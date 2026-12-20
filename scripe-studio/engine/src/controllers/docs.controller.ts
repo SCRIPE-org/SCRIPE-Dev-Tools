@@ -410,7 +410,9 @@ export class DocsController implements IController {
     });
     docAction("docs-ci", (b) => {
       const a = ["docs", "ci", "--json"];
-      if (b.failOnDrift) a.push("--fail-on-drift"); if (b.failOnOrphans) a.push("--fail-on-orphans");
+      if (b.failOnDrift === false) a.push("--no-fail-on-drift");
+      else if (b.failOnDrift) a.push("--fail-on-drift");
+      if (b.failOnOrphans) a.push("--fail-on-orphans");
       if (b.failOnCoverage) a.push("--fail-on-coverage");
       if (b.failOnHealth) a.push("--fail-on-health", String(b.failOnHealth));
       if (b.scope) a.push("--scope", sanitizeArg(b.scope, "scope"));

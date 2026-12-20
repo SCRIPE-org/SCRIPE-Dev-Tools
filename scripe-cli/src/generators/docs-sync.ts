@@ -178,7 +178,7 @@ async function main() {
         const entry = { path: outPath, words, sections: page.sections.length, health: health.score };
         if (!fs.existsSync(outPath)) {
           result.created.push(entry);
-        } else if (fs.readFileSync(outPath, 'utf-8') !== md) {
+        } else if (fs.readFileSync(outPath, 'utf-8').replace(/\r\n/g, '\n') !== md.replace(/\r\n/g, '\n')) {
           result.changed.push(entry);
         } else {
           result.unchanged.push(outPath);
@@ -195,17 +195,42 @@ async function main() {
     }
 
     for (const f of existingFiles) {
+      if (OPT_SCOPE !== 'both') {
+        const relOut = path.relative(rootOut, f).replace(/\\/g, '/');
+        const isCommFile = relOut.startsWith('commercial-docs/') || relOut.includes('commercial');
+        if (OPT_SCOPE === 'tech' && isCommFile) continue;
+        if (OPT_SCOPE === 'comm' && !isCommFile) continue;
+      }
       if (!generatedFiles.has(f)) result.orphaned.push(f);
     }
 
-    if (!OPT_NO_README && !IS_READ_ONLY) {
-      writeIfChanged(path.join(rootOut, 'README.md'), generateRootReadme(t), true);
+    if (!OPT_NO_README) {
+      const checkOrWriteReadme = (readmePath: string, content: string) => {
+        if (IS_READ_ONLY) {
+          const entry = { path: readmePath, words: countWords(content), sections: 0, health: 0 };
+          if (!fs.existsSync(readmePath)) {
+            result.created.push(entry);
+          } else if (fs.readFileSync(readmePath, 'utf-8').replace(/\r\n/g, '\n') !== content.replace(/\r\n/g, '\n')) {
+            result.changed.push(entry);
+          } else {
+            result.unchanged.push(readmePath);
+          }
+        } else {
+          writeIfChanged(readmePath, content, true);
+        }
+      };
+      if (!IS_READ_ONLY || (!OPT_CATEGORY && OPT_SCOPE === 'both')) {
+        checkOrWriteReadme(path.join(rootOut, 'README.md'), generateRootReadme(t));
+      }
       for (const cat of navigationData) {
         const isComm = cat.id.startsWith('commercial-');
+        if (OPT_SCOPE === 'tech' && isComm) continue;
+        if (OPT_SCOPE === 'comm' && !isComm) continue;
+        if (OPT_CATEGORY && !cat.id.startsWith(OPT_CATEGORY) && !OPT_CATEGORY.startsWith(cat.id)) continue;
         const prefix = isComm ? 'commercial-docs' : 'technical-docs';
         const catId = cat.id.replace(/^commercial-/,'');
         const catDir = path.join(rootOut, `${prefix}/${cat.order.toString().padStart(2,'0')}-${catId}`);
-        writeIfChanged(path.join(catDir, 'README.md'), generateCategoryReadme(cat, t, allPages, slugMap), true);
+        checkOrWriteReadme(path.join(catDir, 'README.md'), generateCategoryReadme(cat, t, allPages, slugMap));
       }
     }
   }
@@ -244,7 +269,7 @@ async function main() {
     console.log(`Done!\n`);
   }
 
-  if (!IS_READ_ONLY) {
+  if (!IS_READ_ONLY && !OPT_OUT) {
     try {
       const pages = result.healthScores.map((h: any) => {
         const pageObj = repo.getPage(h.slug);
