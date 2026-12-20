@@ -117,45 +117,65 @@ export function scanRoutes(routesDir: string): string[] {
       return [...routes].sort();
 }
 
-/**
- * Scan permissions from frontend permissions.ts and backend *PermissionProvider.cs / *Permissions.cs
- */
-export function scanPermissions(coreDir: string, backendModulesDir?: string): string[] {
-      const discovered = new Set<string>();
-      const permFile = join(coreDir, "common", "types", "permissions.ts");
-      if (existsSync(permFile)) {
-            const content = readFileSync(permFile, "utf-8");
-            const matches = content.match(/"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+"/g);
-            if (matches) {
-                  for (const m of matches) discovered.add(m.replace(/"/g, ""));
+// Tokenize literals before comments so URLs and comment markers inside strings stay inert.
+function permissionTokens(file: string): string[] {
+      const source = readFileSync(file, "utf-8");
+      const tokens = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|\w+|[^\s]/g;
+      return (source.match(tokens) ?? []).filter((token) => !token.startsWith("/"));
+}
+
+function collectPermissionDeclarations(file: string, found: Set<string>): void {
+      const tokens = permissionTokens(file);
+      const literal = (i: number) => /^["']([\w-]+(?:\.[\w-]+)*)["']$/.exec(tokens[i] ?? "")?.[1];
+      const add = (i: number) => {
+            const value = literal(i);
+            if (value?.includes(".") && !/^(Microsoft|System)\./.test(value)) found.add(value);
+      };
+      for (let i = 0; i < tokens.length; i++) {
+            if (file.endsWith(".cs")) {
+                  if (tokens[i] === "const" && tokens[i + 1] === "string" && tokens[i + 3] === "=") add(i + 4);
+                  if (tokens[i] === "PermissionDefinition" && tokens[i + 1] === "(" && tokens[i + 3] === ",") {
+                        const resource = literal(i + 2);
+                        const action = literal(i + 4);
+                        if (resource && action) found.add(resource + "." + action);
+                  }
+                  continue;
+            }
+
+            if (tokens[i] !== "const" || tokens[i + 2] !== "=") continue;
+            const name = tokens[i + 1] ?? "";
+            const start = tokens[i + 3];
+            if (start !== "[" && start !== "{") continue;
+            // Central permission files may also export plain arrays of literal codes.
+            const exportedArray = start === "[" && tokens[i - 1] === "export";
+            if (!exportedArray && !/PERMISSIONS?$/i.test(name)) continue;
+            const end = start === "[" ? "]" : "}";
+            for (i += 4; i < tokens.length && tokens[i] !== end; i++) {
+                  const prev = tokens[i - 1];
+                  if (start === "[" ? prev === "[" || prev === "," : prev === ":") add(i);
             }
       }
+}
 
-      if (backendModulesDir && existsSync(backendModulesDir)) {
-            const walkBackend = (dir: string) => {
-                  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-                        const fullPath = join(dir, entry.name);
-                        if (entry.isDirectory()) {
-                              if (entry.name !== "bin" && entry.name !== "obj" && entry.name !== "Migrations") {
-                                    walkBackend(fullPath);
-                              }
-                        } else if (entry.name.endsWith("PermissionProvider.cs") || entry.name.endsWith("Permissions.cs")) {
-                              const content = readFileSync(fullPath, "utf-8");
-                              const matches = content.match(/"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+"/g);
-                              if (matches) {
-                                    for (const m of matches) {
-                                          const token = m.replace(/"/g, "");
-                                          if (!token.startsWith("Microsoft.") && !token.startsWith("System.") && !token.includes("/")) {
-                                                discovered.add(token);
-                                          }
-                                    }
-                              }
-                        }
+/** Discover static permission declarations without executing project sources. */
+export function scanPermissions(coreDir: string, backendModulesDir?: string): string[] {
+      const discovered = new Set<string>();
+      const central = join(coreDir, "common", "types", "permissions.ts");
+      if (existsSync(central)) collectPermissionDeclarations(central, discovered);
+
+      function visit(dir: string, files: RegExp): void {
+            if (!existsSync(dir)) return;
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                  const path = join(dir, entry.name);
+                  if (entry.isDirectory() && !["bin", "obj", "Migrations", "node_modules", "dist"].includes(entry.name)) {
+                        visit(path, files);
+                  } else if (entry.isFile() && files.test(entry.name)) {
+                        collectPermissionDeclarations(path, discovered);
                   }
-            };
-            walkBackend(backendModulesDir);
+            }
       }
-
+      visit(join(coreDir, "..", "modules"), /^permission-constants\.ts$/);
+      if (backendModulesDir) visit(backendModulesDir, /(?:PermissionProvider(?:\.\w+)*|Permissions)\.cs$/);
       return Array.from(discovered).sort((a, b) => a.localeCompare(b));
 }
 

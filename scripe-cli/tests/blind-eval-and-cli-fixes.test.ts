@@ -94,7 +94,20 @@ describe("Blind Evaluation CLI Fixes & 11-Dimension Scoring", () => {
 
       writeFileSync(
         join(coreDir, "common", "types", "permissions.ts"),
-        `export const P = ["customer-accounts.view", "customer-accounts.view", "roles.manage"];`,
+        `// Generated from "account-policy.json"
+         /* export const OLD_PERMISSIONS = { OLD: "legacy.view" }; */
+         export const HELP = "guide.md";
+         export const P = ["customer-accounts.view", "customer-accounts.view", "roles.manage"];`,
+        "utf-8"
+      );
+      const identity = join(coreDir, "..", "modules", "admin", "identity");
+      mkdirSync(identity, { recursive: true });
+      writeFileSync(
+        join(identity, "permission-constants.ts"),
+        `export const IDENTITY_PERMISSIONS = {
+          CUSTOMER_ACCOUNTS_CREATE: "customer-accounts.create",
+          // RETIRED: "users.view",
+        } as const;`,
         "utf-8"
       );
       writeFileSync(
@@ -105,12 +118,20 @@ describe("Blind Evaluation CLI Fixes & 11-Dimension Scoring", () => {
           "Permissions",
           "VenuePermissionProvider.cs"
         ),
-        `public class VenuePermissionProvider { public const string CheckIn = "venue.equipment.checkin"; }`,
+        `public class VenuePermissionProvider { public const string CheckIn = "venue.equipment.checkin";
+          /* public const string Old = "venue.old"; */
+          var permission = new PermissionDefinition("customer-accounts", "export", "unrelated.note"); }`,
         "utf-8"
       );
 
       const perms = scanPermissions(coreDir, backendModulesDir);
-      expect(perms).toEqual(["customer-accounts.view", "roles.manage", "venue.equipment.checkin"]);
+      expect(perms).toEqual([
+        "customer-accounts.create",
+        "customer-accounts.export",
+        "customer-accounts.view",
+        "roles.manage",
+        "venue.equipment.checkin",
+      ]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
