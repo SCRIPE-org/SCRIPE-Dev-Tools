@@ -2,7 +2,7 @@
  * SCRIPE Architecture Compliance -- Permanent Security & Privacy Gates
  *
  * Implements Section 8 regression-prevention rules across Backend (BE-007..BE-008, BE-040..BE-051)
- * and Frontend (FE-035..FE-036, FE-038..FE-050) so remediated vulnerability and modernization classes cannot regress.
+ * and Frontend (FE-035..FE-036, FE-038..FE-051) so remediated vulnerability and modernization classes cannot regress.
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
@@ -1384,7 +1384,7 @@ const SECRET_PUBLIC_ENV_RE =
   /\b(?:NEXT_PUBLIC_|VITE_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|DATABASE_URL|WEBHOOK_SECRET|HMAC|CLIENT_SECRET|API_SECRET|JWT_SECRET|SMTP_PASS|AUTH_TOKEN)\b/;
 
 /**
- * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, postMessage, boundary, and modernization gates (`FE-035`..`FE-050`).
+ * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, postMessage, boundary, and modernization gates (`FE-035`..`FE-051`).
  */
 export function scanFrontendSecurityGates(
   frontendRoot: string,
@@ -1578,7 +1578,7 @@ export function scanFrontendSecurityGates(
   }
   if (
     !ruleSet ||
-    ["FE-042", "FE-043", "FE-044", "FE-045", "FE-046", "FE-047", "FE-048", "FE-049", "FE-050"].some(
+    ["FE-042", "FE-043", "FE-044", "FE-045", "FE-046", "FE-047", "FE-048", "FE-049", "FE-050", "FE-051"].some(
       (r) => ruleSet.has(r)
     )
   ) {
@@ -5620,9 +5620,305 @@ function scanRecordActionPresentationModes(
   return violations;
 }
 
+const FE051_VALID_AVAILABILITIES = new Set([
+  "published",
+  "preview",
+  "dev",
+  "deferred",
+  "deprecated",
+  "retired",
+]);
+const FE051_RETIRED_CUSTOMIZATION_ROUTES = [
+  "/customization/themes",
+  "/customization/gallery",
+  "/customization/menus",
+] as const;
+const FE051_PUBLISHED_CUSTOMIZATION_ROUTE = "/customization/branding";
+
+interface RouteManifestObjectEntry {
+  pattern: string;
+  availability?: string;
+  availabilityLine?: number;
+  devOnly: boolean;
+  startLine: number;
+}
+
+function extractRouteManifestEntries(stripped: string): RouteManifestObjectEntry[] {
+  const entries: RouteManifestObjectEntry[] = [];
+  const patternRe = /\bpattern\s*:\s*["'`]([^"'`]+)["'`]/g;
+  let m: RegExpExecArray | null;
+  while ((m = patternRe.exec(stripped)) !== null) {
+    // Walk backwards to locate the enclosing object literal '{'
+    let depth = 0;
+    let objStart = -1;
+    for (let i = m.index - 1; i >= 0; i--) {
+      const ch = stripped[i];
+      if (ch === "}") depth++;
+      else if (ch === "{") {
+        if (depth === 0) {
+          objStart = i;
+          break;
+        }
+        depth--;
+      }
+    }
+    if (objStart === -1) continue;
+
+    // Walk forwards from objStart to find its matching '}'
+    let fwdDepth = 0;
+    let objEnd = -1;
+    for (let i = objStart; i < stripped.length; i++) {
+      const ch = stripped[i];
+      if (ch === "{") fwdDepth++;
+      else if (ch === "}") {
+        fwdDepth--;
+        if (fwdDepth === 0) {
+          objEnd = i;
+          break;
+        }
+      }
+    }
+    if (objEnd === -1) continue;
+
+    const body = stripped.slice(objStart, objEnd + 1);
+    const startLine = stripped.slice(0, objStart).split("\n").length;
+    const availMatch = /\bavailability\s*:\s*["'`]([^"'`]+)["'`]/.exec(body);
+    const availabilityLine = availMatch
+      ? stripped.slice(0, objStart + availMatch.index).split("\n").length
+      : undefined;
+    const devOnly = /\bdevOnly\s*:\s*true\b/.test(body);
+    entries.push({
+      pattern: m[1],
+      availability: availMatch ? availMatch[1] : undefined,
+      availabilityLine,
+      devOnly,
+      startLine,
+    });
+  }
+  return entries;
+}
+
+function scanRouteLifecycleContract(
+  frontendRoot: string,
+  srcDir: string,
+  opts: { modules?: string[]; exclude?: string[] } | undefined,
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+
+  // 1. Authoritative route manifest (`src/core/config/app-route-manifest.ts`)
+  const manifestRel = "core/config/app-route-manifest.ts";
+  const manifestPath = join(srcDir, "core", "config", "app-route-manifest.ts");
+  if (
+    existsSync(manifestPath) &&
+    isPathWithinFrontendRoot(manifestPath, frontendRoot) &&
+    shouldIncludeFrontendFile(manifestRel, opts)
+  ) {
+    const linkedTargets = expandInRootLinkedTargets([manifestPath], frontendRoot);
+    let raw = "";
+    try {
+      raw = readFileSync(manifestPath, "utf-8");
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      violations.push({
+        id: nextId("FE051"),
+        severity: "critical",
+        module: "Routing",
+        rule: "FE-051: Route Lifecycle Contract Guard",
+        message: `Unable to read in-root ${manifestRel} to verify RouteAvailability lifecycle contract (${detail}).`,
+        file: manifestPath,
+        contributingFiles: linkedTargets,
+        expected: "Readable app-route-manifest.ts enforcing SCRIPE-832 RouteAvailability lifecycle values.",
+        fix: `Ensure src/${manifestRel} is readable and defines valid RouteAvailability lifecycle metadata.`,
+      });
+    }
+
+    if (raw) {
+      const rawLines = raw.split(/\r?\n/);
+      const stripped = stripTsComments(raw);
+
+      // 1a. Validate every string literal assigned to `availability`
+      const availRe = /\bavailability\s*:\s*["'`]([^"'`]+)["'`]/g;
+      let am: RegExpExecArray | null;
+      while ((am = availRe.exec(stripped)) !== null) {
+        const value = am[1];
+        if (FE051_VALID_AVAILABILITIES.has(value)) continue;
+        const lineNum = stripped.slice(0, am.index).split("\n").length;
+        if (hasScopedArchException(raw, "FE-051", lineNum, lineNum)) continue;
+        violations.push({
+          id: nextId("FE051"),
+          severity: "critical",
+          module: "Routing",
+          rule: "FE-051: Route Lifecycle Contract Guard",
+          message: `Invalid RouteAvailability value "${value}" in ${manifestRel}.`,
+          file: manifestPath,
+          line: lineNum,
+          contributingFiles: linkedTargets,
+          actual: (rawLines[lineNum - 1] ?? am[0]).trim(),
+          expected: `One of: ${Array.from(FE051_VALID_AVAILABILITIES).join(", ")}`,
+          fix: "Use a valid RouteAvailability lifecycle literal from the canonical union type.",
+        });
+      }
+
+      const entries = extractRouteManifestEntries(stripped);
+      const byPattern = new Map<string, RouteManifestObjectEntry>();
+      for (const entry of entries) {
+        byPattern.set(entry.pattern, entry);
+      }
+
+      // 1b. Retired customization routes must remain `retired` (never `published`)
+      for (const retiredPattern of FE051_RETIRED_CUSTOMIZATION_ROUTES) {
+        const entry = byPattern.get(retiredPattern);
+        if (!entry) {
+          if (hasScopedArchException(raw, "FE-051", 1, 1)) continue;
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Retired route "${retiredPattern}" is missing from ${manifestRel} (SCRIPE-832 lifecycle regression).`,
+            file: manifestPath,
+            line: 1,
+            contributingFiles: linkedTargets,
+            expected: `{ pattern: "${retiredPattern}", ..., availability: "retired" }`,
+            fix: `Keep "${retiredPattern}" registered in app-route-manifest.ts with availability: "retired".`,
+          });
+          continue;
+        }
+        const effective = entry.availability ?? (entry.devOnly ? "dev" : "published");
+        const checkLine = entry.availabilityLine ?? entry.startLine;
+        if (effective !== "retired" && !hasScopedArchException(raw, "FE-051", checkLine, checkLine)) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Retired customization route "${retiredPattern}" has effective availability "${effective}" instead of "retired" in ${manifestRel}.`,
+            file: manifestPath,
+            line: checkLine,
+            contributingFiles: linkedTargets,
+            actual: (rawLines[checkLine - 1] ?? `pattern: "${retiredPattern}"`).trim(),
+            expected: 'availability: "retired"',
+            fix: `Set availability: "retired" on "${retiredPattern}" so proxy and navigation block it cleanly.`,
+          });
+        }
+      }
+
+      // 1c. Branding route must stay `published`
+      const brandingEntry = byPattern.get(FE051_PUBLISHED_CUSTOMIZATION_ROUTE);
+      if (!brandingEntry) {
+        if (!hasScopedArchException(raw, "FE-051", 1, 1)) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Published route "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" is missing from ${manifestRel}.`,
+            file: manifestPath,
+            line: 1,
+            contributingFiles: linkedTargets,
+            expected: `{ pattern: "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}", binding: "menu_bound", ... } (effective availability: "published")`,
+            fix: `Restore "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" as a published entry in app-route-manifest.ts.`,
+          });
+        }
+      } else {
+        const effective = brandingEntry.availability ?? (brandingEntry.devOnly ? "dev" : "published");
+        const checkLine = brandingEntry.availabilityLine ?? brandingEntry.startLine;
+        if (effective !== "published" && !hasScopedArchException(raw, "FE-051", checkLine, checkLine)) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Route "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" must stay "published" in ${manifestRel} (found "${effective}").`,
+            file: manifestPath,
+            line: checkLine,
+            contributingFiles: linkedTargets,
+            actual: (rawLines[checkLine - 1] ?? `pattern: "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}"`).trim(),
+            expected: 'Effective availability: "published" (omit availability or set availability: "published")',
+            fix: `Keep "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" published without devOnly or retired/deferred overrides.`,
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Request proxy (`src/proxy.ts`) must enforce `isRouteUnavailableInEnv` and `isDevBlocked`
+  const proxyRel = "proxy.ts";
+  const proxyPath = join(srcDir, "proxy.ts");
+  if (
+    existsSync(proxyPath) &&
+    isPathWithinFrontendRoot(proxyPath, frontendRoot) &&
+    shouldIncludeFrontendFile(proxyRel, opts)
+  ) {
+    const linkedTargets = expandInRootLinkedTargets([proxyPath], frontendRoot);
+    let raw = "";
+    try {
+      raw = readFileSync(proxyPath, "utf-8");
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      violations.push({
+        id: nextId("FE051"),
+        severity: "critical",
+        module: "Routing",
+        rule: "FE-051: Route Lifecycle Contract Guard",
+        message: `Unable to read in-root ${proxyRel} to verify route lifecycle enforcement (${detail}).`,
+        file: proxyPath,
+        contributingFiles: linkedTargets,
+        expected: "Readable src/proxy.ts enforcing isRouteUnavailableInEnv and isDevBlocked.",
+        fix: `Ensure src/${proxyRel} is readable and enforces route availability checks.`,
+      });
+    }
+
+    if (raw) {
+      const stripped = stripTsComments(raw);
+      if (!hasScopedArchException(raw, "FE-051", 1, 1)) {
+        const callsUnavailable = /\bisRouteUnavailableInEnv\s*\(/.test(stripped);
+        const returns404 = /\bstatus\s*:\s*404\b/.test(stripped);
+        if (!callsUnavailable || !returns404) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `${proxyRel} must enforce isRouteUnavailableInEnv(...) and return HTTP 404 for unavailable/retired routes.`,
+            file: proxyPath,
+            line: 1,
+            contributingFiles: linkedTargets,
+            expected: "isRouteUnavailableInEnv(entry, envName) gating a { status: 404 } response.",
+            fix: "Restore isRouteUnavailableInEnv(...) enforcement in src/proxy.ts so retired/deferred routes return HTTP 404.",
+          });
+        }
+
+        const hasDevBlockedVar = /\bisDevBlocked\b/.test(stripped);
+        const checksDevAvailability =
+          /getRouteAvailability\s*\([^)]*\)\s*===\s*["'`]dev["'`]|\.devOnly\b/.test(stripped) &&
+          /!\s*isDev\b/.test(stripped);
+        const passesDisabled = /\bdisabled\s*:\s*isDevBlocked\b/.test(stripped);
+        if (!hasDevBlockedVar || !checksDevAvailability || !passesDisabled) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `${proxyRel} must compute isDevBlocked from dev availability/devOnly when !isDev and return disabled: isDevBlocked.`,
+            file: proxyPath,
+            line: 1,
+            contributingFiles: linkedTargets,
+            expected: "isDevBlocked checking getRouteAvailability(entry) === \"dev\" / entry.devOnly && !isDev, returned as { disabled: isDevBlocked }.",
+            fix: "Restore isDevBlocked gating in src/proxy.ts so dev-only routes are hard-blocked (0-byte 404) in production.",
+          });
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
 /**
  * Scans `SCRIPE-Frontend` for permanent UX, RTL/a11y, query-state, loading-boundary,
- * and governance modernization gates (`FE-042`–`FE-050`).
+ * and governance modernization gates (`FE-042`–`FE-051`).
  */
 export function scanFrontendModernizationGates(
   frontendRoot: string,
@@ -5646,6 +5942,7 @@ export function scanFrontendModernizationGates(
   const wantFe048 = !ruleSet || ruleSet.has("FE-048");
   const wantFe049 = !ruleSet || ruleSet.has("FE-049");
   const wantFe050 = !ruleSet || ruleSet.has("FE-050");
+  const wantFe051 = !ruleSet || ruleSet.has("FE-051");
   if (
     !wantFe042 &&
     !wantFe043 &&
@@ -5655,7 +5952,8 @@ export function scanFrontendModernizationGates(
     !wantFe047 &&
     !wantFe048 &&
     !wantFe049 &&
-    !wantFe050
+    !wantFe050 &&
+    !wantFe051
   ) {
     return violations;
   }
@@ -5715,6 +6013,9 @@ export function scanFrontendModernizationGates(
   }
   if (wantFe047) {
     violations.push(...scanLocaleRegistryAndPermissionCollisions(frontendRoot, srcDir, opts, nextId));
+  }
+  if (wantFe051) {
+    violations.push(...scanRouteLifecycleContract(frontendRoot, srcDir, opts, nextId));
   }
 
   return violations;

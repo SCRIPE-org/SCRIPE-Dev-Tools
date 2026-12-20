@@ -2,7 +2,7 @@
 
 > **Canonical Reference — `scripe-cli` v5.3.1**
 > Enforced by `scripe-cli/src/commands/arch-check.ts`, `arch-check-scanner.ts`, and `arch-check-security-rules.ts`.  
-> **Active Rule Count:** **102 rules** (**50 Backend** `BE-000`–`BE-051`, **47 Frontend** `FE-001`–`FE-050`, **5 Mobile** `MO-001`–`MO-005`; `BE-010`, `BE-011`, `FE-014`, `FE-028`, `FE-029` are retired/reserved).
+> **Active Rule Count:** **103 rules** (**50 Backend** `BE-000`–`BE-051`, **48 Frontend** `FE-001`–`FE-051`, **5 Mobile** `MO-001`–`MO-005`; `BE-010`, `BE-011`, `FE-014`, `FE-028`, `FE-029` are retired/reserved).
 
 ---
 
@@ -85,7 +85,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `BE-040` | Sensitive Entity Audit Redaction | `critical` | Sensitive entity properties (`Secret`, `PasswordHash`, `PrivateKey`, `TotpSecret`, etc.) must carry `[AuditRedacted]`. |
 | `BE-041` | Raw SQL & Shared HttpClient Guard | `critical` | Prevents unparameterized SQL interpolation and `new HttpClient()` socket-exhaustion anti-patterns. |
 | `BE-042` | Host, Container & NuGet Hardening | `critical` | Audits Host/Dockerfile/CPM package pinning and container security posture. |
-| `BE-043` | Multi-DB Migration & Config Parity | `critical` | Verifies `.Designer.cs` `[DbContext(typeof(<Provider><Module>DbContext))]`, non-empty `BuildTargetModel`, equal migration counts across `SqlServer`/`PostgreSql`/`Oracle`, and forbids unguarded `HasColumnType("jsonb")` or hardcoded schemas. |
+| `BE-043` | Multi-DB Migration & Config Parity | `critical` | Verifies `.Designer.cs` `[DbContext(typeof(<Provider><Module>DbContext))]`, non-empty `BuildTargetModel`, `*ModelSnapshot.cs` `[DbContext]` + `BuildModel`, equal migration counts across `SqlServer`/`PostgreSql`/`Oracle`, multiline `.ToTable(..., schema: ...)` detection, brace-depth/method-aware provider guards, and expanded provider-specific column types (`jsonb`, `timestamptz`, `datetime2`, `datetimeoffset`, `clob`, `nclob`, `blob`, `varchar2`, `nvarchar2`, `bytea`, `varbinary(max)`, `ntext`). |
 | `BE-044` | Tenant Entity RLS Classification & Policy Coverage | `critical` | Prohibits `AddDbContextPool`/`AddPooledDbContextFactory` and verifies every tenant-scoped `DbSet<T>` entity is classified in `RlsPolicyRegistry.cs`. |
 | `BE-045` | RLS Bypass & Raw SQL Safety Guard | `critical` | Blocks privileged DB credentials / RLS disable flags in prod/staging configs, restricts raw SQL/connection primitives to allowlisted infrastructure files, and bans `RlsElevationReason.TestFixture` from `src/`. |
 | `BE-046` | Rendering Library Boundary | `critical` | Keeps PDF/Excel/document rendering libraries out of `Domain` and `Application` projects. |
@@ -97,7 +97,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 
 ---
 
-## 3. Frontend Rules (`FE-001` – `FE-050`, 47 Active Rules)
+## 3. Frontend Rules (`FE-001` – `FE-051`, 48 Active Rules)
 
 | Rule ID | Title | Severity | Summary |
 |---|---|---|---|
@@ -145,9 +145,10 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-045` | Bare LoadingSpinner View Hijack Prohibition | `warning` | Prevents full-view unlabelled `LoadingSpinner` replacement when skeleton/accessible region patterns are expected. |
 | `FE-046` | Accessible Loading Region & Workspace Boundary Hygiene | `warning` | Enforces accessible `<LoadingRegion>`, `<PageSkeleton>`, `<output>`, or `role="status"` landmarks and workspace boundary isolation in loading/skeleton views. |
 | `FE-047` | Eager Locale Registry & Permission Key Integrity | `warning` / `critical` | Emits `warning` when a module locale barrel is missing from `module-registry.ts`, and `critical` on `SYSTEM_PERMISSIONS` key collisions (containment checks skip paths outside `SCRIPE-Frontend` root). |
-| `FE-048` | Tailwind v4 Source Scope Guard | `critical` | Requires `@import "tailwindcss" source("../");` (or a narrower path strictly inside `src/`) in `src/shell/globals.css`, blocking unscoped imports and root-escaping `source("../../...")` that parse `.md` docs into broken CSS. |
+| `FE-048` | Tailwind v4 Source Scope Guard | `critical` | Scans all `src/**/*.css` files (respecting module/exclude filters) and requires `@import "tailwindcss" source("../");` (or a narrower path strictly inside `src/`), blocking unscoped imports and root-escaping `source(...)`/`@source` directives that parse `.md` docs into broken CSS. |
 | `FE-049` | Zero Full-Page Spinner Regression Guard | `critical` | Enforces `UX-DEC-01` Candidate A by banning non-inline/large `<LoadingSpinner>` in views, `src/routes/**`, layouts/loading/pages (case-insensitive, incl. `*Page.tsx` and `*Pending.tsx`), and guards, any `fullHeight`/`fullScreen`/`fullPage` `<LoadingSpinner>`, and legacy `<FullPageLoader>`/`<FullPageSpinner>`/`<FullScreenSpinner>`/`<PageSpinner>` tags. |
-| `FE-050` | Record Action Menu Presentation-Mode Prohibition | `critical` | Enforces `V07.1 S05 Amendment A` by banning presentation-mode switchers (`Open in Side Sheet` / `Split View` / `Full Page` / Arabic equivalents / `kind: "presentation-mode"` / `isPresentationMode: true`) outside `RecordDisplayPreferencesPanel.tsx`, `record-presentation-preferences.ts`, `dataGridFlsAndExport.ts`, `core/locales/**`, and `locales/*.{en,ar}.ts`. |
+| `FE-050` | Record Action Menu Presentation-Mode Prohibition | `critical` | Enforces `V07.1 S05 Amendment A` by banning presentation-mode switchers (`Open in Side Sheet` / `Split View` / `Full Page` / Arabic verbs `فتح`/`عرض`/`تحرير`/`تبديل`/`تشغيل` / `kind: "presentation-mode"` / `isPresentationMode: true`) outside `RecordDisplayPreferencesPanel.tsx`, `record-presentation-preferences.ts`, `dataGridFlsAndExport.ts`, `core/locales/**`, and `locales/*.{en,ar}.ts`. |
+| `FE-051` | Route Lifecycle Contract Guard | `critical` | Enforces `SCRIPE-832` route lifecycle integrity: validates every `availability` literal in `src/core/config/app-route-manifest.ts` against `RouteAvailability`, keeps retired `/customization/{themes,gallery,menus}` as `"retired"` (never `"published"`), keeps `/customization/branding` `"published"`, and verifies `src/proxy.ts` enforces `isRouteUnavailableInEnv` (`404`) and `isDevBlocked` (`disabled: isDevBlocked`). |
 
 ---
 

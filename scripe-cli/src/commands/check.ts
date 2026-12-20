@@ -71,6 +71,7 @@ export const CHECK_FRONTEND_ARCH_RULES = [
   "FE-048",
   "FE-049",
   "FE-050",
+  "FE-051",
 ] as const;
 
 export interface BackendArchGateResult {
@@ -151,7 +152,7 @@ export function runBackendArchSecurityGate(
 
 /**
  * Executes the static frontend architecture, boundary, Tailwind v4, security, and
- * modernization gates (`FE-012`, `FE-018`, `FE-034`–`FE-050`) as part of `scripe check`.
+ * modernization gates (`FE-012`, `FE-018`, `FE-034`–`FE-051`) as part of `scripe check`.
  */
 export function runFrontendArchSecurityGate(
   frontendRoot: string,
@@ -235,6 +236,7 @@ export function runFrontendArchSecurityGate(
     "FE-048",
     "FE-049",
     "FE-050",
+    "FE-051",
   ].some((r) => ruleSet.has(r));
 
   if (needsSecurityGates) {
@@ -554,7 +556,7 @@ export async function checkCommand(opts?: CheckCommandOptions): Promise<void> {
     );
   }
 
-  // Step 5c: Static Frontend Architecture, Security & Modernization Gates (FE-012..FE-050)
+  // Step 5c: Static Frontend Architecture, Security & Modernization Gates (FE-012..FE-051)
   {
     const s = Date.now();
     try {

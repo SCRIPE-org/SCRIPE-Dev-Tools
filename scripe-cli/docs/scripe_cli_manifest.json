@@ -1,7 +1,7 @@
 {
   "version": "5.3.1",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-12-19T15:51:27.555Z",
+  "generatedAt": "2026-12-20T14:08:28.302Z",
   "totalNamespaces": 108,
   "totalLeafCommands": 202,
   "tierCounts": {
@@ -4006,7 +4006,7 @@
       "name": "ci",
       "fullName": "scripe docs ci",
       "namespace": "docs",
-      "description": "CI pipeline check exits 1 if docs are out of sync or unhealthy",
+      "description": "Read-only CI pipeline check exits 1 if docs are out of sync or unhealthy",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -4016,7 +4016,16 @@
           "description": "Exit 1 if docs out of sync with source (default: true)",
           "required": false,
           "optional": false,
-          "bool": true
+          "bool": true,
+          "defaultValue": true
+        },
+        {
+          "flags": "--no-fail-on-drift",
+          "long": "--no-fail-on-drift",
+          "description": "Do not fail when generated docs differ from disk",
+          "required": false,
+          "optional": false,
+          "bool": false
         },
         {
           "flags": "--fail-on-orphans",
@@ -4059,6 +4068,14 @@
           "optional": false,
           "bool": false,
           "defaultValue": "en"
+        },
+        {
+          "flags": "--out <dir>",
+          "long": "--out",
+          "description": "Override docs directory to check against",
+          "required": true,
+          "optional": false,
+          "bool": false
         },
         {
           "flags": "--json",
@@ -4884,7 +4901,7 @@
       "name": "validate",
       "fullName": "scripe docs validate",
       "namespace": "docs",
-      "description": "Run quality audit on generated documentation",
+      "description": "Run read-only quality audit on documentation (pass --sync to write files)",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -4921,6 +4938,22 @@
           "optional": false,
           "bool": false,
           "defaultValue": "en"
+        },
+        {
+          "flags": "--out <dir>",
+          "long": "--out",
+          "description": "Override docs directory to validate against",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--sync",
+          "long": "--sync",
+          "description": "Explicitly write/sync generated markdown files (default: false / read-only)",
+          "required": false,
+          "optional": false,
+          "bool": true
         },
         {
           "flags": "--strict",
