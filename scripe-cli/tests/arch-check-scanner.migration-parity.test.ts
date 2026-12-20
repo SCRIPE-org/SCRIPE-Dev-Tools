@@ -112,6 +112,7 @@ public sealed class AcademyTrialConfiguration : IEntityTypeConfiguration<Academy
     public void Configure(EntityTypeBuilder<AcademyTrial> builder)
     {
         builder.ToTable("Trials", "academy");
+        builder.ToTable("TrialNotes", schema: "academy");
         builder.Property(e => e.RubricBreakdownJson).HasColumnType("jsonb");
     }
 }
@@ -120,9 +121,10 @@ public sealed class AcademyTrialConfiguration : IEntityTypeConfiguration<Academy
       );
 
       const violations = scanBackendMigrationAndConfigParity(infraDir, "Academy");
-      expect(violations.length).toBe(2);
+      expect(violations.length).toBe(3);
       expect(violations.some((v) => v.message.includes('HasColumnType("jsonb")'))).toBe(true);
-      expect(violations.some((v) => v.message.includes("hardcodes table schema 'academy'"))).toBe(true);
+      expect(violations.some((v) => v.message.includes("hardcodes table schema 'academy'") && v.message.includes("AcademyTrialConfiguration"))).toBe(true);
+      expect(violations.filter((v) => v.message.includes("hardcodes table schema 'academy'")).length).toBe(2);
     });
   });
 

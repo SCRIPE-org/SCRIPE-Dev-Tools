@@ -4,7 +4,7 @@
 
 > **`scripe-cli` v5.3.1** · **`@scripe/codegen` v5.0.0** · **`scripe-studio` v5.1.0** — Complete developer toolchain for the SCRIPE modular monolith platform.
 
-`SCRIPE-Dev-Tools` contains three interconnected TypeScript packages powering the entire SCRIPE engineering lifecycle — from pure browser-safe blueprint & template codegen, to a 202-command CLI with 99 architectural/security compliance gates, to a Next.js 16 + Express 5 visual Studio dashboard.
+`SCRIPE-Dev-Tools` contains three interconnected TypeScript packages powering the entire SCRIPE engineering lifecycle — from pure browser-safe blueprint & template codegen, to a 202-command CLI with 102 architectural/security compliance gates, to a Next.js 16 + Express 5 visual Studio dashboard.
 
 ---
 
@@ -14,9 +14,9 @@ See [Vite build diagnostics](./scripe-cli/README.md#frontend-build-diagnostics) 
 
 | Package | Path | Version | Role & Scale | Detailed Docs |
 |---|---|---|---|---|
-| **scripe-cli** | `SCRIPE-Dev-Tools/scripe-cli/` | `v5.3.1` | **202 leaf commands** across **11 categories**, **111 Handlebars templates**, **99 `arch-check` rules**, Multi-DB + RLS lifecycle, Crypto keyring, Undo Journal, and **76 Vitest suites** | [scripe-cli/README.md](./scripe-cli/README.md) · [EGM.md](./scripe-cli/EGM.md) |
+| **scripe-cli** | `SCRIPE-Dev-Tools/scripe-cli/` | `v5.3.1` | **202 leaf commands** across **11 categories**, **111 Handlebars templates**, **102 `arch-check` rules**, Multi-DB + RLS lifecycle, Crypto keyring, Undo Journal, and **80 Vitest suites** | [scripe-cli/README.md](./scripe-cli/README.md) · [EGM.md](./scripe-cli/EGM.md) |
 | **scripe-codegen** | `SCRIPE-Dev-Tools/scripe-codegen/` | `v5.0.0` | Pure, zero-Node-I/O Single-Source-of-Truth codegen engine (`BlueprintV1` Zod v4 validation, capability policy gating, bundled templates, Mermaid ERD, Property DSL) shared by CLI and Studio | [scripe-codegen/README.md](./scripe-codegen/README.md) · [EGM.md](./scripe-codegen/EGM.md) |
-| **scripe-studio** | `SCRIPE-Dev-Tools/scripe-studio/` | `v5.1.0` | Visual dashboard (`Next.js 16.4.5` + `React 19.3.1` + `Tailwind 4.3` UI on `:4200`; `Express 5` + `Socket.io` + `better-sqlite3 12.x` Engine on `:4201`) with **22 routes** and **182 API endpoints across 17 DI controllers** | [scripe-studio/README.md](./scripe-studio/README.md) · [EGM.md](./scripe-studio/EGM.md) |
+| **scripe-studio** | `SCRIPE-Dev-Tools/scripe-studio/` | `v5.1.0` | Visual dashboard (`Next.js 16.4.5` + `React 19.3.1` + `Tailwind 4.3` UI on `:4200`; `Express 5` + `Socket.io` + `better-sqlite3 13.x` Engine on `:4201`) with **22 routes** and **182 API endpoints across 17 DI controllers** | [scripe-studio/README.md](./scripe-studio/README.md) · [EGM.md](./scripe-studio/EGM.md) |
 
 ---
 

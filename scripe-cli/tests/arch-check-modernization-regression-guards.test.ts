@@ -124,13 +124,54 @@ describe("FE-049: Zero Full-Page Spinner Regression Guard (UX-DEC-01)", () => {
     );
     writeFixture(
       root,
+      "src/shell/account/Layout.tsx",
+      "export default function AccountLayout() { return <LoadingSpinner />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/shell/modules/workspace-hrms/hrms/HrmsPage.tsx",
+      "export default function HrmsPage() { return <LoadingSpinner />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/shell/modules/pending/AuthPending.tsx",
+      "export default function AuthPending() { return <LoadingSpinner />; }\n"
+    );
+    writeFixture(
+      root,
+      "src/routes/_modules/orders.tsx",
+      "export function OrdersRoute() { return <LoadingSpinner />; }\n"
+    );
+    writeFixture(
+      root,
       "src/modules/sales/orders/src/presentation/components/LegacyRouteMask.tsx",
       "export function LegacyRouteMask() { return <FullPageLoader />; }\n"
     );
 
     const hits = scanFrontendSecurityGates(root, { rules: ["FE-049"] });
-    expect(hits).toHaveLength(8);
+    expect(hits).toHaveLength(12);
     expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-049:"))).toBe(true);
+
+    const fe045RouteHits = scanFrontendSecurityGates(root, { rules: ["FE-045"] });
+    const fe045Files = fe045RouteHits.map((v) => v.file?.replace(/\\/g, "/") ?? "");
+    expect(fe045Files.some((f) => f.endsWith("src/routes/_modules/orders.tsx"))).toBe(true);
+    expect(fe045Files.some((f) => f.endsWith("src/shell/modules/pending/AuthPending.tsx"))).toBe(true);
+  });
+
+  it("FE-035 flags array-form envPrefix exposing SCRIPE_ or empty prefix in vite.config.ts", () => {
+    const root = createFrontendFixture();
+    writeFixture(
+      root,
+      "vite.config.ts",
+      'export default { envPrefix: ["VITE_", "SCRIPE_"] };\n'
+    );
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-035"] })).toHaveLength(1);
+    writeFixture(
+      root,
+      "vite.config.ts",
+      'export default { envPrefix: ["VITE_"] };\n'
+    );
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-035"] })).toHaveLength(0);
   });
 
   it("allows inline spinners, fullHeight={false}, upload field size=\"sm\", skeleton layouts, and scoped exceptions", () => {
