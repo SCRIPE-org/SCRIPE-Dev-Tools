@@ -5096,7 +5096,7 @@ const BE043_PROVIDER_COLUMN_TYPE_RE =
 const BE043_PROVIDER_GUARD_RE =
   /\b(?:_?is(?:Npgsql|PostgreSql|SqlServer|Oracle)|Database\.Is(?:Npgsql|SqlServer|Oracle)|DatabaseProvider|_?provider(?:Name|Kind)?)\b/i;
 const BE043_HARDCODED_TOTABLE_SCHEMA_RE =
-  /\.ToTable\s*\(\s*"[^"]+"\s*,\s*"([^"]+)"/;
+  /\.ToTable\s*\(\s*"[^"]+"\s*,\s*(?:schema\s*:\s*)?"([^"]+)"/;
 
 /**
  * Static BE-043 guard for a backend module's `{Module}.Infrastructure` directory:

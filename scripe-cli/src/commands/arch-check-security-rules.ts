@@ -1409,7 +1409,7 @@ export function scanFrontendSecurityGates(
       const exposesAlias = environment && [...source.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:process\.env\b(?!\.)|loadEnv\s*\()/g)]
         .some(([, name]) => name === environment);
       const exposesEnvironment = exposesAlias ||
-        /["']process\.env["']\s*:\s*(?:JSON\.stringify\(\s*)?(?:process\.env\b|loadEnv\()|\.\.\.process\.env\b|envPrefix\s*:\s*["'](?:SCRIPE_|)["']/.test(source);
+        /["']process\.env["']\s*:\s*(?:JSON\.stringify\(\s*)?(?:process\.env\b|loadEnv\()|\.\.\.process\.env\b|\benvPrefix\s*:\s*(?:["'](?:SCRIPE_|)["']|\[[^\]]*["'](?:SCRIPE_|)["'][^\]]*\])/.test(source);
       if (publicSecret || exposesEnvironment || /\bsourcemap\s*:\s*(?:true\b|["'](?:hidden|inline)["'])/.test(source)) {
         violations.push({
           id: nextId("FE035"), severity: "critical", module: "SecurityGates",
@@ -3688,7 +3688,9 @@ function scanQueryLoadingAndSpinners(
   // FE-045: Bare <LoadingSpinner> view hijack
   const isFe045Target =
     /(?:^|\/)presentation\/views\/.*View\.tsx$/.test(rel) ||
-    /^shell\/(?:.*\/)?Loading\.tsx$/.test(rel) ||
+    /^shell\/(?:.*\/)?loading\.tsx$/i.test(rel) ||
+    /^routes\/.+\.tsx$/.test(rel) ||
+    /(?:^|\/)[^/]*Pending\.tsx$/.test(rel) ||
     rel === "core/crud/components/generic-crud-view.tsx";
   if (isFe045Target && raw.includes("LoadingSpinner")) {
     const spinnerRe = /<LoadingSpinner\b/g;
@@ -5484,7 +5486,9 @@ function scanZeroFullPageSpinners(
   }
 
   const isRouteOrGuardTarget =
-    /(?:^|\/)(?:layout|loading|page)\.tsx$/.test(rel) ||
+    /(?:^|\/)(?:layout|loading|page)\.tsx$/i.test(rel) ||
+    /(?:^|\/)[^/]*(?:Page|Pending)\.tsx$/.test(rel) ||
+    /^routes\/.+\.tsx$/.test(rel) ||
     /(?:^|\/)[^/]*Guard[^/]*\.tsx$/i.test(rel) ||
     /(?:^|\/)guards\/.+\.tsx$/i.test(rel) ||
     /(?:^|\/)presentation\/views\/(?:.+\/)?[^/]*View\.tsx$/.test(rel) ||
