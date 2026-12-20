@@ -5350,7 +5350,7 @@ function scanLocaleRegistryAndPermissionCollisions(
 }
 
 const FE050_LABEL_RE =
-  /(?:\b(?:open|view|show|switch|launch|edit)\s+(?:in|to|as)\s+(?:a\s+)?(?:side[\s_-]*sheet|split[\s_-]*view|full[\s_-]*page|expanded[\s_-]*row|slide[\s_-]*over|drawer|dialog|modal)\b|فتح\s+في\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع))/gi;
+  /(?:\b(?:open|view|show|switch|launch|edit)\s+(?:in|to|as)\s+(?:a\s+)?(?:side[\s_-]*sheet|split[\s_-]*view|full[\s_-]*page|expanded[\s_-]*row|slide[\s_-]*over|drawer|dialog|modal)\b|(?:فتح|عرض|تحرير|تشغيل)\s+في\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع)|تبديل\s+إلى\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع))/gi;
 
 const FE050_ID_RE =
   /(?:\b(?:id|key|actionId|value)\s*:\s*["'`](?:open|switch)[-_]?(?:in[-_]?)?(?:side[-_]?sheet|split[-_]?view|full[-_]?page|expanded[-_]?row|drawer|dialog|modal)["'`]|\bkind\s*:\s*["'`]presentation[-_]?mode["'`]|\bisPresentationMode\s*:\s*true\b)/gi;
@@ -5367,104 +5367,113 @@ function isTailwindSourceEscapingSrc(
   return false;
 }
 
-function scanGlobalsCssTailwindSourceScope(
+function scanTailwindSourceScopeAcrossCss(
   frontendRoot: string,
   srcDir: string,
+  skip: Set<string>,
+  opts: { modules?: string[]; exclude?: string[] } | undefined,
   nextId: (prefix: string) => string
 ): Violation[] {
   const violations: Violation[] = [];
-  const globalsPath = join(srcDir, "shell", "globals.css");
-  if (!existsSync(globalsPath) || !isPathWithinFrontendRoot(globalsPath, frontendRoot)) {
-    return violations;
-  }
-  const linkedTargets = expandInRootLinkedTargets([globalsPath], frontendRoot);
-  let raw: string;
-  try {
-    raw = readFileSync(globalsPath, "utf-8");
-  } catch (err: unknown) {
-    const detail = err instanceof Error ? err.message : String(err);
-    violations.push({
-      id: nextId("FE048"),
-      severity: "critical",
-      module: "Styling",
-      rule: "FE-048: Tailwind v4 Source Scope Guard",
-      message: `Unable to read in-root shell/globals.css to verify Tailwind v4 source(...) scope (${detail}).`,
-      file: globalsPath,
-      contributingFiles: linkedTargets,
-      expected: '@import "tailwindcss" source("../");',
-      fix: 'Ensure src/shell/globals.css is readable and scopes Tailwind v4 with source("../").',
-    });
-    return violations;
-  }
-
-  const rawLines = raw.split(/\r?\n/);
-  const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  const cssFiles = walkFiles(srcDir, [".css"], skip);
   const twImportRe = /@import\s+(?:url\(\s*)?(['"])tailwindcss\1\s*\)?([^;]*);/gi;
-  const appDir = dirname(globalsPath);
-  let m: RegExpExecArray | null;
-  while ((m = twImportRe.exec(stripped)) !== null) {
-    const lineNum = stripped.slice(0, m.index).split("\n").length;
-    if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
-    const modifiers = m[2] ?? "";
-    if (/\bsource\(\s*none\s*\)/.test(modifiers)) continue;
-    const srcMatch = /\bsource\(\s*(['"])([^'"]+)\1\s*\)/.exec(modifiers);
-    if (!srcMatch) {
+  const twSourceDirectiveRe = /@source\s+(?!not\b)(?:url\(\s*)?(['"])([^'"]+)\1\s*\)?[^;]*;/gi;
+
+  for (const cssPath of cssFiles) {
+    if (!existsSync(cssPath) || !isPathWithinFrontendRoot(cssPath, frontendRoot)) {
+      continue;
+    }
+    const rel = toNormalizedRelPath(srcDir, cssPath);
+    if (!shouldIncludeFrontendFile(rel, opts)) continue;
+
+    const linkedTargets = expandInRootLinkedTargets([cssPath], frontendRoot);
+    let raw: string;
+    try {
+      raw = readFileSync(cssPath, "utf-8");
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
       violations.push({
         id: nextId("FE048"),
         severity: "critical",
         module: "Styling",
         rule: "FE-048: Tailwind v4 Source Scope Guard",
-        message:
-          'Unscoped @import "tailwindcss"; in shell/globals.css allows Tailwind v4 to scan repo-root markdown/docs into broken CSS utilities.',
-        file: globalsPath,
-        line: lineNum,
+        message: `Unable to read in-root ${rel} to verify Tailwind v4 source(...) scope (${detail}).`,
+        file: cssPath,
         contributingFiles: linkedTargets,
-        actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
         expected: '@import "tailwindcss" source("../");',
-        fix: 'Add source("../") (or source(none) with explicit @source inside src/) to @import "tailwindcss".',
+        fix: `Ensure src/${rel} is readable and scopes Tailwind v4 with source(...) restricted inside src/.`,
       });
       continue;
     }
 
-    const declaredSource = srcMatch[2].trim();
-    if (isTailwindSourceEscapingSrc(appDir, srcDir, declaredSource)) {
-      violations.push({
-        id: nextId("FE048"),
-        severity: "critical",
-        module: "Styling",
-        rule: "FE-048: Tailwind v4 Source Scope Guard",
-        message: `Tailwind v4 source("${declaredSource}") in shell/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
-        file: globalsPath,
-        line: lineNum,
-        contributingFiles: linkedTargets,
-        actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
-        expected: '@import "tailwindcss" source("../"); (or a narrower path inside src/)',
-        fix: 'Restrict source("...") to "../" or a narrower subdirectory inside src/.',
-      });
-    }
-  }
+    const rawLines = raw.split(/\r?\n/);
+    const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+    const cssDir = dirname(cssPath);
+    twImportRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = twImportRe.exec(stripped)) !== null) {
+      const lineNum = stripped.slice(0, m.index).split("\n").length;
+      if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
+      const modifiers = m[2] ?? "";
+      if (/\bsource\(\s*none\s*\)/.test(modifiers)) continue;
+      const srcMatch = /\bsource\(\s*(['"])([^'"]+)\1\s*\)/.exec(modifiers);
+      if (!srcMatch) {
+        violations.push({
+          id: nextId("FE048"),
+          severity: "critical",
+          module: "Styling",
+          rule: "FE-048: Tailwind v4 Source Scope Guard",
+          message: `Unscoped @import "tailwindcss"; in ${rel} allows Tailwind v4 to scan repo-root markdown/docs into broken CSS utilities.`,
+          file: cssPath,
+          line: lineNum,
+          contributingFiles: linkedTargets,
+          actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+          expected: '@import "tailwindcss" source("../");',
+          fix: 'Add source("../") (or source(none) with explicit @source inside src/) to @import "tailwindcss".',
+        });
+        continue;
+      }
 
-  // Also block standalone @source "..." directives that widen content scanning outside src/
-  const twSourceDirectiveRe = /@source\s+(?!not\b)(?:url\(\s*)?(['"])([^'"]+)\1\s*\)?[^;]*;/gi;
-  let sm: RegExpExecArray | null;
-  while ((sm = twSourceDirectiveRe.exec(stripped)) !== null) {
-    const lineNum = stripped.slice(0, sm.index).split("\n").length;
-    if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
-    const declaredSource = sm[2].trim();
-    if (isTailwindSourceEscapingSrc(appDir, srcDir, declaredSource)) {
-      violations.push({
-        id: nextId("FE048"),
-        severity: "critical",
-        module: "Styling",
-        rule: "FE-048: Tailwind v4 Source Scope Guard",
-        message: `Tailwind v4 @source "${declaredSource}" in shell/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
-        file: globalsPath,
-        line: lineNum,
-        contributingFiles: linkedTargets,
-        actual: (rawLines[lineNum - 1] ?? sm[0]).trim(),
-        expected: '@source "../<subdir>"; staying strictly inside src/',
-        fix: 'Restrict @source "..." to paths inside src/ (never escaping via "../..").',
-      });
+      const declaredSource = srcMatch[2].trim();
+      if (isTailwindSourceEscapingSrc(cssDir, srcDir, declaredSource)) {
+        violations.push({
+          id: nextId("FE048"),
+          severity: "critical",
+          module: "Styling",
+          rule: "FE-048: Tailwind v4 Source Scope Guard",
+          message: `Tailwind v4 source("${declaredSource}") in ${rel} escapes src/ and can parse markdown/docs into broken CSS.`,
+          file: cssPath,
+          line: lineNum,
+          contributingFiles: linkedTargets,
+          actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+          expected: '@import "tailwindcss" source("../"); (or a narrower path inside src/)',
+          fix: 'Restrict source("...") to a path strictly inside src/.',
+        });
+      }
+    }
+
+    // Also block standalone @source "..." directives that widen content scanning outside src/
+    twSourceDirectiveRe.lastIndex = 0;
+    let sm: RegExpExecArray | null;
+    while ((sm = twSourceDirectiveRe.exec(stripped)) !== null) {
+      const lineNum = stripped.slice(0, sm.index).split("\n").length;
+      if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
+      const declaredSource = sm[2].trim();
+      if (isTailwindSourceEscapingSrc(cssDir, srcDir, declaredSource)) {
+        violations.push({
+          id: nextId("FE048"),
+          severity: "critical",
+          module: "Styling",
+          rule: "FE-048: Tailwind v4 Source Scope Guard",
+          message: `Tailwind v4 @source "${declaredSource}" in ${rel} escapes src/ and can parse markdown/docs into broken CSS.`,
+          file: cssPath,
+          line: lineNum,
+          contributingFiles: linkedTargets,
+          actual: (rawLines[lineNum - 1] ?? sm[0]).trim(),
+          expected: '@source "<subdir>"; staying strictly inside src/',
+          fix: 'Restrict @source "..." to paths inside src/ (never escaping outside src/).',
+        });
+      }
     }
   }
 
@@ -5663,8 +5672,8 @@ export function scanFrontendModernizationGates(
   if (wantFe042 && shouldIncludeFrontendFile("shell/globals.css", opts)) {
     violations.push(...scanGlobalsCssStagger(frontendRoot, srcDir, nextId));
   }
-  if (wantFe048 && shouldIncludeFrontendFile("shell/globals.css", opts)) {
-    violations.push(...scanGlobalsCssTailwindSourceScope(frontendRoot, srcDir, nextId));
+  if (wantFe048) {
+    violations.push(...scanTailwindSourceScopeAcrossCss(frontendRoot, srcDir, skip, opts, nextId));
   }
 
   if (wantFe042 || wantFe043 || wantFe044 || wantFe045 || wantFe049 || wantFe050) {

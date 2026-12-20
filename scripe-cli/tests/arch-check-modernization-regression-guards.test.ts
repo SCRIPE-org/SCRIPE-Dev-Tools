@@ -73,6 +73,25 @@ describe("FE-048: Tailwind v4 Source Scope Guard", () => {
     expect(wideSourceHits[0].message).toContain("@source");
   });
 
+  it("scans all src/**/*.css files beyond shell/globals.css for unscoped imports and escaping @source", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, "src/shell/other.css", '@import "tailwindcss" source("../");\n');
+    writeFixture(
+      root,
+      "src/modules/crm/styles.css",
+      '@import "tailwindcss";\n@source "../../../docs";\n'
+    );
+    const hits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
+    expect(hits).toHaveLength(2);
+    expect(hits.every((v) => v.severity === "critical" && v.file?.replace(/\\/g, "/").endsWith("src/modules/crm/styles.css"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("modules/crm/styles.css") && v.message.includes("Unscoped"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("modules/crm/styles.css") && v.message.includes("@source"))).toBe(true);
+
+    // Module-scoped filtering still scans sibling module CSS without needing shell/globals.css
+    const crmOnlyHits = scanFrontendSecurityGates(root, { rules: ["FE-048"], modules: ["crm"] });
+    expect(crmOnlyHits).toHaveLength(2);
+  });
+
   it("honors rule-scoped @arch-exception FE-048 and skips unrelated css", () => {
     const root = createFrontendFixture();
     writeFixture(
@@ -223,6 +242,10 @@ describe("FE-050: Record Action Menu Presentation-Mode Prohibition (V07.1 S05 Am
         '  { label: "Open in Split View" },',
         '  { label: "Open in Full Page" },',
         '  { label: "فتح في لوحة جانبية" },',
+        '  { label: "عرض في لوحة جانبية" },',
+        '  { label: "تحرير في عرض منقسم" },',
+        '  { label: "تبديل إلى صفحة كاملة" },',
+        '  { label: "تشغيل في صف موسع" },',
         '  { kind: "presentation-mode", label: "Layout" },',
         "  {",
         "    kind:",
@@ -237,7 +260,7 @@ describe("FE-050: Record Action Menu Presentation-Mode Prohibition (V07.1 S05 Am
     );
 
     const hits = scanFrontendSecurityGates(root, { rules: ["FE-050"] });
-    expect(hits).toHaveLength(7);
+    expect(hits).toHaveLength(11);
     expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-050:"))).toBe(true);
   });
 
@@ -278,6 +301,16 @@ describe("FE-050: Record Action Menu Presentation-Mode Prohibition (V07.1 S05 Am
       root,
       "src/core/locales/en.ts",
       'export const en = { openInSideSheet: "Open in Side Sheet" };\n'
+    );
+    writeFixture(
+      root,
+      "src/modules/crm/leads/src/presentation/components/LeadDetailDrawerBody.tsx",
+      '<a data-testid={`lead-drawer-fullpage-link-${lead.id}`}>Open full lead page</a>\n'
+    );
+    writeFixture(
+      root,
+      "src/modules/crm/opportunities/src/presentation/components/OpportunityDetailDrawerBody.tsx",
+      '<a data-testid={`opportunity-drawer-fullpage-link-${opp.id}`}>Open full deal page</a>\n'
     );
     writeFixture(
       root,
