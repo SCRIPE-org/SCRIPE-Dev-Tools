@@ -366,6 +366,57 @@ describe("FE-051: Route Lifecycle Contract Guard (SCRIPE-832)", () => {
     "}",
   ].join("\n");
 
+
+  const splitRoot = [
+    'import { customizationRoutes } from "./route-manifest/customization.ts";',
+    'export const APP_ROUTE_MANIFEST: readonly AppRouteManifestEntry[] = [',
+    '  ...customizationRoutes,',
+    '];',
+  ].join("\n");
+  const manifest = "src/core/config/app-route-manifest.ts";
+  const part = "src/core/config/route-manifest/customization.ts";
+  const validPart = validManifest.replace("APP_ROUTE_MANIFEST", "customizationRoutes");
+
+  it("reads registered domain lists, preserving their source paths and line numbers", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, manifest, splitRoot);
+    const file = writeFixture(root, part, validPart);
+    const scan = () => scanFrontendSecurityGates(root, { rules: ["FE-051"] });
+    expect(scan()).toEqual([]);
+    writeFixture(root, part, validPart.replace('"retired"', '"published"').replace('"deferred"', '"invalid"'));
+    const findings = scan();
+    expect(findings).toHaveLength(2);
+    for (const token of ['"/customization/gallery"', '"/customization/menus/customize"']) {
+      const line = validPart.split("\n").findIndex(row => row.includes(token)) + 1;
+      expect(findings).toContainEqual(expect.objectContaining({ file, line, severity: "critical" }));
+    }
+  });
+
+  it("ignores disconnected imports and unrelated arrays", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, manifest, splitRoot.replace("...customizationRoutes,", "") + "\nconst ignored = [...customizationRoutes];");
+    writeFixture(root, part, validPart);
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-051"] })).toHaveLength(4);
+  });
+
+  it("does not accept a disconnected export or a commented-out spread", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, manifest, splitRoot);
+    writeFixture(root, part, validPart.replace("customizationRoutes", "otherRoutes"));
+    const scan = () => scanFrontendSecurityGates(root, { rules: ["FE-051"] });
+    expect(scan()).toContainEqual(expect.objectContaining({ message: expect.stringContaining("customizationRoutes") }));
+    writeFixture(root, part, validPart);
+    writeFixture(root, manifest, splitRoot.replace("...customizationRoutes,", "// ...customizationRoutes,"));
+    expect(scan()).toHaveLength(4);
+  });
+
+  it("reports an unresolved domain even when required routes exist inline", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, manifest, splitRoot.replace("...customizationRoutes,", "...customizationRoutes,\n" + validManifest.slice(validManifest.indexOf("= [") + 3, validManifest.lastIndexOf("]"))));
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-051"] })).toContainEqual(
+      expect.objectContaining({ message: expect.stringContaining("customizationRoutes") })
+    );
+  });
   it("passes valid app-route-manifest.ts and src/proxy.ts lifecycle contracts", () => {
     const root = createFrontendFixture();
     writeFixture(root, "src/core/config/app-route-manifest.ts", validManifest);

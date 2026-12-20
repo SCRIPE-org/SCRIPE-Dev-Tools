@@ -33,7 +33,7 @@ import {
   buildFrontendRouteOwnershipMap,
   calculateScore,
   createIncompleteAuditViolation,
-  discoverFrontendModules, scanFrontendFeature, scanFrontendNamingGovernance, scanFrontendTailwindContrast,
+  discoverFrontendModules, scanFrontendFeature, scanFrontendNamingGovernance, scanFrontendTailwindContrast, scanSharedFrontendLengths,
   discoverBackendModules, resolveBackendModuleControllerDirs, scanBackendModule, scanBackendNamingGovernance, scanBackendMigrationAndConfigParity,
   scanMobileApp,
 } from "./arch-check-scanner.js";
@@ -500,6 +500,13 @@ export async function archCheckCommand(opts: ArchCheckCliOpts): Promise<void> {
           "frontend"
         );
         pushDeduped(feExtra, feNaming);
+      }
+      if (depth === "deep" && (!rulesFilter || rulesFilter.includes("FE-020"))) {
+        const shared = scanSharedFrontendLengths(config.paths.frontend.root, {
+          modules: opts.module,
+          exclude: opts.exclude,
+        }, frontendModules);
+        pushDeduped(feExtra, filterTargetList(shared, "frontend"));
       }
       if (depth !== "quick" && (!rulesFilter || rulesFilter.includes("FE-037"))) {
         const feTailwind = filterTargetList(
