@@ -119,21 +119,25 @@ export function registerDocsCommands(program: Command) {
   // ── validate ──────────────────────────────────────────────────────────
   docs
     .command('validate')
-    .description('Run quality audit on generated documentation')
+    .description('Run read-only quality audit on documentation (pass --sync to write files)')
     .option('--json', 'JSON output')
     .option('--category <name>', 'Validate specific category')
     .option('--scope <scope>', 'Scope filter: tech|comm|both (default: both)', 'both')
     .option('--lang <code>', 'Validate specific language (default: en)', 'en')
+    .option('--out <dir>', 'Override docs directory to validate against')
+    .option('--sync', 'Explicitly write/sync generated markdown files (default: false / read-only)')
     .option('--strict', 'Fail on warnings too (exit code 1)')
     .option('--fix', 'Auto-fix fixable issues')
     .action(async (opts) => {
       const args = ['--validate'];
       if (opts.json)     args.push('--json');
+      if (opts.sync)     args.push('--sync');
       if (opts.strict)   args.push('--strict');
       if (opts.fix)      args.push('--fix');
       if (opts.category) args.push('--category', opts.category);
       if (opts.scope && opts.scope !== 'both') args.push('--scope', opts.scope);
       if (opts.lang)     args.push('--lang', opts.lang);
+      if (opts.out)      args.push('--out', opts.out);
       process.exit(await runScript(args));
     });
 
@@ -178,22 +182,26 @@ export function registerDocsCommands(program: Command) {
   // ── ci ────────────────────────────────────────────────────────────────
   docs
     .command('ci')
- .description('CI pipeline check exits 1 if docs are out of sync or unhealthy')
-    .option('--fail-on-drift', 'Exit 1 if docs out of sync with source (default: true)')
+    .description('Read-only CI pipeline check exits 1 if docs are out of sync or unhealthy')
+    .option('--fail-on-drift', 'Exit 1 if docs out of sync with source (default: true)', true)
+    .option('--no-fail-on-drift', 'Do not fail when generated docs differ from disk')
     .option('--fail-on-orphans', 'Exit 1 if orphaned files exist')
     .option('--fail-on-coverage', 'Exit 1 if coverage < 100%')
     .option('--fail-on-health <n>', 'Exit 1 if avg health score below threshold')
     .option('--scope <scope>', 'Scope filter: tech|comm|both (default: both)', 'both')
     .option('--lang <code|all>', 'Validate specific language(s)', 'en')
+    .option('--out <dir>', 'Override docs directory to check against')
     .option('--json', 'JSON output for CI reporting')
     .action(async (opts) => {
       const args = ['--ci'];
-      if (opts.failOnDrift)    args.push('--fail-on-drift');
+      if (opts.failOnDrift === false) args.push('--no-fail-on-drift');
+      else if (opts.failOnDrift)      args.push('--fail-on-drift');
       if (opts.failOnOrphans)  args.push('--fail-on-orphans');
       if (opts.failOnCoverage) args.push('--fail-on-coverage');
       if (opts.failOnHealth)   args.push('--fail-on-health', opts.failOnHealth);
       if (opts.scope && opts.scope !== 'both') args.push('--scope', opts.scope);
       if (opts.lang)           args.push('--lang', opts.lang);
+      if (opts.out)            args.push('--out', opts.out);
       if (opts.json)           args.push('--json');
       process.exit(await runScript(args));
     });
