@@ -197,7 +197,7 @@ async function main() {
     for (const f of existingFiles) {
       if (OPT_SCOPE !== 'both') {
         const relOut = path.relative(rootOut, f).replace(/\\/g, '/');
-        const isCommFile = relOut.startsWith('commercial-docs/') || relOut.includes('commercial');
+        const isCommFile = relOut.startsWith('commercial-docs/');
         if (OPT_SCOPE === 'tech' && isCommFile) continue;
         if (OPT_SCOPE === 'comm' && !isCommFile) continue;
       }

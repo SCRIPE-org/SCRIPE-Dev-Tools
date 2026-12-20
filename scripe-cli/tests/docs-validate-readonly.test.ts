@@ -118,7 +118,7 @@ describe.skipIf(!HAS_DOCS_PORTAL)("scripe docs validate/ci read-only safety", ()
   it("ignores out-of-scope commercial files on --ci --scope tech --fail-on-orphans and detects category README drift read-only", () => {
     const outDir = makeTempOut();
     const commFile = join(outDir, "en", "commercial-docs", "01-overview", "01-pitch.md");
-    const techOrphan = join(outDir, "en", "technical-docs", "01-architecture", "99-orphan.md");
+    const techOrphan = join(outDir, "en", "technical-docs", "01-architecture", "99-commercial-integration.md");
     mkdirSync(dirname(commFile), { recursive: true });
     mkdirSync(dirname(techOrphan), { recursive: true });
     writeFileSync(commFile, "# Commercial page\n", "utf-8");
@@ -133,7 +133,7 @@ describe.skipIf(!HAS_DOCS_PORTAL)("scripe docs validate/ci read-only safety", ()
     expect(run.status).toBe(1);
     const parsed = JSON.parse(run.stdout) as { orphaned: string[]; created: Array<{ path: string }> };
     expect(parsed.orphaned.some((f) => f.replace(/\\/g, "/").endsWith("commercial-docs/01-overview/01-pitch.md"))).toBe(false);
-    expect(parsed.orphaned.some((f) => f.replace(/\\/g, "/").endsWith("technical-docs/01-architecture/99-orphan.md"))).toBe(true);
+    expect(parsed.orphaned.some((f) => f.replace(/\\/g, "/").endsWith("technical-docs/01-architecture/99-commercial-integration.md"))).toBe(true);
     expect(parsed.created.some((c) => c.path.replace(/\\/g, "/").endsWith("/README.md"))).toBe(true);
     expect(existsSync(join(outDir, "en", "README.md"))).toBe(false);
   });

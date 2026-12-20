@@ -454,5 +454,46 @@ describe("FE-051: Route Lifecycle Contract Guard (SCRIPE-832)", () => {
     expect(bypassHits).toHaveLength(2);
     expect(bypassHits.some((v) => v.message.includes("isRouteUnavailableInEnv"))).toBe(true);
     expect(bypassHits.some((v) => v.message.includes("isDevBlocked"))).toBe(true);
+
+    const negatedRoot = createFrontendFixture();
+    writeFixture(negatedRoot, "src/core/config/app-route-manifest.ts", validManifest);
+    writeFixture(
+      negatedRoot,
+      "src/proxy.ts",
+      [
+        'import { getRouteAvailability, isRouteUnavailableInEnv, matchAppRoute } from "./core/config/app-route-manifest.ts";',
+        "export function proxy(request: Request, isDev = false) {",
+        "  const entry = matchAppRoute(new URL(request.url).pathname);",
+        '  const isMatchedUnavailable = Boolean(entry) && isRouteUnavailableInEnv(entry, "production");',
+        '  const isDevBlocked = Boolean(entry && ((getRouteAvailability(entry) === "dev" && !isDev) && false));',
+        "  const response = new Response(null, !entry || !isMatchedUnavailable ? { status: 404 } : {});",
+        "  return Object.assign(response, { disabled: isDevBlocked });",
+        "}",
+      ].join("\n")
+    );
+    const negatedHits = scanFrontendSecurityGates(negatedRoot, { rules: ["FE-051"] });
+    expect(negatedHits).toHaveLength(2);
+    expect(negatedHits.some((v) => v.message.includes("isRouteUnavailableInEnv"))).toBe(true);
+    expect(negatedHits.some((v) => v.message.includes("isDevBlocked"))).toBe(true);
+  });
+
+  it("discovers readable linked CSS in FE-048 when frontendRoot itself is a symlink", () => {
+    const outer = createFrontendFixture();
+    const realRoot = join(outer, "real-fe");
+    const realCss = writeFixture(realRoot, "shared-styles/theme.css", '@import "tailwindcss";\n');
+    mkdirSync(join(realRoot, "src", "shell"), { recursive: true });
+    const linkRoot = join(outer, "linked-fe");
+    let created = false;
+    try {
+      symlinkSync(realRoot, linkRoot, "junction");
+      symlinkSync(realCss, join(realRoot, "src", "shell", "linked-theme.css"), "file");
+      created = true;
+    } catch {
+      // Unprivileged Windows environments without Developer Mode cannot create file symlinks
+    }
+    if (!created) return;
+    const hits = scanFrontendSecurityGates(linkRoot, { rules: ["FE-048"] });
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-048:"))).toBe(true);
   });
 });
