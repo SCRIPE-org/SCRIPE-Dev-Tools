@@ -43,7 +43,9 @@ function walkFiles(
           const lst = lstatSync(full);
           if (!lst.isSymbolicLink()) continue;
           const realTarget = realpathSync(full);
-          if (!isPathWithinFrontendRoot(realTarget, symlinkOpts.containmentRoot)) continue;
+          const realTargetNorm = normalizeContainmentPath(realTarget);
+          const realRootNorm = normalizeContainmentPath(realpathSync(symlinkOpts.containmentRoot));
+          if (realTargetNorm !== realRootNorm && !realTargetNorm.startsWith(`${realRootNorm}/`)) continue;
           const st = statSync(realTarget);
           isDir = st.isDirectory();
           isFile = st.isFile();
@@ -5821,30 +5823,45 @@ function splitTopLevelConjuncts(expr: string): string[] {
 }
 
 function hasAlwaysFalseConjunct(expr: string): boolean {
-  const unwrapped = stripOuterWrapper(expr, "Boolean");
-  for (const rawPart of splitTopLevelConjuncts(unwrapped)) {
-    const part = stripOuterWrapper(rawPart, "Boolean");
-    if (/^(?:false|0|null|undefined|""|''|``|!\s*true|!\s*1)$/.test(part)) return true;
+  const unwrapped = stripOuterWrapper(expr, "Boolean").replace(/,\s*$/, "").trim();
+  if (/^(?:false|0|null|undefined|""|''|``|!\s*true|!\s*1)$/.test(unwrapped)) return true;
+  const conjuncts = splitTopLevelConjuncts(unwrapped);
+  if (conjuncts.length <= 1) return false;
+  return conjuncts.some((part) => hasAlwaysFalseConjunct(part));
+}
+
+function hasPositiveTokenRef(expr: string, tokenRe: RegExp): boolean {
+  const flags = tokenRe.flags.includes("g") ? tokenRe.flags : `${tokenRe.flags}g`;
+  const re = new RegExp(tokenRe.source, flags);
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(expr)) !== null) {
+    let prev = m.index - 1;
+    while (prev >= 0 && /\s/.test(expr[prev])) prev--;
+    if (prev >= 0 && expr[prev] === "!") continue;
+    return true;
   }
   return false;
 }
 
 function isUnavailableHelperGoverning404(stripped: string): boolean {
-  // Collect variable names assigned from isRouteUnavailableInEnv(...)
+  // Collect variable names positively assigned from isRouteUnavailableInEnv(...)
   const unavailableVars = new Set<string>();
   const assignRe = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]+);/g;
   let am: RegExpExecArray | null;
   while ((am = assignRe.exec(stripped)) !== null) {
     const rhs = am[2];
-    if (/\bisRouteUnavailableInEnv\s*\(/.test(rhs) && !hasAlwaysFalseConjunct(rhs)) {
+    if (
+      hasPositiveTokenRef(rhs, /\bisRouteUnavailableInEnv\s*\(/) &&
+      !hasAlwaysFalseConjunct(rhs)
+    ) {
       unavailableVars.add(am[1]);
     }
   }
   const refMatches = (cond: string): boolean => {
     if (hasAlwaysFalseConjunct(cond)) return false;
-    if (/\bisRouteUnavailableInEnv\s*\(/.test(cond)) return true;
+    if (hasPositiveTokenRef(cond, /\bisRouteUnavailableInEnv\s*\(/)) return true;
     for (const name of unavailableVars) {
-      if (new RegExp(`\\b${name}\\b`).test(cond)) return true;
+      if (hasPositiveTokenRef(cond, new RegExp(`\\b${name}\\b`))) return true;
     }
     return false;
   };
