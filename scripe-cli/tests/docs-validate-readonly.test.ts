@@ -14,6 +14,10 @@ import { afterEach, describe, expect, it } from "vitest";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI_ROOT = resolve(__dirname, "..");
 const SCRIPT = resolve(CLI_ROOT, "src/generators/docs-sync.ts");
+const COMMAND_FILE = resolve(CLI_ROOT, "src/commands/docs-sync.ts");
+const HAS_DOCS_PORTAL = existsSync(
+  resolve(CLI_ROOT, "../../SCRIPE-Docs-Portal/src/data/content/registry.ts")
+);
 
 const tempDirs: string[] = [];
 
@@ -36,7 +40,20 @@ afterEach(() => {
   }
 });
 
-describe("scripe docs validate/ci read-only safety", () => {
+describe("scripe docs validate/ci read-only contract (standalone)", () => {
+  it("keeps --validate and --ci read-only by default and gates writes on --sync", () => {
+    const genSource = readFileSync(SCRIPT, "utf-8");
+    expect(genSource).toContain("(OPT_VALIDATE && !OPT_SYNC)");
+    expect(genSource).toContain("OPT_CI");
+    expect(genSource).toContain("OPT_FAIL_ON_DRIFT    = OPT_CI && !hasFlag('--no-fail-on-drift')");
+    const cmdSource = readFileSync(COMMAND_FILE, "utf-8");
+    expect(cmdSource).toContain("'--sync'");
+    expect(cmdSource).toContain("'--no-fail-on-drift'");
+    expect(cmdSource).toContain("'--out <dir>'");
+  });
+});
+
+describe.skipIf(!HAS_DOCS_PORTAL)("scripe docs validate/ci read-only safety", () => {
   it("never creates, modifies, or deletes files during --validate --json (even with --clean)", () => {
     const outDir = makeTempOut();
     const sentinelDir = join(outDir, "en");
@@ -67,6 +84,8 @@ describe("scripe docs validate/ci read-only safety", () => {
     );
 
     expect(run.status).toBe(1);
+    const parsed = JSON.parse(run.stdout) as { created: unknown[]; changed: unknown[] };
+    expect(parsed.created.length + parsed.changed.length).toBeGreaterThan(0);
     expect(existsSync(join(outDir, "en"))).toBe(false);
     expect(readdirSync(outDir)).toEqual([]);
   });
