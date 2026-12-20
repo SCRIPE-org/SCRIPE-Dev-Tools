@@ -123,7 +123,7 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
     },
     {
       id: "04-cross-module-logical-ref",
-      name: "Cross-Module Logical Reference (Invoice -> Identity.User)",
+      name: "Cross-Module Logical Reference (Invoice -> Identity.CustomerAccount)",
       bp: {
         version: 1,
         module: { name: "Billing" },
@@ -134,7 +134,7 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
             relations: [
               {
                 name: "Customer",
-                target: { module: "Identity", entity: "User" },
+                target: { module: "Identity", entity: "CustomerAccount" },
                 kind: "ManyToOne",
               },
             ],
