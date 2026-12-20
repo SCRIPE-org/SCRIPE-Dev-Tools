@@ -5131,6 +5131,110 @@ function findBalancedBraceEnd(source: string, openBraceIdx: number): number {
   return source.length;
 }
 
+function skipCSharpLiteral(source: string, i: number): number {
+  const ch = source[i];
+  if (ch === "@" && source[i + 1] === '"') {
+    i += 2;
+    while (i < source.length) {
+      if (source[i] === '"') {
+        if (source[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        return i;
+      }
+      i++;
+    }
+    return source.length;
+  }
+  if (ch === '"' || ch === "'") {
+    const quote = ch;
+    i++;
+    while (i < source.length) {
+      if (source[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (source[i] === quote) return i;
+      i++;
+    }
+    return source.length;
+  }
+  return i;
+}
+
+function findBalancedParenEnd(source: string, openParen: number): number {
+  let depth = 0;
+  for (let i = openParen; i < source.length; i++) {
+    const skipped = skipCSharpLiteral(source, i);
+    if (skipped !== i) {
+      i = skipped;
+      continue;
+    }
+    if (source[i] === "(") depth++;
+    else if (source[i] === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function findEnclosingBraceEnd(source: string, offset: number): number {
+  let depth = 0;
+  for (let i = offset; i < source.length; i++) {
+    const skipped = skipCSharpLiteral(source, i);
+    if (skipped !== i) {
+      i = skipped;
+      continue;
+    }
+    if (source[i] === "{") depth++;
+    else if (source[i] === "}") {
+      if (depth === 0) return i;
+      depth--;
+    }
+  }
+  return source.length;
+}
+
+function isEarlyExitStatementBlock(bodyText: string): boolean {
+  const trimmed = bodyText.trim();
+  const withoutBraces =
+    trimmed.startsWith("{") && trimmed.endsWith("}")
+      ? trimmed.slice(1, -1).trim()
+      : trimmed;
+  if (!withoutBraces) return false;
+  // Treat simple early-return/throw guard bodies as exiting the enclosing scope.
+  return /^(?:return(?:\s+[^;]+)?|throw\s+[^;]+)\s*;\s*$/.test(withoutBraces);
+}
+
+function hasEntityMappingInMethod(
+  stripped: string,
+  methodName: string,
+  visited: Set<string> = new Set()
+): boolean {
+  if (visited.has(methodName)) return false;
+  visited.add(methodName);
+  const declRe = new RegExp(`\\b${methodName}\\s*\\([^)]*\\)\\s*\\{`);
+  const match = declRe.exec(stripped);
+  if (!match) return false;
+  const openBrace = stripped.indexOf("{", match.index);
+  if (openBrace < 0) return false;
+  const closeBrace = findBalancedBraceEnd(stripped, openBrace);
+  const body = stripped.slice(openBrace + 1, closeBrace);
+  if (/\bmodelBuilder\s*\.\s*Entity\b/.test(body)) return true;
+
+  // Follow helper calls actually invoked inside this method body.
+  const callRe = /\b([A-Za-z_]\w*)\s*\(/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = callRe.exec(body)) !== null) {
+    const callee = cm[1];
+    if (callee === methodName || visited.has(callee)) continue;
+    if (hasEntityMappingInMethod(stripped, callee, visited)) return true;
+  }
+  return false;
+}
+
 function buildProviderGuardRanges(stripped: string): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const blockCondRe = /\b(?:if|else\s+if|switch)\s*\(/g;
@@ -5138,38 +5242,79 @@ function buildProviderGuardRanges(stripped: string): Array<{ start: number; end:
   while ((cm = blockCondRe.exec(stripped)) !== null) {
     const openParen = stripped.indexOf("(", cm.index);
     if (openParen < 0) continue;
-    let pDepth = 0;
-    let closeParen = -1;
-    for (let i = openParen; i < stripped.length; i++) {
-      if (stripped[i] === "(") pDepth++;
-      else if (stripped[i] === ")") {
-        pDepth--;
-        if (pDepth === 0) {
-          closeParen = i;
-          break;
-        }
-      }
-    }
+    const closeParen = findBalancedParenEnd(stripped, openParen);
     if (closeParen < 0) continue;
     const cond = stripped.slice(openParen + 1, closeParen);
     if (!BE043_PROVIDER_GUARD_RE.test(cond)) continue;
     let cursor = closeParen + 1;
     while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+    let stmtEnd: number;
+    let bodyText: string;
     if (stripped[cursor] === "{") {
-      ranges.push({ start: cursor, end: findBalancedBraceEnd(stripped, cursor) });
+      const closeBrace = findBalancedBraceEnd(stripped, cursor);
+      stmtEnd = closeBrace;
+      bodyText = stripped.slice(cursor, Math.min(closeBrace + 1, stripped.length));
+      ranges.push({ start: cursor, end: closeBrace });
     } else {
       const semi = stripped.indexOf(";", cursor);
-      ranges.push({ start: cursor, end: semi >= 0 ? semi : stripped.length });
+      stmtEnd = semi >= 0 ? semi : stripped.length;
+      bodyText = stripped.slice(cursor, semi >= 0 ? semi + 1 : stripped.length);
+      ranges.push({ start: cursor, end: stmtEnd });
+    }
+
+    // Early-return/throw guard (e.g. `if (!_isNpgsql) return;`) protects the remainder of the enclosing block
+    // unless followed directly by an `else` clause.
+    if (isEarlyExitStatementBlock(bodyText)) {
+      let after = stmtEnd + 1;
+      while (after < stripped.length && /\s/.test(stripped[after])) after++;
+      if (!/^else\b/.test(stripped.slice(after, after + 8))) {
+        ranges.push({ start: after, end: findEnclosingBraceEnd(stripped, after) });
+      }
     }
   }
 
+  // Only exempt a provider-named helper body when it has >=1 call site in the file
+  // AND every call site sits inside a verified provider guard range (fixed-point loop).
+  const helperMethods: Array<{ name: string; start: number; end: number; headerStart: number; headerEnd: number }> = [];
   const methodRe = /\b(?:void|static|private|internal|protected|public)\s+[^{;]*?\b(\w+)\s*\([^)]*\)\s*\{/g;
   let mm: RegExpExecArray | null;
   while ((mm = methodRe.exec(stripped)) !== null) {
     if (!BE043_METHOD_PROVIDER_RE.test(mm[1])) continue;
     const openBrace = stripped.indexOf("{", mm.index);
     if (openBrace >= 0) {
-      ranges.push({ start: openBrace, end: findBalancedBraceEnd(stripped, openBrace) });
+      helperMethods.push({
+        name: mm[1],
+        start: openBrace,
+        end: findBalancedBraceEnd(stripped, openBrace),
+        headerStart: mm.index,
+        headerEnd: openBrace,
+      });
+    }
+  }
+
+  const exempted = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const helper of helperMethods) {
+      if (exempted.has(helper.name)) continue;
+      const callRe = new RegExp(`\\b${helper.name}\\s*\\(`, "g");
+      const callSites: number[] = [];
+      let callMatch: RegExpExecArray | null;
+      while ((callMatch = callRe.exec(stripped)) !== null) {
+        const pos = callMatch.index;
+        // Skip the method declaration header itself
+        if (pos >= helper.headerStart && pos <= helper.headerEnd) continue;
+        callSites.push(pos);
+      }
+      if (
+        callSites.length > 0 &&
+        callSites.every((pos) => ranges.some((r) => pos >= r.start && pos <= r.end))
+      ) {
+        ranges.push({ start: helper.start, end: helper.end });
+        exempted.add(helper.name);
+        changed = true;
+      }
     }
   }
 
@@ -5252,8 +5397,8 @@ export function scanBackendMigrationAndConfigParity(
           });
         }
 
-        const hasBuildTargetModel = /\bBuildTargetModel\s*\([^)]*\)/.test(stripped);
-        const hasEntityMapping = /\bmodelBuilder\s*\.\s*Entity\b/.test(stripped);
+        const hasBuildTargetModel = /\bBuildTargetModel\s*\([^)]*\)\s*\{/.test(stripped);
+        const hasEntityMapping = hasBuildTargetModel && hasEntityMappingInMethod(stripped, "BuildTargetModel");
         if (!hasBuildTargetModel || !hasEntityMapping) {
           violations.push({
             id: vid(),
@@ -5287,8 +5432,8 @@ export function scanBackendMigrationAndConfigParity(
             fix: `Fix the [DbContext] attribute on ${snapshotFile} to typeof(${expectedDbContext}) or regenerate the migration.`,
           });
         }
-        const hasBuildModel = /\bBuildModel\s*\([^)]*\)/.test(stripped);
-        const hasEntityMapping = /\bmodelBuilder\s*\.\s*Entity\b/.test(stripped);
+        const hasBuildModel = /\bBuildModel\s*\([^)]*\)\s*\{/.test(stripped);
+        const hasEntityMapping = hasBuildModel && hasEntityMappingInMethod(stripped, "BuildModel");
         if (!hasBuildModel || !hasEntityMapping) {
           violations.push({
             id: vid(),

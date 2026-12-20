@@ -6,7 +6,7 @@
  * - FE-051: SCRIPE-832 route lifecycle contract guard (app-route-manifest.ts & src/proxy.ts)
  */
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -91,6 +91,25 @@ describe("FE-048: Tailwind v4 Source Scope Guard", () => {
     // Module-scoped filtering still scans sibling module CSS without needing shell/globals.css
     const crmOnlyHits = scanFrontendSecurityGates(root, { rules: ["FE-048"], modules: ["crm"] });
     expect(crmOnlyHits).toHaveLength(2);
+  });
+
+  it("discovers readable in-root symlinked stylesheets in FE-048 without looping on cycles", () => {
+    const root = createFrontendFixture();
+    const sharedDir = join(root, "shared-styles");
+    const targetCss = writeFixture(root, "shared-styles/theme.css", '@import "tailwindcss";\n');
+    mkdirSync(join(root, "src", "shell"), { recursive: true });
+    let created = false;
+    try {
+      symlinkSync(targetCss, join(root, "src", "shell", "linked-theme.css"), "file");
+      symlinkSync(sharedDir, join(root, "src", "shell", "linked-dir"), "junction");
+      created = true;
+    } catch {
+      // Unprivileged Windows environments without Developer Mode cannot create file symlinks
+    }
+    if (!created) return;
+    const hits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-048:"))).toBe(true);
   });
 
   it("honors rule-scoped @arch-exception FE-048 and skips unrelated css", () => {
@@ -405,5 +424,35 @@ describe("FE-051: Route Lifecycle Contract Guard (SCRIPE-832)", () => {
     const scopedRoot = createFrontendFixture();
     writeFixture(scopedRoot, "src/proxy.ts", "export function proxy() { return new Response(null); }\n");
     expect(scanFrontendSecurityGates(scopedRoot, { rules: ["FE-051"], modules: ["crm"] })).toHaveLength(0);
+  });
+
+  it("rejects empty manifest/proxy files, disconnected 404 conditions, and always-false isDevBlocked expressions", () => {
+    const emptyRoot = createFrontendFixture();
+    writeFixture(emptyRoot, "src/core/config/app-route-manifest.ts", "");
+    writeFixture(emptyRoot, "src/proxy.ts", "");
+    const emptyHits = scanFrontendSecurityGates(emptyRoot, { rules: ["FE-051"] });
+    // 4 missing manifest routes + 2 proxy violations = 6
+    expect(emptyHits).toHaveLength(6);
+
+    const bypassRoot = createFrontendFixture();
+    writeFixture(bypassRoot, "src/core/config/app-route-manifest.ts", validManifest);
+    writeFixture(
+      bypassRoot,
+      "src/proxy.ts",
+      [
+        'import { getRouteAvailability, isRouteUnavailableInEnv, matchAppRoute } from "./core/config/app-route-manifest.ts";',
+        "export function proxy(request: Request, isDev = false) {",
+        "  const entry = matchAppRoute(new URL(request.url).pathname);",
+        '  const isMatchedUnavailable = Boolean(entry) && isRouteUnavailableInEnv(entry, "production");',
+        '  const isDevBlocked = Boolean(entry && (getRouteAvailability(entry) === "dev" || entry.devOnly) && !isDev && false);',
+        "  const response = new Response(null, !entry ? { status: 404 } : {});",
+        "  return Object.assign(response, { disabled: isDevBlocked, isMatchedUnavailable });",
+        "}",
+      ].join("\n")
+    );
+    const bypassHits = scanFrontendSecurityGates(bypassRoot, { rules: ["FE-051"] });
+    expect(bypassHits).toHaveLength(2);
+    expect(bypassHits.some((v) => v.message.includes("isRouteUnavailableInEnv"))).toBe(true);
+    expect(bypassHits.some((v) => v.message.includes("isDevBlocked"))).toBe(true);
   });
 });

@@ -5,7 +5,7 @@
  * and Frontend (FE-035..FE-036, FE-038..FE-051) so remediated vulnerability and modernization classes cannot regress.
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from "path";
 import {
   type Violation,
@@ -17,14 +17,42 @@ import {
   stripXmlCommentsPreserveLines,
 } from "./arch-check-scanner.js";
 
-function walkFiles(dir: string, exts: string[], skipDirs: Set<string>, out: string[] = []): string[] {
+function walkFiles(
+  dir: string,
+  exts: string[],
+  skipDirs: Set<string>,
+  out: string[] = [],
+  symlinkOpts?: { containmentRoot: string; visitedRealDirs: Set<string> }
+): string[] {
   if (!existsSync(dir)) return out;
   try {
+    if (symlinkOpts) {
+      const realDir = normalizeContainmentPath(realpathSync(dir));
+      const realRoot = normalizeContainmentPath(realpathSync(symlinkOpts.containmentRoot));
+      if (realDir !== realRoot && !realDir.startsWith(`${realRoot}/`)) return out;
+      if (symlinkOpts.visitedRealDirs.has(realDir)) return out;
+      symlinkOpts.visitedRealDirs.add(realDir);
+    }
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!skipDirs.has(entry.name)) walkFiles(full, exts, skipDirs, out);
-      } else if (entry.isFile() && exts.some((ext) => entry.name.endsWith(ext))) {
+      let isDir = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (entry.isSymbolicLink() && symlinkOpts) {
+        try {
+          const lst = lstatSync(full);
+          if (!lst.isSymbolicLink()) continue;
+          const realTarget = realpathSync(full);
+          if (!isPathWithinFrontendRoot(realTarget, symlinkOpts.containmentRoot)) continue;
+          const st = statSync(realTarget);
+          isDir = st.isDirectory();
+          isFile = st.isFile();
+        } catch {
+          continue;
+        }
+      }
+      if (isDir) {
+        if (!skipDirs.has(entry.name)) walkFiles(full, exts, skipDirs, out, symlinkOpts);
+      } else if (isFile && exts.some((ext) => entry.name.endsWith(ext))) {
         out.push(full);
       }
     }
@@ -5375,7 +5403,10 @@ function scanTailwindSourceScopeAcrossCss(
   nextId: (prefix: string) => string
 ): Violation[] {
   const violations: Violation[] = [];
-  const cssFiles = walkFiles(srcDir, [".css"], skip);
+  const cssFiles = walkFiles(srcDir, [".css"], skip, [], {
+    containmentRoot: frontendRoot,
+    visitedRealDirs: new Set<string>(),
+  });
   const twImportRe = /@import\s+(?:url\(\s*)?(['"])tailwindcss\1\s*\)?([^;]*);/gi;
   const twSourceDirectiveRe = /@source\s+(?!not\b)(?:url\(\s*)?(['"])([^'"]+)\1\s*\)?[^;]*;/gi;
 
@@ -5643,16 +5674,47 @@ interface RouteManifestObjectEntry {
   startLine: number;
 }
 
+function buildCodeOnlyMask(stripped: string): string {
+  // Replace contents of quoted string literals with spaces so brace/paren scanners never match inside strings.
+  const chars = stripped.split("");
+  let i = 0;
+  while (i < chars.length) {
+    const ch = chars[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < chars.length) {
+        if (chars[i] === "\\") {
+          chars[i] = " ";
+          if (i + 1 < chars.length && chars[i + 1] !== "\n") chars[i + 1] = " ";
+          i += 2;
+          continue;
+        }
+        const cur = chars[i];
+        if (cur !== "\n") chars[i] = " ";
+        if (cur === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    i++;
+  }
+  return chars.join("");
+}
+
 function extractRouteManifestEntries(stripped: string): RouteManifestObjectEntry[] {
   const entries: RouteManifestObjectEntry[] = [];
+  const mask = buildCodeOnlyMask(stripped);
   const patternRe = /\bpattern\s*:\s*["'`]([^"'`]+)["'`]/g;
   let m: RegExpExecArray | null;
   while ((m = patternRe.exec(stripped)) !== null) {
-    // Walk backwards to locate the enclosing object literal '{'
     let depth = 0;
     let objStart = -1;
     for (let i = m.index - 1; i >= 0; i--) {
-      const ch = stripped[i];
+      const ch = mask[i];
       if (ch === "}") depth++;
       else if (ch === "{") {
         if (depth === 0) {
@@ -5664,11 +5726,10 @@ function extractRouteManifestEntries(stripped: string): RouteManifestObjectEntry
     }
     if (objStart === -1) continue;
 
-    // Walk forwards from objStart to find its matching '}'
     let fwdDepth = 0;
     let objEnd = -1;
-    for (let i = objStart; i < stripped.length; i++) {
-      const ch = stripped[i];
+    for (let i = objStart; i < mask.length; i++) {
+      const ch = mask[i];
       if (ch === "{") fwdDepth++;
       else if (ch === "}") {
         fwdDepth--;
@@ -5698,6 +5759,125 @@ function extractRouteManifestEntries(stripped: string): RouteManifestObjectEntry
   return entries;
 }
 
+function stripOuterWrapper(expr: string, wrapper: string): string {
+  let current = expr.trim();
+  while (true) {
+    if (current.startsWith("(") && current.endsWith(")")) {
+      let depth = 0;
+      let balanced = true;
+      for (let i = 0; i < current.length; i++) {
+        if (current[i] === "(") depth++;
+        else if (current[i] === ")") depth--;
+        if (depth === 0 && i < current.length - 1) {
+          balanced = false;
+          break;
+        }
+      }
+      if (balanced) {
+        current = current.slice(1, -1).trim();
+        continue;
+      }
+    }
+    const prefix = `${wrapper}(`;
+    if (current.startsWith(prefix) && current.endsWith(")")) {
+      let depth = 0;
+      let balanced = true;
+      for (let i = prefix.length - 1; i < current.length; i++) {
+        if (current[i] === "(") depth++;
+        else if (current[i] === ")") depth--;
+        if (depth === 0 && i < current.length - 1) {
+          balanced = false;
+          break;
+        }
+      }
+      if (balanced) {
+        current = current.slice(prefix.length, -1).trim();
+        continue;
+      }
+    }
+    break;
+  }
+  return current;
+}
+
+function splitTopLevelConjuncts(expr: string): string[] {
+  const parts: string[] = [];
+  let pDepth = 0;
+  let start = 0;
+  const mask = buildCodeOnlyMask(expr);
+  for (let i = 0; i < mask.length; i++) {
+    const ch = mask[i];
+    if (ch === "(") pDepth++;
+    else if (ch === ")") pDepth = Math.max(0, pDepth - 1);
+    else if (pDepth === 0 && ch === "&" && mask[i + 1] === "&") {
+      parts.push(expr.slice(start, i).trim());
+      i++;
+      start = i + 1;
+    }
+  }
+  parts.push(expr.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+function hasAlwaysFalseConjunct(expr: string): boolean {
+  const unwrapped = stripOuterWrapper(expr, "Boolean");
+  for (const rawPart of splitTopLevelConjuncts(unwrapped)) {
+    const part = stripOuterWrapper(rawPart, "Boolean");
+    if (/^(?:false|0|null|undefined|""|''|``|!\s*true|!\s*1)$/.test(part)) return true;
+  }
+  return false;
+}
+
+function isUnavailableHelperGoverning404(stripped: string): boolean {
+  // Collect variable names assigned from isRouteUnavailableInEnv(...)
+  const unavailableVars = new Set<string>();
+  const assignRe = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]+);/g;
+  let am: RegExpExecArray | null;
+  while ((am = assignRe.exec(stripped)) !== null) {
+    const rhs = am[2];
+    if (/\bisRouteUnavailableInEnv\s*\(/.test(rhs) && !hasAlwaysFalseConjunct(rhs)) {
+      unavailableVars.add(am[1]);
+    }
+  }
+  const refMatches = (cond: string): boolean => {
+    if (hasAlwaysFalseConjunct(cond)) return false;
+    if (/\bisRouteUnavailableInEnv\s*\(/.test(cond)) return true;
+    for (const name of unavailableVars) {
+      if (new RegExp(`\\b${name}\\b`).test(cond)) return true;
+    }
+    return false;
+  };
+  // Check `if (<cond>) return { status: 404 }`
+  const ifRe = /\bif\s*\(([^)]*(?:\([^)]*\)[^)]*)*)\)\s*(?:return\s*\{[^}]*\bstatus\s*:\s*404\b[^}]*\}|\{[^}]*\bstatus\s*:\s*404\b[^}]*\})/g;
+  let im: RegExpExecArray | null;
+  while ((im = ifRe.exec(stripped)) !== null) {
+    if (refMatches(im[1])) return true;
+  }
+  // Check ternary `<cond> ? { status: 404 } : ...`
+  const ternRe = /([^?:;\n]+)\?\s*\{[^}]*\bstatus\s*:\s*404\b[^}]*\}/g;
+  let tm: RegExpExecArray | null;
+  while ((tm = ternRe.exec(stripped)) !== null) {
+    if (refMatches(tm[1])) return true;
+  }
+  return false;
+}
+
+function isDevBlockedGoverningDisabled(stripped: string): boolean {
+  const disabledMatch = /\bdisabled\s*:\s*([A-Za-z_$][\w$]*)/.exec(stripped);
+  if (!disabledMatch) return false;
+  const targetVar = disabledMatch[1];
+  const initRe = new RegExp(`\\b(?:const|let)\\s+${targetVar}\\s*=\\s*([\\s\\S]*?);`);
+  const initMatch = initRe.exec(stripped);
+  if (!initMatch) return false;
+  const rhs = initMatch[1].trim();
+  if (hasAlwaysFalseConjunct(rhs)) return false;
+  const unwrapped = stripOuterWrapper(rhs, "Boolean");
+  const hasDevPredicate =
+    /getRouteAvailability\s*\([^)]*\)\s*===\s*["'`]dev["'`]|\.devOnly\b/.test(unwrapped);
+  const hasNotDevGuard = /!\s*\w*[Dd]ev\b/.test(unwrapped);
+  return hasDevPredicate && hasNotDevGuard;
+}
+
 function scanRouteLifecycleContract(
   frontendRoot: string,
   srcDir: string,
@@ -5716,8 +5896,10 @@ function scanRouteLifecycleContract(
   ) {
     const linkedTargets = expandInRootLinkedTargets([manifestPath], frontendRoot);
     let raw = "";
+    let readOk = false;
     try {
       raw = readFileSync(manifestPath, "utf-8");
+      readOk = true;
     } catch (err: unknown) {
       const detail = err instanceof Error ? err.message : String(err);
       violations.push({
@@ -5733,7 +5915,7 @@ function scanRouteLifecycleContract(
       });
     }
 
-    if (raw) {
+    if (readOk) {
       const rawLines = raw.split(/\r?\n/);
       const stripped = stripTsComments(raw);
 
@@ -5853,8 +6035,10 @@ function scanRouteLifecycleContract(
   ) {
     const linkedTargets = expandInRootLinkedTargets([proxyPath], frontendRoot);
     let raw = "";
+    let readOk = false;
     try {
       raw = readFileSync(proxyPath, "utf-8");
+      readOk = true;
     } catch (err: unknown) {
       const detail = err instanceof Error ? err.message : String(err);
       violations.push({
@@ -5870,42 +6054,35 @@ function scanRouteLifecycleContract(
       });
     }
 
-    if (raw) {
+    if (readOk) {
       const stripped = stripTsComments(raw);
       if (!hasScopedArchException(raw, "FE-051", 1, 1)) {
-        const callsUnavailable = /\bisRouteUnavailableInEnv\s*\(/.test(stripped);
-        const returns404 = /\bstatus\s*:\s*404\b/.test(stripped);
-        if (!callsUnavailable || !returns404) {
+        if (!isUnavailableHelperGoverning404(stripped)) {
           violations.push({
             id: nextId("FE051"),
             severity: "critical",
             module: "Routing",
             rule: "FE-051: Route Lifecycle Contract Guard",
-            message: `${proxyRel} must enforce isRouteUnavailableInEnv(...) and return HTTP 404 for unavailable/retired routes.`,
+            message: `${proxyRel} must use isRouteUnavailableInEnv(...) directly inside the condition returning HTTP 404 for unavailable/retired routes.`,
             file: proxyPath,
             line: 1,
             contributingFiles: linkedTargets,
-            expected: "isRouteUnavailableInEnv(entry, envName) gating a { status: 404 } response.",
-            fix: "Restore isRouteUnavailableInEnv(...) enforcement in src/proxy.ts so retired/deferred routes return HTTP 404.",
+            expected: "isRouteUnavailableInEnv(entry, envName) (or boolean variable assigned from it without always-false short-circuit) gating { status: 404 }.",
+            fix: "Ensure the 404 response condition in src/proxy.ts is governed by isRouteUnavailableInEnv(...).",
           });
         }
 
-        const hasDevBlockedVar = /\bisDevBlocked\b/.test(stripped);
-        const checksDevAvailability =
-          /getRouteAvailability\s*\([^)]*\)\s*===\s*["'`]dev["'`]|\.devOnly\b/.test(stripped) &&
-          /!\s*isDev\b/.test(stripped);
-        const passesDisabled = /\bdisabled\s*:\s*isDevBlocked\b/.test(stripped);
-        if (!hasDevBlockedVar || !checksDevAvailability || !passesDisabled) {
+        if (!isDevBlockedGoverningDisabled(stripped)) {
           violations.push({
             id: nextId("FE051"),
             severity: "critical",
             module: "Routing",
             rule: "FE-051: Route Lifecycle Contract Guard",
-            message: `${proxyRel} must compute isDevBlocked from dev availability/devOnly when !isDev and return disabled: isDevBlocked.`,
+            message: `${proxyRel} must assign disabled from a non-falsified isDevBlocked expression checking dev availability/devOnly when !isDev.`,
             file: proxyPath,
             line: 1,
             contributingFiles: linkedTargets,
-            expected: "isDevBlocked checking getRouteAvailability(entry) === \"dev\" / entry.devOnly && !isDev, returned as { disabled: isDevBlocked }.",
+            expected: "disabled: isDevBlocked where isDevBlocked checks getRouteAvailability(entry) === \"dev\" / entry.devOnly && !isDev (no always-false conjunct).",
             fix: "Restore isDevBlocked gating in src/proxy.ts so dev-only routes are hard-blocked (0-byte 404) in production.",
           });
         }
