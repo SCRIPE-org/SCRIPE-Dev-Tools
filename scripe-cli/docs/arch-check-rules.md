@@ -119,7 +119,7 @@ scripe arch-check --json                             # Machine-readable JSON out
 | `FE-017` | Page→Data | `critical` | TanStack `src/routes/` entries must not import from `src/data/` directly. |
 | `FE-018` | View→DI | `critical` | Presentation views must not import `di.ts` directly (inject via ViewModel). |
 | `FE-019` | Shared UI Component | `warning` | Enforces `@core/ui/*` primitives (`TanStackCrudTable`, `useEnhancedToast()`, etc.) over legacy/duplicate primitives. |
-| `FE-020` | File Length | `warning` | Flags overly large `.ts`/`.tsx` files that exceed maintainability thresholds. |
+| `FE-020` | File Length | `warning` | Deep scans flag source files over 300 lines in discovered features and shared frontend code, including core, shell, routes and module code outside feature src directories. Excludes tests, declarations, generated files, locales and stories. Existing `FILE-EXCEPTION` markers are honored. |
 | `FE-021` | Zustand API Cache | `warning` | Prohibits caching server API payloads inside Zustand stores (use TanStack Query). |
 | `FE-022` | Page Code Splitting | `warning` | Encourages thin TanStack file routes with automatic Vite splitting or explicit React lazy loading. |
 | `FE-023` | Raw Network Call | `critical` | Prohibits raw `fetch()`, `axios`, or `XMLHttpRequest` inside modules (must use `ApiService`). |

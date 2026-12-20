@@ -278,6 +278,8 @@ Includes `info`, `doctor`, `list <type>`, `graph`, `stats`, `diff`, `inspect`, `
 
 Enforces **50 Backend rules (`BE-000`–`BE-051`)**, **44 Frontend rules (`FE-001`–`FE-047`)**, and **5 Mobile rules (`MO-001`–`MO-005`)** across Clean Architecture, Modular Monolith boundaries, Security, Multi-DB parity, Tailwind CSS 4.3.5 contrast, RTL layout, and React 19 / TanStack Query v5 safety.
 
+Use `scripe arch-check --target frontend --rules FE-020 --changed --base origin/development` to review files touched on your branch, including shared UI and module files outside feature src directories. Omit the change filters to see the full inventory. The warning flags files over 300 lines, including previously oversized files touched by a change. Inspect mixed responsibilities before splitting a file. Keep the shared API stable, test both language directions and compare actual runtime behavior before claiming a performance improvement.
+
 See the complete rule reference in **[docs/arch-check-rules.md](docs/arch-check-rules.md)**.
 
 ---

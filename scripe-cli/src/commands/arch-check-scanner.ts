@@ -1531,7 +1531,7 @@ export function scanFrontendFeature(
     wantsRule("FE-031") ||
     wantsRule("FE-037") ||
     (depth === "deep" &&
-      ["FE-023", "FE-025", "FE-026", "FE-027", "FE-030", "FE-033"].some(wantsRule));
+      ["FE-020", "FE-023", "FE-025", "FE-026", "FE-027", "FE-030", "FE-033"].some(wantsRule));
   let frontendFiles: string[] = [];
   if (needsFrontendFilesWalk) {
     const feImportWalk = findFilesFilteredDetailed(srcPath, [".ts", ".tsx"], FRONTEND_SKIP_DIRS, containmentRoot, context?.dirCache);
@@ -1946,29 +1946,11 @@ export function scanFrontendFeature(
     }
   }
 
-  // ── File length audit (FE-020) ──
-  const allFeatureFiles = [...findFiles(srcPath, ".ts"), ...findFiles(srcPath, ".tsx")];
-  for (const file of allFeatureFiles) {
-    if (file.includes("node_modules") || file.includes("build") || file.includes(".next") || file.includes(".test.") || file.includes(".spec.")) continue;
-    const relativeFilePath = file.replace(srcPath, "").replace(/^[\\\/]/, "");
-    const content = readFileSync(file, "utf-8");
-    if (content.includes("FILE-EXCEPTION")) continue;
-    const lines = content.split("\n");
-    if (lines.length > 300) {
-      violations.push({
-        id: vid(),
-        severity: "warning",
-        module: moduleName,
-        feature: featureName,
-        rule: "FE-020: File Length",
-        message: `File ${basename(file)} (${relativeFilePath}) is ${lines.length} lines long, exceeding the 300-line warning threshold`,
-        file,
-        actual: `${lines.length} lines`,
-        expected: "<= 300 lines",
-        fix: "Refactor file by splitting into smaller components, custom hooks, or utility files"
-      });
+  if (wantsRule("FE-020")) {
+    for (const file of frontendFiles) {
+      const issue = frontendLengthFinding(file, relative(srcPath, file), moduleName, vid, featureName);
+      if (issue) violations.push(issue);
     }
-
   }
 
   // ── FE-023: Raw Axios/Fetch Usage ──
@@ -4421,6 +4403,62 @@ const EPHEMERAL_DELIMITED_TOKEN_RE =
   /(?:^|[-_.])(?:wave[-_]?\d+|phase[-_]?\d+|phase[-_][a-d]|phase[a-c]|task[-_]?\d+|sprint[-_]?\d+|ticket[-_]?\d+|milestone[-_]?\d+)(?=$|[-_.])/;
 
 const FRONTEND_CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
+/** FE-020 reviews source ownership. File size alone is not a runtime performance metric. */
+function frontendLengthFinding(
+  file: string, relativeFile: string, moduleName: string, vid: () => string, feature?: string
+): Violation | undefined {
+  const path = relativeFile.replace(/\\/g, "/");
+  if (/(^|\/)(__tests__|__mocks__|fixtures|tests|generated|locales)\//i.test(path) ||
+      /\.(test|spec|stories|gen|generated|d|en|ar)\.tsx?$/i.test(path)) return;
+  const content = readFileSync(file, "utf8");
+  if (content.includes("FILE-EXCEPTION")) return;
+  const count = content.split(/\r\n?|\n/).length - Number(/[\r\n]$/.test(content));
+  if (count <= 300) return;
+  const fix = file.endsWith(".tsx")
+    ? "Review component responsibilities. Extract pure logic and independent UI sections, preserving permissions, EN/AR behavior and public props."
+    : "Review responsibilities. Separate unrelated contracts or pure operations and test the public API.";
+  return {
+    id: vid(), severity: "warning", module: moduleName, feature,
+    rule: "FE-020: File Length",
+    message: path + " has " + count + " lines, exceeding the 300-line review threshold.",
+    file, actual: count + " lines", expected: "<= 300 lines", fix,
+  };
+}
+
+/** Feature scans own only discovered src directories. Include sibling code such as shared/auth/core. */
+export function scanSharedFrontendLengths(
+  frontendRoot: string, opts: { modules?: string[]; exclude?: string[] } = {},
+  modules = discoverFrontendModules(frontendRoot)
+): Violation[] {
+  const src = resolve(frontendRoot, "src");
+  if (!existsSync(src)) return [];
+  const matches = (name: string, filters?: string[]) =>
+    filters?.some(filter => name.toLowerCase().includes(filter.toLowerCase()));
+  const featureRoots = new Set(modules.flatMap(m => m.features.map(f => resolve(f.srcPath))));
+  const moduleOwners = new Set(modules.map(m => m.module));
+  const walk = findFilesFilteredDetailed(
+    src, [".ts", ".tsx"], FRONTEND_SKIP_DIRS, frontendRoot, undefined,
+    (dir, name) => name === "_template" || featureRoots.has(dir)
+  );
+  const issues: Violation[] = [];
+  const vid = () => "FE-LEN-" + String(issues.length + 1).padStart(3, "0");
+  if (walk.truncatedDir) issues.push(createIncompleteAuditViolation("Frontend", walk.truncatedDir, vid()));
+  for (const file of walk.files) {
+    const rel = relative(src, file).replace(/\\/g, "/");
+    const parts = rel.split("/");
+    let owner = parts.length > 1 ? parts[0] : "frontend";
+    if (owner === "modules" && parts.length > 2) {
+      const category = parts[1];
+      owner = moduleOwners.has(category) || parts.length === 3 ? category : category + "/" + parts[2];
+    }
+    if (opts.modules?.length && !matches(owner, opts.modules)) continue;
+    if (matches(owner, opts.exclude)) continue;
+    const issue = frontendLengthFinding(file, rel, owner, vid);
+    if (issue) issues.push(issue);
+  }
+  return issues;
+}
+
 const FRONTEND_SKIP_DIRS = new Set(["node_modules", ".next", "dist", "build", "coverage", ".git"]);
 const BACKEND_SKIP_DIRS = new Set(["bin", "obj", "Migrations", ".git", "node_modules"]);
 
