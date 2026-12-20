@@ -5,6 +5,7 @@
  * and Frontend (FE-035..FE-036, FE-038..FE-051) so remediated vulnerability and modernization classes cannot regress.
  */
 
+import { routeSources, type RouteSource } from "./arch-check-route-sources.js";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from "path";
 import {
@@ -5916,36 +5917,52 @@ function scanRouteLifecycleContract(
     }
 
     if (readOk) {
-      const rawLines = raw.split(/\r?\n/);
-      const stripped = stripTsComments(raw);
-
-      // 1a. Validate every string literal assigned to `availability`
-      const availRe = /\bavailability\s*:\s*["'`]([^"'`]+)["'`]/g;
-      let am: RegExpExecArray | null;
-      while ((am = availRe.exec(stripped)) !== null) {
-        const value = am[1];
-        if (FE051_VALID_AVAILABILITIES.has(value)) continue;
-        const lineNum = stripped.slice(0, am.index).split("\n").length;
-        if (hasScopedArchException(raw, "FE-051", lineNum, lineNum)) continue;
-        violations.push({
-          id: nextId("FE051"),
-          severity: "critical",
-          module: "Routing",
-          rule: "FE-051: Route Lifecycle Contract Guard",
-          message: `Invalid RouteAvailability value "${value}" in ${manifestRel}.`,
-          file: manifestPath,
-          line: lineNum,
-          contributingFiles: linkedTargets,
-          actual: (rawLines[lineNum - 1] ?? am[0]).trim(),
-          expected: `One of: ${Array.from(FE051_VALID_AVAILABILITIES).join(", ")}`,
-          fix: "Use a valid RouteAvailability lifecycle literal from the canonical union type.",
-        });
-      }
-
-      const entries = extractRouteManifestEntries(stripped);
-      const byPattern = new Map<string, RouteManifestObjectEntry>();
-      for (const entry of entries) {
-        byPattern.set(entry.pattern, entry);
+      const sources = routeSources(
+        manifestPath, raw, stripTsComments, buildCodeOnlyMask,
+        path => isPathWithinFrontendRoot(path, frontendRoot),
+        (name, line) => {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: "Cannot resolve registered route list " + name + " in " + manifestRel + ".",
+            file: manifestPath,
+            line,
+            expected: "A readable exported route array in core/config/route-manifest.",
+            fix: "Use a direct named import for the registered route list.",
+          });
+        },
+      );
+      linkedTargets.push(...expandInRootLinkedTargets(sources.slice(1).map(s => s.file), frontendRoot));
+      const byPattern = new Map<string, RouteManifestObjectEntry & { source: RouteSource }>();
+      for (const source of sources) {
+        const { stripped } = source;
+        // 1a. Validate every string literal assigned to `availability`
+        const availRe = /\bavailability\s*:\s*["'`]([^"'`]+)["'`]/g;
+        let am: RegExpExecArray | null;
+        while ((am = availRe.exec(stripped)) !== null) {
+          const value = am[1];
+          if (FE051_VALID_AVAILABILITIES.has(value)) continue;
+          const lineNum = stripped.slice(0, am.index).split("\n").length;
+          if (hasScopedArchException(source.raw, "FE-051", lineNum, lineNum)) continue;
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Invalid RouteAvailability value "${value}" in ${relative(srcDir, source.file)}.`,
+            file: source.file,
+            line: lineNum,
+            contributingFiles: linkedTargets,
+            actual: (source.lines[lineNum - 1] ?? am[0]).trim(),
+            expected: `One of: ${Array.from(FE051_VALID_AVAILABILITIES).join(", ")}`,
+            fix: "Use a valid RouteAvailability lifecycle literal from the canonical union type.",
+          });
+        }
+        for (const entry of extractRouteManifestEntries(stripped)) {
+          byPattern.set(entry.pattern, { ...entry, source });
+        }
       }
 
       // 1b. Retired customization routes must remain `retired` (never `published`)
@@ -5967,19 +5984,20 @@ function scanRouteLifecycleContract(
           });
           continue;
         }
+        const { source } = entry;
         const effective = entry.availability ?? (entry.devOnly ? "dev" : "published");
         const checkLine = entry.availabilityLine ?? entry.startLine;
-        if (effective !== "retired" && !hasScopedArchException(raw, "FE-051", checkLine, checkLine)) {
+        if (effective !== "retired" && !hasScopedArchException(source.raw, "FE-051", checkLine, checkLine)) {
           violations.push({
             id: nextId("FE051"),
             severity: "critical",
             module: "Routing",
             rule: "FE-051: Route Lifecycle Contract Guard",
-            message: `Retired customization route "${retiredPattern}" has effective availability "${effective}" instead of "retired" in ${manifestRel}.`,
-            file: manifestPath,
+            message: `Retired customization route "${retiredPattern}" has effective availability "${effective}" instead of "retired" in ${relative(srcDir, source.file)}.`,
+            file: source.file,
             line: checkLine,
             contributingFiles: linkedTargets,
-            actual: (rawLines[checkLine - 1] ?? `pattern: "${retiredPattern}"`).trim(),
+            actual: (source.lines[checkLine - 1] ?? `pattern: "${retiredPattern}"`).trim(),
             expected: 'availability: "retired"',
             fix: `Set availability: "retired" on "${retiredPattern}" so proxy and navigation block it cleanly.`,
           });
@@ -6004,19 +6022,20 @@ function scanRouteLifecycleContract(
           });
         }
       } else {
+        const { source } = brandingEntry;
         const effective = brandingEntry.availability ?? (brandingEntry.devOnly ? "dev" : "published");
         const checkLine = brandingEntry.availabilityLine ?? brandingEntry.startLine;
-        if (effective !== "published" && !hasScopedArchException(raw, "FE-051", checkLine, checkLine)) {
+        if (effective !== "published" && !hasScopedArchException(source.raw, "FE-051", checkLine, checkLine)) {
           violations.push({
             id: nextId("FE051"),
             severity: "critical",
             module: "Routing",
             rule: "FE-051: Route Lifecycle Contract Guard",
-            message: `Route "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" must stay "published" in ${manifestRel} (found "${effective}").`,
-            file: manifestPath,
+            message: `Route "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" must stay "published" in ${relative(srcDir, source.file)} (found "${effective}").`,
+            file: source.file,
             line: checkLine,
             contributingFiles: linkedTargets,
-            actual: (rawLines[checkLine - 1] ?? `pattern: "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}"`).trim(),
+            actual: (source.lines[checkLine - 1] ?? `pattern: "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}"`).trim(),
             expected: 'Effective availability: "published" (omit availability or set availability: "published")',
             fix: `Keep "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" published without devOnly or retired/deferred overrides.`,
           });
