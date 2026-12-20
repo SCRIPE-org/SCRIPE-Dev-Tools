@@ -186,4 +186,100 @@ public sealed class CourtConfiguration : IEntityTypeConfiguration<Court>
       expect(be043).toEqual([]);
     });
   });
+
+  it("RED/GREEN: catches multiline ToTable, post-brace unguarded calls, expanded column types, and ModelSnapshot drift while allowing >4-line guarded blocks", () => {
+    withTempBackend((modulesDir) => {
+      const infraDir = join(modulesDir, "Billing", "Billing.Infrastructure");
+      const pgDir = join(infraDir, "Migrations", "PostgreSql");
+      const msDir = join(infraDir, "Migrations", "SqlServer");
+      const orDir = join(infraDir, "Migrations", "Oracle");
+      createProviderDesigner(infraDir, "SqlServer", "Billing", "20261101_Initial");
+      createProviderDesigner(infraDir, "Oracle", "Billing", "20261101_Initial");
+      createProviderDesigner(infraDir, "PostgreSql", "Billing", "20261101_Initial");
+      writeFileSync(
+        join(pgDir, "PostgreSqlBillingDbContextModelSnapshot.cs"),
+        `[DbContext(typeof(BillingDbContext))]\npartial class PostgreSqlBillingDbContextModelSnapshot : ModelSnapshot { protected override void BuildModel(ModelBuilder modelBuilder) {} private void UnusedHelper(ModelBuilder modelBuilder) { modelBuilder.Entity("Billing.Invoice", b => {}); } }\n`,
+        "utf-8"
+      );
+      writeFileSync(
+        join(msDir, "SqlServerBillingDbContextModelSnapshot.cs"),
+        `[DbContext(typeof(SqlServerBillingDbContext))]\npartial class SqlServerBillingDbContextModelSnapshot : ModelSnapshot { protected override void BuildModel(ModelBuilder modelBuilder) { ConfigureEntities(modelBuilder); } private void ConfigureEntities(ModelBuilder modelBuilder) { modelBuilder.Entity("Billing.Invoice", b => {}); } }\n`,
+        "utf-8"
+      );
+      writeFileSync(
+        join(orDir, "OracleBillingDbContextModelSnapshot.cs"),
+        `[DbContext(typeof(OracleBillingDbContext))]\npartial class OracleBillingDbContextModelSnapshot : ModelSnapshot { protected override void BuildModel(ModelBuilder modelBuilder) { modelBuilder.Entity("Billing.Invoice", b => {}); } }\n`,
+        "utf-8"
+      );
+
+      const confDir = join(infraDir, "Persistence", "Configurations");
+      mkdirSync(confDir, { recursive: true });
+      writeFileSync(
+        join(confDir, "InvoiceConfiguration.cs"),
+        `public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
+{
+    private readonly bool _isNpgsql;
+    private readonly bool _isOracle;
+    public void Configure(EntityTypeBuilder<Invoice> builder)
+    {
+        if (_isNpgsql)
+        {
+            var a = 1;
+            var b = 2;
+            var c = 3;
+            var d = 4;
+            var e = 5;
+            builder.ToTable("GuardedLong", schema: "billing");
+            builder.Property(x => x.Payload).HasColumnType("jsonb");
+        }
+        if (Database.ProviderName == "Npgsql)")
+        {
+            builder.Property(x => x.ParenLiteral).HasColumnType("jsonb");
+        }
+        builder.Property(x => x.CreatedAt).HasColumnType("timestamptz");
+        builder.ToTable(
+            "Invoices",
+            schema: "billing"
+        );
+        if (_isOracle)
+        {
+            ConfigureOracleClobs(builder);
+        }
+        ConfigureOracleUnchecked(builder);
+        ApplyEarlyReturnGuard(builder);
+    }
+    private void ConfigureOracleClobs(EntityTypeBuilder<Invoice> builder)
+    {
+        builder.Property(x => x.Notes).HasColumnType("nclob");
+    }
+    private void ConfigureOracleUnchecked(EntityTypeBuilder<Invoice> builder)
+    {
+        builder.Property(x => x.UncheckedBlob).HasColumnType("clob");
+    }
+    private void ApplyEarlyReturnGuard(EntityTypeBuilder<Invoice> builder)
+    {
+        if (!_isNpgsql) return;
+        builder.Property(x => x.UpdatedAt).HasColumnType("timestamptz");
+    }
+}
+`,
+        "utf-8"
+      );
+
+      const violations = scanBackendMigrationAndConfigParity(infraDir, "Billing");
+      const msgs = violations.map((v) => v.message);
+      expect(msgs.some((m) => m.includes("PostgreSqlBillingDbContextModelSnapshot.cs") && m.includes("does not target"))).toBe(true);
+      expect(msgs.some((m) => m.includes("PostgreSqlBillingDbContextModelSnapshot.cs") && m.includes("empty or stubbed BuildModel"))).toBe(true);
+      expect(msgs.some((m) => m.includes("timestamptz"))).toBe(true);
+      expect(msgs.some((m) => m.includes("hardcodes table schema 'billing'"))).toBe(true);
+      expect(msgs.some((m) => m.includes("clob"))).toBe(true);
+      expect(msgs.some((m) => m.includes("GuardedLong"))).toBe(false);
+      expect(msgs.some((m) => m.includes("nclob"))).toBe(false);
+      expect(msgs.filter((m) => m.includes("timestamptz"))).toHaveLength(1);
+      expect(msgs.some((m) => m.includes("jsonb"))).toBe(false);
+      // 1 wrong DbContext + 1 empty BuildModel (uncalled UnusedHelper ignored) + 1 unguarded timestamptz
+      // + 1 multiline ToTable schema + 1 unconditionally called ConfigureOracleUnchecked clob = 5 violations
+      expect(violations).toHaveLength(5);
+    });
+  });
 });

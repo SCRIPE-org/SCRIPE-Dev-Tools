@@ -2,10 +2,10 @@
  * SCRIPE Architecture Compliance -- Permanent Security & Privacy Gates
  *
  * Implements Section 8 regression-prevention rules across Backend (BE-007..BE-008, BE-040..BE-051)
- * and Frontend (FE-035..FE-036, FE-038..FE-050) so remediated vulnerability and modernization classes cannot regress.
+ * and Frontend (FE-035..FE-036, FE-038..FE-051) so remediated vulnerability and modernization classes cannot regress.
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from "path";
 import {
   type Violation,
@@ -17,14 +17,42 @@ import {
   stripXmlCommentsPreserveLines,
 } from "./arch-check-scanner.js";
 
-function walkFiles(dir: string, exts: string[], skipDirs: Set<string>, out: string[] = []): string[] {
+function walkFiles(
+  dir: string,
+  exts: string[],
+  skipDirs: Set<string>,
+  out: string[] = [],
+  symlinkOpts?: { containmentRoot: string; visitedRealDirs: Set<string> }
+): string[] {
   if (!existsSync(dir)) return out;
   try {
+    if (symlinkOpts) {
+      const realDir = normalizeContainmentPath(realpathSync(dir));
+      const realRoot = normalizeContainmentPath(realpathSync(symlinkOpts.containmentRoot));
+      if (realDir !== realRoot && !realDir.startsWith(`${realRoot}/`)) return out;
+      if (symlinkOpts.visitedRealDirs.has(realDir)) return out;
+      symlinkOpts.visitedRealDirs.add(realDir);
+    }
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!skipDirs.has(entry.name)) walkFiles(full, exts, skipDirs, out);
-      } else if (entry.isFile() && exts.some((ext) => entry.name.endsWith(ext))) {
+      let isDir = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (entry.isSymbolicLink() && symlinkOpts) {
+        try {
+          const lst = lstatSync(full);
+          if (!lst.isSymbolicLink()) continue;
+          const realTarget = realpathSync(full);
+          if (!isPathWithinFrontendRoot(realTarget, symlinkOpts.containmentRoot)) continue;
+          const st = statSync(realTarget);
+          isDir = st.isDirectory();
+          isFile = st.isFile();
+        } catch {
+          continue;
+        }
+      }
+      if (isDir) {
+        if (!skipDirs.has(entry.name)) walkFiles(full, exts, skipDirs, out, symlinkOpts);
+      } else if (isFile && exts.some((ext) => entry.name.endsWith(ext))) {
         out.push(full);
       }
     }
@@ -1384,7 +1412,7 @@ const SECRET_PUBLIC_ENV_RE =
   /\b(?:NEXT_PUBLIC_|VITE_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|DATABASE_URL|WEBHOOK_SECRET|HMAC|CLIENT_SECRET|API_SECRET|JWT_SECRET|SMTP_PASS|AUTH_TOKEN)\b/;
 
 /**
- * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, postMessage, boundary, and modernization gates (`FE-035`..`FE-050`).
+ * Scans SCRIPE-Frontend for permanent bundle, HTML-sink, postMessage, boundary, and modernization gates (`FE-035`..`FE-051`).
  */
 export function scanFrontendSecurityGates(
   frontendRoot: string,
@@ -1578,7 +1606,7 @@ export function scanFrontendSecurityGates(
   }
   if (
     !ruleSet ||
-    ["FE-042", "FE-043", "FE-044", "FE-045", "FE-046", "FE-047", "FE-048", "FE-049", "FE-050"].some(
+    ["FE-042", "FE-043", "FE-044", "FE-045", "FE-046", "FE-047", "FE-048", "FE-049", "FE-050", "FE-051"].some(
       (r) => ruleSet.has(r)
     )
   ) {
@@ -5350,7 +5378,7 @@ function scanLocaleRegistryAndPermissionCollisions(
 }
 
 const FE050_LABEL_RE =
-  /(?:\b(?:open|view|show|switch|launch|edit)\s+(?:in|to|as)\s+(?:a\s+)?(?:side[\s_-]*sheet|split[\s_-]*view|full[\s_-]*page|expanded[\s_-]*row|slide[\s_-]*over|drawer|dialog|modal)\b|فتح\s+في\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع))/gi;
+  /(?:\b(?:open|view|show|switch|launch|edit)\s+(?:in|to|as)\s+(?:a\s+)?(?:side[\s_-]*sheet|split[\s_-]*view|full[\s_-]*page|expanded[\s_-]*row|slide[\s_-]*over|drawer|dialog|modal)\b|(?:فتح|عرض|تحرير|تشغيل)\s+في\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع)|تبديل\s+إلى\s+(?:لوحة\s+جانبية|عرض\s+منقسم|صفحة\s+كاملة|صف\s+موسع))/gi;
 
 const FE050_ID_RE =
   /(?:\b(?:id|key|actionId|value)\s*:\s*["'`](?:open|switch)[-_]?(?:in[-_]?)?(?:side[-_]?sheet|split[-_]?view|full[-_]?page|expanded[-_]?row|drawer|dialog|modal)["'`]|\bkind\s*:\s*["'`]presentation[-_]?mode["'`]|\bisPresentationMode\s*:\s*true\b)/gi;
@@ -5367,104 +5395,116 @@ function isTailwindSourceEscapingSrc(
   return false;
 }
 
-function scanGlobalsCssTailwindSourceScope(
+function scanTailwindSourceScopeAcrossCss(
   frontendRoot: string,
   srcDir: string,
+  skip: Set<string>,
+  opts: { modules?: string[]; exclude?: string[] } | undefined,
   nextId: (prefix: string) => string
 ): Violation[] {
   const violations: Violation[] = [];
-  const globalsPath = join(srcDir, "shell", "globals.css");
-  if (!existsSync(globalsPath) || !isPathWithinFrontendRoot(globalsPath, frontendRoot)) {
-    return violations;
-  }
-  const linkedTargets = expandInRootLinkedTargets([globalsPath], frontendRoot);
-  let raw: string;
-  try {
-    raw = readFileSync(globalsPath, "utf-8");
-  } catch (err: unknown) {
-    const detail = err instanceof Error ? err.message : String(err);
-    violations.push({
-      id: nextId("FE048"),
-      severity: "critical",
-      module: "Styling",
-      rule: "FE-048: Tailwind v4 Source Scope Guard",
-      message: `Unable to read in-root shell/globals.css to verify Tailwind v4 source(...) scope (${detail}).`,
-      file: globalsPath,
-      contributingFiles: linkedTargets,
-      expected: '@import "tailwindcss" source("../");',
-      fix: 'Ensure src/shell/globals.css is readable and scopes Tailwind v4 with source("../").',
-    });
-    return violations;
-  }
-
-  const rawLines = raw.split(/\r?\n/);
-  const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  const cssFiles = walkFiles(srcDir, [".css"], skip, [], {
+    containmentRoot: frontendRoot,
+    visitedRealDirs: new Set<string>(),
+  });
   const twImportRe = /@import\s+(?:url\(\s*)?(['"])tailwindcss\1\s*\)?([^;]*);/gi;
-  const appDir = dirname(globalsPath);
-  let m: RegExpExecArray | null;
-  while ((m = twImportRe.exec(stripped)) !== null) {
-    const lineNum = stripped.slice(0, m.index).split("\n").length;
-    if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
-    const modifiers = m[2] ?? "";
-    if (/\bsource\(\s*none\s*\)/.test(modifiers)) continue;
-    const srcMatch = /\bsource\(\s*(['"])([^'"]+)\1\s*\)/.exec(modifiers);
-    if (!srcMatch) {
+  const twSourceDirectiveRe = /@source\s+(?!not\b)(?:url\(\s*)?(['"])([^'"]+)\1\s*\)?[^;]*;/gi;
+
+  for (const cssPath of cssFiles) {
+    if (!existsSync(cssPath) || !isPathWithinFrontendRoot(cssPath, frontendRoot)) {
+      continue;
+    }
+    const rel = toNormalizedRelPath(srcDir, cssPath);
+    if (!shouldIncludeFrontendFile(rel, opts)) continue;
+
+    const linkedTargets = expandInRootLinkedTargets([cssPath], frontendRoot);
+    let raw: string;
+    try {
+      raw = readFileSync(cssPath, "utf-8");
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
       violations.push({
         id: nextId("FE048"),
         severity: "critical",
         module: "Styling",
         rule: "FE-048: Tailwind v4 Source Scope Guard",
-        message:
-          'Unscoped @import "tailwindcss"; in shell/globals.css allows Tailwind v4 to scan repo-root markdown/docs into broken CSS utilities.',
-        file: globalsPath,
-        line: lineNum,
+        message: `Unable to read in-root ${rel} to verify Tailwind v4 source(...) scope (${detail}).`,
+        file: cssPath,
         contributingFiles: linkedTargets,
-        actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
         expected: '@import "tailwindcss" source("../");',
-        fix: 'Add source("../") (or source(none) with explicit @source inside src/) to @import "tailwindcss".',
+        fix: `Ensure src/${rel} is readable and scopes Tailwind v4 with source(...) restricted inside src/.`,
       });
       continue;
     }
 
-    const declaredSource = srcMatch[2].trim();
-    if (isTailwindSourceEscapingSrc(appDir, srcDir, declaredSource)) {
-      violations.push({
-        id: nextId("FE048"),
-        severity: "critical",
-        module: "Styling",
-        rule: "FE-048: Tailwind v4 Source Scope Guard",
-        message: `Tailwind v4 source("${declaredSource}") in shell/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
-        file: globalsPath,
-        line: lineNum,
-        contributingFiles: linkedTargets,
-        actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
-        expected: '@import "tailwindcss" source("../"); (or a narrower path inside src/)',
-        fix: 'Restrict source("...") to "../" or a narrower subdirectory inside src/.',
-      });
-    }
-  }
+    const rawLines = raw.split(/\r?\n/);
+    const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+    const cssDir = dirname(cssPath);
+    twImportRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = twImportRe.exec(stripped)) !== null) {
+      const lineNum = stripped.slice(0, m.index).split("\n").length;
+      if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
+      const modifiers = m[2] ?? "";
+      if (/\bsource\(\s*none\s*\)/.test(modifiers)) continue;
+      const srcMatch = /\bsource\(\s*(['"])([^'"]+)\1\s*\)/.exec(modifiers);
+      if (!srcMatch) {
+        violations.push({
+          id: nextId("FE048"),
+          severity: "critical",
+          module: "Styling",
+          rule: "FE-048: Tailwind v4 Source Scope Guard",
+          message: `Unscoped @import "tailwindcss"; in ${rel} allows Tailwind v4 to scan repo-root markdown/docs into broken CSS utilities.`,
+          file: cssPath,
+          line: lineNum,
+          contributingFiles: linkedTargets,
+          actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+          expected: '@import "tailwindcss" source("../");',
+          fix: 'Add source("../") (or source(none) with explicit @source inside src/) to @import "tailwindcss".',
+        });
+        continue;
+      }
 
-  // Also block standalone @source "..." directives that widen content scanning outside src/
-  const twSourceDirectiveRe = /@source\s+(?!not\b)(?:url\(\s*)?(['"])([^'"]+)\1\s*\)?[^;]*;/gi;
-  let sm: RegExpExecArray | null;
-  while ((sm = twSourceDirectiveRe.exec(stripped)) !== null) {
-    const lineNum = stripped.slice(0, sm.index).split("\n").length;
-    if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
-    const declaredSource = sm[2].trim();
-    if (isTailwindSourceEscapingSrc(appDir, srcDir, declaredSource)) {
-      violations.push({
-        id: nextId("FE048"),
-        severity: "critical",
-        module: "Styling",
-        rule: "FE-048: Tailwind v4 Source Scope Guard",
-        message: `Tailwind v4 @source "${declaredSource}" in shell/globals.css escapes src/ and can parse markdown/docs into broken CSS.`,
-        file: globalsPath,
-        line: lineNum,
-        contributingFiles: linkedTargets,
-        actual: (rawLines[lineNum - 1] ?? sm[0]).trim(),
-        expected: '@source "../<subdir>"; staying strictly inside src/',
-        fix: 'Restrict @source "..." to paths inside src/ (never escaping via "../..").',
-      });
+      const declaredSource = srcMatch[2].trim();
+      if (isTailwindSourceEscapingSrc(cssDir, srcDir, declaredSource)) {
+        violations.push({
+          id: nextId("FE048"),
+          severity: "critical",
+          module: "Styling",
+          rule: "FE-048: Tailwind v4 Source Scope Guard",
+          message: `Tailwind v4 source("${declaredSource}") in ${rel} escapes src/ and can parse markdown/docs into broken CSS.`,
+          file: cssPath,
+          line: lineNum,
+          contributingFiles: linkedTargets,
+          actual: (rawLines[lineNum - 1] ?? m[0]).trim(),
+          expected: '@import "tailwindcss" source("../"); (or a narrower path inside src/)',
+          fix: 'Restrict source("...") to a path strictly inside src/.',
+        });
+      }
+    }
+
+    // Also block standalone @source "..." directives that widen content scanning outside src/
+    twSourceDirectiveRe.lastIndex = 0;
+    let sm: RegExpExecArray | null;
+    while ((sm = twSourceDirectiveRe.exec(stripped)) !== null) {
+      const lineNum = stripped.slice(0, sm.index).split("\n").length;
+      if (hasScopedArchException(raw, "FE-048", lineNum, lineNum)) continue;
+      const declaredSource = sm[2].trim();
+      if (isTailwindSourceEscapingSrc(cssDir, srcDir, declaredSource)) {
+        violations.push({
+          id: nextId("FE048"),
+          severity: "critical",
+          module: "Styling",
+          rule: "FE-048: Tailwind v4 Source Scope Guard",
+          message: `Tailwind v4 @source "${declaredSource}" in ${rel} escapes src/ and can parse markdown/docs into broken CSS.`,
+          file: cssPath,
+          line: lineNum,
+          contributingFiles: linkedTargets,
+          actual: (rawLines[lineNum - 1] ?? sm[0]).trim(),
+          expected: '@source "<subdir>"; staying strictly inside src/',
+          fix: 'Restrict @source "..." to paths inside src/ (never escaping outside src/).',
+        });
+      }
     }
   }
 
@@ -5611,9 +5651,451 @@ function scanRecordActionPresentationModes(
   return violations;
 }
 
+const FE051_VALID_AVAILABILITIES = new Set([
+  "published",
+  "preview",
+  "dev",
+  "deferred",
+  "deprecated",
+  "retired",
+]);
+const FE051_RETIRED_CUSTOMIZATION_ROUTES = [
+  "/customization/themes",
+  "/customization/gallery",
+  "/customization/menus",
+] as const;
+const FE051_PUBLISHED_CUSTOMIZATION_ROUTE = "/customization/branding";
+
+interface RouteManifestObjectEntry {
+  pattern: string;
+  availability?: string;
+  availabilityLine?: number;
+  devOnly: boolean;
+  startLine: number;
+}
+
+function buildCodeOnlyMask(stripped: string): string {
+  // Replace contents of quoted string literals with spaces so brace/paren scanners never match inside strings.
+  const chars = stripped.split("");
+  let i = 0;
+  while (i < chars.length) {
+    const ch = chars[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < chars.length) {
+        if (chars[i] === "\\") {
+          chars[i] = " ";
+          if (i + 1 < chars.length && chars[i + 1] !== "\n") chars[i + 1] = " ";
+          i += 2;
+          continue;
+        }
+        const cur = chars[i];
+        if (cur !== "\n") chars[i] = " ";
+        if (cur === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    i++;
+  }
+  return chars.join("");
+}
+
+function extractRouteManifestEntries(stripped: string): RouteManifestObjectEntry[] {
+  const entries: RouteManifestObjectEntry[] = [];
+  const mask = buildCodeOnlyMask(stripped);
+  const patternRe = /\bpattern\s*:\s*["'`]([^"'`]+)["'`]/g;
+  let m: RegExpExecArray | null;
+  while ((m = patternRe.exec(stripped)) !== null) {
+    let depth = 0;
+    let objStart = -1;
+    for (let i = m.index - 1; i >= 0; i--) {
+      const ch = mask[i];
+      if (ch === "}") depth++;
+      else if (ch === "{") {
+        if (depth === 0) {
+          objStart = i;
+          break;
+        }
+        depth--;
+      }
+    }
+    if (objStart === -1) continue;
+
+    let fwdDepth = 0;
+    let objEnd = -1;
+    for (let i = objStart; i < mask.length; i++) {
+      const ch = mask[i];
+      if (ch === "{") fwdDepth++;
+      else if (ch === "}") {
+        fwdDepth--;
+        if (fwdDepth === 0) {
+          objEnd = i;
+          break;
+        }
+      }
+    }
+    if (objEnd === -1) continue;
+
+    const body = stripped.slice(objStart, objEnd + 1);
+    const startLine = stripped.slice(0, objStart).split("\n").length;
+    const availMatch = /\bavailability\s*:\s*["'`]([^"'`]+)["'`]/.exec(body);
+    const availabilityLine = availMatch
+      ? stripped.slice(0, objStart + availMatch.index).split("\n").length
+      : undefined;
+    const devOnly = /\bdevOnly\s*:\s*true\b/.test(body);
+    entries.push({
+      pattern: m[1],
+      availability: availMatch ? availMatch[1] : undefined,
+      availabilityLine,
+      devOnly,
+      startLine,
+    });
+  }
+  return entries;
+}
+
+function stripOuterWrapper(expr: string, wrapper: string): string {
+  let current = expr.trim();
+  while (true) {
+    if (current.startsWith("(") && current.endsWith(")")) {
+      let depth = 0;
+      let balanced = true;
+      for (let i = 0; i < current.length; i++) {
+        if (current[i] === "(") depth++;
+        else if (current[i] === ")") depth--;
+        if (depth === 0 && i < current.length - 1) {
+          balanced = false;
+          break;
+        }
+      }
+      if (balanced) {
+        current = current.slice(1, -1).trim();
+        continue;
+      }
+    }
+    const prefix = `${wrapper}(`;
+    if (current.startsWith(prefix) && current.endsWith(")")) {
+      let depth = 0;
+      let balanced = true;
+      for (let i = prefix.length - 1; i < current.length; i++) {
+        if (current[i] === "(") depth++;
+        else if (current[i] === ")") depth--;
+        if (depth === 0 && i < current.length - 1) {
+          balanced = false;
+          break;
+        }
+      }
+      if (balanced) {
+        current = current.slice(prefix.length, -1).trim();
+        continue;
+      }
+    }
+    break;
+  }
+  return current;
+}
+
+function splitTopLevelConjuncts(expr: string): string[] {
+  const parts: string[] = [];
+  let pDepth = 0;
+  let start = 0;
+  const mask = buildCodeOnlyMask(expr);
+  for (let i = 0; i < mask.length; i++) {
+    const ch = mask[i];
+    if (ch === "(") pDepth++;
+    else if (ch === ")") pDepth = Math.max(0, pDepth - 1);
+    else if (pDepth === 0 && ch === "&" && mask[i + 1] === "&") {
+      parts.push(expr.slice(start, i).trim());
+      i++;
+      start = i + 1;
+    }
+  }
+  parts.push(expr.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+function hasAlwaysFalseConjunct(expr: string): boolean {
+  const unwrapped = stripOuterWrapper(expr, "Boolean");
+  for (const rawPart of splitTopLevelConjuncts(unwrapped)) {
+    const part = stripOuterWrapper(rawPart, "Boolean");
+    if (/^(?:false|0|null|undefined|""|''|``|!\s*true|!\s*1)$/.test(part)) return true;
+  }
+  return false;
+}
+
+function isUnavailableHelperGoverning404(stripped: string): boolean {
+  // Collect variable names assigned from isRouteUnavailableInEnv(...)
+  const unavailableVars = new Set<string>();
+  const assignRe = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]+);/g;
+  let am: RegExpExecArray | null;
+  while ((am = assignRe.exec(stripped)) !== null) {
+    const rhs = am[2];
+    if (/\bisRouteUnavailableInEnv\s*\(/.test(rhs) && !hasAlwaysFalseConjunct(rhs)) {
+      unavailableVars.add(am[1]);
+    }
+  }
+  const refMatches = (cond: string): boolean => {
+    if (hasAlwaysFalseConjunct(cond)) return false;
+    if (/\bisRouteUnavailableInEnv\s*\(/.test(cond)) return true;
+    for (const name of unavailableVars) {
+      if (new RegExp(`\\b${name}\\b`).test(cond)) return true;
+    }
+    return false;
+  };
+  // Check `if (<cond>) return { status: 404 }`
+  const ifRe = /\bif\s*\(([^)]*(?:\([^)]*\)[^)]*)*)\)\s*(?:return\s*\{[^}]*\bstatus\s*:\s*404\b[^}]*\}|\{[^}]*\bstatus\s*:\s*404\b[^}]*\})/g;
+  let im: RegExpExecArray | null;
+  while ((im = ifRe.exec(stripped)) !== null) {
+    if (refMatches(im[1])) return true;
+  }
+  // Check ternary `<cond> ? { status: 404 } : ...`
+  const ternRe = /([^?:;\n]+)\?\s*\{[^}]*\bstatus\s*:\s*404\b[^}]*\}/g;
+  let tm: RegExpExecArray | null;
+  while ((tm = ternRe.exec(stripped)) !== null) {
+    if (refMatches(tm[1])) return true;
+  }
+  return false;
+}
+
+function isDevBlockedGoverningDisabled(stripped: string): boolean {
+  const disabledMatch = /\bdisabled\s*:\s*([A-Za-z_$][\w$]*)/.exec(stripped);
+  if (!disabledMatch) return false;
+  const targetVar = disabledMatch[1];
+  const initRe = new RegExp(`\\b(?:const|let)\\s+${targetVar}\\s*=\\s*([\\s\\S]*?);`);
+  const initMatch = initRe.exec(stripped);
+  if (!initMatch) return false;
+  const rhs = initMatch[1].trim();
+  if (hasAlwaysFalseConjunct(rhs)) return false;
+  const unwrapped = stripOuterWrapper(rhs, "Boolean");
+  const hasDevPredicate =
+    /getRouteAvailability\s*\([^)]*\)\s*===\s*["'`]dev["'`]|\.devOnly\b/.test(unwrapped);
+  const hasNotDevGuard = /!\s*\w*[Dd]ev\b/.test(unwrapped);
+  return hasDevPredicate && hasNotDevGuard;
+}
+
+function scanRouteLifecycleContract(
+  frontendRoot: string,
+  srcDir: string,
+  opts: { modules?: string[]; exclude?: string[] } | undefined,
+  nextId: (prefix: string) => string
+): Violation[] {
+  const violations: Violation[] = [];
+
+  // 1. Authoritative route manifest (`src/core/config/app-route-manifest.ts`)
+  const manifestRel = "core/config/app-route-manifest.ts";
+  const manifestPath = join(srcDir, "core", "config", "app-route-manifest.ts");
+  if (
+    existsSync(manifestPath) &&
+    isPathWithinFrontendRoot(manifestPath, frontendRoot) &&
+    shouldIncludeFrontendFile(manifestRel, opts)
+  ) {
+    const linkedTargets = expandInRootLinkedTargets([manifestPath], frontendRoot);
+    let raw = "";
+    let readOk = false;
+    try {
+      raw = readFileSync(manifestPath, "utf-8");
+      readOk = true;
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      violations.push({
+        id: nextId("FE051"),
+        severity: "critical",
+        module: "Routing",
+        rule: "FE-051: Route Lifecycle Contract Guard",
+        message: `Unable to read in-root ${manifestRel} to verify RouteAvailability lifecycle contract (${detail}).`,
+        file: manifestPath,
+        contributingFiles: linkedTargets,
+        expected: "Readable app-route-manifest.ts enforcing SCRIPE-832 RouteAvailability lifecycle values.",
+        fix: `Ensure src/${manifestRel} is readable and defines valid RouteAvailability lifecycle metadata.`,
+      });
+    }
+
+    if (readOk) {
+      const rawLines = raw.split(/\r?\n/);
+      const stripped = stripTsComments(raw);
+
+      // 1a. Validate every string literal assigned to `availability`
+      const availRe = /\bavailability\s*:\s*["'`]([^"'`]+)["'`]/g;
+      let am: RegExpExecArray | null;
+      while ((am = availRe.exec(stripped)) !== null) {
+        const value = am[1];
+        if (FE051_VALID_AVAILABILITIES.has(value)) continue;
+        const lineNum = stripped.slice(0, am.index).split("\n").length;
+        if (hasScopedArchException(raw, "FE-051", lineNum, lineNum)) continue;
+        violations.push({
+          id: nextId("FE051"),
+          severity: "critical",
+          module: "Routing",
+          rule: "FE-051: Route Lifecycle Contract Guard",
+          message: `Invalid RouteAvailability value "${value}" in ${manifestRel}.`,
+          file: manifestPath,
+          line: lineNum,
+          contributingFiles: linkedTargets,
+          actual: (rawLines[lineNum - 1] ?? am[0]).trim(),
+          expected: `One of: ${Array.from(FE051_VALID_AVAILABILITIES).join(", ")}`,
+          fix: "Use a valid RouteAvailability lifecycle literal from the canonical union type.",
+        });
+      }
+
+      const entries = extractRouteManifestEntries(stripped);
+      const byPattern = new Map<string, RouteManifestObjectEntry>();
+      for (const entry of entries) {
+        byPattern.set(entry.pattern, entry);
+      }
+
+      // 1b. Retired customization routes must remain `retired` (never `published`)
+      for (const retiredPattern of FE051_RETIRED_CUSTOMIZATION_ROUTES) {
+        const entry = byPattern.get(retiredPattern);
+        if (!entry) {
+          if (hasScopedArchException(raw, "FE-051", 1, 1)) continue;
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Retired route "${retiredPattern}" is missing from ${manifestRel} (SCRIPE-832 lifecycle regression).`,
+            file: manifestPath,
+            line: 1,
+            contributingFiles: linkedTargets,
+            expected: `{ pattern: "${retiredPattern}", ..., availability: "retired" }`,
+            fix: `Keep "${retiredPattern}" registered in app-route-manifest.ts with availability: "retired".`,
+          });
+          continue;
+        }
+        const effective = entry.availability ?? (entry.devOnly ? "dev" : "published");
+        const checkLine = entry.availabilityLine ?? entry.startLine;
+        if (effective !== "retired" && !hasScopedArchException(raw, "FE-051", checkLine, checkLine)) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Retired customization route "${retiredPattern}" has effective availability "${effective}" instead of "retired" in ${manifestRel}.`,
+            file: manifestPath,
+            line: checkLine,
+            contributingFiles: linkedTargets,
+            actual: (rawLines[checkLine - 1] ?? `pattern: "${retiredPattern}"`).trim(),
+            expected: 'availability: "retired"',
+            fix: `Set availability: "retired" on "${retiredPattern}" so proxy and navigation block it cleanly.`,
+          });
+        }
+      }
+
+      // 1c. Branding route must stay `published`
+      const brandingEntry = byPattern.get(FE051_PUBLISHED_CUSTOMIZATION_ROUTE);
+      if (!brandingEntry) {
+        if (!hasScopedArchException(raw, "FE-051", 1, 1)) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Published route "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" is missing from ${manifestRel}.`,
+            file: manifestPath,
+            line: 1,
+            contributingFiles: linkedTargets,
+            expected: `{ pattern: "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}", binding: "menu_bound", ... } (effective availability: "published")`,
+            fix: `Restore "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" as a published entry in app-route-manifest.ts.`,
+          });
+        }
+      } else {
+        const effective = brandingEntry.availability ?? (brandingEntry.devOnly ? "dev" : "published");
+        const checkLine = brandingEntry.availabilityLine ?? brandingEntry.startLine;
+        if (effective !== "published" && !hasScopedArchException(raw, "FE-051", checkLine, checkLine)) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `Route "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" must stay "published" in ${manifestRel} (found "${effective}").`,
+            file: manifestPath,
+            line: checkLine,
+            contributingFiles: linkedTargets,
+            actual: (rawLines[checkLine - 1] ?? `pattern: "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}"`).trim(),
+            expected: 'Effective availability: "published" (omit availability or set availability: "published")',
+            fix: `Keep "${FE051_PUBLISHED_CUSTOMIZATION_ROUTE}" published without devOnly or retired/deferred overrides.`,
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Request proxy (`src/proxy.ts`) must enforce `isRouteUnavailableInEnv` and `isDevBlocked`
+  const proxyRel = "proxy.ts";
+  const proxyPath = join(srcDir, "proxy.ts");
+  if (
+    existsSync(proxyPath) &&
+    isPathWithinFrontendRoot(proxyPath, frontendRoot) &&
+    shouldIncludeFrontendFile(proxyRel, opts)
+  ) {
+    const linkedTargets = expandInRootLinkedTargets([proxyPath], frontendRoot);
+    let raw = "";
+    let readOk = false;
+    try {
+      raw = readFileSync(proxyPath, "utf-8");
+      readOk = true;
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      violations.push({
+        id: nextId("FE051"),
+        severity: "critical",
+        module: "Routing",
+        rule: "FE-051: Route Lifecycle Contract Guard",
+        message: `Unable to read in-root ${proxyRel} to verify route lifecycle enforcement (${detail}).`,
+        file: proxyPath,
+        contributingFiles: linkedTargets,
+        expected: "Readable src/proxy.ts enforcing isRouteUnavailableInEnv and isDevBlocked.",
+        fix: `Ensure src/${proxyRel} is readable and enforces route availability checks.`,
+      });
+    }
+
+    if (readOk) {
+      const stripped = stripTsComments(raw);
+      if (!hasScopedArchException(raw, "FE-051", 1, 1)) {
+        if (!isUnavailableHelperGoverning404(stripped)) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `${proxyRel} must use isRouteUnavailableInEnv(...) directly inside the condition returning HTTP 404 for unavailable/retired routes.`,
+            file: proxyPath,
+            line: 1,
+            contributingFiles: linkedTargets,
+            expected: "isRouteUnavailableInEnv(entry, envName) (or boolean variable assigned from it without always-false short-circuit) gating { status: 404 }.",
+            fix: "Ensure the 404 response condition in src/proxy.ts is governed by isRouteUnavailableInEnv(...).",
+          });
+        }
+
+        if (!isDevBlockedGoverningDisabled(stripped)) {
+          violations.push({
+            id: nextId("FE051"),
+            severity: "critical",
+            module: "Routing",
+            rule: "FE-051: Route Lifecycle Contract Guard",
+            message: `${proxyRel} must assign disabled from a non-falsified isDevBlocked expression checking dev availability/devOnly when !isDev.`,
+            file: proxyPath,
+            line: 1,
+            contributingFiles: linkedTargets,
+            expected: "disabled: isDevBlocked where isDevBlocked checks getRouteAvailability(entry) === \"dev\" / entry.devOnly && !isDev (no always-false conjunct).",
+            fix: "Restore isDevBlocked gating in src/proxy.ts so dev-only routes are hard-blocked (0-byte 404) in production.",
+          });
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
 /**
  * Scans `SCRIPE-Frontend` for permanent UX, RTL/a11y, query-state, loading-boundary,
- * and governance modernization gates (`FE-042`–`FE-050`).
+ * and governance modernization gates (`FE-042`–`FE-051`).
  */
 export function scanFrontendModernizationGates(
   frontendRoot: string,
@@ -5637,6 +6119,7 @@ export function scanFrontendModernizationGates(
   const wantFe048 = !ruleSet || ruleSet.has("FE-048");
   const wantFe049 = !ruleSet || ruleSet.has("FE-049");
   const wantFe050 = !ruleSet || ruleSet.has("FE-050");
+  const wantFe051 = !ruleSet || ruleSet.has("FE-051");
   if (
     !wantFe042 &&
     !wantFe043 &&
@@ -5646,7 +6129,8 @@ export function scanFrontendModernizationGates(
     !wantFe047 &&
     !wantFe048 &&
     !wantFe049 &&
-    !wantFe050
+    !wantFe050 &&
+    !wantFe051
   ) {
     return violations;
   }
@@ -5663,8 +6147,8 @@ export function scanFrontendModernizationGates(
   if (wantFe042 && shouldIncludeFrontendFile("shell/globals.css", opts)) {
     violations.push(...scanGlobalsCssStagger(frontendRoot, srcDir, nextId));
   }
-  if (wantFe048 && shouldIncludeFrontendFile("shell/globals.css", opts)) {
-    violations.push(...scanGlobalsCssTailwindSourceScope(frontendRoot, srcDir, nextId));
+  if (wantFe048) {
+    violations.push(...scanTailwindSourceScopeAcrossCss(frontendRoot, srcDir, skip, opts, nextId));
   }
 
   if (wantFe042 || wantFe043 || wantFe044 || wantFe045 || wantFe049 || wantFe050) {
@@ -5706,6 +6190,9 @@ export function scanFrontendModernizationGates(
   }
   if (wantFe047) {
     violations.push(...scanLocaleRegistryAndPermissionCollisions(frontendRoot, srcDir, opts, nextId));
+  }
+  if (wantFe051) {
+    violations.push(...scanRouteLifecycleContract(frontendRoot, srcDir, opts, nextId));
   }
 
   return violations;

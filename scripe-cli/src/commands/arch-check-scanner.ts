@@ -146,7 +146,7 @@ export function calculateScore(violations: Violation[]): number {
 
   const archRules = [
     "BE-001", "BE-002", "BE-008", "BE-009", "BE-015", "BE-021", "BE-028", "BE-030",
-    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038", "FE-039", "FE-040", "FE-042", "FE-043", "FE-046", "FE-047", "FE-048", "FE-049", "FE-050",
+    "FE-001", "FE-002", "FE-003", "FE-004", "FE-006", "FE-007", "FE-008", "FE-009", "FE-011", "FE-012", "FE-016", "FE-017", "FE-018", "FE-019", "FE-022", "FE-023", "FE-024", "FE-027", "FE-031", "FE-032", "FE-034", "FE-035", "FE-036", "FE-037", "FE-038", "FE-039", "FE-040", "FE-042", "FE-043", "FE-046", "FE-047", "FE-048", "FE-049", "FE-050", "FE-051",
     "BE-033", "BE-034", "BE-035", "BE-036", "BE-037", "BE-038", "BE-039", "BE-040", "BE-041", "BE-042", "BE-043", "BE-044", "BE-045", "BE-046", "BE-047", "BE-048", "BE-049", "BE-050", "BE-051",
     "MO-001", "MO-002", "MO-004", "MO-005"
   ];
@@ -5092,11 +5092,234 @@ export function scanFrontendTailwindContrast(
 
 const BE043_PROVIDERS = ["SqlServer", "PostgreSql", "Oracle"] as const;
 const BE043_PROVIDER_COLUMN_TYPE_RE =
-  /\.HasColumnType\s*\(\s*"(?:jsonb|citext|uuid|uniqueidentifier|nvarchar\s*\(\s*max\s*\)|raw\s*\(\s*16\s*\)|number\s*\(\s*1\s*\))"\s*\)/i;
+  /\.HasColumnType\s*\(\s*"(?:jsonb|citext|uuid|uniqueidentifier|nvarchar\s*\(\s*max\s*\)|raw\s*\(\s*16\s*\)|number\s*\(\s*1\s*\)|timestamptz|timestamp\s+with\s+time\s+zone|datetime2(?:\s*\(\s*\d+\s*\))?|datetimeoffset(?:\s*\(\s*\d+\s*\))?|nclob|clob|blob|nvarchar2(?:\s*\([^)]*\))?|varchar2(?:\s*\([^)]*\))?|bytea|varbinary\s*\(\s*max\s*\)|ntext)"\s*\)/gi;
 const BE043_PROVIDER_GUARD_RE =
   /\b(?:_?is(?:Npgsql|PostgreSql|SqlServer|Oracle)|Database\.Is(?:Npgsql|SqlServer|Oracle)|DatabaseProvider|_?provider(?:Name|Kind)?)\b/i;
 const BE043_HARDCODED_TOTABLE_SCHEMA_RE =
-  /\.ToTable\s*\(\s*"[^"]+"\s*,\s*(?:schema\s*:\s*)?"([^"]+)"/;
+  /\.ToTable\s*\(\s*"[^"]+"\s*,\s*(?:schema\s*:\s*)?"([^"]+)"/g;
+const BE043_METHOD_PROVIDER_RE = /(?:Oracle|SqlServer|PostgreSql|Npgsql)/i;
+
+function findBalancedBraceEnd(source: string, openBraceIdx: number): number {
+  let depth = 0;
+  for (let i = openBraceIdx; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'") {
+      const isVerbatim = ch === '"' && i > 0 && source[i - 1] === "@";
+      i++;
+      while (i < source.length) {
+        if (source[i] === "\\" && !isVerbatim) {
+          i += 2;
+          continue;
+        }
+        if (source[i] === ch) {
+          if (isVerbatim && source[i + 1] === ch) {
+            i += 2;
+            continue;
+          }
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return source.length;
+}
+
+function skipCSharpLiteral(source: string, i: number): number {
+  const ch = source[i];
+  if (ch === "@" && source[i + 1] === '"') {
+    i += 2;
+    while (i < source.length) {
+      if (source[i] === '"') {
+        if (source[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        return i;
+      }
+      i++;
+    }
+    return source.length;
+  }
+  if (ch === '"' || ch === "'") {
+    const quote = ch;
+    i++;
+    while (i < source.length) {
+      if (source[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (source[i] === quote) return i;
+      i++;
+    }
+    return source.length;
+  }
+  return i;
+}
+
+function findBalancedParenEnd(source: string, openParen: number): number {
+  let depth = 0;
+  for (let i = openParen; i < source.length; i++) {
+    const skipped = skipCSharpLiteral(source, i);
+    if (skipped !== i) {
+      i = skipped;
+      continue;
+    }
+    if (source[i] === "(") depth++;
+    else if (source[i] === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function findEnclosingBraceEnd(source: string, offset: number): number {
+  let depth = 0;
+  for (let i = offset; i < source.length; i++) {
+    const skipped = skipCSharpLiteral(source, i);
+    if (skipped !== i) {
+      i = skipped;
+      continue;
+    }
+    if (source[i] === "{") depth++;
+    else if (source[i] === "}") {
+      if (depth === 0) return i;
+      depth--;
+    }
+  }
+  return source.length;
+}
+
+function isEarlyExitStatementBlock(bodyText: string): boolean {
+  const trimmed = bodyText.trim();
+  const withoutBraces =
+    trimmed.startsWith("{") && trimmed.endsWith("}")
+      ? trimmed.slice(1, -1).trim()
+      : trimmed;
+  if (!withoutBraces) return false;
+  // Treat simple early-return/throw guard bodies as exiting the enclosing scope.
+  return /^(?:return(?:\s+[^;]+)?|throw\s+[^;]+)\s*;\s*$/.test(withoutBraces);
+}
+
+function hasEntityMappingInMethod(
+  stripped: string,
+  methodName: string,
+  visited: Set<string> = new Set()
+): boolean {
+  if (visited.has(methodName)) return false;
+  visited.add(methodName);
+  const declRe = new RegExp(`\\b${methodName}\\s*\\([^)]*\\)\\s*\\{`);
+  const match = declRe.exec(stripped);
+  if (!match) return false;
+  const openBrace = stripped.indexOf("{", match.index);
+  if (openBrace < 0) return false;
+  const closeBrace = findBalancedBraceEnd(stripped, openBrace);
+  const body = stripped.slice(openBrace + 1, closeBrace);
+  if (/\bmodelBuilder\s*\.\s*Entity\b/.test(body)) return true;
+
+  // Follow helper calls actually invoked inside this method body.
+  const callRe = /\b([A-Za-z_]\w*)\s*\(/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = callRe.exec(body)) !== null) {
+    const callee = cm[1];
+    if (callee === methodName || visited.has(callee)) continue;
+    if (hasEntityMappingInMethod(stripped, callee, visited)) return true;
+  }
+  return false;
+}
+
+function buildProviderGuardRanges(stripped: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  const blockCondRe = /\b(?:if|else\s+if|switch)\s*\(/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = blockCondRe.exec(stripped)) !== null) {
+    const openParen = stripped.indexOf("(", cm.index);
+    if (openParen < 0) continue;
+    const closeParen = findBalancedParenEnd(stripped, openParen);
+    if (closeParen < 0) continue;
+    const cond = stripped.slice(openParen + 1, closeParen);
+    if (!BE043_PROVIDER_GUARD_RE.test(cond)) continue;
+    let cursor = closeParen + 1;
+    while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+    let stmtEnd: number;
+    let bodyText: string;
+    if (stripped[cursor] === "{") {
+      const closeBrace = findBalancedBraceEnd(stripped, cursor);
+      stmtEnd = closeBrace;
+      bodyText = stripped.slice(cursor, Math.min(closeBrace + 1, stripped.length));
+      ranges.push({ start: cursor, end: closeBrace });
+    } else {
+      const semi = stripped.indexOf(";", cursor);
+      stmtEnd = semi >= 0 ? semi : stripped.length;
+      bodyText = stripped.slice(cursor, semi >= 0 ? semi + 1 : stripped.length);
+      ranges.push({ start: cursor, end: stmtEnd });
+    }
+
+    // Early-return/throw guard (e.g. `if (!_isNpgsql) return;`) protects the remainder of the enclosing block
+    // unless followed directly by an `else` clause.
+    if (isEarlyExitStatementBlock(bodyText)) {
+      let after = stmtEnd + 1;
+      while (after < stripped.length && /\s/.test(stripped[after])) after++;
+      if (!/^else\b/.test(stripped.slice(after, after + 8))) {
+        ranges.push({ start: after, end: findEnclosingBraceEnd(stripped, after) });
+      }
+    }
+  }
+
+  // Only exempt a provider-named helper body when it has >=1 call site in the file
+  // AND every call site sits inside a verified provider guard range (fixed-point loop).
+  const helperMethods: Array<{ name: string; start: number; end: number; headerStart: number; headerEnd: number }> = [];
+  const methodRe = /\b(?:void|static|private|internal|protected|public)\s+[^{;]*?\b(\w+)\s*\([^)]*\)\s*\{/g;
+  let mm: RegExpExecArray | null;
+  while ((mm = methodRe.exec(stripped)) !== null) {
+    if (!BE043_METHOD_PROVIDER_RE.test(mm[1])) continue;
+    const openBrace = stripped.indexOf("{", mm.index);
+    if (openBrace >= 0) {
+      helperMethods.push({
+        name: mm[1],
+        start: openBrace,
+        end: findBalancedBraceEnd(stripped, openBrace),
+        headerStart: mm.index,
+        headerEnd: openBrace,
+      });
+    }
+  }
+
+  const exempted = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const helper of helperMethods) {
+      if (exempted.has(helper.name)) continue;
+      const callRe = new RegExp(`\\b${helper.name}\\s*\\(`, "g");
+      const callSites: number[] = [];
+      let callMatch: RegExpExecArray | null;
+      while ((callMatch = callRe.exec(stripped)) !== null) {
+        const pos = callMatch.index;
+        // Skip the method declaration header itself
+        if (pos >= helper.headerStart && pos <= helper.headerEnd) continue;
+        callSites.push(pos);
+      }
+      if (
+        callSites.length > 0 &&
+        callSites.every((pos) => ranges.some((r) => pos >= r.start && pos <= r.end))
+      ) {
+        ranges.push({ start: helper.start, end: helper.end });
+        exempted.add(helper.name);
+        changed = true;
+      }
+    }
+  }
+
+  return ranges;
+}
 
 /**
  * Static BE-043 guard for a backend module's `{Module}.Infrastructure` directory:
@@ -5174,8 +5397,8 @@ export function scanBackendMigrationAndConfigParity(
           });
         }
 
-        const hasBuildTargetModel = /\bBuildTargetModel\s*\([^)]*\)/.test(stripped);
-        const hasEntityMapping = /\bmodelBuilder\s*\.\s*Entity\b/.test(stripped);
+        const hasBuildTargetModel = /\bBuildTargetModel\s*\([^)]*\)\s*\{/.test(stripped);
+        const hasEntityMapping = hasBuildTargetModel && hasEntityMappingInMethod(stripped, "BuildTargetModel");
         if (!hasBuildTargetModel || !hasEntityMapping) {
           violations.push({
             id: vid(),
@@ -5187,6 +5410,41 @@ export function scanBackendMigrationAndConfigParity(
             actual: hasBuildTargetModel ? "BuildTargetModel contains zero modelBuilder.Entity(...) calls" : "Missing BuildTargetModel",
             expected: "Complete BuildTargetModel snapshot matching the provider model",
             fix: `Regenerate ${provider} migration/designer via 'dotnet ef migrations add' / 'scripe db add-migration' so BuildTargetModel is populated.`,
+          });
+        }
+      }
+
+      for (const snapshotFile of files.filter(f => f.endsWith("ModelSnapshot.cs")).sort()) {
+        const fullPath = join(providerDir, snapshotFile);
+        const raw = readFileSync(fullPath, "utf-8");
+        const stripped = stripCSharpComments(raw);
+        if (!expectedDbContextRe.test(stripped)) {
+          const actualMatch = raw.match(/\[DbContext\([^\]]+\)\]/);
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-043: Multi-DB Migration & Config Parity",
+            message: `Model snapshot ${provider}/${snapshotFile} does not target [DbContext(typeof(${expectedDbContext}))]`,
+            file: fullPath,
+            actual: actualMatch?.[0] ?? "Missing [DbContext(typeof(...))] attribute",
+            expected: `[DbContext(typeof(${expectedDbContext}))]`,
+            fix: `Fix the [DbContext] attribute on ${snapshotFile} to typeof(${expectedDbContext}) or regenerate the migration.`,
+          });
+        }
+        const hasBuildModel = /\bBuildModel\s*\([^)]*\)\s*\{/.test(stripped);
+        const hasEntityMapping = hasBuildModel && hasEntityMappingInMethod(stripped, "BuildModel");
+        if (!hasBuildModel || !hasEntityMapping) {
+          violations.push({
+            id: vid(),
+            severity: "critical",
+            module: moduleName,
+            rule: "BE-043: Multi-DB Migration & Config Parity",
+            message: `Model snapshot ${provider}/${snapshotFile} has an empty or stubbed BuildModel body`,
+            file: fullPath,
+            actual: hasBuildModel ? "BuildModel contains zero modelBuilder.Entity(...) calls" : "Missing BuildModel",
+            expected: "Complete BuildModel snapshot matching the provider model",
+            fix: `Regenerate ${provider} snapshot via 'dotnet ef migrations add' / 'scripe db add-migration'.`,
           });
         }
       }
@@ -5234,54 +5492,48 @@ export function scanBackendMigrationAndConfigParity(
       if (hasArchException(raw)) continue;
       const stripped = stripCSharpComments(raw);
       const rawLines = raw.split(/\r?\n/);
-      const strippedLines = stripped.split(/\r?\n/);
+      const guardRanges = buildProviderGuardRanges(stripped);
+      const isOffsetGuarded = (offset: number): boolean =>
+        guardRanges.some((r) => offset >= r.start && offset <= r.end);
 
-      for (let i = 0; i < strippedLines.length; i++) {
-        const line = strippedLines[i];
-        const lineNum = i + 1;
+      BE043_PROVIDER_COLUMN_TYPE_RE.lastIndex = 0;
+      for (const colTypeMatch of stripped.matchAll(BE043_PROVIDER_COLUMN_TYPE_RE)) {
+        const idx = colTypeMatch.index ?? 0;
+        const lineNum = stripped.slice(0, idx).split("\n").length;
         if (hasArchException(raw, lineNum, lineNum)) continue;
+        if (isOffsetGuarded(idx)) continue;
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-043: Multi-DB Migration & Config Parity",
+          message: `Shared EF configuration ${basename(filePath)} uses provider-specific '${colTypeMatch[0]}' without a provider guard`,
+          file: filePath,
+          line: lineNum,
+          actual: rawLines[lineNum - 1]?.trim() || colTypeMatch[0],
+          expected: "Provider-neutral EF mapping (or explicit provider-gated override)",
+          fix: "Remove provider-specific HasColumnType(...) from shared IEntityTypeConfiguration<T> or gate it per provider.",
+        });
+      }
 
-        const colTypeMatch = line.match(BE043_PROVIDER_COLUMN_TYPE_RE);
-        if (colTypeMatch) {
-          const contextWindow = strippedLines
-            .slice(Math.max(0, i - 6), Math.min(strippedLines.length, i + 2))
-            .join("\n");
-          if (!BE043_PROVIDER_GUARD_RE.test(contextWindow)) {
-            violations.push({
-              id: vid(),
-              severity: "critical",
-              module: moduleName,
-              rule: "BE-043: Multi-DB Migration & Config Parity",
-              message: `Shared EF configuration ${basename(filePath)} uses provider-specific '${colTypeMatch[0]}' without a provider guard`,
-              file: filePath,
-              line: lineNum,
-              actual: rawLines[i]?.trim() || colTypeMatch[0],
-              expected: "Provider-neutral EF mapping (or explicit provider-gated override)",
-              fix: "Remove provider-specific HasColumnType(...) from shared IEntityTypeConfiguration<T> or gate it per provider.",
-            });
-          }
-        }
-
-        const toTableMatch = line.match(BE043_HARDCODED_TOTABLE_SCHEMA_RE);
-        if (toTableMatch) {
-          const contextWindow = strippedLines
-            .slice(Math.max(0, i - 4), Math.min(strippedLines.length, i + 2))
-            .join("\n");
-          if (!BE043_PROVIDER_GUARD_RE.test(contextWindow)) {
-            violations.push({
-              id: vid(),
-              severity: "critical",
-              module: moduleName,
-              rule: "BE-043: Multi-DB Migration & Config Parity",
-              message: `Shared EF configuration ${basename(filePath)} hardcodes table schema '${toTableMatch[1]}' in ToTable(...)`,
-              file: filePath,
-              line: lineNum,
-              actual: rawLines[i]?.trim() || toTableMatch[0],
-              expected: 'builder.ToTable("TableName") without hardcoded schema string',
-              fix: "Remove the hardcoded schema argument from ToTable(...) so each provider DbContext applies its canonical schema casing.",
-            });
-          }
-        }
+      BE043_HARDCODED_TOTABLE_SCHEMA_RE.lastIndex = 0;
+      for (const toTableMatch of stripped.matchAll(BE043_HARDCODED_TOTABLE_SCHEMA_RE)) {
+        const idx = toTableMatch.index ?? 0;
+        const lineNum = stripped.slice(0, idx).split("\n").length;
+        if (hasArchException(raw, lineNum, lineNum)) continue;
+        if (isOffsetGuarded(idx)) continue;
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-043: Multi-DB Migration & Config Parity",
+          message: `Shared EF configuration ${basename(filePath)} hardcodes table schema '${toTableMatch[1]}' in ToTable(...)`,
+          file: filePath,
+          line: lineNum,
+          actual: rawLines[lineNum - 1]?.trim() || toTableMatch[0].replace(/\s+/g, " "),
+          expected: 'builder.ToTable("TableName") without hardcoded schema string',
+          fix: "Remove the hardcoded schema argument from ToTable(...) so each provider DbContext applies its canonical schema casing.",
+        });
       }
     }
   }
