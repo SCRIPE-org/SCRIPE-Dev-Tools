@@ -48,10 +48,31 @@ const OPT_FORCE     = hasFlag('--force');
 const OPT_VERBOSE   = hasFlag('--verbose');
 const OPT_QUIET     = hasFlag('--quiet');
 const OPT_NO_HEALTH = hasFlag('--no-health');
+const OPT_VALIDATE  = hasFlag('--validate');
+const OPT_SYNC      = hasFlag('--sync');
+const OPT_STRICT    = hasFlag('--strict');
+const OPT_CI        = hasFlag('--ci');
+const OPT_COVERAGE  = hasFlag('--coverage');
+const OPT_HEALTH    = hasFlag('--health');
+const OPT_LIST      = hasFlag('--list');
+const OPT_DIFF      = hasFlag('--diff');
+const OPT_FAIL_ON_DRIFT    = OPT_CI && !hasFlag('--no-fail-on-drift');
+const OPT_FAIL_ON_ORPHANS  = hasFlag('--fail-on-orphans');
+const OPT_FAIL_ON_COVERAGE = hasFlag('--fail-on-coverage');
+const OPT_FAIL_ON_HEALTH   = getArg('--fail-on-health');
 const OPT_CATEGORY  = getArg('--category');
 const OPT_SCOPE     = getArg('--scope') || 'both';  // tech|comm|both
 const OPT_LANG      = getArg('--lang') || 'en';
 const OPT_OUT       = getArg('--out');
+
+const IS_READ_ONLY =
+  OPT_DRY_RUN ||
+  (OPT_VALIDATE && !OPT_SYNC) ||
+  OPT_CI ||
+  OPT_COVERAGE ||
+  OPT_HEALTH ||
+  OPT_LIST ||
+  OPT_DIFF;
 
 // ── Language map ──
 const LOCALE_MAP: Record<string, Record<string, any>> = {
@@ -98,7 +119,7 @@ async function main() {
       ? path.resolve(OPT_OUT, lang)
       : path.resolve(__dirname, '../../../../docs', lang);
 
-    if (OPT_CLEAN && !OPT_DRY_RUN && fs.existsSync(rootOut)) fs.rmSync(rootOut, { recursive: true, force: true });
+    if (OPT_CLEAN && !IS_READ_ONLY && fs.existsSync(rootOut)) fs.rmSync(rootOut, { recursive: true, force: true });
     const existingFiles = new Set(scanMdFiles(rootOut));
     const generatedFiles = new Set<string>();
 
@@ -153,9 +174,16 @@ async function main() {
       const words = countWords(md);
       result.stats.totalWords += words;
 
-      if (OPT_DRY_RUN) {
-        result.created.push({ path: outPath, words, sections: page.sections.length, health: health.score });
-        if (OPT_VERBOSE && !OPT_JSON) console.log(`  DRY-RUN  ${outPath}`);
+      if (IS_READ_ONLY) {
+        const entry = { path: outPath, words, sections: page.sections.length, health: health.score };
+        if (!fs.existsSync(outPath)) {
+          result.created.push(entry);
+        } else if (fs.readFileSync(outPath, 'utf-8').replace(/\r\n/g, '\n') !== md.replace(/\r\n/g, '\n')) {
+          result.changed.push(entry);
+        } else {
+          result.unchanged.push(outPath);
+        }
+        if (OPT_VERBOSE && !OPT_JSON) console.log(`  READ-ONLY ${outPath}`);
       } else {
         const status = writeIfChanged(outPath, md, OPT_FORCE);
         const entry = { path: outPath, words, sections: page.sections.length, health: health.score };
@@ -167,17 +195,42 @@ async function main() {
     }
 
     for (const f of existingFiles) {
+      if (OPT_SCOPE !== 'both') {
+        const relOut = path.relative(rootOut, f).replace(/\\/g, '/');
+        const isCommFile = relOut.startsWith('commercial-docs/') || relOut.includes('commercial');
+        if (OPT_SCOPE === 'tech' && isCommFile) continue;
+        if (OPT_SCOPE === 'comm' && !isCommFile) continue;
+      }
       if (!generatedFiles.has(f)) result.orphaned.push(f);
     }
 
-    if (!OPT_NO_README && !OPT_DRY_RUN) {
-      writeIfChanged(path.join(rootOut, 'README.md'), generateRootReadme(t), true);
+    if (!OPT_NO_README) {
+      const checkOrWriteReadme = (readmePath: string, content: string) => {
+        if (IS_READ_ONLY) {
+          const entry = { path: readmePath, words: countWords(content), sections: 0, health: 0 };
+          if (!fs.existsSync(readmePath)) {
+            result.created.push(entry);
+          } else if (fs.readFileSync(readmePath, 'utf-8').replace(/\r\n/g, '\n') !== content.replace(/\r\n/g, '\n')) {
+            result.changed.push(entry);
+          } else {
+            result.unchanged.push(readmePath);
+          }
+        } else {
+          writeIfChanged(readmePath, content, true);
+        }
+      };
+      if (!IS_READ_ONLY || (!OPT_CATEGORY && OPT_SCOPE === 'both')) {
+        checkOrWriteReadme(path.join(rootOut, 'README.md'), generateRootReadme(t));
+      }
       for (const cat of navigationData) {
         const isComm = cat.id.startsWith('commercial-');
+        if (OPT_SCOPE === 'tech' && isComm) continue;
+        if (OPT_SCOPE === 'comm' && !isComm) continue;
+        if (OPT_CATEGORY && !cat.id.startsWith(OPT_CATEGORY) && !OPT_CATEGORY.startsWith(cat.id)) continue;
         const prefix = isComm ? 'commercial-docs' : 'technical-docs';
         const catId = cat.id.replace(/^commercial-/,'');
         const catDir = path.join(rootOut, `${prefix}/${cat.order.toString().padStart(2,'0')}-${catId}`);
-        writeIfChanged(path.join(catDir, 'README.md'), generateCategoryReadme(cat, t, allPages, slugMap), true);
+        checkOrWriteReadme(path.join(catDir, 'README.md'), generateCategoryReadme(cat, t, allPages, slugMap));
       }
     }
   }
@@ -216,50 +269,74 @@ async function main() {
     console.log(`Done!\n`);
   }
 
-  try {
-    const pages = result.healthScores.map((h: any) => {
-      const pageObj = repo.getPage(h.slug);
-      const page = pageObj?.data;
-      const entry = [...result.created, ...result.changed].find((e: any) => e.path?.includes(h.slug.split('/').pop()));
-      return {
-        slug: h.slug,
-        title: page ? makeTranslator(LOCALE_MAP[LANGS[0]])(page.titleKey) : h.slug,
-        description: page?.descriptionKey ? makeTranslator(LOCALE_MAP[LANGS[0]])(page.descriptionKey) : null,
-        category: page?.category || '',
-        order: page?.order || 0,
-        filePath: entry?.path || '',
-        words: entry?.words || 0,
-        sections: entry?.sections || 0,
-        health: h.score,
-        healthGrade: h.grade,
-        lastUpdated: page?.lastUpdated || null,
-      };
-    });
-    await Promise.allSettled(LANGS.map(lang => {
-      const body = JSON.stringify({ pages, lang });
-      const scripeRoot = process.env.SCRIPE_ROOT
-        ? path.resolve(process.env.SCRIPE_ROOT)
-        : path.resolve(__dirname, '../../../..');
-      const token = readStudioEngineToken(scripeRoot);
-      const portText = process.env.STUDIO_ENGINE_PORT ?? '4201';
-      if (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) return;
-      const studioEngineUrl = `http://127.0.0.1:${portText}`;
-      return fetch(`${studioEngineUrl}/api/docs/ingest`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body,
-        signal: AbortSignal.timeout(5000),
-      }).then(response => {
-        if (!response.ok) return;
-        if (!OPT_QUIET && !OPT_JSON) console.log(`  Ingested ${pages.length} pages -> Studio (${lang})`);
-      }).catch(() => {});
-    }));
-  } catch { /* Studio not running -- ignore */ }
+  if (!IS_READ_ONLY && !OPT_OUT) {
+    try {
+      const pages = result.healthScores.map((h: any) => {
+        const pageObj = repo.getPage(h.slug);
+        const page = pageObj?.data;
+        const entry = [...result.created, ...result.changed].find((e: any) => e.path?.includes(h.slug.split('/').pop()));
+        return {
+          slug: h.slug,
+          title: page ? makeTranslator(LOCALE_MAP[LANGS[0]])(page.titleKey) : h.slug,
+          description: page?.descriptionKey ? makeTranslator(LOCALE_MAP[LANGS[0]])(page.descriptionKey) : null,
+          category: page?.category || '',
+          order: page?.order || 0,
+          filePath: entry?.path || '',
+          words: entry?.words || 0,
+          sections: entry?.sections || 0,
+          health: h.score,
+          healthGrade: h.grade,
+          lastUpdated: page?.lastUpdated || null,
+        };
+      });
+      await Promise.allSettled(LANGS.map(lang => {
+        const body = JSON.stringify({ pages, lang });
+        const scripeRoot = process.env.SCRIPE_ROOT
+          ? path.resolve(process.env.SCRIPE_ROOT)
+          : path.resolve(__dirname, '../../../..');
+        const token = readStudioEngineToken(scripeRoot);
+        const portText = process.env.STUDIO_ENGINE_PORT ?? '4201';
+        if (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) return;
+        const studioEngineUrl = `http://127.0.0.1:${portText}`;
+        return fetch(`${studioEngineUrl}/api/docs/ingest`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body,
+          signal: AbortSignal.timeout(5000),
+        }).then(response => {
+          if (!response.ok) return;
+          if (!OPT_QUIET && !OPT_JSON) console.log(`  Ingested ${pages.length} pages -> Studio (${lang})`);
+        }).catch(() => {});
+      }));
+    } catch { /* Studio not running -- ignore */ }
+  }
 
-  process.exit(result.errors.length > 0 ? 1 : 0);
+  let shouldFail = result.errors.length > 0;
+  if (OPT_VALIDATE && OPT_STRICT && result.warnings.length > 0) {
+    shouldFail = true;
+  }
+  if (OPT_CI) {
+    if (OPT_FAIL_ON_DRIFT && (result.created.length > 0 || result.changed.length > 0)) {
+      shouldFail = true;
+    }
+    if (OPT_FAIL_ON_ORPHANS && result.orphaned.length > 0) {
+      shouldFail = true;
+    }
+    if (OPT_FAIL_ON_COVERAGE && result.coverage.some(c => !c.hasContent)) {
+      shouldFail = true;
+    }
+    if (OPT_FAIL_ON_HEALTH) {
+      const minHealth = Number(OPT_FAIL_ON_HEALTH);
+      if (Number.isFinite(minHealth) && result.stats.avgHealthScore < minHealth) {
+        shouldFail = true;
+      }
+    }
+  }
+
+  process.exit(shouldFail ? 1 : 0);
 }
 
 main().catch(err => { console.error(err); process.exit(1); });

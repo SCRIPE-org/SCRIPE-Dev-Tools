@@ -3,9 +3,10 @@
  * - FE-048: Tailwind v4 source("../") scope guard on src/shell/globals.css
  * - FE-049: UX-DEC-01 zero-full-page-spinner regression guard across views, layouts, pages, and guards
  * - FE-050: V07.1 S05 Amendment A record/row action menu presentation-mode prohibition
+ * - FE-051: SCRIPE-832 route lifecycle contract guard (app-route-manifest.ts & src/proxy.ts)
  */
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -71,6 +72,44 @@ describe("FE-048: Tailwind v4 Source Scope Guard", () => {
     const wideSourceHits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
     expect(wideSourceHits).toHaveLength(1);
     expect(wideSourceHits[0].message).toContain("@source");
+  });
+
+  it("scans all src/**/*.css files beyond shell/globals.css for unscoped imports and escaping @source", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, "src/shell/other.css", '@import "tailwindcss" source("../");\n');
+    writeFixture(
+      root,
+      "src/modules/crm/styles.css",
+      '@import "tailwindcss";\n@source "../../../docs";\n'
+    );
+    const hits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
+    expect(hits).toHaveLength(2);
+    expect(hits.every((v) => v.severity === "critical" && v.file?.replace(/\\/g, "/").endsWith("src/modules/crm/styles.css"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("modules/crm/styles.css") && v.message.includes("Unscoped"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("modules/crm/styles.css") && v.message.includes("@source"))).toBe(true);
+
+    // Module-scoped filtering still scans sibling module CSS without needing shell/globals.css
+    const crmOnlyHits = scanFrontendSecurityGates(root, { rules: ["FE-048"], modules: ["crm"] });
+    expect(crmOnlyHits).toHaveLength(2);
+  });
+
+  it("discovers readable in-root symlinked stylesheets in FE-048 without looping on cycles", () => {
+    const root = createFrontendFixture();
+    const sharedDir = join(root, "shared-styles");
+    const targetCss = writeFixture(root, "shared-styles/theme.css", '@import "tailwindcss";\n');
+    mkdirSync(join(root, "src", "shell"), { recursive: true });
+    let created = false;
+    try {
+      symlinkSync(targetCss, join(root, "src", "shell", "linked-theme.css"), "file");
+      symlinkSync(sharedDir, join(root, "src", "shell", "linked-dir"), "junction");
+      created = true;
+    } catch {
+      // Unprivileged Windows environments without Developer Mode cannot create file symlinks
+    }
+    if (!created) return;
+    const hits = scanFrontendSecurityGates(root, { rules: ["FE-048"] });
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-048:"))).toBe(true);
   });
 
   it("honors rule-scoped @arch-exception FE-048 and skips unrelated css", () => {
@@ -223,6 +262,10 @@ describe("FE-050: Record Action Menu Presentation-Mode Prohibition (V07.1 S05 Am
         '  { label: "Open in Split View" },',
         '  { label: "Open in Full Page" },',
         '  { label: "فتح في لوحة جانبية" },',
+        '  { label: "عرض في لوحة جانبية" },',
+        '  { label: "تحرير في عرض منقسم" },',
+        '  { label: "تبديل إلى صفحة كاملة" },',
+        '  { label: "تشغيل في صف موسع" },',
         '  { kind: "presentation-mode", label: "Layout" },',
         "  {",
         "    kind:",
@@ -237,7 +280,7 @@ describe("FE-050: Record Action Menu Presentation-Mode Prohibition (V07.1 S05 Am
     );
 
     const hits = scanFrontendSecurityGates(root, { rules: ["FE-050"] });
-    expect(hits).toHaveLength(7);
+    expect(hits).toHaveLength(11);
     expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-050:"))).toBe(true);
   });
 
@@ -281,10 +324,135 @@ describe("FE-050: Record Action Menu Presentation-Mode Prohibition (V07.1 S05 Am
     );
     writeFixture(
       root,
+      "src/modules/crm/leads/src/presentation/components/LeadDetailDrawerBody.tsx",
+      '<a data-testid={`lead-drawer-fullpage-link-${lead.id}`}>Open full lead page</a>\n'
+    );
+    writeFixture(
+      root,
+      "src/modules/crm/opportunities/src/presentation/components/OpportunityDetailDrawerBody.tsx",
+      '<a data-testid={`opportunity-drawer-fullpage-link-${opp.id}`}>Open full deal page</a>\n'
+    );
+    writeFixture(
+      root,
       "src/modules/crm/leads/src/presentation/components/LegacyMenu.tsx",
       '// @arch-exception FE-050: fixture exception check\nexport const a = { label: "Open in Full Page" };\n'
     );
 
     expect(scanFrontendSecurityGates(root, { rules: ["FE-050"] })).toHaveLength(0);
+  });
+});
+
+describe("FE-051: Route Lifecycle Contract Guard (SCRIPE-832)", () => {
+  const validManifest = [
+    "export const APP_ROUTE_MANIFEST = [",
+    '  { pattern: "/customization/branding", binding: "menu_bound", requiresTenantContext: true },',
+    '  { pattern: "/customization/gallery", binding: "menu_bound", availability: "retired" },',
+    '  { pattern: "/customization/menus", binding: "menu_bound", availability: "retired" },',
+    '  { pattern: "/customization/themes", binding: "menu_bound", availability: "retired" },',
+    '  { pattern: "/customization/menus/customize", binding: "menu_bound", availability: "deferred" },',
+    '  { pattern: "/dev-playground", binding: "public", devOnly: true, availability: "dev" },',
+    "];",
+  ].join("\n");
+
+  const validProxy = [
+    'import { getRouteAvailability, isRouteUnavailableInEnv, matchAppRoute } from "./core/config/app-route-manifest.ts";',
+    "export function proxy(request: Request, isDev = process.env.NODE_ENV !== 'production') {",
+    "  const entry = matchAppRoute(new URL(request.url).pathname);",
+    '  const envName = isDev ? "development" : "production";',
+    "  const isMatchedUnavailable = Boolean(entry) && isRouteUnavailableInEnv(entry, envName);",
+    '  const isDevBlocked = Boolean(entry && (getRouteAvailability(entry) === "dev" || entry.devOnly) && !isDev);',
+    "  const response = new Response(null, !entry || isMatchedUnavailable ? { status: 404 } : {});",
+    "  return Object.assign(response, { disabled: isDevBlocked });",
+    "}",
+  ].join("\n");
+
+  it("passes valid app-route-manifest.ts and src/proxy.ts lifecycle contracts", () => {
+    const root = createFrontendFixture();
+    writeFixture(root, "src/core/config/app-route-manifest.ts", validManifest);
+    writeFixture(root, "src/proxy.ts", validProxy);
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-051"] })).toHaveLength(0);
+  });
+
+  it("flags invalid RouteAvailability literals, retired/branding regressions, and missing proxy guards", () => {
+    const root = createFrontendFixture();
+    writeFixture(
+      root,
+      "src/core/config/app-route-manifest.ts",
+      [
+        "export const APP_ROUTE_MANIFEST = [",
+        '  { pattern: "/customization/branding", binding: "menu_bound", availability: "retired" },',
+        '  { pattern: "/customization/gallery", binding: "menu_bound" },',
+        '  { pattern: "/customization/themes", binding: "menu_bound", availability: "published" },',
+        '  { pattern: "/legacy-page", binding: "menu_bound", availability: "sunset" },',
+        "];",
+      ].join("\n")
+    );
+    writeFixture(
+      root,
+      "src/proxy.ts",
+      "export function proxy() { return Object.assign(new Response(null, { status: 200 }), { disabled: false }); }\n"
+    );
+
+    const hits = scanFrontendSecurityGates(root, { rules: ["FE-051"] });
+    // 1 invalid literal + 1 missing /customization/menus + 2 non-retired (/gallery, /themes)
+    // + 1 non-published (/branding) + 2 proxy violations = 7 critical violations
+    expect(hits).toHaveLength(7);
+    expect(hits.every((v) => v.severity === "critical" && v.rule.startsWith("FE-051:"))).toBe(true);
+    expect(hits.some((v) => v.message.includes('"sunset"'))).toBe(true);
+    expect(hits.some((v) => v.message.includes("/customization/menus"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("/customization/gallery"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("/customization/themes"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("/customization/branding"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("isRouteUnavailableInEnv"))).toBe(true);
+    expect(hits.some((v) => v.message.includes("isDevBlocked"))).toBe(true);
+  });
+
+  it("honors file-level @arch-exception FE-051 and skips root files on module-scoped runs", () => {
+    const root = createFrontendFixture();
+    writeFixture(
+      root,
+      "src/core/config/app-route-manifest.ts",
+      '// @arch-exception FE-051: fixture override\nexport const APP_ROUTE_MANIFEST = [{ pattern: "/legacy", availability: "sunset" }];\n'
+    );
+    writeFixture(
+      root,
+      "src/proxy.ts",
+      "// @arch-exception FE-051: fixture override\nexport function proxy() { return new Response(null); }\n"
+    );
+    expect(scanFrontendSecurityGates(root, { rules: ["FE-051"] })).toHaveLength(0);
+
+    const scopedRoot = createFrontendFixture();
+    writeFixture(scopedRoot, "src/proxy.ts", "export function proxy() { return new Response(null); }\n");
+    expect(scanFrontendSecurityGates(scopedRoot, { rules: ["FE-051"], modules: ["crm"] })).toHaveLength(0);
+  });
+
+  it("rejects empty manifest/proxy files, disconnected 404 conditions, and always-false isDevBlocked expressions", () => {
+    const emptyRoot = createFrontendFixture();
+    writeFixture(emptyRoot, "src/core/config/app-route-manifest.ts", "");
+    writeFixture(emptyRoot, "src/proxy.ts", "");
+    const emptyHits = scanFrontendSecurityGates(emptyRoot, { rules: ["FE-051"] });
+    // 4 missing manifest routes + 2 proxy violations = 6
+    expect(emptyHits).toHaveLength(6);
+
+    const bypassRoot = createFrontendFixture();
+    writeFixture(bypassRoot, "src/core/config/app-route-manifest.ts", validManifest);
+    writeFixture(
+      bypassRoot,
+      "src/proxy.ts",
+      [
+        'import { getRouteAvailability, isRouteUnavailableInEnv, matchAppRoute } from "./core/config/app-route-manifest.ts";',
+        "export function proxy(request: Request, isDev = false) {",
+        "  const entry = matchAppRoute(new URL(request.url).pathname);",
+        '  const isMatchedUnavailable = Boolean(entry) && isRouteUnavailableInEnv(entry, "production");',
+        '  const isDevBlocked = Boolean(entry && (getRouteAvailability(entry) === "dev" || entry.devOnly) && !isDev && false);',
+        "  const response = new Response(null, !entry ? { status: 404 } : {});",
+        "  return Object.assign(response, { disabled: isDevBlocked, isMatchedUnavailable });",
+        "}",
+      ].join("\n")
+    );
+    const bypassHits = scanFrontendSecurityGates(bypassRoot, { rules: ["FE-051"] });
+    expect(bypassHits).toHaveLength(2);
+    expect(bypassHits.some((v) => v.message.includes("isRouteUnavailableInEnv"))).toBe(true);
+    expect(bypassHits.some((v) => v.message.includes("isDevBlocked"))).toBe(true);
   });
 });
