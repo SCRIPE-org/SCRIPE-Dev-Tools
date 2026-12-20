@@ -35,7 +35,7 @@ interface RemoveFeatureOptions {
 }
 
 export const PROTECTED_CORE_ENTITIES: Record<string, string[]> = {
-  Identity: ["User", "Role", "Tenant", "Permission", "RefreshToken"],
+  Identity: ["CustomerAccount", "User", "Role", "Tenant", "Permission", "RefreshToken"],
 };
 
 export function isProtectedEntity(moduleName: string, entityName: string): boolean {

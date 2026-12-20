@@ -94,7 +94,7 @@ describe("Blind Evaluation CLI Fixes & 11-Dimension Scoring", () => {
 
       writeFileSync(
         join(coreDir, "common", "types", "permissions.ts"),
-        `export const P = ["users.view", "users.view", "roles.manage"];`,
+        `export const P = ["customer-accounts.view", "customer-accounts.view", "roles.manage"];`,
         "utf-8"
       );
       writeFileSync(
@@ -110,7 +110,7 @@ describe("Blind Evaluation CLI Fixes & 11-Dimension Scoring", () => {
       );
 
       const perms = scanPermissions(coreDir, backendModulesDir);
-      expect(perms).toEqual(["roles.manage", "users.view", "venue.equipment.checkin"]);
+      expect(perms).toEqual(["customer-accounts.view", "roles.manage", "venue.equipment.checkin"]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

@@ -125,7 +125,7 @@ export function scanPermissions(coreDir: string, backendModulesDir?: string): st
       const permFile = join(coreDir, "common", "types", "permissions.ts");
       if (existsSync(permFile)) {
             const content = readFileSync(permFile, "utf-8");
-            const matches = content.match(/"[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+"/g);
+            const matches = content.match(/"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+"/g);
             if (matches) {
                   for (const m of matches) discovered.add(m.replace(/"/g, ""));
             }

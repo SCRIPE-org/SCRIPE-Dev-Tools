@@ -92,7 +92,7 @@ describe("Layer 2: Studio ↔ CLI Byte-Identical Parity Suite", () => {
         relations: [
           {
             name: "Customer",
-            target: { module: "Identity", entity: "User" },
+            target: { module: "Identity", entity: "CustomerAccount" },
             kind: "ManyToOne",
           },
         ],

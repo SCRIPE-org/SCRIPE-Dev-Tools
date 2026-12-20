@@ -60,6 +60,8 @@ describe("Safety Authorization Gates & Destructive Operation Guardrails", () => 
     it("identifies protected core entities in security modules", () => {
       expect(isProtectedEntity("Identity", "User")).toBe(true);
       expect(isProtectedEntity("Identity", "user")).toBe(true);
+      expect(isProtectedEntity("Identity", "CustomerAccount")).toBe(true);
+      expect(isProtectedEntity("identity", "customeraccount")).toBe(true);
       expect(isProtectedEntity("Identity", "Role")).toBe(true);
       expect(isProtectedEntity("Identity", "Tenant")).toBe(true);
       expect(isProtectedEntity("Identity", "Permission")).toBe(true);
