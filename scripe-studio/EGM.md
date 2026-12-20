@@ -2,7 +2,7 @@
 
 ## System Overview
 Visual developer dashboard and control plane for the SCRIPE platform (`v5.1.0`), split into two workspace packages consuming `@scripe/codegen` (`workspace:*`):
-- **`engine` (`@scripe/studio-engine` v5.1.0):** Express `^5.1.0`, Socket.io `^4.8.4`, and `better-sqlite3 ^12.8.0` server on `127.0.0.1:4201`, organizing **182 REST endpoints** across **17 DI controllers** (`engine/src/controllers/*.controller.ts` + `container.ts`).
+- **`engine` (`@scripe/studio-engine` v5.1.0):** Express `^5.1.0`, Socket.io `^4.8.4`, and `better-sqlite3 ^13.2.0` server on `127.0.0.1:4201`, organizing **182 REST endpoints** across **17 DI controllers** (`engine/src/controllers/*.controller.ts` + `container.ts`).
 - **`ui` (`ui` v5.1.0):** Next.js `16.4.5` (App Router), React `19.3.1`, Tailwind CSS `^4.3.3`, TanStack Query v5, Zustand v5, `@xyflow/react`, and Mermaid UI on `127.0.0.1:4200`, exposing **22 `page.tsx` routes**, a **Command Palette** (`88` static items + dynamic workspace module entries), and modular domain clients (`ui/src/lib/engine/*.ts`).
 
 ## Subdirectories & System Boundaries
