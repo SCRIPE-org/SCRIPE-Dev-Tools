@@ -484,9 +484,9 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
 export const RAW_FETCH_CALL_RE = /(?<![.\w$])(?:(?:window|globalThis)\s*\.\s*)?fetch\s*\(/g;
 
 const LOCAL_FETCH_VAR_DECL_RE =
-  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*[^=;]+)?\s*=(?!=)(?!\s*(?:(?:window|globalThis)\s*\.\s*)?fetch\b)/;
+  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*(?:[^=;]|=>)+)?\s*=(?![=>])(?!\s*(?:(?:window|globalThis)\s*\.\s*)?fetch\b)/;
 const LOCAL_FETCH_GLOBAL_ALIAS_RE =
-  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*[^=;]+)?\s*=\s*(?:(?:window|globalThis)\s*\.\s*)?fetch\b/;
+  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*(?:[^=;]|=>)+)?\s*=(?![=>])\s*(?:(?:window|globalThis)\s*\.\s*)?fetch\b/;
 const LOCAL_FETCH_FN_DECL_RE = /\bfunction\s*\*?\s+fetch\s*\(/;
 const FETCH_DECL_PREFIX_RE = /\bfunction\s*\*?\s*$/;
 

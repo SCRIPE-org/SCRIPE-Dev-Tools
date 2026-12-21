@@ -391,6 +391,27 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
         hasLocalFetchBinding(stripTypeScriptCommentsAndStrings(`const fetch = globalThis.fetch;`))
       ).toBe(false);
       expect(
+        hasLocalFetchBinding(
+          stripTypeScriptCommentsAndStrings(
+            `const fetch: () => Promise<Response> = window.fetch;`
+          )
+        )
+      ).toBe(false);
+      expect(
+        hasLocalFetchBinding(
+          stripTypeScriptCommentsAndStrings(
+            `const fetch: () => Promise<Response> = globalThis.fetch;`
+          )
+        )
+      ).toBe(false);
+      expect(
+        hasLocalFetchBinding(
+          stripTypeScriptCommentsAndStrings(
+            `const fetch: () => Promise<void> = async () => { await repo.fetch(); };`
+          )
+        )
+      ).toBe(true);
+      expect(
         hasLocalFetchBinding(stripTypeScriptCommentsAndStrings(`import { fetch } from "cross-fetch";`))
       ).toBe(false);
     });
@@ -458,6 +479,28 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
           "utf-8"
         );
 
+        // Unsafe: typed arrow-function annotation aliasing global fetch must NOT bypass FE-023 or FE-038
+        writeFileSync(
+          join(vmDir, "badTypedAliasFetch.ts"),
+          `export async function load() {
+  const fetch: () => Promise<Response> = window.fetch;
+  return await fetch();
+}
+`,
+          "utf-8"
+        );
+
+        // Safe: typed arrow-function annotation defining a local helper must NOT trigger FE-023 or FE-038
+        writeFileSync(
+          join(vmDir, "safeTypedLocalFetch.ts"),
+          `export async function load(repo: { fetch: () => Promise<number[]> }) {
+  const fetch: () => Promise<number[]> = async () => repo.fetch();
+  return await fetch();
+}
+`,
+          "utf-8"
+        );
+
         // Unsafe: axios call still caught by FE-023
         writeFileSync(
           join(vmDir, "badAxios.ts"),
@@ -496,6 +539,12 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
 
         expect(countByFile(fe023, "badAliasFetch.ts")).toBe(1);
         expect(countByFile(fe038, "badAliasFetch.ts")).toBe(1);
+
+        expect(countByFile(fe023, "badTypedAliasFetch.ts")).toBe(1);
+        expect(countByFile(fe038, "badTypedAliasFetch.ts")).toBe(1);
+
+        expect(countByFile(fe023, "safeTypedLocalFetch.ts")).toBe(0);
+        expect(countByFile(fe038, "safeTypedLocalFetch.ts")).toBe(0);
 
         expect(countByFile(fe023, "badAxios.ts")).toBe(1);
       });
