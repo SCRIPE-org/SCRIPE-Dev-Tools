@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,6 +99,12 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
   const savedEnv = { ...process.env };
   const savedCwd = process.cwd();
 
+  beforeEach(() => {
+    delete process.env.Database__MigrationConnectionString;
+    delete process.env.SCRIPE_DB_MIGRATION_CONNECTION_STRING;
+    delete process.env.Database__Modules__Identity__MigrationConnectionString;
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     process.exitCode = undefined;
@@ -190,6 +196,42 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
         const envTarget = resolveDbTarget("Identity", "development", { preferMigrator: true });
         expect(envTarget.connectionSource).toBe("migration");
         expect(envTarget.user).toBe("id_env_migrator");
+      });
+    });
+
+    it("does not leak global MigrationConnectionString into an isolated multi-db module without its own migrator string", async () => {
+      await withTempDir("scripe-db-target-multi-isolated-", (root) => {
+        const apiDir = join(root, "SCRIPE-Backend", "src", "API");
+        mkdirSync(apiDir, { recursive: true });
+        writeMinimalScripeConfig(root);
+        writeFileSync(
+          join(apiDir, "appsettings.json"),
+          JSON.stringify({
+            Database: {
+              Mode: "Multi",
+              Provider: "PostgreSql",
+              ConnectionString: "Host=localhost;Database=shared;Username=shared_app;Password=app;",
+              MigrationConnectionString:
+                "Host=localhost;Database=shared;Username=shared_migrator;Password=mig;",
+              Modules: {
+                Identity: {
+                  Provider: "PostgreSql",
+                  ConnectionString: "Host=localhost;Database=id_db;Username=id_app;Password=app;",
+                },
+              },
+            },
+          }),
+          "utf-8"
+        );
+        writeFileSync(join(apiDir, "appsettings.Development.json"), "{}", "utf-8");
+        process.env.Database__MigrationConnectionString =
+          "Host=localhost;Database=shared;Username=shared_env_migrator;Password=env;";
+        process.chdir(root);
+
+        const isolatedTarget = resolveDbTarget("Identity", "development", { preferMigrator: true });
+        expect(isolatedTarget.database).toBe("id_db");
+        expect(isolatedTarget.user).toBe("id_app");
+        expect(isolatedTarget.connectionSource).toBe("runtime");
       });
     });
   });
@@ -324,6 +366,7 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
           preferMigrator: false,
           role: "runtime",
         });
+        expect((execSpy.mock.calls[0] as any)?.[1]).toContain("ON_ERROR_STOP=1");
 
         execSpy.mockImplementationOnce(() => {
           const err: any = new Error("psql failed");
@@ -401,6 +444,18 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
         hasLocalFetchBinding(
           stripTypeScriptCommentsAndStrings(
             `const fetch: () => Promise<Response> = globalThis.fetch;`
+          )
+        )
+      ).toBe(false);
+      expect(
+        hasLocalFetchBinding(
+          stripTypeScriptCommentsAndStrings(`const fetch = (window.fetch);`)
+        )
+      ).toBe(false);
+      expect(
+        hasLocalFetchBinding(
+          stripTypeScriptCommentsAndStrings(
+            `let fetch = async () => []; fetch = window.fetch;`
           )
         )
       ).toBe(false);
@@ -501,6 +556,41 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
           "utf-8"
         );
 
+        // Unsafe: parenthesized global alias must NOT bypass FE-023 or FE-038
+        writeFileSync(
+          join(vmDir, "badParenAlias.ts"),
+          `export async function load() {
+  const fetch = (window.fetch);
+  return await fetch("/api/v1/paren");
+}
+`,
+          "utf-8"
+        );
+
+        // Unsafe: reassigning local binding to global fetch must NOT bypass FE-023 or FE-038
+        writeFileSync(
+          join(vmDir, "badReassign.ts"),
+          `export async function load() {
+  let fetch: any = async () => [];
+  fetch = window.fetch;
+  return await fetch("/api/v1/reassign");
+}
+`,
+          "utf-8"
+        );
+
+        // Unsafe: sibling scope local fetch must NOT silence unrelated top-level fetch()
+        writeFileSync(
+          join(vmDir, "badSiblingScope.ts"),
+          `function localOnly() {
+  const fetch = async () => [];
+  return fetch();
+}
+export const leaked = () => fetch("/api/v1/items");
+`,
+          "utf-8"
+        );
+
         // Unsafe: axios call still caught by FE-023
         writeFileSync(
           join(vmDir, "badAxios.ts"),
@@ -545,6 +635,15 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
 
         expect(countByFile(fe023, "safeTypedLocalFetch.ts")).toBe(0);
         expect(countByFile(fe038, "safeTypedLocalFetch.ts")).toBe(0);
+
+        expect(countByFile(fe023, "badParenAlias.ts")).toBe(1);
+        expect(countByFile(fe038, "badParenAlias.ts")).toBe(1);
+
+        expect(countByFile(fe023, "badReassign.ts")).toBe(1);
+        expect(countByFile(fe038, "badReassign.ts")).toBe(1);
+
+        expect(countByFile(fe023, "badSiblingScope.ts")).toBe(1);
+        expect(countByFile(fe038, "badSiblingScope.ts")).toBe(1);
 
         expect(countByFile(fe023, "badAxios.ts")).toBe(1);
       });

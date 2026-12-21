@@ -484,24 +484,101 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
 export const RAW_FETCH_CALL_RE = /(?<![.\w$])(?:(?:window|globalThis)\s*\.\s*)?fetch\s*\(/g;
 
 const LOCAL_FETCH_VAR_DECL_RE =
-  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*(?:[^=;]|=>)+)?\s*=(?![=>])(?!\s*(?:(?:window|globalThis)\s*\.\s*)?fetch\b)/;
+  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*(?:[^=;]|=>)+)?\s*=(?![=>])(?![\s(]*(?:(?:window|globalThis)\s*\.\s*)?fetch\b)/;
+const LOCAL_FETCH_VAR_DECL_GLOBAL_RE =
+  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*(?:[^=;]|=>)+)?\s*=(?![=>])(?![\s(]*(?:(?:window|globalThis)\s*\.\s*)?fetch\b)/g;
 const LOCAL_FETCH_GLOBAL_ALIAS_RE =
-  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*(?:[^=;]|=>)+)?\s*=(?![=>])\s*(?:(?:window|globalThis)\s*\.\s*)?fetch\b/;
+  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*(?:[^=;]|=>)+)?\s*=(?![=>])[\s(]*(?:(?:window|globalThis)\s*\.\s*)?fetch\b/;
+const LOCAL_FETCH_GLOBAL_REASSIGN_RE =
+  /\bfetch\s*=(?![=>])[\s(]*(?:(?:window|globalThis)\s*\.\s*)?fetch\b/;
 const LOCAL_FETCH_FN_DECL_RE = /\bfunction\s*\*?\s+fetch\s*\(/;
+const LOCAL_FETCH_FN_DECL_GLOBAL_RE = /\bfunction\s*\*?\s+fetch\s*\(/g;
 const FETCH_DECL_PREFIX_RE = /\bfunction\s*\*?\s*$/;
+
+interface BraceScopeNode {
+  id: number;
+  start: number;
+  end: number;
+  parent: number | null;
+}
+
+function buildBraceScopes(codeStripped: string): BraceScopeNode[] {
+  const scopes: BraceScopeNode[] = [{ id: 0, start: 0, end: codeStripped.length, parent: null }];
+  const stack: number[] = [0];
+  for (let i = 0; i < codeStripped.length; i++) {
+    const ch = codeStripped[i];
+    if (ch === "{") {
+      const id = scopes.length;
+      scopes.push({ id, start: i, end: codeStripped.length, parent: stack[stack.length - 1] });
+      stack.push(id);
+    } else if (ch === "}" && stack.length > 1) {
+      const id = stack.pop()!;
+      scopes[id].end = i;
+    }
+  }
+  return scopes;
+}
+
+function findEnclosingScopeId(scopes: BraceScopeNode[], index: number): number {
+  let bestId = 0;
+  let bestSpan = scopes[0].end - scopes[0].start;
+  for (let i = 1; i < scopes.length; i++) {
+    const s = scopes[i];
+    if (index >= s.start && index <= s.end) {
+      const span = s.end - s.start;
+      if (span <= bestSpan) {
+        bestId = s.id;
+        bestSpan = span;
+      }
+    }
+  }
+  return bestId;
+}
 
 /**
  * Returns true when stripped TypeScript code declares a local `fetch` binding
- * (`const/let/var fetch = ...` not aliasing global `fetch`, or `function fetch(...)`).
+ * (`const/let/var fetch = ...` not aliasing/reassigning global `fetch`, or `function fetch(...)`).
  */
 export function hasLocalFetchBinding(codeStripped: string): boolean {
   if (LOCAL_FETCH_GLOBAL_ALIAS_RE.test(codeStripped)) return false;
+  if (LOCAL_FETCH_GLOBAL_REASSIGN_RE.test(codeStripped)) return false;
   return LOCAL_FETCH_VAR_DECL_RE.test(codeStripped) || LOCAL_FETCH_FN_DECL_RE.test(codeStripped);
 }
 
 /**
+ * Returns true when a valid local `fetch` binding is declared in the enclosing brace scope
+ * (or an ancestor scope) of `callIndex`.
+ */
+export function isLocalFetchInScopeAt(codeStripped: string, callIndex: number): boolean {
+  if (LOCAL_FETCH_GLOBAL_ALIAS_RE.test(codeStripped)) return false;
+  if (LOCAL_FETCH_GLOBAL_REASSIGN_RE.test(codeStripped)) return false;
+
+  const scopes = buildBraceScopes(codeStripped);
+  const declaredScopes = new Set<number>();
+
+  LOCAL_FETCH_VAR_DECL_GLOBAL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = LOCAL_FETCH_VAR_DECL_GLOBAL_RE.exec(codeStripped)) !== null) {
+    declaredScopes.add(findEnclosingScopeId(scopes, m.index));
+  }
+
+  LOCAL_FETCH_FN_DECL_GLOBAL_RE.lastIndex = 0;
+  while ((m = LOCAL_FETCH_FN_DECL_GLOBAL_RE.exec(codeStripped)) !== null) {
+    declaredScopes.add(findEnclosingScopeId(scopes, m.index));
+  }
+
+  if (declaredScopes.size === 0) return false;
+  let cursor: number | null = findEnclosingScopeId(scopes, callIndex);
+  while (cursor !== null) {
+    if (declaredScopes.has(cursor)) return true;
+    cursor = scopes[cursor].parent;
+  }
+  return false;
+}
+
+/**
  * Returns true when a match from `RAW_FETCH_CALL_RE` is a genuine global `fetch(...)` call
- * (rather than a function declaration or a call to a locally shadowed `fetch` binding).
+ * (rather than a function declaration or a call to a locally shadowed `fetch` binding in scope).
  */
 export function isGlobalFetchCall(
   codeStripped: string,
@@ -512,7 +589,8 @@ export function isGlobalFetchCall(
   if (FETCH_DECL_PREFIX_RE.test(before)) return false;
   const isExplicitGlobal = /^(?:window|globalThis)\s*\./.test(match[0]);
   if (isExplicitGlobal) return true;
-  return !localFetchBound;
+  if (!localFetchBound) return true;
+  return !isLocalFetchInScopeAt(codeStripped, match.index);
 }
 
 /**
