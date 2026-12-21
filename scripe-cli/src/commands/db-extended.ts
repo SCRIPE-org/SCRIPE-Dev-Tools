@@ -49,10 +49,10 @@ export async function dbCompareCommand(
 
 // ── DB Snapshot ──
 
-import { dbBackupCommand } from "./db-backup-restore.js";
+import { executeDbBackup } from "./db-backup-restore.js";
 
 export async function dbSnapshotCommand(
-  opts: { module?: string; env?: string }
+  opts: { module?: string; env?: string; role?: "migrator" | "runtime" }
 ): Promise<void> {
   const config = loadConfig();
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").substring(0, 19);
@@ -66,15 +66,17 @@ export async function dbSnapshotCommand(
       assertSafeName(opts.module, "module name");
       console.log(`  Module: ${chalk.cyan(opts.module)}`);
     }
-    await dbBackupCommand({
+    await executeDbBackup({
       module: opts.module,
       all: !opts.module,
       output: snapshotDir,
       env: opts.env,
+      role: opts.role,
     });
     print.done(`Snapshot saved to: ${snapshotDir}`);
   } catch (err: any) {
     print.error(`Snapshot failed: ${err.message}`);
+    process.exitCode = 1;
   }
   console.log();
 }
