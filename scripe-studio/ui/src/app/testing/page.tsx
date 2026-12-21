@@ -41,7 +41,7 @@ export default function TestingPage() {
   // 1-Click Test Generator & Live Preview State
   const [genType, setGenType] = useState<"test" | "integration-test" | "e2e-spec" | "storybook">("test");
   const [genModule, setGenModule] = useState("Identity");
-  const [genEntity, setGenEntity] = useState("User");
+  const [genEntity, setGenEntity] = useState("CustomerAccount");
   const [genPreview, setGenPreview] = useState<GeneratorPreview | null>(null);
   const [genLoading, setGenLoading] = useState(false);
   const [genFileIdx, setGenFileIdx] = useState(0);
@@ -571,7 +571,7 @@ export default function TestingPage() {
                     <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--text-muted))]" />
                     <input
                       type="text"
-                      placeholder="Search classes (e.g. CreateUserCommandHandler)"
+                      placeholder="Search classes (e.g. RegisterCustomerAccountCommandHandler)"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       className="w-full pl-10 pr-4 py-2 text-sm bg-[rgb(var(--bg-primary))] border border-[rgb(var(--border-subtle))] rounded-xl text-[rgb(var(--text-primary))] focus:outline-none focus:border-[rgb(var(--border-default))]"
@@ -817,7 +817,7 @@ export default function TestingPage() {
               <input
                 value={genEntity}
                 onChange={(e) => setGenEntity(e.target.value)}
-                placeholder="e.g. User"
+                placeholder="e.g. CustomerAccount"
                 className="w-full px-3 py-2 rounded-xl bg-[rgb(var(--bg-primary))] border border-[rgb(var(--border-subtle))] text-xs text-[rgb(var(--text-primary))] outline-none"
               />
               {(() => {
