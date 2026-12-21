@@ -478,6 +478,44 @@ export function stripTypeScriptCommentsAndStrings(source: string): string {
 }
 
 /**
+ * Shared raw-fetch matcher: matches bare `fetch(`, `window.fetch(`, and `globalThis.fetch(`,
+ * while ignoring member calls such as `repo.fetch(` or `client.fetch(`.
+ */
+export const RAW_FETCH_CALL_RE = /(?<![.\w$])(?:(?:window|globalThis)\s*\.\s*)?fetch\s*\(/g;
+
+const LOCAL_FETCH_VAR_DECL_RE =
+  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*[^=;]+)?\s*=(?!=)(?!\s*(?:(?:window|globalThis)\s*\.\s*)?fetch\b)/;
+const LOCAL_FETCH_GLOBAL_ALIAS_RE =
+  /\b(?:const|let|var)\s+fetch\b(?:\s*:\s*[^=;]+)?\s*=\s*(?:(?:window|globalThis)\s*\.\s*)?fetch\b/;
+const LOCAL_FETCH_FN_DECL_RE = /\bfunction\s*\*?\s+fetch\s*\(/;
+const FETCH_DECL_PREFIX_RE = /\bfunction\s*\*?\s*$/;
+
+/**
+ * Returns true when stripped TypeScript code declares a local `fetch` binding
+ * (`const/let/var fetch = ...` not aliasing global `fetch`, or `function fetch(...)`).
+ */
+export function hasLocalFetchBinding(codeStripped: string): boolean {
+  if (LOCAL_FETCH_GLOBAL_ALIAS_RE.test(codeStripped)) return false;
+  return LOCAL_FETCH_VAR_DECL_RE.test(codeStripped) || LOCAL_FETCH_FN_DECL_RE.test(codeStripped);
+}
+
+/**
+ * Returns true when a match from `RAW_FETCH_CALL_RE` is a genuine global `fetch(...)` call
+ * (rather than a function declaration or a call to a locally shadowed `fetch` binding).
+ */
+export function isGlobalFetchCall(
+  codeStripped: string,
+  match: RegExpExecArray,
+  localFetchBound: boolean
+): boolean {
+  const before = codeStripped.slice(Math.max(0, match.index - 24), match.index);
+  if (FETCH_DECL_PREFIX_RE.test(before)) return false;
+  const isExplicitGlobal = /^(?:window|globalThis)\s*\./.test(match[0]);
+  if (isExplicitGlobal) return true;
+  return !localFetchBound;
+}
+
+/**
  * Skips whitespace and an optional balanced generic parameter list `<...>` starting at `idx`.
  */
 export function skipBalancedGenerics(src: string, idx: number): number {
@@ -1956,29 +1994,54 @@ export function scanFrontendFeature(
   // ── FE-023: Raw Axios/Fetch Usage ──
   for (const filePath of frontendFiles) {
     if (filePath.includes("node_modules") || filePath.includes("build") || filePath.includes(".next") || filePath.includes(".test.") || filePath.includes(".spec.")) continue;
+    const normPath = filePath.replace(/\\/g, "/");
+    if (normPath.includes("core/network") || normPath.includes("api-endpoints")) continue;
     const content = readFileSync(filePath, "utf-8");
     const lines = content.split(/\r?\n/);
+    const reportedLines = new Set<number>();
     lines.forEach((line, idx) => {
       const trimmed = line.trim();
       if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
-      if (trimmed.includes("axios.") || trimmed.match(/\b(axios|fetch)\(/) || trimmed.startsWith("import axios")) {
-        const normPath = filePath.replace(/\\/g, "/");
-        if (!normPath.includes("core/network") && !normPath.includes("api-endpoints")) {
-          violations.push({
-            id: vid(),
-            severity: "critical",
-            module: moduleName,
-            feature: featureName,
-            rule: "FE-023: Raw Network Call",
-            message: `File ${basename(filePath)} directly uses raw fetch or axios (violates IApiService abstraction)`,
-            file: filePath,
-            line: idx + 1,
-            actual: trimmed,
-            fix: "Use the injected IApiService or core API client instead of raw HTTP calls to guarantee interceptor compliance"
-          });
-        }
+      if (trimmed.includes("axios.") || /\baxios\(/.test(trimmed) || trimmed.startsWith("import axios")) {
+        reportedLines.add(idx + 1);
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          feature: featureName,
+          rule: "FE-023: Raw Network Call",
+          message: `File ${basename(filePath)} directly uses raw fetch or axios (violates IApiService abstraction)`,
+          file: filePath,
+          line: idx + 1,
+          actual: trimmed,
+          fix: "Use the injected IApiService or core API client instead of raw HTTP calls to guarantee interceptor compliance"
+        });
       }
     });
+    if (/\bfetch\s*\(/.test(content)) {
+      const codeStripped = stripTypeScriptCommentsAndStrings(content);
+      const localFetchBound = hasLocalFetchBinding(codeStripped);
+      RAW_FETCH_CALL_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = RAW_FETCH_CALL_RE.exec(codeStripped)) !== null) {
+        if (!isGlobalFetchCall(codeStripped, m, localFetchBound)) continue;
+        const lineNum = codeStripped.slice(0, m.index).split("\n").length;
+        if (reportedLines.has(lineNum)) continue;
+        reportedLines.add(lineNum);
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          feature: featureName,
+          rule: "FE-023: Raw Network Call",
+          message: `File ${basename(filePath)} directly uses raw fetch or axios (violates IApiService abstraction)`,
+          file: filePath,
+          line: lineNum,
+          actual: (lines[lineNum - 1] ?? m[0]).trim(),
+          fix: "Use the injected IApiService or core API client instead of raw HTTP calls to guarantee interceptor compliance"
+        });
+      }
+    }
   }
 
   // ── FE-024: Component Hook Call ──

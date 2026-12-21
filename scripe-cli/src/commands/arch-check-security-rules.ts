@@ -11,8 +11,11 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } 
 import {
   type Violation,
   hasArchException,
+  hasLocalFetchBinding,
   hasScopedArchException,
+  isGlobalFetchCall,
   loadFrontendPathAliases,
+  RAW_FETCH_CALL_RE,
   stripTsComments,
   stripTypeScriptCommentsAndStrings,
   stripXmlCommentsPreserveLines,
@@ -2935,7 +2938,6 @@ export function scanFrontendCoreBoundaryGates(
 
 const FE038_WINDOW_OPEN_RE = /(?:globalThis\s*\.\s*)?window\s*\??\.\s*open\s*\(/g;
 const FE038_API_DOWNLOAD_PATH_RE = /(?:\/api\/|\/v1\/)/;
-const FE038_RAW_FETCH_RE = /(?<![.\w$])(?:(?:window|globalThis)\s*\.\s*)?fetch\s*\(/g;
 const FE038_AUTH_BFF_TARGET_RE = /^["'`]\/api\/auth\/[^"'`]*["'`]$/;
 const FE038_BINARY_RESPONSE_RE = /\.(?:blob|arrayBuffer)\s*\(/;
 const FE038_CREATE_OBJECT_URL_RE = /\bURL\s*\.\s*createObjectURL\s*\(/g;
@@ -3101,9 +3103,11 @@ export function scanFrontendDataExchangeGates(
       const codeStripped = stripTypeScriptCommentsAndStrings(raw);
 
       if (isInModules && hasFetch) {
-        FE038_RAW_FETCH_RE.lastIndex = 0;
+        const localFetchBound = hasLocalFetchBinding(codeStripped);
+        RAW_FETCH_CALL_RE.lastIndex = 0;
         let m: RegExpExecArray | null;
-        while ((m = FE038_RAW_FETCH_RE.exec(codeStripped)) !== null) {
+        while ((m = RAW_FETCH_CALL_RE.exec(codeStripped)) !== null) {
+          if (!isGlobalFetchCall(codeStripped, m, localFetchBound)) continue;
           const lineNum = codeStripped.slice(0, m.index).split("\n").length;
           if (hasArchException(raw, lineNum, lineNum)) continue;
           const openIdx = codeStripped.indexOf("(", m.index);
