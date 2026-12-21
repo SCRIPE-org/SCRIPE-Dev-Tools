@@ -188,13 +188,15 @@ export function registerDatabaseCommands(program: Command): void {
     .option("-o, --output <dir>", "Output directory")
     .option("--format <format>", "Backup format (sql, bak, custom)")
     .option("--tables <tables>", "Comma-separated list of tables to backup")
+    .option("--role <role>", "Database connection role: migrator | runtime (default: migrator)")
     .option("--dry-run", "Preview backup command")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action((opts) => dbBackupCommand(opts));
+    .action((opts, command: Command) => dbBackupCommand(mergeCommandOptions(opts, command)));
 
   db.command("restore").description("Restore database from a physical backup file (.sql, .bak, .dump)")
     .argument("<file>", "Backup file to restore")
     .option("-m, --module <name>", "Target module (for multi-db mode)")
+    .option("--role <role>", "Database connection role: migrator | runtime (default: migrator)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
     .option("--confirm", "Skip safety prompt (required for Production)")
     .option("--dry-run", "Preview restore command")
@@ -215,8 +217,9 @@ export function registerDatabaseCommands(program: Command): void {
 
   db.command("snapshot").description("Point-in-time database backup snapshot")
     .option("-m, --module <name>", "Specific module")
+    .option("--role <role>", "Database connection role: migrator | runtime (default: migrator)")
     .option("-e, --env <environment>", "Target environment (production, development, local)")
-    .action((opts) => dbSnapshotCommand(opts));
+    .action((opts, command: Command) => dbSnapshotCommand(mergeCommandOptions(opts, command)));
 
   db.command("history").description("Migration history timeline")
     .option("-m, --module <name>", "Specific module")

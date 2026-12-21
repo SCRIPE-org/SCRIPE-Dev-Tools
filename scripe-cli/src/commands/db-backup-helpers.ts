@@ -10,10 +10,18 @@ import { join } from "path";
 import { loadConfig } from "../config/scripe-config.js";
 import { readMergedConfig, resolveEnvironment } from "../utils/resolve-environment.js";
 
+export type DbConnectionRole = "migrator" | "runtime";
+
+export interface ResolveDbTargetOptions {
+  preferMigrator?: boolean;
+  role?: DbConnectionRole;
+}
+
 export interface ResolvedDbTarget {
   provider: "postgresql" | "sqlserver" | "oracle";
   isSingleDb: boolean;
   connString: string;
+  connectionSource: "migration" | "runtime";
   host: string;
   port: string;
   database: string;
@@ -22,7 +30,11 @@ export interface ResolvedDbTarget {
   environment: string;
 }
 
-export function resolveDbTarget(moduleName?: string, envFlag?: string): ResolvedDbTarget {
+export function resolveDbTarget(
+  moduleName?: string,
+  envFlag?: string,
+  opts?: ResolveDbTargetOptions
+): ResolvedDbTarget {
   const config = loadConfig();
   const resolvedEnv = resolveEnvironment(envFlag);
   const appSettings = readMergedConfig(config.paths.backend.hostDir, envFlag);
@@ -31,7 +43,40 @@ export function resolveDbTarget(moduleName?: string, envFlag?: string): Resolved
 
   const moduleDb = !isSingle && moduleName ? db.Modules?.[moduleName] : null;
   const rawProvider = (moduleDb?.Provider || db.Provider || "PostgreSql").toLowerCase();
-  const connString = moduleDb?.ConnectionString || db.ConnectionString || "";
+
+  const preferMigrator =
+    opts?.role === "runtime"
+      ? false
+      : opts?.role === "migrator"
+      ? true
+      : (opts?.preferMigrator ?? false);
+
+  const moduleMigrationEnv =
+    !isSingle && moduleName
+      ? process.env[`Database__Modules__${moduleName}__MigrationConnectionString`]?.trim()
+      : undefined;
+  const globalMigrationEnv =
+    process.env.Database__MigrationConnectionString?.trim() ||
+    process.env.SCRIPE_DB_MIGRATION_CONNECTION_STRING?.trim();
+  const moduleMigrationCfg =
+    typeof moduleDb?.MigrationConnectionString === "string"
+      ? moduleDb.MigrationConnectionString.trim()
+      : undefined;
+  const globalMigrationCfg =
+    typeof db.MigrationConnectionString === "string"
+      ? db.MigrationConnectionString.trim()
+      : undefined;
+
+  const moduleRuntimeConn =
+    typeof moduleDb?.ConnectionString === "string" ? moduleDb.ConnectionString.trim() : "";
+  const hasIsolatedModuleDb = !isSingle && moduleRuntimeConn.length > 0;
+  const migrationConnString = hasIsolatedModuleDb
+    ? moduleMigrationEnv || moduleMigrationCfg || ""
+    : moduleMigrationEnv || moduleMigrationCfg || globalMigrationEnv || globalMigrationCfg || "";
+  const runtimeConnString = moduleRuntimeConn || db.ConnectionString || "";
+  const useMigration = preferMigrator && migrationConnString.length > 0;
+  const connString = useMigration ? migrationConnString : runtimeConnString;
+  const connectionSource: "migration" | "runtime" = useMigration ? "migration" : "runtime";
 
   const provider = rawProvider.includes("sqlserver") || rawProvider.includes("mssql")
     ? "sqlserver"
@@ -65,6 +110,7 @@ export function resolveDbTarget(moduleName?: string, envFlag?: string): Resolved
     provider,
     isSingleDb: isSingle,
     connString,
+    connectionSource,
     host,
     port,
     database,
