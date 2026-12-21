@@ -67,9 +67,13 @@ export function resolveDbTarget(
       ? db.MigrationConnectionString.trim()
       : undefined;
 
-  const migrationConnString =
-    moduleMigrationEnv || moduleMigrationCfg || globalMigrationEnv || globalMigrationCfg || "";
-  const runtimeConnString = moduleDb?.ConnectionString || db.ConnectionString || "";
+  const moduleRuntimeConn =
+    typeof moduleDb?.ConnectionString === "string" ? moduleDb.ConnectionString.trim() : "";
+  const hasIsolatedModuleDb = !isSingle && moduleRuntimeConn.length > 0;
+  const migrationConnString = hasIsolatedModuleDb
+    ? moduleMigrationEnv || moduleMigrationCfg || ""
+    : moduleMigrationEnv || moduleMigrationCfg || globalMigrationEnv || globalMigrationCfg || "";
+  const runtimeConnString = moduleRuntimeConn || db.ConnectionString || "";
   const useMigration = preferMigrator && migrationConnString.length > 0;
   const connString = useMigration ? migrationConnString : runtimeConnString;
   const connectionSource: "migration" | "runtime" = useMigration ? "migration" : "runtime";

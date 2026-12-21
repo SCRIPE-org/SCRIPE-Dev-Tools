@@ -265,7 +265,7 @@ export async function executeDbRestore(
       } else {
         const psql = (deps?.findPsql ?? findPsql)();
         if (!psql) throw new Error("psql not found.");
-        const args = ["-h", target.host, "-p", target.port, "-U", target.user, "-d", target.database, "-f", filePath];
+        const args = ["-h", target.host, "-p", target.port, "-U", target.user, "-d", target.database, "-v", "ON_ERROR_STOP=1", "-f", filePath];
         runExecFileSync(psql, args, { env: { ...process.env, PGPASSWORD: target.password || "" }, stdio: "pipe" });
       }
     } else if (target.provider === "sqlserver") {
