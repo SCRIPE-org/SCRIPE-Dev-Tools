@@ -62,7 +62,7 @@ const SCOPE_PRESETS = [
   { label: "Whole Backend", value: "SCRIPE-Backend", icon: "🌐", hint: "All 86 projects" },
   { label: "Core", value: "SCRIPE-Backend/src/Core", icon: "⚡", hint: "Kernel & Shared Application" },
   { label: "Venue", value: "SCRIPE-Backend/src/Modules/Venue", icon: "🏟️", hint: "Courts, Bookings, Resources" },
-  { label: "Identity", value: "SCRIPE-Backend/src/Modules/Identity", icon: "👤", hint: "Auth, Users, Roles, PBAC" },
+  { label: "Identity", value: "SCRIPE-Backend/src/Modules/Identity", icon: "👤", hint: "Auth, Customer Accounts, Roles, PBAC" },
   { label: "CRM", value: "SCRIPE-Backend/src/Modules/CRM", icon: "💼", hint: "Leads, Pipelines, Deals" },
   { label: "Finance", value: "SCRIPE-Backend/src/Modules/Finance", icon: "💳", hint: "Billing, Invoices, Subscriptions" },
   { label: "Work Management", value: "SCRIPE-Backend/src/Modules/WorkManagement", icon: "📋", hint: "Tasks, Projects, Stages" },

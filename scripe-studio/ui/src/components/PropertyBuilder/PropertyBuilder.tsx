@@ -222,7 +222,7 @@ const BASE_INHERITED_FIELDS = [
 ];
 
 const CORE_PLATFORM_ENTITIES: WorkspaceEntityGroup[] = [
-  { module: "Identity", entities: ["User", "Role", "Tenant", "Permission", "OrganizationUnit", "ApiKey"] },
+  { module: "Identity", entities: ["CustomerAccount", "Role", "Tenant", "Permission", "OrganizationUnit", "ApiKey"] },
   { module: "Entitlements", entities: ["Plan", "Subscription", "FeatureFlag", "QuotaLimit"] },
   { module: "Notifications", entities: ["Notification", "NotificationTemplate", "WebhookSubscription"] },
   { module: "Storage", entities: ["MediaAsset", "UploadSession", "Folder"] },
@@ -647,7 +647,7 @@ function EntityRelationCombobox({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search entities (e.g. Customer, Identity.User, Plan)..."
+              placeholder="Search entities (e.g. Identity.CustomerAccount)..."
               autoFocus
               className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[rgb(var(--surface-elevated))] border border-[rgb(var(--border-subtle))] text-xs font-mono text-[rgb(var(--text-primary))] outline-none focus:border-rose-500"
             />
