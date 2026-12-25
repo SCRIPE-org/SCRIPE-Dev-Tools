@@ -342,7 +342,7 @@ export default function SettingsPage() {
               <label className="text-xs text-[rgb(var(--text-muted))] mb-1 block">Event Type</label>
               <select value={webhookEvent} onChange={e => setWebhookEvent(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-[rgb(var(--bg-base))] border border-[rgb(var(--border-subtle))] text-sm text-[rgb(var(--text-primary))] focus:outline-none focus:ring-1 focus:ring-sky-500/50">
-                {["tenant.created","tenant.updated","tenant.deleted","subscription.created","subscription.cancelled","admin.created","admin.updated","invoice.paid","feature.toggled"].map(e =>
+                {["tenant.created","tenant.updated","tenant.deleted","subscription.created","subscription.cancelled","customer_account.created","customer_account.updated","customer_account.deleted","customer_account.blocked","customer_account.unblocked","customer_account.invited","admin.created","admin.updated","invoice.paid","feature.toggled"].map(e =>
                   <option key={e} value={e}>{e}</option>
                 )}
               </select>

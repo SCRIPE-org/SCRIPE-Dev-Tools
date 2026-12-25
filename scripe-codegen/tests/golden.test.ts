@@ -214,7 +214,7 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
           relations: [
             {
               name: "Customer",
-              target: { module: "Identity", entity: "User" },
+              target: { module: "Identity", entity: "CustomerAccount" },
               kind: "ManyToOne",
             },
           ],
@@ -224,11 +224,11 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
 
     const res = renderModule(bp);
 
-    // Invoice entity has logical CustomerId only, NO physical User navigation
+    // Invoice entity has logical CustomerId only, NO physical CustomerAccount navigation
     const invoiceFile = findContent(res.files, "Domain/Entities/Invoice.cs");
     expect(invoiceFile).toBeTruthy();
     expect(invoiceFile).toContain("public Guid CustomerId { get; private set; }");
-    expect(invoiceFile).not.toContain("public virtual User Customer");
+    expect(invoiceFile).not.toContain("public virtual CustomerAccount Customer");
 
     // EF Configuration does NOT configure cross-module .HasForeignKey
     const invoiceConfig = findContent(res.files, "Configurations/InvoiceConfiguration.cs");

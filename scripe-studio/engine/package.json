@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "tsc",
-    "test": "npm run build && node --test dist/security.test.js dist/astraflow.controller.test.js",
+    "test": "npm run build && node --test dist/security.test.js dist/astraflow.controller.test.js dist/services/solution-scanner.test.js",
     "start": "node dist/server.js"
   },
   "dependencies": {
