@@ -282,7 +282,7 @@ export function scanModules(backendRoot: string, frontendMappings?: Record<strin
 }
 
 /**
- * Scan for permissions defined dynamically across all *PermissionProvider.cs files
+ * Scan for permissions defined dynamically across all *PermissionProvider(*.cs) files
  */
 export interface PermissionDef {
   resource: string;
@@ -435,7 +435,9 @@ function extractConstructorArguments(content: string, typeName: string): string[
 
 export function scanPermissions(backendRoot: string): PermissionDef[] {
   const modulesDir = join(backendRoot, "src", "Modules");
-  const providerFiles = findFilesRecursive(modulesDir, (name) => name.endsWith("PermissionProvider.cs"));
+  const providerFiles = findFilesRecursive(modulesDir, (name) =>
+    /PermissionProvider(?:\.\w+)*\.cs$/.test(name)
+  );
   const permissions: PermissionDef[] = [];
   const seen = new Set<string>();
 
@@ -496,7 +498,7 @@ export function scanPermissions(backendRoot: string): PermissionDef[] {
 export function scanFeatures(backendRoot: string): FeatureDef[] {
   const modulesDir = join(backendRoot, "src", "Modules");
   const providerFiles = findFilesRecursive(modulesDir, (name) =>
-    name.endsWith("FeatureProvider.cs") || name === "PlatformCoreFeatureProvider.cs"
+    /FeatureProvider(?:\.\w+)*\.cs$/.test(name) || name === "PlatformCoreFeatureProvider.cs"
   );
   const features: FeatureDef[] = [];
   const seen = new Set<string>();
