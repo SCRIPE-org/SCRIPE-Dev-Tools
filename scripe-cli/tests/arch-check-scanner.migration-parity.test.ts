@@ -396,6 +396,19 @@ public sealed class CourtConfiguration : IEntityTypeConfiguration<Court>
         expect(lower).toHaveLength(1);
         expect(lower[0].message).not.toContain("ADR-P03-02");
       });
+
+      for (const protoKey of ["constructor", "toString"] as const) {
+        withTempBackend((modulesDir) => {
+          const protoInfra = join(modulesDir, protoKey, `${protoKey}.Infrastructure`);
+          seedProviderMigrations(protoInfra, protoKey, { SqlServer: 6, PostgreSql: 6, Oracle: 1 });
+          const protoViolations = scanBackendMigrationAndConfigParity(protoInfra, protoKey);
+          expect(protoViolations).toHaveLength(1);
+          expect(protoViolations[0].message).toContain(
+            `Cross-provider migration count mismatch in ${protoKey}`
+          );
+          expect(protoViolations[0].message).not.toContain("ADR-P03-02");
+        });
+      }
     });
   });
 });
