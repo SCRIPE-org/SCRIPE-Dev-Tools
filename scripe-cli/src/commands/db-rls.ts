@@ -676,6 +676,7 @@ const DEFAULT_SCRIPE_SCHEMAS = [
   "media",
   "organizationcore",
   "partykernel",
+  "contacts",
   "sportscore",
   "academy",
   "venue",

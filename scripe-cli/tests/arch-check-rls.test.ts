@@ -9,6 +9,7 @@ import {
   stripCSharpComments,
 } from "../src/commands/arch-check-security-rules.js";
 import { CHECK_ARCH_RULES, runBackendArchSecurityGate } from "../src/commands/check.js";
+import { generateDevRoleSetupSql } from "../src/commands/db-rls.js";
 
 describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
   it("BE-044: flags AddDbContextPool and AddPooledDbContextFactory in code while ignoring comments", () => {
@@ -356,5 +357,11 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
       );
       expect(rlsViolations).toEqual([]);
     }
+  });
+
+  it("includes both partykernel and contacts schemas in default PostgreSQL dev role grants (SCRIPE-848)", () => {
+    const sql = generateDevRoleSetupSql("postgresql");
+    expect(sql).toContain("'partykernel'");
+    expect(sql).toContain("'contacts'");
   });
 });
