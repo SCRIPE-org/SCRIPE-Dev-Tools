@@ -130,7 +130,7 @@ describe("validateBlueprint", () => {
           relations: [
             {
               name: "Customer",
-              target: { module: "Identity", entity: "User" },
+              target: { module: "Identity", entity: "CustomerAccount" },
               kind: "ManyToOne",
               onDelete: "Cascade", // Forbidden by SCRIPE architecture
             },
@@ -156,7 +156,7 @@ describe("validateBlueprint", () => {
           relations: [
             {
               name: "Customer",
-              target: { module: "Identity", entity: "User" },
+              target: { module: "Identity", entity: "CustomerAccount" },
               kind: "ManyToOne",
               onDelete: "Restrict",
             },
@@ -182,7 +182,7 @@ describe("validateBlueprint", () => {
           relations: [
             {
               name: "Customer",
-              target: { module: "Identity", entity: "User" },
+              target: { module: "Identity", entity: "CustomerAccount" },
               kind: "ManyToOne",
             },
           ],
