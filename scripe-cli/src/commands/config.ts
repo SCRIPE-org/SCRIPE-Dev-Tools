@@ -6,7 +6,6 @@
  */
 
 import { readFileSync, writeFileSync } from "fs";
-import { join } from "path";
 import chalk from "chalk";
 import {
   loadConfig,
@@ -142,8 +141,7 @@ export async function configSetCommand(keyPath: string, rawVal: string): Promise
  */
 export async function configResetCommand(section?: string): Promise<void> {
   const theme = getActiveTheme();
-  const { rootDir, configName } = findProjectRoot();
-  const configPath = join(rootDir, configName);
+  const { configPath } = findProjectRoot();
   const raw = readFileSync(configPath, "utf-8");
   const config: ScripeConfig = JSON.parse(raw);
 

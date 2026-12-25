@@ -115,7 +115,7 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean; fix?
             }
       }
 
-const configFile = join(config.rootDir, "scripe.config.json");
+const configFile = config.configPath;
       results.push({ category: "Configuration", label: "scripe.config.json", ok: existsSync(configFile), value: existsSync(configFile) ? "found" : "missing" });
 
       const envExists = existsSync(envFile);

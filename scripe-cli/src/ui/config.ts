@@ -25,8 +25,7 @@ export function loadActiveThemeId(): ThemeId {
 
   // 2. Project config file (scripe.config.json or *.config.json)
   try {
-    const { rootDir, configName } = findProjectRoot();
-    const configPath = join(rootDir, configName);
+    const { configPath } = findProjectRoot();
     if (existsSync(configPath)) {
       const raw = readFileSync(configPath, "utf-8");
       const parsed = JSON.parse(raw);
@@ -80,8 +79,7 @@ export function saveActiveThemeId(themeIdentifier: string | number): {
 
   // Update project config file if found
   try {
-    const { rootDir, configName } = findProjectRoot();
-    const configPath = join(rootDir, configName);
+    const { configPath } = findProjectRoot();
     if (existsSync(configPath)) {
       const raw = readFileSync(configPath, "utf-8");
       const parsed = JSON.parse(raw);

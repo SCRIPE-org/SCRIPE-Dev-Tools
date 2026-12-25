@@ -6,7 +6,7 @@
  */
 
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "fs";
-import { resolve, join, dirname, basename } from "path";
+import { resolve, join, dirname, basename, relative } from "path";
 import { fileURLToPath } from "url";
 
 export interface DiagnosticsConfig {
@@ -60,6 +60,8 @@ export interface ScripeConfig {
 export interface ResolvedConfig extends ScripeConfig {
       /** Absolute path to the SCRIPE root directory */
       rootDir: string;
+      /** Absolute path to the resolved platform config file */
+      configPath: string;
       /** Resolved absolute paths */
       paths: {
             backend: {
@@ -110,34 +112,140 @@ export function resolveDevToolDir(rootDir: string, subfolder: string): string {
       return join(rootDir, "SCRIPE-Dev-Tools", subfolder);
 }
 
+const PLATFORM_CONFIG_KEYS = ["backend", "frontend", "branding", "defaults", "diagnostics"] as const;
+
+function isPlatformConfigFile(filePath: string, fileName: string): boolean {
+      if (!fileName.endsWith(".config.json") || fileName.startsWith("tsconfig") || fileName.startsWith(".")) {
+            return false;
+      }
+      if (fileName === "scripe.config.json") {
+            return true;
+      }
+      try {
+            const parsed = JSON.parse(readFileSync(filePath, "utf-8"));
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                  return false;
+            }
+            if (PLATFORM_CONFIG_KEYS.some((k) => k in parsed)) {
+                  return true;
+            }
+            return Boolean(parsed.ui && typeof parsed.ui === "object" && !Array.isArray(parsed.ui) && "theme" in parsed.ui);
+      } catch {
+            return false;
+      }
+}
+
+function findPlatformConfigInDir(dir: string): string | null {
+      try {
+            const entries = readdirSync(dir);
+            if (entries.includes("scripe.config.json")) {
+                  return join(dir, "scripe.config.json");
+            }
+            const configFile = entries.find((entry: string) => isPlatformConfigFile(join(dir, entry), entry));
+            return configFile ? join(dir, configFile) : null;
+      } catch {
+            return null;
+      }
+}
+
+function findDevToolsConfigInWorkspace(workspaceDir: string): string | null {
+      const defaultDevToolsDir = join(workspaceDir, "SCRIPE-Dev-Tools");
+      if (existsSync(defaultDevToolsDir)) {
+            const hit = findPlatformConfigInDir(defaultDevToolsDir);
+            if (hit) return hit;
+      }
+      try {
+            const entries = readdirSync(workspaceDir);
+            for (const entry of entries) {
+                  if (entry === "SCRIPE-Dev-Tools" || !entry.toLowerCase().endsWith("-dev-tools")) {
+                        continue;
+                  }
+                  const hit = findPlatformConfigInDir(join(workspaceDir, entry));
+                  if (hit) return hit;
+            }
+      } catch {
+            // skip unreadable dirs
+      }
+      return null;
+}
+
+function resolveRootForConfigPath(configPath: string): { rootDir: string; configName: string; configPath: string } {
+      const absConfigPath = resolve(configPath);
+      const configDir = dirname(absConfigPath);
+      const folderName = basename(configDir).toLowerCase();
+
+      if (folderName.endsWith("-dev-tools") || folderName === "docs") {
+            const parentDir = dirname(configDir);
+            if (parentDir !== configDir) {
+                  const parentConfig = findPlatformConfigInDir(parentDir);
+                  if (parentConfig) {
+                        return {
+                              rootDir: parentDir,
+                              configName: basename(parentConfig),
+                              configPath: parentConfig,
+                        };
+                  }
+                  try {
+                        const parsed = JSON.parse(readFileSync(absConfigPath, "utf-8"));
+                        const roots = [parsed?.backend?.root, parsed?.frontend?.root, parsed?.docs?.root].filter(
+                              (r): r is string => typeof r === "string" && r.length > 0
+                        );
+                        if (
+                              roots.length > 0 &&
+                              !roots.some((r) => existsSync(resolve(configDir, r))) &&
+                              roots.some((r) => existsSync(resolve(parentDir, r)))
+                        ) {
+                              return {
+                                    rootDir: parentDir,
+                                    configName: relative(parentDir, absConfigPath),
+                                    configPath: absConfigPath,
+                              };
+                        }
+                  } catch {
+                        // fall through to default configDir
+                  }
+            }
+      }
+
+      return {
+            rootDir: configDir,
+            configName: basename(absConfigPath),
+            configPath: absConfigPath,
+      };
+}
+
 /**
  * Find the project root by walking up from CWD looking for a platform config file.
- * Supports both the original scripe.config.json and any rebranded variant (e.g., sofa.config.json).
+ * Supports both the original scripe.config.json and any rebranded variant (e.g., sofa.config.json),
+ * as well as configs stored under SCRIPE-Dev-Tools/ when the monorepo root copy is absent.
  */
-export function findProjectRoot(): { rootDir: string; configName: string } {
-      let dir = process.cwd();
-      const root = resolve("/");
+export function findProjectRoot(): { rootDir: string; configName: string; configPath: string } {
+      let dir = resolve(process.cwd());
 
-      while (dir !== root) {
-            // Check for any *.config.json file that matches the platform pattern
-            try {
-                  const entries = readdirSync(dir);
-                  const configFile = entries.find(
-                        (e: string) => e.endsWith(".config.json") && !e.startsWith("tsconfig") && !e.startsWith(".")
-                  );
-                  if (configFile) {
-                        return { rootDir: dir, configName: configFile };
-                  }
-            } catch {
-                  // skip unreadable dirs
+      while (true) {
+            const direct = findPlatformConfigInDir(dir);
+            if (direct) {
+                  return resolveRootForConfigPath(direct);
             }
-            dir = resolve(dir, "..");
+            const devToolsConfig = findDevToolsConfigInWorkspace(dir);
+            if (devToolsConfig) {
+                  return {
+                        rootDir: dir,
+                        configName: relative(dir, devToolsConfig),
+                        configPath: devToolsConfig,
+                  };
+            }
+            const parent = dirname(dir);
+            if (parent === dir) break;
+            dir = parent;
       }
 
       // Standalone / portable fallback resolution (e.g. in CI or standalone Dev-Tools)
       const currentDir = dirname(fileURLToPath(import.meta.url));
       const fallbackCandidates = [
             process.env.SCRIPE_CONFIG_PATH,
+            resolve(currentDir, "../../../../../scripe.config.json"),
+            resolve(currentDir, "../../../../scripe.config.json"),
             resolve(currentDir, "../../../scripe.config.json"),
             resolve(currentDir, "../../scripe.config.json"),
             resolve(currentDir, "../scripe.config.json"),
@@ -148,7 +256,7 @@ export function findProjectRoot(): { rootDir: string; configName: string } {
 
       for (const candidate of fallbackCandidates) {
             if (existsSync(candidate)) {
-                  return { rootDir: dirname(candidate), configName: basename(candidate) };
+                  return resolveRootForConfigPath(candidate);
             }
       }
 
@@ -161,8 +269,7 @@ export function findProjectRoot(): { rootDir: string; configName: string } {
  * Load and resolve the platform configuration
  */
 export function loadConfig(): ResolvedConfig {
-      const { rootDir, configName } = findProjectRoot();
-      const configPath = join(rootDir, configName);
+      const { rootDir, configPath } = findProjectRoot();
       const raw = readFileSync(configPath, "utf-8");
       const config: ScripeConfig = JSON.parse(raw);
 
@@ -187,6 +294,7 @@ export function loadConfig(): ResolvedConfig {
       return {
             ...config,
             rootDir,
+            configPath,
             paths: {
                   backend: {
                         root: backendRoot,
@@ -247,6 +355,7 @@ export function createIsolatedConfig(scratchRoot: string, templatesDirOverride?:
       return {
             ...base,
             rootDir: scratchRoot,
+            configPath: join(scratchRoot, "scripe.config.json"),
             paths: {
                   backend: {
                         root: backendRoot,
@@ -290,8 +399,7 @@ export function createIsolatedConfig(scratchRoot: string, templatesDirOverride?:
  */
 export function loadDiagnosticsConfig(): Required<DiagnosticsConfig> {
       try {
-            const { rootDir, configName } = findProjectRoot();
-            const configPath = join(rootDir, configName);
+            const { configPath } = findProjectRoot();
             if (!existsSync(configPath)) {
                   return {
                         showErrors: true,
@@ -383,8 +491,7 @@ export function resolveDiagnosticFlags(opts?: Record<string, any> | any): Requir
  * Get a dot-separated configuration value from scripe.config.json.
  */
 export function getConfigValue(keyPath: string): any {
-      const { rootDir, configName } = findProjectRoot();
-      const configPath = join(rootDir, configName);
+      const { configPath } = findProjectRoot();
       const raw = readFileSync(configPath, "utf-8");
       const config = JSON.parse(raw);
 
@@ -401,8 +508,7 @@ export function getConfigValue(keyPath: string): any {
  * Set a dot-separated configuration value in scripe.config.json.
  */
 export function setConfigValue(keyPath: string, rawVal: any): { keyPath: string; value: any; configPath: string } {
-      const { rootDir, configName } = findProjectRoot();
-      const configPath = join(rootDir, configName);
+      const { configPath } = findProjectRoot();
       const raw = readFileSync(configPath, "utf-8");
       const config = JSON.parse(raw);
 
