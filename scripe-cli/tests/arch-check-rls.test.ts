@@ -9,7 +9,11 @@ import {
   stripCSharpComments,
 } from "../src/commands/arch-check-security-rules.js";
 import { CHECK_ARCH_RULES, runBackendArchSecurityGate } from "../src/commands/check.js";
-import { generateDevRoleSetupSql } from "../src/commands/db-rls.js";
+import {
+  discoverSchemasForDevRole,
+  generateDevRoleSetupSql,
+} from "../src/commands/db-rls.js";
+import type { ResolvedConfig } from "../src/config/scripe-config.js";
 
 describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
   it("BE-044: flags AddDbContextPool and AddPooledDbContextFactory in code while ignoring comments", () => {
@@ -363,5 +367,50 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
     const sql = generateDevRoleSetupSql("postgresql");
     expect(sql).toContain("'partykernel'");
     expect(sql).toContain("'contacts'");
+  });
+
+  it("pairs partykernel and contacts schemas in discoverSchemasForDevRole across pre-/post-cutover targets (SCRIPE-848)", () => {
+    const makeCfg = (modulesDir: string, coreDir: string) =>
+      ({
+        paths: {
+          backend: { modulesDir, coreDir },
+        },
+      }) as unknown as ResolvedConfig;
+
+    const createEfModule = (modulesDir: string, name: string) => {
+      mkdirSync(join(modulesDir, name, `${name}.Infrastructure`, "Migrations"), {
+        recursive: true,
+      });
+    };
+
+    const tmp = mkdtempSync(join(tmpdir(), "scripe-rls-schemas-"));
+    try {
+      const preModules = join(tmp, "pre", "src", "Modules");
+      createEfModule(preModules, "PartyKernel");
+      const preSchemas = discoverSchemasForDevRole(
+        makeCfg(preModules, join(tmp, "pre", "src", "Core"))
+      );
+      expect(preSchemas).toContain("partykernel");
+      expect(preSchemas).toContain("contacts");
+
+      const postModules = join(tmp, "post", "src", "Modules");
+      createEfModule(postModules, "Contacts");
+      const postSchemas = discoverSchemasForDevRole(
+        makeCfg(postModules, join(tmp, "post", "src", "Core"))
+      );
+      expect(postSchemas).toContain("contacts");
+      expect(postSchemas).toContain("partykernel");
+
+      const otherModules = join(tmp, "other", "src", "Modules");
+      createEfModule(otherModules, "Venue");
+      const otherSchemas = discoverSchemasForDevRole(
+        makeCfg(otherModules, join(tmp, "other", "src", "Core"))
+      );
+      expect(otherSchemas).toContain("venue");
+      expect(otherSchemas).not.toContain("partykernel");
+      expect(otherSchemas).not.toContain("contacts");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
