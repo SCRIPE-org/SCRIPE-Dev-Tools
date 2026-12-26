@@ -675,9 +675,6 @@ const DEFAULT_SCRIPE_SCHEMAS = [
   "integrations",
   "media",
   "organizationcore",
-  // Bounded P03 retention (ADR-P03-02 / D-DROP-SCHEMA): keep "partykernel" alongside "contacts"
-  // for pre-cutover dev-role setup, PG #1-#5 lineage, and reversible Down() rollback; remove post-soak in ICT-P06 (SCRIPE-851) / ICT-P08 (SCRIPE-853).
-  "partykernel",
   "contacts",
   "sportscore",
   "academy",
@@ -958,13 +955,6 @@ export function discoverSchemasForDevRole(
     const schemas = new Set<string>(["core", "hangfire"]);
     for (const t of targets) {
       schemas.add(t.module.toLowerCase());
-    }
-    // Bounded P03 retention (ADR-P03-02 / D-DROP-SCHEMA): keep "partykernel" and "contacts"
-    // paired across pre-/post-cutover dev-role dry-runs, PG #1-#5 lineage, and reversible Down() rollback;
-    // remove post-soak in ICT-P06 (SCRIPE-851) / ICT-P08 (SCRIPE-853).
-    if (schemas.has("partykernel") || schemas.has("contacts")) {
-      schemas.add("partykernel");
-      schemas.add("contacts");
     }
     return Array.from(schemas);
   } catch {
