@@ -15,14 +15,14 @@ description: "Rules for 5-layer security defense, PBAC authorization, tenant dat
 ### Authentication & Authorization Attributes
 ```csharp
 [AdminOnly]                                    // Admin JWT required
-[UserOnly]                                     // User (client) JWT required  
+[CustomerAccountOnly]                          // CustomerAccount JWT required
 [PermissionRequired("module.resource.action")] // Dynamic RBAC check
 [EnableRateLimiting("per-user")]               // 100 req/min per user
 [EnableRateLimiting("login")]                  // 10 req/5 min (auth endpoints)
 ```
 
 ### Permission Format
-`{category}.{action}` — e.g., `admins.create`, `roles.manage_permissions`, `tenants.drill_down`
+`{category}.{action}` — e.g., `users.create`, `roles.manage_permissions`, `tenants.drill_down`
 
 When adding NEW permissions:
 1. Add to `PermissionSeeder.cs` with `RequiredModule = "{Module}"`
@@ -201,8 +201,8 @@ public record CreateAdminCommand(...) : ICommand<Guid>, IRequireFeature
 
 ### 1. Pre-Auth & Cross-Tenant `.IgnoreQueryFilters()` Law
 - Global EF Core tenant/soft-delete query filters evaluate with `_currentTenant.Id == null` on anonymous auth, SSO callbacks, passwordless verification, PAT/`X-API-Key` authentication, and Platform-Admin cross-tenant management.
-- Every pre-auth or cross-tenant lookup (`AdminRepository.GetByEmailAsync`, `UserRepository.FindByEmailAcrossTenantsAsync`, `QrLoginSessionRepository`, `IdentityProviderRepository`, `OAuthApplicationRepository.GetByClientIdIgnoreFiltersAsync`, `PersonalAccessTokenAuthenticator`, `ApiKeyUsageMiddleware`, `GetOidcIdentityQueryHandler`, and `PlatformTenantIdentityProvidersController` handlers) MUST call `.IgnoreQueryFilters()` and explicitly enforce `!e.IsDeleted` plus explicit tenant, active, suspension, and lockout predicates.
-- Never call `_adminRepository.Update(admin)` on login/callback paths that load synthetic roles; persist timestamps with atomic `ExecuteUpdateAsync` (e.g., `UpdateLastLoginAtAsync`) to avoid EF role-graph collisions.
+- Every pre-auth or cross-tenant lookup (`UserRepository.GetByEmailAsync`, `CustomerAccountRepository.FindByEmailAcrossTenantsAsync`, `QrLoginSessionRepository`, `IdentityProviderRepository`, `OAuthApplicationRepository.GetByClientIdIgnoreFiltersAsync`, `PersonalAccessTokenAuthenticator`, `ApiKeyUsageMiddleware`, `GetOidcIdentityQueryHandler`, and `PlatformTenantIdentityProvidersController` handlers) MUST call `.IgnoreQueryFilters()` and explicitly enforce `!e.IsDeleted` plus explicit tenant, active, suspension, and lockout predicates.
+- Never call `_userRepository.Update(user)` on login/callback paths that load synthetic roles; persist timestamps with atomic `ExecuteUpdateAsync` (e.g., `UpdateLastLoginAtAsync`) to avoid EF role-graph collisions.
 
 ### 2. Encrypted ID `EncryptedGuidModelBinder` / `_idEncryption.TryDecrypt` Law
 - **Zero `Guid.TryParse` on external encrypted IDs** (`tenantId`, `providerId`, `id`, `sessionId`, `externalLoginId`) in controllers, commands, or queries.
@@ -212,7 +212,7 @@ public record CreateAdminCommand(...) : ICommand<Guid>, IRequireFeature
 ### 3. Federated Cryptographic Proof Law
 - **Signature & Claims Integrity:** Validate Apple, Microsoft Entra v2.0, Google, and OIDC ID tokens via `JsonWebTokenHandler` against issuer JWKS with `MapInboundClaims = false`, `ValidIssuer`, `ValidAudience`, `ValidateLifetime = true`, and `ValidateIssuerSigningKey = true` (never raw Base64 decode; never mutate shared `HttpClient.DefaultRequestHeaders` — use per-request `HttpRequestMessage`). Validate Facebook via `debug_token` (`is_valid && app_id`). Validate SAML 2.0 assertions against mandatory IdP X.509 certificates (`SamlCertificateHelper` PEM stripping) enforcing `AllowedAudienceUris`, `AllowedIssuer`, and `InResponseTo`.
 - **Subject-First Lookup & Verified-Email Auto-Link:** Look up `ExternalLogin` by `(IdentityProviderId, ProviderKey == sub)` first. Reject subject-swap attempts (`sso.subjectMismatch`) when an account already links that provider under a different subject. Auto-link by email ONLY when `EmailVerified == true` (`email_verified` / `xms_edov`, never unverified `mail`/`upn`).
-- **Server-Side State Tickets & Sudo-Gated Linking:** Persist `state`, `nonce`, PKCE `codeVerifier`, `purpose` (`"login"` | `"link"`), `linkAdminId`/`linkTenantId`, and allowlisted `redirectUri` in `IExternalAuthStateStore` (`IDistributedCache`, single-use TTL). Direct client-supplied email/`ProviderKey` linking is prohibited (`410 Gone`); linking requires Sudo-gated `POST /api/v1/auth/admin/external-logins/initiate-link`, and unlinking must block removing the sole auth method.
+- **Server-Side State Tickets & Sudo-Gated Linking:** Persist `state`, `nonce`, PKCE `codeVerifier`, `purpose` (`"login"` | `"link"`), `linkUserId`/`linkTenantId`, and allowlisted `redirectUri` in `IExternalAuthStateStore` (`IDistributedCache`, single-use TTL). Direct client-supplied email/`ProviderKey` linking is prohibited (`410 Gone`); linking requires Sudo-gated `POST /api/v1/auth/user/external-logins/initiate-link`, and unlinking must block removing the sole auth method.
 - **Hybrid MFA (`TwoFactorPendingToken`):** Every non-password primary factor (OIDC, OAuth2, SAML, Magic Link, Phone OTP) passes through `HybridMfaPolicy.RequiresSecondFactor(admin, provider.TrustIdpMfa, mfaSatisfied)`. When 2FA is required, return `Requires2FA = true` with a single-use `TwoFactorPendingToken` (`ITwoFactorPendingTicketService`, empty access/refresh tokens) redeemed via `POST /api/v1/auth/{admin|user}/2fa/verify` (mutually exclusive with password).
 - **OIDC Server Consent & Token Re-Validation:** Consent denial (`decision=deny` + `consent_ticket`) must flow through OpenIddict `Forbid` to the registered `redirect_uri` (never SPA `window.location.href`), and `/connect/token` must re-verify live principal status, lockout, tenant suspension, and `OAuthApplication.IsActive`.
 
