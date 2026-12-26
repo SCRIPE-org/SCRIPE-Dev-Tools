@@ -3467,9 +3467,12 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
           }
           actionSlice += lines[j] + "\n";
         }
+        const strippedActionSlice = stripCSharpComments(actionSlice);
         const hasGuard =
-          /Math\.(?:Min|Clamp)\(\s*pageSize\b/.test(actionSlice) ||
-          /\bpageSize\s*>\s*\d+/.test(actionSlice);
+          /Math\.(?:Min|Clamp)\(\s*pageSize\b/.test(strippedActionSlice) ||
+          /\bpageSize\s*>\s*\d+/.test(strippedActionSlice) ||
+          /\bPaginationBounds\.Normalize\(\s*(?:(?:page\s*:\s*)?ref\s+[A-Za-z_]\w*\s*,\s*(?:pageSize\s*:\s*)?ref\s+pageSize\b|pageSize\s*:\s*ref\s+pageSize\b)/.test(strippedActionSlice) ||
+          /\bPaginationBounds\.NormalizePageSize\(\s*(?:pageSize\s*:\s*)?pageSize\b/.test(strippedActionSlice);
         if (!hasGuard) {
           violations.push({
             id: vid(),
@@ -3479,7 +3482,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
             message: `Controller ${basename(file)} (line ${idx + 1}) accepts pageSize but lacks a maximum bounding guard in that action`,
             file,
             line: idx + 1,
-            fix: "Add page size protection guard in controller action: pageSize = Math.Min(pageSize, 100);"
+            fix: "Add page size protection guard in controller action: PaginationBounds.Normalize(ref page, ref pageSize); (or pageSize = PaginationBounds.NormalizePageSize(pageSize); / Math.Min(pageSize, 100);)"
           });
         }
       }
