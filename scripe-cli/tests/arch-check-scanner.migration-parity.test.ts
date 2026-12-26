@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  BE043_LINEAGE_BASELINES,
   scanBackendMigrationAndConfigParity,
   scanBackendModule,
 } from "../src/commands/arch-check-scanner.js";
@@ -280,6 +281,134 @@ public sealed class CourtConfiguration : IEntityTypeConfiguration<Court>
       // 1 wrong DbContext + 1 empty BuildModel (uncalled UnusedHelper ignored) + 1 unguarded timestamptz
       // + 1 multiline ToTable schema + 1 unconditionally called ConfigureOracleUnchecked clob = 5 violations
       expect(violations).toHaveLength(5);
+    });
+  });
+
+  describe("BE043_LINEAGE_BASELINES (ADR-P03-02 / D-ORA-COUNT)", () => {
+    function seedProviderMigrations(
+      infraDir: string,
+      moduleName: string,
+      counts: { SqlServer: number; PostgreSql: number; Oracle: number }
+    ): void {
+      for (const provider of ["SqlServer", "PostgreSql", "Oracle"] as const) {
+        for (let i = 1; i <= counts[provider]; i++) {
+          const ts = `2026122500000${i}`;
+          createProviderDesigner(infraDir, provider, moduleName, `${ts}_Migration${i}`);
+        }
+      }
+    }
+
+    it("pins Contacts to the approved ADR-P03-02 lineage offsets (SqlServer:5, PostgreSql:5, Oracle:0)", () => {
+      expect(BE043_LINEAGE_BASELINES).toEqual({
+        Contacts: { SqlServer: 5, PostgreSql: 5, Oracle: 0, adr: "ADR-P03-02" },
+      });
+    });
+
+    it("GREEN: accepts Contacts at baseline+1 (SqlServer:6, PostgreSql:6, Oracle:1) and future lockstep (7, 7, 2)", () => {
+      withTempBackend((modulesDir) => {
+        const infraInitial = join(modulesDir, "Contacts", "Contacts.Infrastructure");
+        seedProviderMigrations(infraInitial, "Contacts", { SqlServer: 6, PostgreSql: 6, Oracle: 1 });
+        expect(scanBackendMigrationAndConfigParity(infraInitial, "Contacts")).toEqual([]);
+      });
+
+      withTempBackend((modulesDir) => {
+        const infraNext = join(modulesDir, "Contacts", "Contacts.Infrastructure");
+        seedProviderMigrations(infraNext, "Contacts", { SqlServer: 7, PostgreSql: 7, Oracle: 2 });
+        expect(scanBackendMigrationAndConfigParity(infraNext, "Contacts")).toEqual([]);
+      });
+    });
+
+    it("RED: enforces 1:1:1 parity on future Contacts migrations (SqlServer:7, PostgreSql:6, Oracle:2)", () => {
+      withTempBackend((modulesDir) => {
+        const infraDir = join(modulesDir, "Contacts", "Contacts.Infrastructure");
+        seedProviderMigrations(infraDir, "Contacts", { SqlServer: 7, PostgreSql: 6, Oracle: 2 });
+
+        const violations = scanBackendMigrationAndConfigParity(infraDir, "Contacts");
+        expect(violations).toHaveLength(1);
+        expect(violations[0].severity).toBe("critical");
+        expect(violations[0].message).toContain("Cross-provider migration count mismatch in Contacts");
+        expect(violations[0].message).toContain("SqlServer:7, PostgreSql:6, Oracle:2");
+        expect(violations[0].message).toContain("effective post-ADR-P03-02 delta: SqlServer:2, PostgreSql:1, Oracle:2");
+      });
+    });
+
+    it("RED: rejects Contacts counts at or below the ADR-P03-02 lineage baseline (5/5/1 and 6/6/0)", () => {
+      withTempBackend((modulesDir) => {
+        const infraLow = join(modulesDir, "Contacts", "Contacts.Infrastructure");
+        seedProviderMigrations(infraLow, "Contacts", { SqlServer: 5, PostgreSql: 5, Oracle: 1 });
+        const violations = scanBackendMigrationAndConfigParity(infraLow, "Contacts");
+        expect(violations).toHaveLength(1);
+        expect(violations[0].severity).toBe("critical");
+        expect(violations[0].message).toContain("regressed at or below ADR-P03-02 lineage baseline");
+      });
+
+      withTempBackend((modulesDir) => {
+        const infraZeroOracle = join(modulesDir, "Contacts", "Contacts.Infrastructure");
+        seedProviderMigrations(infraZeroOracle, "Contacts", { SqlServer: 6, PostgreSql: 6, Oracle: 0 });
+        const dir = join(infraZeroOracle, "Migrations", "Oracle");
+        mkdirSync(dir, { recursive: true });
+        const violations = scanBackendMigrationAndConfigParity(infraZeroOracle, "Contacts");
+        expect(violations).toHaveLength(1);
+        expect(violations[0].severity).toBe("critical");
+        expect(violations[0].message).toContain("regressed at or below ADR-P03-02 lineage baseline");
+      });
+    });
+
+    it("RED: still fails Contacts on missing Oracle folder, bad [DbContext], empty BuildTargetModel, and raw module mismatch", () => {
+      withTempBackend((modulesDir) => {
+        const infraNoOracle = join(modulesDir, "Contacts", "Contacts.Infrastructure");
+        for (const provider of ["SqlServer", "PostgreSql"] as const) {
+          for (let i = 1; i <= 6; i++) {
+            createProviderDesigner(infraNoOracle, provider, "Contacts", `2026122500000${i}_Migration${i}`);
+          }
+        }
+        const missing = scanBackendMigrationAndConfigParity(infraNoOracle, "Contacts");
+        expect(missing.some((v) => v.message.includes("missing provider migration folder(s): Oracle"))).toBe(true);
+      });
+
+      withTempBackend((modulesDir) => {
+        const infraBadDesigner = join(modulesDir, "Contacts", "Contacts.Infrastructure");
+        seedProviderMigrations(infraBadDesigner, "Contacts", { SqlServer: 6, PostgreSql: 6, Oracle: 0 });
+        createProviderDesigner(infraBadDesigner, "Oracle", "Contacts", "20261225000001_InitialContacts", {
+          dbContext: "OraclePartyKernelDbContext",
+          withEntityBody: false,
+        });
+        const bad = scanBackendMigrationAndConfigParity(infraBadDesigner, "Contacts");
+        expect(bad.some((v) => v.message.includes("OracleContactsDbContext"))).toBe(true);
+        expect(bad.some((v) => v.message.includes("empty or stubbed BuildTargetModel"))).toBe(true);
+      });
+
+      withTempBackend((modulesDir) => {
+        const otherInfra = join(modulesDir, "Orders", "Orders.Infrastructure");
+        seedProviderMigrations(otherInfra, "Orders", { SqlServer: 6, PostgreSql: 6, Oracle: 1 });
+        const other = scanBackendMigrationAndConfigParity(otherInfra, "Orders");
+        expect(other).toHaveLength(1);
+        expect(other[0].message).toContain("Cross-provider migration count mismatch in Orders");
+        expect(other[0].message).not.toContain("ADR-P03-02");
+      });
+    });
+
+    it("RED: does not treat Object.prototype keys or wrong casing as a baseline exemption", () => {
+      withTempBackend((modulesDir) => {
+        const lowerInfra = join(modulesDir, "contacts", "contacts.Infrastructure");
+        seedProviderMigrations(lowerInfra, "contacts", { SqlServer: 6, PostgreSql: 6, Oracle: 1 });
+        const lower = scanBackendMigrationAndConfigParity(lowerInfra, "contacts");
+        expect(lower).toHaveLength(1);
+        expect(lower[0].message).not.toContain("ADR-P03-02");
+      });
+
+      for (const protoKey of ["constructor", "toString"] as const) {
+        withTempBackend((modulesDir) => {
+          const protoInfra = join(modulesDir, protoKey, `${protoKey}.Infrastructure`);
+          seedProviderMigrations(protoInfra, protoKey, { SqlServer: 6, PostgreSql: 6, Oracle: 1 });
+          const protoViolations = scanBackendMigrationAndConfigParity(protoInfra, protoKey);
+          expect(protoViolations).toHaveLength(1);
+          expect(protoViolations[0].message).toContain(
+            `Cross-provider migration count mismatch in ${protoKey}`
+          );
+          expect(protoViolations[0].message).not.toContain("ADR-P03-02");
+        });
+      }
     });
   });
 });

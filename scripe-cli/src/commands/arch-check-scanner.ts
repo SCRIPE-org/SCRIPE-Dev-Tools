@@ -5270,6 +5270,30 @@ export function scanFrontendTailwindContrast(
 // ── BE-043: Multi-DB EF Core Migration & Shared Config Parity ────────────
 
 const BE043_PROVIDERS = ["SqlServer", "PostgreSql", "Oracle"] as const;
+
+export interface Be043LineageBaseline {
+  SqlServer: number;
+  PostgreSql: number;
+  Oracle: number;
+  adr: string;
+}
+
+/**
+ * ADR-pinned pre-cutover migration lineage offsets for BE-043 delta-parity checks.
+ * Preserves strict 1:1:1 3-DB parity for every subsequent migration (never blanket-exempts a module).
+ *
+ * - `Contacts` (`ADR-P03-02` / `D-ORA-COUNT` / `OR-A2`, `SCRIPE-848`):
+ *   SqlServer & PostgreSql retain 5 pre-cutover `PartyKernel` lineage migrations (+ `RenamePartyKernelToContacts` = 6),
+ *   while Oracle uses clean-install `InitialContacts` (= 1) plus the DBA `expdp/impdp REMAP_SCHEMA` upgrade runbook.
+ */
+export const BE043_LINEAGE_BASELINES: Readonly<Record<string, Be043LineageBaseline>> = {
+  Contacts: {
+    SqlServer: 5,
+    PostgreSql: 5,
+    Oracle: 0,
+    adr: "ADR-P03-02",
+  },
+};
 const BE043_PROVIDER_COLUMN_TYPE_RE =
   /\.HasColumnType\s*\(\s*"(?:jsonb|citext|uuid|uniqueidentifier|nvarchar\s*\(\s*max\s*\)|raw\s*\(\s*16\s*\)|number\s*\(\s*1\s*\)|timestamptz|timestamp\s+with\s+time\s+zone|datetime2(?:\s*\(\s*\d+\s*\))?|datetimeoffset(?:\s*\(\s*\d+\s*\))?|nclob|clob|blob|nvarchar2(?:\s*\([^)]*\))?|varchar2(?:\s*\([^)]*\))?|bytea|varbinary\s*\(\s*max\s*\)|ntext)"\s*\)/gi;
 const BE043_PROVIDER_GUARD_RE =
@@ -5641,19 +5665,47 @@ export function scanBackendMigrationAndConfigParity(
         expected: `All 3 providers present: ${BE043_PROVIDERS.join(", ")}`,
         fix: `Generate matching migrations for ${missingProviders.join(", ")} using 'scripe db add-migration -m ${moduleName} -p <Provider>'.`,
       });
-    } else {
-      const counts = Object.values(providerCounts);
-      if (counts.length === BE043_PROVIDERS.length && new Set(counts).size > 1) {
+    } else if (Object.keys(providerCounts).length === BE043_PROVIDERS.length) {
+      const baseline = Object.prototype.hasOwnProperty.call(BE043_LINEAGE_BASELINES, moduleName)
+        ? BE043_LINEAGE_BASELINES[moduleName]
+        : undefined;
+      const hasBaselineRegression = baseline
+        ? BE043_PROVIDERS.some(p => providerCounts[p] <= baseline[p])
+        : false;
+      const effectiveCounts = baseline
+        ? BE043_PROVIDERS.map(p => providerCounts[p] - baseline[p])
+        : BE043_PROVIDERS.map(p => providerCounts[p]);
+
+      if (hasBaselineRegression) {
         const summary = BE043_PROVIDERS.map(p => `${p}:${providerCounts[p]}`).join(", ");
+        const expectedMin = BE043_PROVIDERS.map(p => `${p}:>${baseline![p]}`).join(", ");
         violations.push({
           id: vid(),
           severity: "critical",
           module: moduleName,
           rule: "BE-043: Multi-DB Migration & Config Parity",
-          message: `Cross-provider migration count mismatch in ${moduleName} (${summary})`,
+          message: `Migration count for ${moduleName} regressed at or below ${baseline!.adr} lineage baseline (${summary})`,
           file: migrationsDir,
           actual: summary,
-          expected: "Identical migration count across SqlServer, PostgreSql, and Oracle",
+          expected: `All providers strictly above ${baseline!.adr} baseline (${expectedMin}) with matching post-baseline deltas`,
+          fix: `Restore missing provider migrations so counts exceed the ${baseline!.adr} baseline and match across SqlServer, PostgreSql, and Oracle.`,
+        });
+      } else if (new Set(effectiveCounts).size > 1) {
+        const summary = BE043_PROVIDERS.map(p => `${p}:${providerCounts[p]}`).join(", ");
+        const deltaDetail = baseline
+          ? ` (effective post-${baseline.adr} delta: ${BE043_PROVIDERS.map((p, i) => `${p}:${effectiveCounts[i]}`).join(", ")})`
+          : "";
+        violations.push({
+          id: vid(),
+          severity: "critical",
+          module: moduleName,
+          rule: "BE-043: Multi-DB Migration & Config Parity",
+          message: `Cross-provider migration count mismatch in ${moduleName} (${summary})${deltaDetail}`,
+          file: migrationsDir,
+          actual: `${summary}${deltaDetail}`,
+          expected: baseline
+            ? `Matching post-${baseline.adr} migration deltas across SqlServer, PostgreSql, and Oracle (baseline offsets: SqlServer:${baseline.SqlServer}, PostgreSql:${baseline.PostgreSql}, Oracle:${baseline.Oracle})`
+            : "Identical migration count across SqlServer, PostgreSql, and Oracle",
           fix: `Add missing provider migrations via 'scripe db add-migration <Name> -m ${moduleName} -p <Provider>' to restore 3-DB parity.`,
         });
       }
