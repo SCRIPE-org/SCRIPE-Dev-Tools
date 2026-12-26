@@ -677,7 +677,7 @@ describe("from-scratch path — module predates Phase 6 (or used --no-custom-fie
 describe("wireEntityTypeRegistryDI — the two registrations are guarded independently", () => {
   /**
    * Verbatim shape of Hrms.Application/DependencyInjection.cs (and, identically,
-   * OrganizationCore's and PartyKernel's): an IEntityExistenceChecker
+   * OrganizationCore's and Contacts'): an IEntityExistenceChecker
    * registration and both usings already present, but **no** IEntityTypeCatalog
    * registration and no catalog file — those three modules predate the
    * per-module-catalog convention and declare their keys in the central

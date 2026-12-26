@@ -86,9 +86,9 @@ describe("arch-check-scanner: Auth Utility Removal & Identity Security Invariant
       }
 
       writeFileSync(
-        join(domainEntities, "Admin.cs"),
+        join(domainEntities, "User.cs"),
         `namespace Identity.Domain.Entities;
-public class Admin : AggregateRoot<Guid> {
+public class User : AggregateRoot<Guid> {
     public Guid? TenantId { get; set; }
     public string Email { get; set; } = string.Empty;
     public bool IsDeleted { get; set; }
@@ -162,8 +162,8 @@ public sealed class ExternalAuthController {
     }
 
     public void ClaimRead() {
-        var adminId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (string.IsNullOrEmpty(adminId) || !Guid.TryParse(adminId, out var id)) { }
+        var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var id)) { }
     }
 }
 `,
@@ -250,15 +250,15 @@ public sealed class PolicyLoginCommandHandler {
       const { modulesDir, infraRepos } = setupIdentityFixture();
 
       writeFileSync(
-        join(infraRepos, "AdminRepository.cs"),
+        join(infraRepos, "UserRepository.cs"),
         `namespace Identity.Infrastructure.Persistence.Repositories;
-public class AdminRepository : Repository<Admin, Guid> {
-    public async Task<Admin?> GetByEmailForPasswordResetAsync(string email, CancellationToken ct) {
-        return await AsQueryable().FirstOrDefaultAsync(a => a.Email == email && !a.IsDeleted, ct);
+public class UserRepository : Repository<User, Guid> {
+    public async Task<User?> GetByEmailForPasswordResetAsync(string email, CancellationToken ct) {
+        return await AsQueryable().FirstOrDefaultAsync(u => u.Email == email && !u.IsDeleted, ct);
     }
 
-    public async Task<Admin?> GetByIdentifierForLoginAsync(string identifier, CancellationToken ct) {
-        return await AsQueryable().IgnoreQueryFilters().FirstOrDefaultAsync(a => a.Email == identifier && !a.IsDeleted, ct);
+    public async Task<User?> GetByIdentifierForLoginAsync(string identifier, CancellationToken ct) {
+        return await AsQueryable().IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Email == identifier && !u.IsDeleted, ct);
     }
 }
 `,

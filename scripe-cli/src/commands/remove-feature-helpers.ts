@@ -322,7 +322,7 @@ function removeCheckerCtorParam(
 /**
  * Remove the Application DI registrations whose implementing class this removal
  * just deleted. Guarded per line for the same reason wireEntityTypeRegistryDI
- * guards them independently: Hrms/OrganizationCore/PartyKernel ship a checker
+ * guards them independently: Hrms/OrganizationCore/Contacts ship a checker
  * registration with no catalog at all.
  *
  * `using {Module}.Application.Services;` is dropped only once the Services
