@@ -222,7 +222,7 @@ const BASE_INHERITED_FIELDS = [
 ];
 
 const CORE_PLATFORM_ENTITIES: WorkspaceEntityGroup[] = [
-  { module: "Identity", entities: ["CustomerAccount", "Role", "Tenant", "Permission", "OrganizationUnit", "ApiKey"] },
+  { module: "Identity", entities: ["User", "CustomerAccount", "Role", "Tenant", "Permission", "OrganizationUnit", "ApiKey"] },
   { module: "Entitlements", entities: ["Plan", "Subscription", "FeatureFlag", "QuotaLimit"] },
   { module: "Notifications", entities: ["Notification", "NotificationTemplate", "WebhookSubscription"] },
   { module: "Storage", entities: ["MediaAsset", "UploadSession", "Folder"] },
