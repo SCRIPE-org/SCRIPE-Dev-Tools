@@ -368,14 +368,42 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
     expect(sql).toContain("'contacts'");
     expect(sql).not.toContain("'partykernel'");
     expect(sql).toContain(
-      'GRANT CONNECT, CREATE ON DATABASE "SCRIPE_DEV" TO "scripe_migrator";'
+      "EXECUTE pg_catalog.format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', pg_catalog.current_database(), 'scripe_migrator');"
     );
     expect(sql).toContain(
+      "EXECUTE pg_catalog.format('GRANT CONNECT ON DATABASE %I TO %I', pg_catalog.current_database(), 'scripe_app');"
+    );
+    expect(sql).not.toContain('ON DATABASE "SCRIPE_DEV"');
+    expect(sql).not.toContain("GRANT CONNECT, CREATE ON DATABASE %I TO %I', pg_catalog.current_database(), 'scripe_app'");
+
+    const explicitSql = generateDevRoleSetupSql("postgresql", {
+      database: "SCRIPE_DEV",
+    });
+    expect(explicitSql).toContain(
+      'GRANT CONNECT, CREATE ON DATABASE "SCRIPE_DEV" TO "scripe_migrator";'
+    );
+    expect(explicitSql).toContain(
       'GRANT CONNECT ON DATABASE "SCRIPE_DEV" TO "scripe_app";'
     );
-    expect(sql).not.toContain(
+    expect(explicitSql).not.toContain(
       'GRANT CONNECT, CREATE ON DATABASE "SCRIPE_DEV" TO "scripe_app"'
     );
+  });
+
+  it("rejects overlapping appRole and migratorRole names case-insensitively in generateDevRoleSetupSql (SCRIPE-848)", () => {
+    expect(() =>
+      generateDevRoleSetupSql("postgresql", {
+        appRole: "scripe_app",
+        migratorRole: "SCRIPE_APP",
+      })
+    ).toThrow(/must be distinct/);
+
+    expect(() =>
+      generateDevRoleSetupSql("postgresql", {
+        appRole: " scripe_shared ",
+        migratorRole: "scripe_shared",
+      })
+    ).toThrow(/must be distinct/);
   });
 
   it("discovers contacts without adding legacy partykernel in discoverSchemasForDevRole (SCRIPE-848)", () => {
