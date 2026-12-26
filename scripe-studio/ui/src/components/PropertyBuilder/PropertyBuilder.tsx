@@ -25,6 +25,7 @@ import {
   Globe,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { inferDisplayField } from "./infer-display-field.mjs";
 
 export type PropertyType =
   | "string"
@@ -582,22 +583,6 @@ function EntityRelationCombobox({
     return out;
   }, [workspaceModules, availableModules, query]);
 
-  const inferDisplayField = (targetName: string): string => {
-    const found = blueprintEntities?.find((e) => e.name === targetName);
-    if (found?.properties?.length) {
-      const preferred = ["Name", "FullName", "Title", "Email", "Number", "Code", "Sku", "Subject"];
-      for (const pref of preferred) {
-        const match = found.properties.find((p) => p.name.toLowerCase() === pref.toLowerCase());
-        if (match) return match.name;
-      }
-      const firstStr = found.properties.find((p) => !p.type || p.type === "string");
-      if (firstStr) return firstStr.name;
-    }
-    if (/user|employee|customer|contact/i.test(targetName)) return "Email";
-    if (/invoice|order|ticket/i.test(targetName)) return "Number";
-    return "Name";
-  };
-
   const isGenericPropName = !prop.name || /^Prop\d+$/i.test(prop.name) || prop.name === "EntityId";
 
   const currentDisplay = prop.fkEntity
@@ -667,7 +652,7 @@ function EntityRelationCombobox({
                   {intraEntities.map((ent) => {
                     const isSelf = ent.name === currentEntityName;
                     const isSelected = prop.fkEntity === ent.name && prop.relationshipType !== "cross-module-guid";
-                    const disp = inferDisplayField(ent.name);
+                    const disp = inferDisplayField(ent.name, "intra-module-fk", blueprintEntities);
                     return (
                       <button
                         key={`intra-${ent.name}`}
@@ -741,7 +726,7 @@ function EntityRelationCombobox({
                                 fkEntity: entName,
                                 fkModule: group.module,
                                 relationshipType: "cross-module-guid",
-                                fkDisplayField: inferDisplayField(entName),
+                                fkDisplayField: inferDisplayField(entName, "cross-module-guid", blueprintEntities),
                                 navigationName: entName,
                                 suggestedPropName: isGenericPropName ? `${entName}Id` : undefined,
                               });

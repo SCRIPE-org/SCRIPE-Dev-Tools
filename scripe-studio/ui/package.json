@@ -6,7 +6,7 @@
     "dev": "next dev -p 4200 --hostname 127.0.0.1",
     "build": "next build",
     "start": "next start -p 4200 --hostname 127.0.0.1",
-    "test": "node --test src/app/api/token/request-guard.test.mjs",
+    "test": "node --test src/app/api/token/request-guard.test.mjs src/components/PropertyBuilder/infer-display-field.test.mjs",
     "lint": "oxlint"
   },
   "dependencies": {
