@@ -567,7 +567,7 @@ function ensureCheckerCtorParam(
  * whichever of the two shipped layouts the file uses: the single-line
  * `= ["a", "b"];` form (WorkManagement, Identity, EntityExistenceChecker.cs.hbs)
  * or the multi-line trailing-comma block (ResourceSchedulingBooking, Hrms,
- * PartyKernel, OrganizationCore).
+ * Contacts, OrganizationCore).
  */
 function insertHandledKey(content: string, key: string): string {
   const match = /HandledKeys\s*\{\s*get;\s*\}\s*=\s*\[/.exec(content);
@@ -650,7 +650,7 @@ function insertBatchSwitchArm(content: string, key: string, paramName: string): 
  * the "prepend any missing using" idiom are `wireDI`'s (lines 73-82).
  *
  * The two registrations are guarded **independently**, because they are not
- * always both-present-or-both-absent. Hrms, OrganizationCore and PartyKernel each
+ * always both-present-or-both-absent. Hrms, OrganizationCore and Contacts each
  * ship an `IEntityExistenceChecker` registration with no catalog at all — those
  * modules predate the per-module-catalog convention and declare their keys in the
  * central CoreEntityTypeCatalog instead. A single shared guard would read "nothing

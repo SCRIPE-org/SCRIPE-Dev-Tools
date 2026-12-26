@@ -83,7 +83,7 @@ column.custom("field", "Header", renderFn);
 ### Checking Permissions
 ```tsx
 // Hook
-const canCreate = usePermission("admins.create");
+const canCreate = usePermission("users.create");
 
 // Component
 <PermissionGate permission="reports.export">

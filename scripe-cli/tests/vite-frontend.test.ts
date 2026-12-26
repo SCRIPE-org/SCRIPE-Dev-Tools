@@ -53,7 +53,7 @@ describe("operations frontend", () => {
     put("src/routes/_modules/_workspace-crm/crm/$id.tsx");
     put("src/routes/_modules/venues.tsx");
     put("src/routes/_modules.books.$tag.tsx");
-    for (const route of ["crm", "CRM", "crm/[partyId]", "venues", "books/[name]"]) {
+    for (const route of ["crm", "CRM", "crm/[contactId]", "venues", "books/[name]"]) {
       await expect(newPageCommand(route, {}, root)).rejects.toThrow(/Page already exists/);
     }
     expect(existsSync(join(root, "src/routes/_modules/crm"))).toBe(false);

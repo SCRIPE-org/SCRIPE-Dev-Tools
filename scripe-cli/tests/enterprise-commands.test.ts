@@ -4,7 +4,7 @@ const testModules = [
   "Analytics", "CatalogPricing", "Communication", "Compliance",
   "CRM", "CustomFields", "Entitlements", "Finance",
   "Hrms", "Identity", "Integrations", "Marketplace",
-  "Media", "OrganizationCore", "PartyKernel", "Plugins",
+  "Media", "OrganizationCore", "Contacts", "Plugins",
   "Venue", "WorkManagement"
 ];
 

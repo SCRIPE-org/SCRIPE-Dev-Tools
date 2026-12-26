@@ -163,7 +163,7 @@ const FE_002: FrontendRule = {
       return [{ id: this.id, severity: this.severity, module: ctx.module, feature: ctx.feature,
         rule: this.name, message: "No IService interface found in domain/interfaces/",
         expected: "At least one I*Service.ts file",
-        fix: "Create an IService interface (e.g., IAdminService.ts)" }];
+        fix: "Create an IService interface (e.g., IUserService.ts)" }];
     }
     return [];
   },
@@ -181,7 +181,7 @@ const FE_003: FrontendRule = {
       return [{ id: this.id, severity: this.severity, module: ctx.module, feature: ctx.feature,
         rule: this.name, message: "No IRepository interface found in domain/interfaces/",
         expected: "At least one I*Repository.ts file",
-        fix: "Create an IRepository interface (e.g., IAdminRepository.ts)" }];
+        fix: "Create an IRepository interface (e.g., IUserRepository.ts)" }];
     }
     return [];
   },

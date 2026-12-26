@@ -252,7 +252,7 @@ function ScopeSelector({
       Marketplace: "🏪",
       Media: "🎬",
       OrganizationCore: "🏢",
-      PartyKernel: "👥",
+      Contacts: "👥",
     };
     return icons[name] ?? "📦";
   };
