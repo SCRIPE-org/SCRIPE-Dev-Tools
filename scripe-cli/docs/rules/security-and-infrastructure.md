@@ -179,10 +179,9 @@ scripe add-bg-service <Module>    # Generates job + registers it
 ### Feature Gating
 Add `IRequireFeature` to commands that need edition gating:
 ```csharp
-public record CreateAdminCommand(...) : ICommand<Guid>, IRequireFeature
+public record CreateUserCommand(...) : ICommand<string>, IRequireFeature
 {
-    public string FeatureName => "Identity.MaxAdminsPerTenant";
-    public FeatureCheckType CheckType => FeatureCheckType.QuotaCheck;
+    public string RequiredFeatureName => "Identity.Users.Enabled";
 }
 ```
 
@@ -213,7 +212,7 @@ public record CreateAdminCommand(...) : ICommand<Guid>, IRequireFeature
 - **Signature & Claims Integrity:** Validate Apple, Microsoft Entra v2.0, Google, and OIDC ID tokens via `JsonWebTokenHandler` against issuer JWKS with `MapInboundClaims = false`, `ValidIssuer`, `ValidAudience`, `ValidateLifetime = true`, and `ValidateIssuerSigningKey = true` (never raw Base64 decode; never mutate shared `HttpClient.DefaultRequestHeaders` — use per-request `HttpRequestMessage`). Validate Facebook via `debug_token` (`is_valid && app_id`). Validate SAML 2.0 assertions against mandatory IdP X.509 certificates (`SamlCertificateHelper` PEM stripping) enforcing `AllowedAudienceUris`, `AllowedIssuer`, and `InResponseTo`.
 - **Subject-First Lookup & Verified-Email Auto-Link:** Look up `ExternalLogin` by `(IdentityProviderId, ProviderKey == sub)` first. Reject subject-swap attempts (`sso.subjectMismatch`) when an account already links that provider under a different subject. Auto-link by email ONLY when `EmailVerified == true` (`email_verified` / `xms_edov`, never unverified `mail`/`upn`).
 - **Server-Side State Tickets & Sudo-Gated Linking:** Persist `state`, `nonce`, PKCE `codeVerifier`, `purpose` (`"login"` | `"link"`), `linkUserId`/`linkTenantId`, and allowlisted `redirectUri` in `IExternalAuthStateStore` (`IDistributedCache`, single-use TTL). Direct client-supplied email/`ProviderKey` linking is prohibited (`410 Gone`); linking requires Sudo-gated `POST /api/v1/auth/user/external-logins/initiate-link`, and unlinking must block removing the sole auth method.
-- **Hybrid MFA (`TwoFactorPendingToken`):** Every non-password primary factor (OIDC, OAuth2, SAML, Magic Link, Phone OTP) passes through `HybridMfaPolicy.RequiresSecondFactor(admin, provider.TrustIdpMfa, mfaSatisfied)`. When 2FA is required, return `Requires2FA = true` with a single-use `TwoFactorPendingToken` (`ITwoFactorPendingTicketService`, empty access/refresh tokens) redeemed via `POST /api/v1/auth/{admin|user}/2fa/verify` (mutually exclusive with password).
+- **Hybrid MFA (`TwoFactorPendingToken`):** Every non-password primary factor (OIDC, OAuth2, SAML, Magic Link, Phone OTP) passes through `HybridMfaPolicy.RequiresSecondFactor(user, provider.TrustIdpMfa, mfaSatisfied)`. When 2FA is required, return `Requires2FA = true` with a single-use `TwoFactorPendingToken` (`ITwoFactorPendingTicketService`, empty access/refresh tokens) redeemed via `POST /api/v1/auth/{user|customer-account}/2fa/verify` (mutually exclusive with password).
 - **OIDC Server Consent & Token Re-Validation:** Consent denial (`decision=deny` + `consent_ticket`) must flow through OpenIddict `Forbid` to the registered `redirect_uri` (never SPA `window.location.href`), and `/connect/token` must re-verify live principal status, lockout, tenant suspension, and `OAuthApplication.IsActive`.
 
 ### 4. Zero Mock Security Catalogs & Zero Dead Security Tables Law
@@ -221,6 +220,6 @@ public record CreateAdminCommand(...) : ICommand<Guid>, IRequireFeature
 - **Zero Dead Security Tables:** Every persisted security table/flag MUST be enforced live on the request pipeline:
   - **PAT (`scr_pat_...`):** `PersonalAccessTokenAuthenticationHandler` + `PersonalAccessTokenAuthenticator` enforce SHA-256 lookup, expiry/revocation, owner lockout, tenant status, PAT CIDR allowlists, and `pat_scope` intersection (never inheriting `SystemProtected` bypass in `PermissionAuthorizationHandler`).
   - **`X-API-Key`:** `ApiKeyUsageMiddleware` enforces SHA-256 lookup, `IsCurrentlyActive`, `IpWhitelist`, per-minute/burst limits, and `ApiKeyUsageLogs`.
-  - **`AdminDelegation`:** Active, unrevoked, unexpired delegations are resolved live in permission evaluation and invalidated immediately on revoke.
-  - **Global CIDR (`AdminSecurityProfile.AllowedCidrsJson`):** `TrustedCidrEnforcementMiddleware` enforces admin IP allowlists globally across all backend modules post-authentication.
+  - **`UserDelegation`:** Active, unrevoked, unexpired delegations are resolved live in permission evaluation and invalidated immediately on revoke.
+  - **Global CIDR (`UserSecurityProfile.AllowedCidrsJson`):** `TrustedCidrEnforcementMiddleware` enforces operational user IP allowlists globally across all backend modules post-authentication.
   - **`IdentityProvider.IsActive` & `TrustIdpMfa`:** Inactive providers are excluded from discovery and rejected at challenge/callback; `TrustIdpMfa` governs `HybridMfaPolicy`.
