@@ -155,7 +155,7 @@ function analyzeEntity(filePath: string): EntityAnalysis | null {
 /**
  * Dynamically detect if an entity is a join/mapping table.
  * A join entity typically has:
- *   - 2+ FK properties (e.g., AdminId, RoleId)
+ *   - 2+ FK properties (e.g., UserId, RoleId)
  *   - Very few business properties (0-2)
  *   - Is NOT an aggregate root
  */
