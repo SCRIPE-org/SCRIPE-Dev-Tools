@@ -367,6 +367,15 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
     const sql = generateDevRoleSetupSql("postgresql");
     expect(sql).toContain("'contacts'");
     expect(sql).not.toContain("'partykernel'");
+    expect(sql).toContain(
+      'GRANT CONNECT, CREATE ON DATABASE "SCRIPE_DEV" TO "scripe_migrator";'
+    );
+    expect(sql).toContain(
+      'GRANT CONNECT ON DATABASE "SCRIPE_DEV" TO "scripe_app";'
+    );
+    expect(sql).not.toContain(
+      'GRANT CONNECT, CREATE ON DATABASE "SCRIPE_DEV" TO "scripe_app"'
+    );
   });
 
   it("discovers contacts without adding legacy partykernel in discoverSchemasForDevRole (SCRIPE-848)", () => {
