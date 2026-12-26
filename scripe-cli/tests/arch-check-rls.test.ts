@@ -363,13 +363,50 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
     }
   });
 
-  it("includes both partykernel and contacts schemas in default PostgreSQL dev role grants (SCRIPE-848)", () => {
+  it("includes contacts and excludes legacy partykernel from default PostgreSQL dev role grants (SCRIPE-848)", () => {
     const sql = generateDevRoleSetupSql("postgresql");
-    expect(sql).toContain("'partykernel'");
     expect(sql).toContain("'contacts'");
+    expect(sql).not.toContain("'partykernel'");
+    expect(sql).toContain(
+      "EXECUTE pg_catalog.format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', pg_catalog.current_database(), 'scripe_migrator');"
+    );
+    expect(sql).toContain(
+      "EXECUTE pg_catalog.format('GRANT CONNECT ON DATABASE %I TO %I', pg_catalog.current_database(), 'scripe_app');"
+    );
+    expect(sql).not.toContain('ON DATABASE "SCRIPE_DEV"');
+    expect(sql).not.toContain("GRANT CONNECT, CREATE ON DATABASE %I TO %I', pg_catalog.current_database(), 'scripe_app'");
+
+    const explicitSql = generateDevRoleSetupSql("postgresql", {
+      database: "SCRIPE_DEV",
+    });
+    expect(explicitSql).toContain(
+      'GRANT CONNECT, CREATE ON DATABASE "SCRIPE_DEV" TO "scripe_migrator";'
+    );
+    expect(explicitSql).toContain(
+      'GRANT CONNECT ON DATABASE "SCRIPE_DEV" TO "scripe_app";'
+    );
+    expect(explicitSql).not.toContain(
+      'GRANT CONNECT, CREATE ON DATABASE "SCRIPE_DEV" TO "scripe_app"'
+    );
   });
 
-  it("pairs partykernel and contacts schemas in discoverSchemasForDevRole across pre-/post-cutover targets (SCRIPE-848)", () => {
+  it("rejects overlapping appRole and migratorRole names case-insensitively in generateDevRoleSetupSql (SCRIPE-848)", () => {
+    expect(() =>
+      generateDevRoleSetupSql("postgresql", {
+        appRole: "scripe_app",
+        migratorRole: "SCRIPE_APP",
+      })
+    ).toThrow(/must be distinct/);
+
+    expect(() =>
+      generateDevRoleSetupSql("postgresql", {
+        appRole: " scripe_shared ",
+        migratorRole: "scripe_shared",
+      })
+    ).toThrow(/must be distinct/);
+  });
+
+  it("discovers contacts without adding legacy partykernel in discoverSchemasForDevRole (SCRIPE-848)", () => {
     const makeCfg = (modulesDir: string, coreDir: string) =>
       ({
         paths: {
@@ -385,21 +422,13 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
 
     const tmp = mkdtempSync(join(tmpdir(), "scripe-rls-schemas-"));
     try {
-      const preModules = join(tmp, "pre", "src", "Modules");
-      createEfModule(preModules, "PartyKernel");
-      const preSchemas = discoverSchemasForDevRole(
-        makeCfg(preModules, join(tmp, "pre", "src", "Core"))
-      );
-      expect(preSchemas).toContain("partykernel");
-      expect(preSchemas).toContain("contacts");
-
       const postModules = join(tmp, "post", "src", "Modules");
       createEfModule(postModules, "Contacts");
       const postSchemas = discoverSchemasForDevRole(
         makeCfg(postModules, join(tmp, "post", "src", "Core"))
       );
       expect(postSchemas).toContain("contacts");
-      expect(postSchemas).toContain("partykernel");
+      expect(postSchemas).not.toContain("partykernel");
 
       const otherModules = join(tmp, "other", "src", "Modules");
       createEfModule(otherModules, "Venue");

@@ -675,9 +675,6 @@ const DEFAULT_SCRIPE_SCHEMAS = [
   "integrations",
   "media",
   "organizationcore",
-  // Bounded P03 retention (ADR-P03-02 / D-DROP-SCHEMA): keep "partykernel" alongside "contacts"
-  // for pre-cutover dev-role setup, PG #1-#5 lineage, and reversible Down() rollback; remove post-soak in ICT-P06 (SCRIPE-851) / ICT-P08 (SCRIPE-853).
-  "partykernel",
   "contacts",
   "sportscore",
   "academy",
@@ -701,9 +698,15 @@ export function generateDevRoleSetupSql(
   }
 ): string {
   const normalized = (provider || "postgresql").trim().toLowerCase();
-  const appRole = opts?.appRole || "scripe_app";
-  const migratorRole = opts?.migratorRole || "scripe_migrator";
-  const database = opts?.database || "SCRIPE_DEV";
+  const appRole = (opts?.appRole || "scripe_app").trim();
+  const migratorRole = (opts?.migratorRole || "scripe_migrator").trim();
+  if (appRole.toLowerCase() === migratorRole.toLowerCase()) {
+    throw new Error(
+      `Runtime appRole ("${appRole}") and migratorRole ("${migratorRole}") must be distinct so least-privilege runtime isolation is preserved.`
+    );
+  }
+  const explicitDatabase = opts?.database?.trim() || undefined;
+  const database = explicitDatabase || "SCRIPE_DEV";
   const schemas =
     opts?.schemas && opts.schemas.length > 0
       ? opts.schemas
@@ -775,6 +778,18 @@ export function generateDevRoleSetupSql(
 
   // PostgreSQL (Primary — Supabase / Managed PG safe: omits NOSUPERUSER/NOBYPASSRLS/NOREPLICATION on CREATE/ALTER ROLE)
   const schemaListSql = schemas.map((s) => `'${s}'`).join(", ");
+  const pgDbGrantLines = explicitDatabase
+    ? [
+        `GRANT CONNECT, CREATE ON DATABASE "${explicitDatabase}" TO "${migratorRole}";`,
+        `GRANT CONNECT ON DATABASE "${explicitDatabase}" TO "${appRole}";`,
+      ]
+    : [
+        `DO $scripe_dev_db_grants$`,
+        `BEGIN`,
+        `  EXECUTE pg_catalog.format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', pg_catalog.current_database(), '${migratorRole}');`,
+        `  EXECUTE pg_catalog.format('GRANT CONNECT ON DATABASE %I TO %I', pg_catalog.current_database(), '${appRole}');`,
+        `END $scripe_dev_db_grants$;`,
+      ];
   return [
     `-- SCRIPE Local Development RLS Role Setup (PostgreSQL / Supabase-Safe — Idempotent)`,
     `-- Runtime role "${appRole}": least-privilege DML role (verified rolsuper = false AND rolbypassrls = false)`,
@@ -811,7 +826,7 @@ export function generateDevRoleSetupSql(
     `  END IF;`,
     `END $scripe_dev_roles$;`,
     ``,
-    `GRANT CONNECT ON DATABASE "${database}" TO "${migratorRole}", "${appRole}";`,
+    ...pgDbGrantLines,
     `GRANT ALL ON SCHEMA public TO "${migratorRole}";`,
     `-- Schema public remains isolated from "${appRole}" (no public schema privileges granted).`,
     ``,
@@ -958,13 +973,6 @@ export function discoverSchemasForDevRole(
     const schemas = new Set<string>(["core", "hangfire"]);
     for (const t of targets) {
       schemas.add(t.module.toLowerCase());
-    }
-    // Bounded P03 retention (ADR-P03-02 / D-DROP-SCHEMA): keep "partykernel" and "contacts"
-    // paired across pre-/post-cutover dev-role dry-runs, PG #1-#5 lineage, and reversible Down() rollback;
-    // remove post-soak in ICT-P06 (SCRIPE-851) / ICT-P08 (SCRIPE-853).
-    if (schemas.has("partykernel") || schemas.has("contacts")) {
-      schemas.add("partykernel");
-      schemas.add("contacts");
     }
     return Array.from(schemas);
   } catch {
@@ -1243,8 +1251,15 @@ export async function dbRlsSetupDevRoleCommand(
     config.paths.backend.hostDir,
     opts.env
   );
-  const appRole = opts.appRole || "scripe_app";
-  const migratorRole = opts.migratorRole || "scripe_migrator";
+  const appRole = (opts.appRole || "scripe_app").trim();
+  const migratorRole = (opts.migratorRole || "scripe_migrator").trim();
+  if (appRole.toLowerCase() === migratorRole.toLowerCase()) {
+    print.error(
+      `Runtime appRole ("${appRole}") and migratorRole ("${migratorRole}") must be distinct so least-privilege runtime isolation is preserved.`
+    );
+    process.exitCode = 1;
+    return;
+  }
 
   if (opts.dryRun) {
     print.dryRunBanner();
