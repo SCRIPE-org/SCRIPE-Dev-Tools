@@ -294,6 +294,7 @@ describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
       export function OpportunitiesView() {
         useEffect(() => {
           updateCurrentUserSettings({});
+          updateCurrentOperatorSettings({});
           setActiveWorkflow("pipeline");
           apiService.delete("/v1/crm/drafts/1");
         }, []);
@@ -307,7 +308,7 @@ describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
     );
     expect(fe042.some((v) => v.file === globalsFile)).toBe(true);
     expect(fe042.some((v) => v.file === badSettings)).toBe(true);
-    expect(fe042.filter((v) => v.file === badWorkflow)).toHaveLength(3);
+    expect(fe042.filter((v) => v.file === badWorkflow)).toHaveLength(4);
     expect(fe042.some((v) => v.file?.endsWith("SetupAccountView.tsx"))).toBe(false);
   });
 

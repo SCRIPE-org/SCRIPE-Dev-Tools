@@ -4240,7 +4240,9 @@ function scanIdentityAuthSecurityInvariants(params: {
         if (/^(?:Id|[A-Za-z_]\w*Id)$/.test(propName) && !IGNORED_GUID_PROPERTY_NAMES.has(propName)) {
           isExternalIdViolation = true;
         }
-      } else if (EXTERNAL_ENCRYPTED_ID_VAR_RE.test(firstArg)) {
+      } else if (EXTERNAL_ENCRYPTED_ID_VAR_RE.test(firstArg) ||
+          (/^[a-zA-Z_]\w*Id$/.test(firstArg) &&
+            !IGNORED_GUID_PROPERTY_NAMES.has(firstArg[0].toUpperCase() + firstArg.slice(1)))) {
         const lookbackStart = Math.max(0, lineNum - 41);
         const precedingSlice = strippedLines.slice(lookbackStart, lineNum).join("\n");
         if (!TRUSTED_CLAIM_OR_INTERNAL_SOURCE_RE.test(precedingSlice)) {
@@ -4312,7 +4314,7 @@ function scanIdentityAuthSecurityInvariants(params: {
       }
       const contextSlice = strippedLines.slice(stmtStart, stmtEnd).join("\n");
       const isSessionLifetimeContext =
-        /\b(?:ExpiresAt|ExpiresAtUtc|TokenResponse|UserTokenData|RefreshToken|JwtSecurityToken|SecurityTokenDescriptor)\b/.test(
+        /\b(?:ExpiresAt|ExpiresAtUtc|TokenResponse|[A-Z]\w*TokenData|RefreshToken|JwtSecurityToken|SecurityTokenDescriptor)\b/.test(
           contextSlice
         ) || /\bexpires\s*:/.test(contextSlice);
 

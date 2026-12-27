@@ -110,6 +110,23 @@ public class OtpCode : AuditableEntity<Guid> {
       return { backendRoot, modulesDir, domainEntities, appCommands, appQueries, infraRepos, authControllers, apiServices };
     }
 
+    it("checks renamed controller parameters and session payloads without ignoring internal ID exceptions", () => {
+      const { modulesDir, authControllers } = setupIdentityFixture();
+      writeFileSync(join(authControllers, "WorkspaceAuthController.cs"), `
+public sealed class WorkspaceAuthController {
+    public object Create(string operatorId, string correlationId) {
+        Guid.TryParse(operatorId, out var actor);
+        Guid.TryParse(correlationId, out var trace);
+        return new OperatorTokenData("jwt", "refresh", DateTime.UtcNow.AddHours(1));
+    }
+}
+`, "utf-8");
+      const findings = scanBackendModule(modulesDir, "Identity", "deep", tempRoot)
+        .filter((v) => v.file?.endsWith("WorkspaceAuthController.cs"));
+      expect(findings.filter((v) => v.rule.startsWith("BE-037")).map((v) => v.line)).toEqual([4]);
+      expect(findings.filter((v) => v.rule.startsWith("BE-038")).map((v) => v.line)).toEqual([6]);
+    });
+
     it("BE-037: flags Auth/Session Guid.TryParse as critical, emits warning for legacy RBAC Role/UserGroup/Permission handlers, and permits internal claims", () => {
       const { modulesDir, appCommands, appQueries, authControllers } = setupIdentityFixture();
       const tenantQueries = join(appQueries, "Tenant");
