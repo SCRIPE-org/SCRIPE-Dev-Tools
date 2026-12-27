@@ -551,6 +551,17 @@ function validateDraftSecurity(policy: unknown, workspace: ModuleDraft["workspac
   resolveOperationalUserGuard(workspace === "User" ? "Host" : "Module", (policy as SecurityGovernanceDef).operationalUserOnly);
 }
 
+export function assertWorkspacePolicies(
+  entities: readonly EntityDraft[],
+  workspace: ModuleDraft["workspaceType"],
+): void {
+  for (const entity of entities) validateDraftSecurity(entity.securityPolicy, workspace);
+}
+
+export function securityMatrixRoles(matrix: SecurityGovernanceDef["rbacMatrix"]): string[] {
+  return [...new Set([...Object.keys(DEFAULT_SECURITY_POLICY.rbacMatrix), ...Object.keys(matrix)])];
+}
+
 export function fromBlueprintJson(raw: unknown): ModuleDraft {
   if (!raw || typeof raw !== "object") throw new Error("Blueprint must be a JSON object");
   const b = raw as Record<string, any>;

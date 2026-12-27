@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { renderModule } from "@scripe/codegen";
-import { fromBlueprintJson, fromModuleBlueprint, makeEntity, toModuleBlueprint } from "./blueprint.ts";
+import { assertWorkspacePolicies, securityMatrixRoles, fromBlueprintJson, fromModuleBlueprint, makeEntity, toModuleBlueprint } from "./blueprint.ts";
 
 test("the User workspace maps to Host and requires the operational guard", () => {
   const draft = {
@@ -68,4 +68,24 @@ test("the system role receives no grants until selected explicitly", () => {
   assert.equal(grants().View.includes("SYSTEM_SUPER_USER"), true);
   assert.equal(grants().Create.includes("SYSTEM_SUPER_USER"), false);
   assert.equal(provider().match(/"SYSTEM_SUPER_USER"/g)?.length, 1);
+});
+
+test("rejects a conflicting switch before modifying an imported module", () => {
+  const invoice = makeEntity("Invoice", []);
+  const draft = fromModuleBlueprint(toModuleBlueprint({
+    module: "Billing", workspaceType: "Module", contextScope: "TenantOnly", entities: [invoice],
+  }));
+  assert.doesNotThrow(() => assertWorkspacePolicies(draft.entities, "Module"));
+  assert.throws(() => assertWorkspacePolicies(draft.entities, "User"), /Host/);
+  assert.equal(draft.entities[0].securityPolicy.operationalUserOnly, false);
+  assert.equal(draft.workspaceType, "Module");
+});
+
+test("lists imported custom roles alongside defaults without granting permissions", () => {
+  const matrix = { RegionalReviewer: ["View"], Manager: [] };
+  const roles = securityMatrixRoles(matrix);
+  assert.equal(roles.filter((role) => role === "Manager").length, 1);
+  assert.ok(roles.includes("RegionalReviewer"));
+  assert.ok(roles.includes("SYSTEM_SUPER_USER"));
+  assert.deepEqual(matrix, { RegionalReviewer: ["View"], Manager: [] });
 });

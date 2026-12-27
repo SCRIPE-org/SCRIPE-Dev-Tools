@@ -89,6 +89,39 @@ describe("new-feature controller permission presets", () => {
     expect(readFileSync(saved, "utf-8")).toBe(content);
   });
 
+  it("refuses to claim a stronger guard on a skipped controller", async () => {
+    await generate("--backend-only");
+    const before = readFileSync(controller, "utf-8");
+    expect(before).not.toContain("[OperationalUserOnly]");
+    await expect(generate("--backend-only", "--permission-preset", "user")).rejects.toThrow(/existing controller/i);
+    expect(readFileSync(controller, "utf-8")).toBe(before);
+    expect(savedSecurity()).toBeUndefined();
+  });
+
+  it("allows a matching guarded controller on regeneration", async () => {
+    await generate("--backend-only", "--permission-preset", "user");
+    await generate("--backend-only");
+    expect(readFileSync(controller, "utf-8")).toContain("[OperationalUserOnly]");
+    expect(savedSecurity()?.operationalUserOnly).toBe(true);
+  });
+
+  it("preserves a sibling feature and its guard when generation overlaps", async () => {
+    const saved = saveBlueprint("Module");
+    const other = new Command();
+    registerScaffoldingCommands(other);
+    await Promise.all([
+      generate("--backend-only", "--permission-preset", "user"),
+      other.parseAsync(["new-feature", "Billing", "Payment", "--properties", "Name:string:required",
+        "--paradigm", "standard", "--backend-only"], { from: "user" }),
+    ]);
+    const { entities } = JSON.parse(readFileSync(saved, "utf-8"));
+    expect(entities).toHaveLength(2);
+    expect(entities).toContainEqual(expect.objectContaining({
+      name: "Invoice", security: expect.objectContaining({ operationalUserOnly: true }),
+    }));
+    expect(entities).toContainEqual(expect.objectContaining({ name: "Payment" }));
+  });
+
   it("emits and saves the operational guard for the user preset", async () => {
     await generate("--backend-only", "--permission-preset", "user");
     const source = readFileSync(controller, "utf-8");

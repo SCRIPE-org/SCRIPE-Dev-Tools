@@ -3404,7 +3404,7 @@ function scanUseEffectMountWrites(
       deferredSpans.some(([s, e]) => offset >= s && offset <= e);
 
     const namedPatterns: Array<{ re: RegExp; desc: string }> = [
-      { re: /\bupdateCurrentUserSettings\s*\(/g, desc: "updateCurrentUserSettings(...)" },
+      { re: /\bupdateCurrent[A-Z]\w*Settings\s*\(/g, desc: "update current account settings" },
       { re: /\bsetActiveWorkflow\s*\(/g, desc: "setActiveWorkflow(...)" },
       {
         re: /\bdispatchEvent\s*\(\s*new\s+CustomEvent\s*\(\s*["']settings-changed["']/g,

@@ -15,6 +15,7 @@ import { EntityConfigBuilder } from "@/components/EntityBuilder/EntityConfigBuil
 import { LiveIdePreview } from "@/components/LiveIdePreview/LiveIdePreview";
 import {
   BLUEPRINT_PRESETS,
+  assertWorkspacePolicies,
   ENTITY_NAME_RE,
   downloadBlueprint,
   fromBlueprintJson,
@@ -342,7 +343,14 @@ export default function ModulesPage() {
                         <label className="text-[10px] text-[rgb(var(--text-muted))] mb-1 block">Workspace Type</label>
                         <div className="flex gap-2">
                           {(["Module", "User"] as const).map((t) => (
-                            <button key={t} type="button" onClick={() => setWorkspaceType(t)}
+                            <button key={t} type="button" onClick={() => {
+                              try {
+                                assertWorkspacePolicies(entities, t);
+                                setWorkspaceType(t);
+                              } catch (error) {
+                                toast.error((error as Error).message);
+                              }
+                            }}
                               className={cn("flex-1 py-1.5 rounded-lg text-xs font-medium border cursor-pointer",
                                 workspaceType === t ? "bg-violet-500/20 text-violet-400 border-violet-500/30" : CHIP_OFF)}>{t}</button>
                           ))}
