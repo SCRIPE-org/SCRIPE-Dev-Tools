@@ -9,7 +9,7 @@
  *   scripe new-feature Products Invoice --properties "Title:string:required" --dry-run
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../config/scripe-config.js";
 import { generateBackendFeature } from "../generators/backend/feature-generator.js";
@@ -76,6 +76,21 @@ function readSavedBlueprint(path: string, moduleName: string): BlueprintV1 | und
       } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
             throw new UnsupportedCapabilitySelectionError("Invalid saved blueprint for " + moduleName + ": " + (error as Error).message);
+      }
+}
+
+function checkExistingController(path: string, controllerName: string, required: boolean) {
+      if (!existsSync(path)) return;
+      const source = readFileSync(path, "utf8");
+      // The generator skips existing controllers. Never advertise a guard just because
+      // an input requests one, or because a comment or action mentions the attribute.
+      const declaration = source.split(/\r?\n/);
+      const index = declaration.findIndex(line => line.trim().startsWith("public class " + controllerName + " "));
+      const guarded = index > 0 && declaration[index - 1].trim() === "[OperationalUserOnly]";
+      if (required !== guarded) {
+            throw new UnsupportedCapabilitySelectionError(
+                  "Existing controller does not match the requested operational guard. Reconcile " + path + " before regenerating."
+            );
       }
 }
 
@@ -210,6 +225,10 @@ export async function newFeatureCommand(
             throw new UnsupportedCapabilitySelectionError("--permission-preset conflicts with the blueprint's operationalUserOnly guard.");
       }
       const requireOperationalUser = preset === "user" || workspaceType === "Host" || declaredGuard === true;
+
+      const controllerName = createNamingContext(entityName).namePlural + "Controller";
+      const controllerPath = join(config.paths.backend.hostDir, "Controllers", moduleName, controllerName + ".cs");
+      checkExistingController(controllerPath, controllerName, requireOperationalUser);
 
  log.header(`SCRIPE CLI New Feature: ${entityName} in ${moduleName}`);
 
@@ -404,15 +423,23 @@ export async function newFeatureCommand(
       summaryItems.push({ label: "Existing files modified", value: modifiedCount });
       summaryItems.push({ label: "Properties parsed", value: properties.length });
 
-      log.summary(`Feature "${entityName}" generated in "${moduleName}"!`, summaryItems);
-
       if (!opts.dryRun) {
-            // Persist or update .scripe/blueprints/{ModuleName}.blueprint.json
+            const { addEntity, updateEntity } = await import("@scripe/codegen");
+            mkdirSync(blueprintDir, { recursive: true });
+            // Serialize the short read/merge/rename interval across CLI processes. Another
+            // writer must retry instead of replacing a policy using a stale snapshot.
+            const pending = bpPath + ".pending";
+            writeFileSync(pending, "", { flag: "wx" });
             try {
-                  const { writeFileSync, mkdirSync } = await import("node:fs");
-                  const { addEntity, updateEntity } = await import("@scripe/codegen");
-                  mkdirSync(blueprintDir, { recursive: true });
-                  let bp: BlueprintV1 = saved ?? {
+                  const current = readSavedBlueprint(bpPath, moduleName);
+                  const currentMatches = current?.entities.filter(e => e.name.toLowerCase() === entityName.toLowerCase()) ?? [];
+                  if (JSON.stringify(currentMatches) !== JSON.stringify(matches) ||
+                        current?.module.workspaceType !== savedWorkspace ||
+                        saved?.module.contextScope !== current?.module.contextScope) {
+                        throw new UnsupportedCapabilitySelectionError("The module policy or target entity changed during generation. Review the saved blueprint and retry.");
+                  }
+                  checkExistingController(controllerPath, controllerName, requireOperationalUser);
+                  let bp: BlueprintV1 = current ?? {
                         version: 1,
                         module: { name: moduleName, stack: "full" },
                         entities: [],
@@ -534,11 +561,17 @@ export async function newFeatureCommand(
                   } else {
                         bp = addEntity(bp, newEntSpec);
                   }
-                  writeFileSync(bpPath, JSON.stringify(bp, null, 2) + "\n", "utf-8");
-            } catch {
-                  // Non-critical blueprint sync failure
+                  writeFileSync(pending, JSON.stringify(bp, null, 2) + "\n", "utf-8");
+                  renameSync(pending, bpPath);
+            } catch (error) {
+                  unlinkSync(pending);
+                  throw error;
             }
+      }
 
+      log.summary(`Feature "${entityName}" generated in "${moduleName}"!`, summaryItems);
+
+      if (!opts.dryRun) {
             // Warn if module has no background service
             try {
                   const { existsSync } = await import("fs");
