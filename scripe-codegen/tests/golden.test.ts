@@ -326,7 +326,7 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
           },
           security: {
             rowFilter: "TenantAndOwner",
-            adminOnly: true,
+            operationalUserOnly: true,
             distributedLock: true,
             rateLimitPolicy: "mutation-api",
             defaultRoleGrants: {
@@ -389,10 +389,10 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
     expect(updateHandler).toContain("ConcurrencyConflict");
     expect(updateHandler).toContain("TryAcquireAsync");
 
-    // 4: AdminOnly and RateLimiting are emitted; unsafe idempotency is never generated
+    // 4: OperationalUserOnly and RateLimiting are emitted; unsafe idempotency is never generated
     const controller = findContent(res.files, "PurchaseOrdersController.cs");
     expect(controller).not.toContain("[IdempotentEndpoint]");
-    expect(controller).toContain("[AdminOnly]");
+    expect(controller).toContain("[OperationalUserOnly]");
     expect(controller).toContain('[EnableRateLimiting("mutation-api")]');
     expect(controller).toContain("request.RowVersion");
 
@@ -434,6 +434,23 @@ it("emits IIdempotentCommand and ambient key resolution when durable idempotency
 });
 
 describe("renderArtifact comprehensive generator coverage", () => {
+  it("maps the Host blueprint to the operational User workspace", () => {
+    const out = renderModule({
+      version: 1,
+      module: { name: "Inventory", workspaceType: "Host" },
+      entities: [],
+    });
+    expect(findContent(out.files, "InventoryMenuProvider.cs")).toContain("Type: WorkspaceType.User,");
+  });
+
+  it("preserves the requested operational guard and refuses unknown guards", () => {
+    const args = { module: "Orders", entity: "Order" };
+    const out = renderArtifact("controller", { ...args, operationalUserOnly: true });
+    expect(out.files[0].content).toContain("[OperationalUserOnly]");
+    expect(renderArtifact("controller", args).files[0].content).not.toContain("[OperationalUserOnly]");
+    expect(() => renderArtifact("controller", { ...args, unknownOnly: true })).toThrow(/guard/);
+  });
+
   it("renders middleware with Order constant and default wiring intent", () => {
     const out = renderArtifact("middleware", { name: "AuditCorrelation", order: "AfterAuth" });
     expect(out.files[0].content).toContain("public const int Order = 200;");

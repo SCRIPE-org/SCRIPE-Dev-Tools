@@ -114,7 +114,7 @@ export const SecuritySpecSchema = z.object({
   ]).optional(),
   distributedLock: z.boolean().optional(),
   idempotent: z.boolean().optional(),
-  adminOnly: z.boolean().optional(),
+  operationalUserOnly: z.boolean().optional(),
   rowFilter: z.enum(SUPPORTED_ROW_FILTERS).optional(),
 }).strict().optional();
 

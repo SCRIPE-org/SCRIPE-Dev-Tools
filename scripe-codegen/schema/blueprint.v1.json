@@ -406,7 +406,7 @@
           "type": "boolean",
           "default": false
         },
-        "adminOnly": {
+        "operationalUserOnly": {
           "type": "boolean",
           "default": false
         },

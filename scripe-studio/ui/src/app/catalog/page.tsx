@@ -81,7 +81,7 @@ export default function CatalogSyncPage() {
             Essential Baseline Catalog Sync
           </h1>
           <p className="text-sm text-muted-foreground">
-            Discover, compare, and safely reconcile permissions, super-admin & SCRIPE internal roles, features, editions, workspaces, and menus.
+            Discover, compare, and safely reconcile permissions, super user & SCRIPE internal roles, features, editions, workspaces, and menus.
           </p>
         </div>
 
@@ -183,10 +183,10 @@ export default function CatalogSyncPage() {
             </div>
 
             <div className="rounded-lg border border-border bg-card p-4">
-              <div className="text-xs text-muted-foreground">`SYSTEM_SUPER_ADMIN` & Subscription</div>
+              <div className="text-xs text-muted-foreground">`SYSTEM_SUPER_USER` & Subscription</div>
               <div className="mt-1 flex items-center gap-2 text-sm font-semibold">
                 <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                {report.scripeInternalHealth.systemSuperAdminPermissionCount}/{report.scripeInternalHealth.expectedSystemSuperAdminPermissionCount} ·{" "}
+                {report.scripeInternalHealth.systemSuperUserPermissionCount}/{report.scripeInternalHealth.expectedSystemSuperUserPermissionCount} ·{" "}
                 {report.scripeInternalHealth.hasActiveLifetimeInternalSubscription ? "Lifetime Active" : "Sub Missing"}
               </div>
             </div>

@@ -129,6 +129,7 @@ export type RowOwnershipPolicy = "TenantScoped" | "OwnerOnly" | "DepartmentScope
 export type RateLimitPolicyName = "per-user" | "strict-write" | "public-read" | "global";
 
 export interface SecurityGovernanceDef {
+  operationalUserOnly?: boolean;
   rowOwnership: RowOwnershipPolicy;
   rateLimitPolicy: RateLimitPolicyName;
   cacheTtlSeconds: number;
@@ -195,8 +196,8 @@ export const DEFAULT_SECURITY_POLICY: SecurityGovernanceDef = {
   retentionDays: 90,
   gdprAnonymizePii: true,
   rbacMatrix: {
-    SuperAdmin: ["View", "Create", "Update", "Delete", "Export"],
-    TenantAdmin: ["View", "Create", "Update", "Delete", "Export"],
+    SuperUser: ["View", "Create", "Update", "Delete", "Export"],
+    TenantUser: ["View", "Create", "Update", "Delete", "Export"],
     Manager: ["View", "Create", "Update", "Export"],
     Operator: ["View", "Create", "Update"],
     Viewer: ["View"],
@@ -445,7 +446,7 @@ export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
 
 export interface ModuleDraft {
   module: string;
-  workspaceType: "Module" | "Admin";
+  workspaceType: "Module" | "User";
   contextScope: "TenantOnly" | "PlatformOnly" | "Both";
   featureFlag?: string;
   colorHue?: number;
@@ -543,6 +544,9 @@ export function fromBlueprintJson(raw: unknown): ModuleDraft {
   if (b.version !== 1) throw new Error("Unsupported blueprint version (expected 1)");
   if (typeof b.module !== "string" || !b.module.trim()) throw new Error("Blueprint 'module' is required");
   if (!Array.isArray(b.entities)) throw new Error("Blueprint 'entities' must be an array");
+  if (b.workspaceType !== undefined && b.workspaceType !== "Module" && b.workspaceType !== "User") {
+    throw new Error("Blueprint workspaceType must be Module or User");
+  }
   const entities: EntityDraft[] = b.entities.map((e: any, i: number) => {
     if (!e || typeof e.name !== "string") throw new Error(`Entity #${i + 1}: 'name' is required`);
     const props: PropertyItem[] = Array.isArray(e.propertiesAst) && e.propertiesAst.length
@@ -561,7 +565,7 @@ export function fromBlueprintJson(raw: unknown): ModuleDraft {
   });
   return {
     module: b.module,
-    workspaceType: b.workspaceType === "Admin" ? "Admin" : "Module",
+    workspaceType: b.workspaceType === "User" ? "User" : "Module",
     contextScope: ["TenantOnly", "PlatformOnly", "Both"].includes(b.contextScope) ? b.contextScope : "TenantOnly",
     featureFlag: b.featureFlag,
     colorHue: typeof b.colorHue === "number" ? b.colorHue : undefined,
@@ -591,7 +595,7 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
     module: {
       name: m.module,
       stack: "full",
-      workspaceType: m.workspaceType === "Admin" ? "Host" : "Module",
+      workspaceType: m.workspaceType === "User" ? "Host" : "Module",
       contextScope:
         m.contextScope === "PlatformOnly"
           ? "Global"
@@ -729,7 +733,7 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
         })),
         security: {
           rateLimitPolicy: rateLimitMap[e.securityPolicy?.rateLimitPolicy ?? "per-user"] ?? "per-user",
-          adminOnly: m.workspaceType === "Admin",
+          operationalUserOnly: m.workspaceType === "User" || e.securityPolicy?.operationalUserOnly === true,
           rowFilter,
           defaultRoleGrants,
           distributedLock: Boolean(e.enterprise.distributedLock),
@@ -957,6 +961,7 @@ export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
       })),
       securityPolicy: {
         ...DEFAULT_SECURITY_POLICY,
+        operationalUserOnly: e.security?.operationalUserOnly === true,
         rowOwnership,
         rateLimitPolicy: (e.security?.rateLimitPolicy as RateLimitPolicyName) || "per-user",
         retentionDays: gdprObj?.days ?? DEFAULT_SECURITY_POLICY.retentionDays,
@@ -981,7 +986,7 @@ export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
 
   return {
     module: bp.module.name,
-    workspaceType: bp.module.workspaceType === "Host" ? "Admin" : "Module",
+    workspaceType: bp.module.workspaceType === "Host" ? "User" : "Module",
     contextScope:
       bp.module.contextScope === "Global"
         ? "PlatformOnly"

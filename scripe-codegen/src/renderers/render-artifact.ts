@@ -547,7 +547,10 @@ ${propInitializers}
       const entity = toPascalCase(s("entity") || "Item");
       const entNaming = createNamingContext(entity);
       const rateLimitPolicy = s("rateLimitPolicy") || "per-user";
-      const adminOnly = b("adminOnly");
+      if (Object.keys(args).some((key) => /Only$/i.test(key) && key !== "operationalUserOnly")) {
+        throw new Error("Unsupported controller guard. Use operationalUserOnly.");
+      }
+      const operationalUserOnly = b("operationalUserOnly");
       const file = `${layout.apiControllersPath(modName)}/${entNaming.namePlural}Controller.cs`;
 
       const content = `using Asp.Versioning;
@@ -567,7 +570,7 @@ namespace API.Controllers.${modName};
 [Route("api/v{version:apiVersion}/[controller]")]
 [Authorize]
 [EnableRateLimiting("${rateLimitPolicy}")]
-${adminOnly ? "[AdminOnly]\n" : ""}public class ${entNaming.namePlural}Controller : ControllerBase
+${operationalUserOnly ? "[OperationalUserOnly]\n" : ""}public class ${entNaming.namePlural}Controller : ControllerBase
 {
     private readonly ISender _mediator;
 

@@ -296,7 +296,7 @@ describe("validateBlueprint", () => {
               retentionDays: 365,
               gdprAnonymizePii: true,
               rbacMatrix: {
-                Admin: ["View", "Create", "Update", "Delete"],
+                User: ["View", "Create", "Update", "Delete"],
                 Manager: ["View", "Create"],
               },
             },
@@ -328,7 +328,7 @@ describe("validateBlueprint", () => {
     expect(entity.enterprise.idempotencyKey).toBe(false);
     expect(entity.securityPolicy?.rowOwnership).toBe("DepartmentScoped");
     expect(entity.securityPolicy?.retentionDays).toBe(365);
-    expect(entity.securityPolicy?.rbacMatrix.Admin).toEqual(["View", "Create", "Update", "Delete"]);
+    expect(entity.securityPolicy?.rbacMatrix.User).toEqual(["View", "Create", "Update", "Delete"]);
     expect(entity.securityPolicy?.rbacMatrix.Manager).toEqual(["View", "Create"]);
     expect(entity.uiConfig?.formSurface).toBe("SlideOverDrawer");
     expect(entity.uiConfig?.viewModes).toEqual(["Table", "Kanban", "Calendar"]);
@@ -635,6 +635,8 @@ describe("validateBlueprint", () => {
             { name: "CompanyName", type: "string", required: true, maxLength: 160 },
             { name: "Budget", type: "decimal", required: false },
             { name: "ApiSecret", type: "string", required: false },
+            { name: "IsSystemProtectedUser", type: "bool", required: false },
+            { name: "IsSystemProtectedAccount", type: "bool", required: false },
             { name: "PasswordHash", type: "string", required: false },
             { name: "WebhookToken", type: "string", required: false },
           ],
@@ -654,6 +656,8 @@ describe("validateBlueprint", () => {
     expect(providerFile?.content).toContain('"CompanyName"');
     expect(providerFile?.content).toContain('"Budget"');
     expect(providerFile?.content).not.toContain('"ApiSecret"');
+    expect(providerFile?.content).not.toContain('"IsSystemProtectedUser"');
+    expect(providerFile?.content).not.toContain('"IsSystemProtectedAccount"');
     expect(providerFile?.content).not.toContain('"PasswordHash"');
     expect(output.wiring).toContainEqual({
       kind: "infra-di-data-exchange",
@@ -712,7 +716,7 @@ describe("validateBlueprint", () => {
               write: ["Billing.Invoices.Create", "Billing.Invoices.Update"],
             },
             defaultRoleGrants: {
-              Admin: ["read", "write"],
+              User: ["read", "write"],
               Viewer: ["read"],
             },
           },

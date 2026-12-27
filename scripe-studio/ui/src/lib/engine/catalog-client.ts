@@ -27,13 +27,13 @@ export interface CatalogScripeInternalHealth {
   isInternalKind: boolean;
   hasInternalEditionName: boolean;
   hasUnlimitedSettings: boolean;
-  hasSuperAdminRole: boolean;
+  hasSuperUserRole: boolean;
   internalRolePermissionCount: number;
   internalTenantPermissionCount: number;
   expectedEligiblePermissionCount: number;
   hasActiveLifetimeInternalSubscription: boolean;
-  systemSuperAdminPermissionCount: number;
-  expectedSystemSuperAdminPermissionCount: number;
+  systemSuperUserPermissionCount: number;
+  expectedSystemSuperUserPermissionCount: number;
   issues: string[];
 }
 
