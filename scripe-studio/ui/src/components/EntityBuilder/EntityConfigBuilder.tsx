@@ -39,6 +39,7 @@ import { LucideIconPicker } from "@/components/IconPicker/LucideIconPicker";
 import {
   ENTITY_NAME_RE,
   DEFAULT_SECURITY_POLICY,
+  securityMatrixRoles,
   DEFAULT_UI_CONFIG,
   cloneEntity,
   makeEntity,
@@ -93,7 +94,6 @@ const TOGGLES: { key: keyof EnterpriseToggles; label: string; hint: string; capa
   { key: "dataExchange", label: "Data Exchange Studio", hint: "Typed Excel/CSV Import, Export & Smart Template", capabilityId: "enterprise.dataExchange" },
 ];
 
-const ROLES = Object.keys(DEFAULT_SECURITY_POLICY.rbacMatrix);
 const BASE_ACTIONS = ["View", "Create", "Update", "Delete", "Export"] as const;
 
 const INPUT =
@@ -1333,7 +1333,7 @@ export function EntityConfigBuilder({
                 </tr>
               </thead>
               <tbody>
-                {ROLES.map((role) => {
+                {securityMatrixRoles(sec.rbacMatrix).map((role) => {
                   const granted = sec.rbacMatrix[role] ?? [];
                   return (
                     <tr key={role} className="border-b border-[rgb(var(--border-subtle))]/50">
