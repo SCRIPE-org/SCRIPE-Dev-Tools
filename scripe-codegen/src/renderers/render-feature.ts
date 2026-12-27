@@ -11,6 +11,7 @@ import {
   type RenderedFile,
   type EntitySpec,
 } from "../types.js";
+import { resolveOperationalUserGuard } from "../validate.js";
 import { DEFAULT_LAYOUT } from "../types.js";
 import type { WiringIntent } from "../wiring-intents.js";
 import { createNamingContext, toCamelCase } from "../utils/naming.js";
@@ -43,7 +44,7 @@ const supportedSecurityOptions = new Set([
   "rateLimitPolicy",
   "distributedLock",
   "idempotent",
-  "adminOnly",
+  "operationalUserOnly",
   "rowFilter",
 ]);
 
@@ -271,7 +272,7 @@ export function renderFeature(
   const hasTenantIdProperty = enrichedProperties.some(p => p.name.toLowerCase() === "tenantid");
   const hasTenantScope = multiTenant || hasTenantIdProperty || ["TenantOnly", "TenantAndOwner"].includes(rowFilter);
   const generateTenantIdProperty = (multiTenant || ["TenantOnly", "TenantAndOwner"].includes(rowFilter)) && !hasTenantIdProperty;
-  const adminOnly = entitySpec.security?.adminOnly === true;
+  const operationalUserOnly = resolveOperationalUserGuard(bp.module.workspaceType, entitySpec.security?.operationalUserOnly);
   const autoSequenceProperties = enrichedProperties.filter(p => Boolean(p.autoSequencePattern));
   const hasAutoSequence = autoSequenceProperties.length > 0;
 
@@ -355,7 +356,7 @@ export function renderFeature(
     generateTenantIdProperty,
     gdprRetention,
     rowFilter,
-    adminOnly,
+    operationalUserOnly,
     autoSequenceProperties,
     hasAutoSequence,
     lookupProvider: hasLookupProvider,

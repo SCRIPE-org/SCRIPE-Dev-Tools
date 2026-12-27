@@ -4,7 +4,7 @@
  * Replaces the old flat regex-based parity checker with a fully accurate deep audit.
  *
  * NEW capabilities:
- * Full dot-path key extraction (admin.role.assigned, not just "role" or "assigned")
+ * Full dot-path key extraction (user.role.assigned, not just "role" or "assigned")
  * Usage audit finds t() keys used in code that don't exist in ANY locale
  * Cross-module reference tracking (informational)
  * Dead key detection (defined in locale, never used)

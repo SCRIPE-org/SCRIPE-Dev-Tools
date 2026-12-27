@@ -56,7 +56,6 @@ const HARD_DENIED_EXACT_NAMES = new Set([
   "magiclinktokenhash",
   "backupcodesjson",
   "isprotected",
-  "issystemprotectedadmin",
   "rowversion",
   "deletedat",
   "deletedby",
@@ -99,7 +98,8 @@ export function isDataExchangeForbiddenTarget(moduleName: string, entityName: st
 export function isHardDeniedDataExchangeField(fieldName: string): boolean {
   const lower = fieldName.trim().toLowerCase();
   if (!lower) return true;
-  if (HARD_DENIED_EXACT_NAMES.has(lower)) return true;
+  // Never expose protection flags, even from blueprints using a previous identity name.
+  if (lower.startsWith("issystemprotected") || HARD_DENIED_EXACT_NAMES.has(lower)) return true;
   return HARD_DENIED_SUBSTRINGS.some((token) => lower.includes(token));
 }
 

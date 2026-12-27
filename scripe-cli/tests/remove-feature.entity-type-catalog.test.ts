@@ -5,7 +5,7 @@
  *
  * Without these, remove-feature left two things behind. The quiet one is a
  * phantom entry in {Module}EntityTypeCatalog.cs — an entity type still offered
- * in the Custom Fields admin UI whose existence checks silently return false.
+ * in the Custom Fields workspace whose existence checks silently return false.
  * The loud one is {Module}EntityExistenceChecker.cs still declaring
  * `I{Entity}Repository` as a primary-constructor parameter *after* remove-feature
  * deleted that interface's file: CS0246, and the whole {Module}.Application

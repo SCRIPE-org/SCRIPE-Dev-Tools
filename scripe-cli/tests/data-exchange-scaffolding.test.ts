@@ -153,6 +153,13 @@ describe("SCRIPE Data Exchange CLI & Template Scaffolding", () => {
       });
 
       const moduleRoot = join(config.paths.backend.modulesDir, "Billing");
+      const menu = readFileSync(join(moduleRoot, "Billing.Infrastructure", "Providers", "BillingMenuProvider.cs"), "utf-8");
+      expect(menu).toContain('Route: "/billing", Icon: "List"');
+      expect(menu).toContain('Route: "/billing/invoices", Icon: "List"');
+      expect(menu).toContain('Resource: "invoices", RequiresTenantContext: true');
+      const routes = join(config.paths.frontend.root, "src", "routes", "_modules", "billing");
+      expect(readFileSync(join(routes, "index.tsx"), "utf-8")).toContain('createFileRoute("/_modules/billing/")');
+      expect(readFileSync(join(routes, "invoices", "index.tsx"), "utf-8")).toContain('createFileRoute("/_modules/billing/invoices/")');
       const providerPath = join(moduleRoot, "Billing.Infrastructure", "DataExchange", "InvoiceDataExchangeProvider.cs");
       expect(existsSync(providerPath)).toBe(true);
 

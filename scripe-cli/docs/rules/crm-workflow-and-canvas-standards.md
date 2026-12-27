@@ -71,7 +71,7 @@ The backend `UniversalWorkflowEngine.cs` and frontend `crmWorkflowEngine.ts` mus
 
 ### 2.4 Deal 360 & Lead 360 Dynamic Transition Parity
 - Full lifecycle parity: Stage advancement from Kanban, Table rows, or Entity 360 header action bars MUST invoke the exact same dynamic `CrmWorkflowTransitionDialog` (RHF + Zod).
-- Enforces party verification (`validate.verified_party`), financial forecasts (`ActualAmount`), Won close notes, Lost reason codes with conditional `competitorName`, and Lead-to-Deal auto-conversion.
+- Enforces contact verification (`validate.verified_contact`), financial forecasts (`ActualAmount`), Won close notes, Lost reason codes with conditional `competitorName`, and Lead-to-Deal auto-conversion.
 
 ---
 

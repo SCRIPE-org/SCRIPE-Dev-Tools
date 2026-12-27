@@ -128,11 +128,11 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
     });
 
     it("parses route compilation line", () => {
-      const line = "✓ Compiled /admin/venues in 420ms (1240 modules)";
+      const line = "✓ Compiled /user/venues in 420ms (1240 modules)";
       const event = parseNextBuildLine(line);
       expect(event).not.toBeNull();
       expect(event?.type).toBe("route-compiled");
-      expect(event?.route).toBe("/admin/venues");
+      expect(event?.route).toBe("/user/venues");
       expect(event?.duration).toBe("420ms");
     });
 
@@ -154,11 +154,11 @@ describe("Universal Telemetry Stream Interceptor (UTSI)", () => {
     });
 
     it("parses route tree summary rows with various markers", () => {
-      const line1 = "├ ○ /admin/venues/new";
+      const line1 = "├ ○ /user/venues/new";
       const event1 = parseNextBuildLine(line1);
       expect(event1).not.toBeNull();
       expect(event1?.type).toBe("route-compiled");
-      expect(event1?.route).toBe("/admin/venues/new");
+      expect(event1?.route).toBe("/user/venues/new");
 
       const line2 = "│ ƒ /api/health";
       const event2 = parseNextBuildLine(line2);

@@ -230,7 +230,7 @@ export const PLATFORM_CAPABILITIES: Record<string, CapabilityDefinition> = {
     category: "security",
     supported: true,
     status: "supported",
-    evidence: "PermissionDefinition.DefaultRoles and RoleAndAdminSeeder.SyncDefaultRoleGrantsAsync",
+    evidence: "PermissionDefinition.DefaultRoles and RoleAndUserSeeder.SyncDefaultRoleGrantsAsync",
     description: "Declarative role-to-permission grant mapping in module permission providers."
   },
   "ui.viewMode.table": {

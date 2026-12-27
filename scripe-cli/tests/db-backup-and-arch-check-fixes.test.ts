@@ -343,7 +343,7 @@ describe("SCRIPE-835 CLI fixes: db backup/restore/snapshot & arch-check fetch hy
 
         await expect(
           executeDbBackup(
-            { output: root, role: "admin" as any },
+            { output: root, role: "unexpected" as any },
             { loadConfig: () => makeFakeConfig(root) }
           )
         ).rejects.toThrow(/Invalid --role/);

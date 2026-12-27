@@ -34,7 +34,7 @@ Name every artifact so an engineer reading the codebase years later immediately 
 
 | Artifact Type | Required Format | Good Examples |
 |---|---|---|
-| **Backend Tests** | `{Subject}{Capability}Tests.cs` | `AdminWorkspaceEntryCommandsTests.cs`, `AuthHostSecurityHardeningTests.cs`, `CrmSecurityAndWorkflowHardeningTests.cs` |
+| **Backend Tests** | `{Subject}{Capability}Tests.cs` | `UserWorkspaceEntryCommandsTests.cs`, `AuthHostSecurityHardeningTests.cs`, `CrmSecurityAndWorkflowHardeningTests.cs` |
 | **Frontend Unit / Component Tests** | `{subject}.{behavior}.test.ts(x)` or `{Subject}{Capability}.test.tsx` | `security-hardening.test.ts`, `generic-crud-view.interactions.test.tsx`, `nexus-shell-accessibility.test.tsx`, `AuthAccessibility.test.tsx` |
 | **Frontend E2E Specs** | `{domain-feature}.spec.ts` | `workspace-start-pages.spec.ts`, `venue-consolidation-acceptance.spec.ts` |
 | **Locale Parity Tests** | `{feature}.locale.test.ts` | `customField.locale.test.ts` |

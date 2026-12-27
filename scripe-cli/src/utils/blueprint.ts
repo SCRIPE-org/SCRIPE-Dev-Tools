@@ -39,7 +39,7 @@ export interface EntityBlueprint {
 export interface ModuleBlueprint {
       version: 1;
       module: string;
-      workspaceType?: "Module" | "Admin";
+      workspaceType?: "Module" | "User";
       contextScope?: "TenantOnly" | "PlatformOnly" | "Both";
       featureFlag?: string;
       colorHue?: number;
@@ -74,6 +74,9 @@ export function validateBlueprint(raw: unknown): ModuleBlueprint {
       if (b.version !== 1) throw new Error("Unsupported blueprint version (expected 1)");
       if (typeof b.module !== "string" || !b.module.trim()) throw new Error("Blueprint 'module' is required");
       if (!Array.isArray(b.entities)) throw new Error("Blueprint 'entities' must be an array");
+      if (b.workspaceType !== undefined && b.workspaceType !== "Module" && b.workspaceType !== "User") {
+            throw new Error("Blueprint workspaceType must be Module or User");
+      }
       if (b.colorHue !== undefined && (typeof b.colorHue !== "number" || b.colorHue < 0 || b.colorHue > 360)) {
             throw new Error("Blueprint 'colorHue' must be 0-360");
       }

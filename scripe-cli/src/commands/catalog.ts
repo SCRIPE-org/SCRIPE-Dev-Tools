@@ -33,13 +33,13 @@ export interface CatalogDiffReportDto {
     isInternalKind: boolean;
     hasInternalEditionName: boolean;
     hasUnlimitedSettings: boolean;
-    hasSuperAdminRole: boolean;
+    hasSuperUserRole: boolean;
     internalRolePermissionCount: number;
     internalTenantPermissionCount: number;
     expectedEligiblePermissionCount: number;
     hasActiveLifetimeInternalSubscription: boolean;
-    systemSuperAdminPermissionCount: number;
-    expectedSystemSuperAdminPermissionCount: number;
+    systemSuperUserPermissionCount: number;
+    expectedSystemSuperUserPermissionCount: number;
     issues: string[];
   };
 }
@@ -135,7 +135,7 @@ function renderDiffCard(title: string, report: CatalogDiffReportDto): void {
   const h = report.scripeInternalHealth;
   lines.push("");
   lines.push(
-    `${theme.colors.muted("SCRIPE Internal :")} Role=${h.internalRolePermissionCount}/${h.expectedEligiblePermissionCount}, TenantPool=${h.internalTenantPermissionCount}/${h.expectedEligiblePermissionCount}, SA=${h.systemSuperAdminPermissionCount}/${h.expectedSystemSuperAdminPermissionCount}, LifetimeSub=${h.hasActiveLifetimeInternalSubscription ? "Active" : "Missing"}`
+    `${theme.colors.muted("SCRIPE Internal :")} Role=${h.internalRolePermissionCount}/${h.expectedEligiblePermissionCount}, TenantPool=${h.internalTenantPermissionCount}/${h.expectedEligiblePermissionCount}, SU=${h.systemSuperUserPermissionCount}/${h.expectedSystemSuperUserPermissionCount}, LifetimeSub=${h.hasActiveLifetimeInternalSubscription ? "Active" : "Missing"}`
   );
   if (h.issues.length > 0) {
     lines.push(`${chalk.red("Issues:")} ${h.issues.join("; ")}`);

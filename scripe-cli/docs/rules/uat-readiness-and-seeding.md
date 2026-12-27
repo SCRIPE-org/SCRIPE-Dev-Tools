@@ -19,7 +19,7 @@ For every new or modified module, agents MUST verify and implement all applicabl
 
 ### 1.1 Permissions
 - Permission definitions must be registered through the module's `IModulePermissionProvider` (e.g. `CRMPermissionProvider`).
-- Permissions must be persisted through the existing platform seeding mechanism (`PermissionSeeder`, `RoleAndAdminSeeder`).
+- Permissions must be persisted through the existing platform seeding mechanism (`PermissionSeeder`, `RoleAndUserSeeder`).
 - Appropriate development roles must receive the required permissions via `DefaultRoles` or explicit role-permission seeding.
 - Permission checks must be enforced on actual backend controllers/handlers (`[PermissionRequired(...)]` or `RequirePermission(...)`).
 - Frontend actions, buttons, and navigation must respect permissions via `@core/hooks/use-permission` and `PAGE_PERMISSIONS`.

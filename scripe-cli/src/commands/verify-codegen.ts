@@ -226,7 +226,7 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
             },
             security: {
               rowFilter: "TenantOnly",
-              adminOnly: true,
+              operationalUserOnly: true,
               distributedLock: true,
               rateLimitPolicy: "mutation-api",
               defaultRoleGrants: {
@@ -355,7 +355,7 @@ export async function verifyCodegenCommand(opts: VerifyCodegenOptions = {}): Pro
     { id: "repository", args: { module: "Orders", entity: "Order", cached: true } },
     { id: "service", args: { module: "Orders", name: "OrderPricing", methods: "CalculateDiscountAsync:Task<decimal>" } },
     { id: "seeder", args: { module: "Orders", entity: "Order", count: "5" } },
-    { id: "controller", args: { module: "Orders", entity: "Order", rateLimitPolicy: "per-user", adminOnly: true } },
+    { id: "controller", args: { module: "Orders", entity: "Order", rateLimitPolicy: "per-user", operationalUserOnly: true } },
     { id: "job", args: { module: "Orders", name: "OrderCleanup", cron: "0 3 * * *" } },
     { id: "contract", args: { module: "Orders", entity: "Order", properties: "OrderNumber:string:required" } },
     { id: "state-machine", args: { module: "Orders", entity: "Order", spec: "Status:Submit=Draft~Submitted" } },

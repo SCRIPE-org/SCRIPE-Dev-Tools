@@ -631,7 +631,7 @@ namespace API.Controllers;
 [Route("api/[controller]")]
 [Authorize]
 [EnableRateLimiting("per-user")]
-[AdminOnly]
+[OperationalUserOnly]
 [BelongsToModule("${module}")]
 [ApiVersion("1.0")]
 public class ${entityPlural}Controller : ControllerBase

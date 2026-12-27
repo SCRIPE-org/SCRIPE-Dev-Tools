@@ -3,6 +3,7 @@
 //            add-bg-service, remove-bg-service, sync-api, rebrand, scaffold full
 
 import type { Command } from "commander";
+import { UnsupportedCapabilitySelectionError } from "../utils/shared-foundations-capabilities.js";
 import { mergeCommandOptions } from "../utils/command-options.js";
 import { newModuleCommand } from "../commands/new-module.js";
 import { newFeatureCommand } from "../commands/new-feature.js";
@@ -30,14 +31,14 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--idempotent", "Require durable idempotency; currently fails closed until module receipt/fingerprint and transaction policies are defined")
     .option("--lookup-provider", "Generate a tenant-scoped Name picker for a small reference catalog (substring search can scan authorized rows)")
     .option("--import-export", "Generate tenant-scoped Data Exchange provider (Excel/CSV Import, Export, Smart Template) and wire GenericCrudView toolbar actions")
-    .option("--workspace-type <type>", "Workspace type: Admin | Module (default: Module)")
+    .option("--workspace-type <type>", "Workspace type: User | Module (default: Module)")
     .option("--context-scope <scope>", "Visibility context scope: Both | PlatformOnly | TenantOnly (default: TenantOnly)")
     .option("--feature-flag <flag>", "License gating feature flag (default: auto-generated {ModuleName}.Access)")
     .option("--home-route <route>", "Landing route under tenant context (default: /{entityPluralKebab})")
     .option("--platform-home-route <route>", "Landing route under platform context (default: null)")
     .option("--required-permission <permission>", "Explicit permission required to access the workspace (default: null)")
     .option("--color-hue <hue>", "OKLCH color hue angle (0-360, default: random)")
-    .option("--workspace <workspace>", "Frontend workspace directory (e.g. admin, billing, hrms, shared)")
+    .option("--workspace <workspace>", "Frontend workspace directory (e.g. user, billing, hrms, shared)")
     .option("--dry-run", "Preview files without creating them")
     .action(async (name: string, opts: Record<string, unknown>) => {
       await newModuleCommand(name, {
@@ -89,7 +90,12 @@ export function registerScaffoldingCommands(program: Command): void {
     .option("--paradigm <paradigm>", "Entity paradigm: ddd | standard (default: ddd)")
     .option("--state-machine <spec>", "Domain actions on an enum field: Field:Action=From1|From2~To/Action2=From~To")
     .option("--with-mobile", "Also scaffold Flutter Coach App feature skeleton")
-    .option("--permission-preset <preset>", "PBAC permission preset: admin | tenant | coach | public (default: tenant)")
+    .option("--permission-preset <preset>", "PBAC preset: tenant (default) or user (adds OperationalUserOnly). Requires a backend controller.", (value, previous) => {
+      if (previous !== undefined && previous !== value) {
+        throw new UnsupportedCapabilitySelectionError("Conflicting --permission-preset values. Select one backend controller guard.");
+      }
+      return value;
+    })
     .option("--no-tests", "Skip unit test generation (default: generated)")
     .option("--dry-run", "Preview files without creating them")
     .action(async (module?: string, entity?: string, opts: Record<string, unknown> = {}) => {
@@ -109,7 +115,7 @@ export function registerScaffoldingCommands(program: Command): void {
         requiresPlatformContext: opts.requiresPlatformContext as boolean | undefined,
         featureFlag: opts.featureFlag as string | undefined,
         withMobile: opts.withMobile as boolean | undefined,
-        permissionPreset: opts.permissionPreset as any,
+        noController: opts.controller === false,
         noTests: opts.tests === false,
       });
     });

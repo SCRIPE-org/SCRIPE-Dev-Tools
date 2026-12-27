@@ -37,7 +37,7 @@ public sealed class Create{{entity.name}}CommandHandler : IRequestHandler<Create
 
     public async Task<Result<string>> Handle(Create{{entity.name}}Command request, CancellationToken ct)
     {
-        // Trusted tenant context only — EffectiveTenantId honours a system admin's
+        // Trusted tenant context only — EffectiveTenantId honours a platform user's
         // X-Tenant-Context override; the raw TenantId claim does not. Fail closed
         // when no tenant context is present rather than defaulting or accepting one
         // from the request.

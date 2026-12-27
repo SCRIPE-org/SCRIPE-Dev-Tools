@@ -111,7 +111,7 @@ Controllers live in `Host/API/Controllers/{Module}/`:
 [Route("api/[controller]")]
 [Authorize]
 [EnableRateLimiting("per-user")]
-[AdminOnly]  // For module controllers
+[OperationalUserOnly]  // For module controllers
 public class {Entities}Controller : ControllerBase
 {
     private readonly ISender _mediator;

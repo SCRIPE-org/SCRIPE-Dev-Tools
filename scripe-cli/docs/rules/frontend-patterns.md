@@ -141,7 +141,7 @@ The app wraps in these providers (order matters):
 ```typescript
 const { t, language, direction, setLanguage } = Language();
 t("common.loading");                    // Core shared key
-t("admin.columns.email");              // Module-scoped key
+t("user.columns.email");              // Module-scoped key
 t("errors.minLength", { min: 5 });     // Interpolation
 ```
 

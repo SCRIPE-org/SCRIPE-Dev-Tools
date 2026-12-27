@@ -6,7 +6,7 @@
  * Solves 3 fundamental problems the old validator couldn't handle:
  *
  * 1. STRUCTURAL KEY EXTRACTION -- Parses TS object literals recursively to
- *    build full dot-paths (e.g., "admin.role.assigned"), not just leaf names.
+ *    build full dot-paths (e.g., "user.role.assigned"), not just leaf names.
  *
  * 2. USAGE-VS-DEFINITION AUDIT -- Scans all source .ts/.tsx files for t("key")
  *    calls and cross-references them against every locale definition.
@@ -24,7 +24,7 @@ void relative; // used in locale-validator-helpers
 // ── Public Types ──
 
 export interface LocaleModuleRecord {
-  /** Display name, e.g. "identity/admin" */
+  /** Display name, e.g. "identity/user" */
   name: string;
   enPath: string | null;
   arPath: string | null;
@@ -71,7 +71,7 @@ export interface GlobalAuditResult {
  * depth and accumulating the current key path prefix.
  *
  * Handles:
- * - Nested objects: `{ admin: { role: { assigned: "..." } } }` -> "admin.role.assigned"
+ * - Nested objects: `{ user: { role: { assigned: "..." } } }` -> "user.role.assigned"
  * - Quoted keys: `{ "message-templates": "..." }` -> "message-templates"
  * - Unquoted keys: `{ username: "..." }` -> "username"
  * - Mixed nesting depth
@@ -102,7 +102,7 @@ export function extractDeepKeys(filePath: string): Set<string> {
  * Recursively traverse an object literal string, building dot-path keys.
  *
  * @param text -- remaining string starting at `{`
- * @param prefix -- accumulated dot-path prefix (e.g., "admin.role")
+ * @param prefix -- accumulated dot-path prefix (e.g., "user.role")
  * @param out -- output set for collecting leaf keys
  * @returns -- number of characters consumed
  */

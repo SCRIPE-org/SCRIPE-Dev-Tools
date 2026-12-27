@@ -188,7 +188,7 @@ export interface SecuritySpec {
   rateLimitPolicy?: RateLimitPolicy;
   distributedLock?: boolean;
   idempotent?: boolean;
-  adminOnly?: boolean;
+  operationalUserOnly?: boolean;
   rowFilter?: RowFilterScope;
 }
 

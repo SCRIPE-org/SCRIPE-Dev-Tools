@@ -126,7 +126,9 @@ export function renderModule(
     dataExchangeEntities: dataExchangeEntities.length > 0 ? dataExchangeEntities : undefined,
     hasDataExchangeEntities: dataExchangeEntities.length > 0,
     targetFramework: "net10.0",
-    workspaceType: bp.module.workspaceType || "Module",
+    // Blueprint entities are rendered by renderFeature under the module path.
+    menuRoute: firstEntityNaming ? "/" + moduleNaming.kebabName + "/" + firstEntityNaming.kebabNamePlural : undefined,
+    workspaceType: bp.module.workspaceType === "Host" ? "User" : "Module",
     contextScope: bp.module.contextScope || "TenantOnly",
     featureFlag: bp.module.featureFlag,
     colorHue: bp.module.colorHue ?? 220,

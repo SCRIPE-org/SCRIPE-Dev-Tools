@@ -1293,7 +1293,7 @@ export function scanBackendModularMonolithBoundaries(
     const unauthPatterns = [
       { re: /\breadonly\s+\w*DbContext\b/, ctor: /(?:^|[,\s])(?:\w+\.)*\w*DbContext\s+\w+/, name: "DbContext" },
       { re: /\breadonly\s+I\w*Repository\b/, ctor: /(?:^|[,\s])(?:\w+\.)*I\w*Repository\s+\w+/, name: "Repository" },
-      { re: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, ctor: /(?:^|[,\s])(?:\w+\.)*I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\s+\w+/, name: "Service" },
+      { re: /\breadonly\s+I(?!IdEncryptionService\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, ctor: /(?:^|[,\s])(?:\w+\.)*I(?!IdEncryptionService\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\s+\w+/, name: "Service" },
     ];
     for (const file of walkFiles(hostControllersDir, [".cs"], skip)) {
       const rel = relative(hostControllersDir, file).replace(/\\/g, "/");
@@ -3404,7 +3404,7 @@ function scanUseEffectMountWrites(
       deferredSpans.some(([s, e]) => offset >= s && offset <= e);
 
     const namedPatterns: Array<{ re: RegExp; desc: string }> = [
-      { re: /\bupdateCurrentAdminSettings\s*\(/g, desc: "updateCurrentAdminSettings(...)" },
+      { re: /\bupdateCurrentUserSettings\s*\(/g, desc: "updateCurrentUserSettings(...)" },
       { re: /\bsetActiveWorkflow\s*\(/g, desc: "setActiveWorkflow(...)" },
       {
         re: /\bdispatchEvent\s*\(\s*new\s+CustomEvent\s*\(\s*["']settings-changed["']/g,

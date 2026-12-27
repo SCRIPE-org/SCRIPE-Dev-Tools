@@ -715,6 +715,7 @@ export function wireEntityTypeRegistryDI(appDiPath: string, module: NamingContex
  */
 export function wireMenuProviderItem(
   menuProviderPath: string,
+  moduleNaming: NamingContext,
   entity: NamingContext,
   requiresTenantContext: boolean,
   requiresPlatformContext: boolean,
@@ -730,7 +731,7 @@ export function wireMenuProviderItem(
 
   const newMenuItem = `                    new(Slug: "${entity.kebabNamePlural}", NameEn: "${entity.namePlural}",\r\n` +
     `                        NameAr: "${entity.namePlural}",\r\n` +
-    `                        Route: "/${entity.kebabNamePlural}", Icon: "List", SortOrder: 5,\r\n` +
+    `                        Route: "/${moduleNaming.kebabName}/${entity.kebabNamePlural}", Icon: "List", SortOrder: 5,\r\n` +
     `                        Resource: "${entity.kebabNamePlural}"${flagParam}${tenantParam}${platformParam}),`;
 
   const marker = /Children:\s*new\s*List<MenuItemDefinition>\s*\r?\n\s*\{/;

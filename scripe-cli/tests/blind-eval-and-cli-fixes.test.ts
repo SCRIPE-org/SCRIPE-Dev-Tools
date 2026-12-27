@@ -100,7 +100,7 @@ describe("Blind Evaluation CLI Fixes & 11-Dimension Scoring", () => {
          export const P = ["customer-accounts.view", "customer-accounts.view", "roles.manage"];`,
         "utf-8"
       );
-      const identity = join(coreDir, "..", "modules", "admin", "identity");
+      const identity = join(coreDir, "..", "modules", "user", "identity");
       mkdirSync(identity, { recursive: true });
       writeFileSync(
         join(identity, "permission-constants.ts"),

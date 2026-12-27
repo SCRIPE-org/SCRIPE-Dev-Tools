@@ -58,7 +58,7 @@ export default function ModulesPage() {
   const [creating, setCreating] = useState(false);
   const [showWorkspaceSettings, setShowWorkspaceSettings] = useState(false);
 
-  const [workspaceType, setWorkspaceType] = useState<"Module" | "Admin">("Module");
+  const [workspaceType, setWorkspaceType] = useState<"Module" | "User">("Module");
   const [contextScope, setContextScope] = useState<"TenantOnly" | "PlatformOnly" | "Both">("TenantOnly");
   const [workspaceIcon, setWorkspaceIcon] = useState("Layers");
   const [featureFlag, setFeatureFlag] = useState("");
@@ -341,7 +341,7 @@ export default function ModulesPage() {
                       <div>
                         <label className="text-[10px] text-[rgb(var(--text-muted))] mb-1 block">Workspace Type</label>
                         <div className="flex gap-2">
-                          {(["Module", "Admin"] as const).map((t) => (
+                          {(["Module", "User"] as const).map((t) => (
                             <button key={t} type="button" onClick={() => setWorkspaceType(t)}
                               className={cn("flex-1 py-1.5 rounded-lg text-xs font-medium border cursor-pointer",
                                 workspaceType === t ? "bg-violet-500/20 text-violet-400 border-violet-500/30" : CHIP_OFF)}>{t}</button>
