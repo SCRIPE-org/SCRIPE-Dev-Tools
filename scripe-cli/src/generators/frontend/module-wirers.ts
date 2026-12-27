@@ -184,7 +184,7 @@ function appendEntityToModulePermissions(modulePermissionsPath: string, entity: 
  * @param moduleDir The module's real directory (as resolved by the caller via
  *   `resolveFrontendModulePath` / the module generator's own workspace choice) —
  *   NOT derived by walking up from permissionsPath, since the module's workspace
- *   segment (`shared`, `admin`, `billing`, ...) isn't inferable from that path.
+ *   segment (`shared`, `user`, `billing`, ...) isn't inferable from that path.
  * @returns whether the module-level permission-constants.ts was actually updated.
  *   The central permissions.ts route mapping is only added when it was, so a
  *   missing/unresolvable permission-constants.ts never leaves a route mapping

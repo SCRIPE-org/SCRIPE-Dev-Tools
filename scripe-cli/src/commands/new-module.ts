@@ -130,7 +130,7 @@ export async function newModuleCommand(
                   await newModuleCommand(bpModule, {
                         ...rest,
                         blueprint: bp,
-                        workspaceType: options.workspaceType ?? (bp.module as any).workspaceType ?? "Module",
+                        workspaceType: options.workspaceType ?? (bp.module.workspaceType === "Host" ? "User" : "Module"),
                         contextScope: options.contextScope ?? (bp.module as any).contextScope ?? "TenantOnly",
                         featureFlag: (options.featureFlag ?? bp.module.featureFlag) ?? undefined,
                         colorHue: (options.colorHue ?? bp.module.colorHue) ?? undefined,
@@ -175,7 +175,10 @@ export async function newModuleCommand(
       const moduleName = toPascalCase(name);
       const config = loadConfig();
 
-      let workspaceType = options.workspaceType || "Module";
+      let workspaceType = options.workspaceType ?? "Module";
+      if (workspaceType !== "Module" && workspaceType !== "User") {
+            throw new Error("Workspace type must be Module or User");
+      }
       let contextScope = options.contextScope || "TenantOnly";
       let featureFlag = options.featureFlag || `${moduleName}.Access`;
       let colorHue = options.colorHue !== undefined ? options.colorHue : Math.floor(Math.random() * 360);
@@ -196,7 +199,7 @@ export async function newModuleCommand(
             );
             const wt = await selectPrompt("Select Workspace Type:", [
                   { value: "Module", label: "Module" },
-                  { value: "Admin", label: "Admin" },
+                  { value: "User", label: "User" },
             ], "Module");
             const cs = wt && await selectPrompt("Select Context Scope:", [
                   { value: "TenantOnly", label: "TenantOnly" },
@@ -352,7 +355,7 @@ export async function newModuleCommand(
                               module: {
                                     name: moduleName,
                                     stack: options.backendOnly ? ("backend" as const) : options.frontendOnly ? ("frontend" as const) : ("full" as const),
-                                    workspaceType: workspaceType === "Admin" ? ("Host" as const) : ("Module" as const),
+                                    workspaceType: workspaceType === "User" ? ("Host" as const) : ("Module" as const),
                                     contextScope: contextScope === "PlatformOnly" ? ("Global" as const) : contextScope === "Both" ? ("CrossTenant" as const) : ("TenantOnly" as const),
                                     featureFlag: featureFlag || null,
                                     colorHue,

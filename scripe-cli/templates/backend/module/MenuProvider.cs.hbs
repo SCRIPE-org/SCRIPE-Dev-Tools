@@ -7,15 +7,15 @@ namespace {{module.name}}.Infrastructure.Providers;
 ///
 /// Declares an isolated workspace for {{module.name}} in the Nexus primary rail.
 /// Each workspace gets its own secondary-rail navigation, fully isolated from
-/// the admin workspace unless you set Workspace.Key = "admin".
+/// the user workspace unless you set Workspace.Key = "user".
 ///
 /// WORKSPACE KEY: "{{module.kebabName}}"  |  SORT ORDER: 10 (adjust as needed)
 ///
 /// MENU SMART-SYNC: The MenuItemSeeder uses Slug as the natural sync key.
 /// New items are inserted; existing items update metadata but preserve
-/// admin-set overrides (IsSystem = false on the MenuItem entity).
+/// operator overrides (IsSystem = false on the MenuItem entity).
 ///
-/// TO MERGE INTO ADMIN WORKSPACE: Change Key to "admin", NameEn to "Administration",
+/// TO MERGE INTO USER WORKSPACE: Change Key to "user", NameEn to "Management",
 /// NameAr to "الإدارة", Icon to "ShieldCheck", SortOrder to 1, ColorHue to 270.
 /// </summary>
 public sealed class {{module.name}}MenuProvider : IModuleMenuProvider

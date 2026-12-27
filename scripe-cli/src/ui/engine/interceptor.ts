@@ -245,7 +245,7 @@ export function parseNextBuildLine(rawLine: string): TelemetryEvent | null {
     return { type: "phase", label: "Compilation succeeded (Turbopack)" };
   }
 
-  // Route compilation: `✓ Compiled /admin/venues in 420ms (1240 modules)` or `Compiled /admin/venues in 420ms`
+  // Route compilation: `✓ Compiled /user/venues in 420ms (1240 modules)` or `Compiled /user/venues in 420ms`
   const routeMatch = line.match(/^(?:[✓✔]\s*)?Compiled\s+([^\s]+)\s+in\s+([^\s]+)(?:\s+\((\d+)\s+modules\))?/i);
   if (routeMatch) {
     return {
@@ -256,7 +256,7 @@ export function parseNextBuildLine(rawLine: string): TelemetryEvent | null {
     };
   }
 
-  // Route rows from Next.js summary: `├ ○ /admin/venues`, `│ ƒ /api/users`, `┌ ● /`
+  // Route rows from Next.js summary: `├ ○ /user/venues`, `│ ƒ /api/users`, `┌ ● /`
   const routeRowMatch = line.match(/^[┌├└│]\s*[○●λƒ]\s*([^\s]+)/);
   if (routeRowMatch) {
     return {

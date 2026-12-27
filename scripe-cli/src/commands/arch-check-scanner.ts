@@ -3896,7 +3896,7 @@ export function scanBackendModule(modulesDir: string, moduleName: string, depth:
       const unauthorizedInjections = [
         { pattern: /\breadonly\s+\w*DbContext\b/, ctorPattern: /(?:^|[,\s])(?:\w+\.)*\w*DbContext\s+\w+/, name: "DbContext" },
         { pattern: /\breadonly\s+I\w*Repository\b/, ctorPattern: /(?:^|[,\s])(?:\w+\.)*I\w*Repository\s+\w+/, name: "Repository" },
-        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, ctorPattern: /(?:^|[,\s])(?:\w+\.)*I(?!IdEncryptionService\b|CurrentAdmin\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\s+\w+/, name: "Service" }
+        { pattern: /\breadonly\s+I(?!IdEncryptionService\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\b/, ctorPattern: /(?:^|[,\s])(?:\w+\.)*I(?!IdEncryptionService\b|CurrentUser\b|Logger\b|Configuration\b|UploadService\b|DownloadService\b|FileService\b|SamlClientService\b|SamlServerService\b|CacheService\b|JwtService\b)\w*Service\s+\w+/, name: "Service" }
       ];
       for (const injection of unauthorizedInjections) {
         if (injection.pattern.test(content) || (primaryCtorParams && injection.ctorPattern.test(primaryCtorParams))) {
@@ -4026,7 +4026,7 @@ const TRUSTED_CLAIM_OR_INTERNAL_SOURCE_RE =
   /\b(?:FindFirst|GetClaim|ClaimTypes|GetUserId|AuthenticateAsync|HttpContext\.User|OpenIddictConstants|sourcePrincipal|sessionPrincipal|principal\.|_currentUser|HierarchyPath|aaguid|GetValue)\b|\.Split\s*\(/;
 
 const EXTERNAL_ENCRYPTED_ID_VAR_RE =
-  /^(?:id|(?:raw|encrypted)?(?:tenant|provider|admin|user|role|permission|session|externalLogin|passkey|delegation|group|workspace|account|target|item)Id|encryptedId|rawId)$/i;
+  /^(?:id|(?:raw|encrypted)?(?:tenant|provider|customerAccount|user|role|permission|session|externalLogin|passkey|delegation|group|workspace|account|target|item)Id|encryptedId|rawId)$/i;
 
 const IGNORED_GUID_PROPERTY_NAMES = new Set([
   "CorrelationId",
@@ -4312,7 +4312,7 @@ function scanIdentityAuthSecurityInvariants(params: {
       }
       const contextSlice = strippedLines.slice(stmtStart, stmtEnd).join("\n");
       const isSessionLifetimeContext =
-        /\b(?:ExpiresAt|ExpiresAtUtc|TokenResponse|AdminTokenData|RefreshToken|JwtSecurityToken|SecurityTokenDescriptor)\b/.test(
+        /\b(?:ExpiresAt|ExpiresAtUtc|TokenResponse|UserTokenData|RefreshToken|JwtSecurityToken|SecurityTokenDescriptor)\b/.test(
           contextSlice
         ) || /\bexpires\s*:/.test(contextSlice);
 
@@ -5286,7 +5286,7 @@ export interface Be043LineageBaseline {
  * Preserves strict 1:1:1 3-DB parity for every subsequent migration (never blanket-exempts a module).
  *
  * - `Contacts` (`ADR-P03-02` / `D-ORA-COUNT` / `OR-A2`, `SCRIPE-848`):
- *   SqlServer & PostgreSql retain 5 pre-cutover `PartyKernel` lineage migrations (+ `RenamePartyKernelToContacts` = 6),
+ *   SqlServer & PostgreSql retain 5 pre-cutover migrations plus the Contacts cutover (= 6),
  *   while Oracle uses clean-install `InitialContacts` (= 1) plus the DBA `expdp/impdp REMAP_SCHEMA` upgrade runbook.
  */
 export const BE043_LINEAGE_BASELINES: Readonly<Record<string, Be043LineageBaseline>> = {

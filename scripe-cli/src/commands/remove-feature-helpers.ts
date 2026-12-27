@@ -108,7 +108,7 @@ export function unwireApplicationMappingRule(appDiPath: string, entity: NamingCo
 // The exact inverse of feature-wirers.ts's wireEntityTypeCatalogEntry /
 // wireEntityExistenceCheckerEntry / wireEntityTypeRegistryDI. Without these,
 // `remove-feature` leaves behind:
-//   - a phantom entity type still offered in the Custom Fields admin UI, whose
+//   - a phantom entity type still offered in the Custom Fields workspace, whose
 //     existence checks silently return false, and
 //   - a checker still declaring `I{Entity}Repository` as a primary-constructor
 //     parameter after remove-feature deleted that interface — CS0246, which

@@ -57,7 +57,7 @@ interface NewFeatureOptions {
       stateMachine?: string;
       dryRun?: boolean;
       withMobile?: boolean;
-      permissionPreset?: "admin" | "tenant" | "coach" | "public";
+      permissionPreset?: "user" | "tenant" | "coach" | "public";
       noTests?: boolean;
 }
 

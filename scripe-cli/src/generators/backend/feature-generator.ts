@@ -509,7 +509,7 @@ export async function generateBackendFeature(
             hasAutoSequence,
             hasSequenceGenerator,
             rateLimitPolicy: bpEntity?.security?.rateLimitPolicy || "per-user",
-            adminOnly: bpEntity?.security?.adminOnly === true,
+            operationalUserOnly: bpEntity?.security?.operationalUserOnly === true,
             endpoints: (bpEntity?.endpoints || []).map((ep) => ({
                   ...ep,
                   httpAttr: ep.method === "GET" ? "HttpGet" : ep.method === "POST" ? "HttpPost" : ep.method === "PUT" ? "HttpPut" : ep.method === "PATCH" ? "HttpPatch" : "HttpDelete",

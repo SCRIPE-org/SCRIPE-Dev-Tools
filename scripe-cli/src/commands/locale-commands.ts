@@ -243,7 +243,7 @@ export async function localeFixUndefinedCommand(opts?: {
     }
 
     // Group undefined keys by their top-level namespace
-    // ── Keys like "admin.syncSuccess"  namespace "admin" ──
+    // ── Keys like "user.syncSuccess"  namespace "user" ──
     // ── Keys like "tenant.days"  namespace "tenant" ──
     const byNamespace = new Map<string, string[]>();
     for (const [key] of uniqueUndefined) {

@@ -28,8 +28,8 @@ namespace API.Controllers;
 [Resource("{{entity.kebabNamePlural}}")]
 [Authorize]
 [EnableRateLimiting("{{#if rateLimitPolicy}}{{rateLimitPolicy}}{{else}}per-user{{/if}}")]
-{{#if adminOnly}}
-[AdminOnly]
+{{#if operationalUserOnly}}
+[OperationalUserOnly]
 {{/if}}
 public class {{entity.namePlural}}Controller : ControllerBase
 {
