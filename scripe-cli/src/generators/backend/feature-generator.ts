@@ -39,6 +39,7 @@ export interface BackendFeatureOptions {
       blueprintEntity?: EntitySpec;
       workspaceType?: ModuleSpec["workspaceType"];
       operationalUserOnly?: boolean;
+      savedSecurity?: EntitySpec["security"];
       /** Generate IEntityDataExchangeProvider (Excel/CSV Import, Export, Smart Template) */
       dataExchange?: boolean;
 }
@@ -151,8 +152,9 @@ export async function generateBackendFeature(
       const moduleDir = join(config.paths.backend.modulesDir, moduleNaming.name);
       const templatesDir = config.paths.cli.templatesDir;
       const bpEntity = featureOptions.blueprintEntity;
-      const blueprintGuard = resolveOperationalUserGuard(featureOptions.workspaceType, bpEntity?.security?.operationalUserOnly);
-      if (bpEntity?.security?.idempotent === true) {
+      const security = { ...featureOptions.savedSecurity, ...bpEntity?.security };
+      const blueprintGuard = resolveOperationalUserGuard(featureOptions.workspaceType, security.operationalUserOnly);
+      if (security.idempotent === true) {
             throw new Error(
                   `Blueprint entity '${entityName}' requests durable idempotency, but the CLI has no module-owned receipt/fingerprint contract. ` +
                   "Define operation identity, fingerprint/version, receipt transaction/retention, replay authorization and side-effect policy before generation."
@@ -176,7 +178,7 @@ export async function generateBackendFeature(
       if (lookupProvider && !withCustomFields) {
             throw new Error("--lookup-provider requires an entity-type catalog. Enable custom fields or add an explicit catalog registration first.");
       }
-      const lookupRowFilter = bpEntity?.security?.rowFilter ?? "None";
+      const lookupRowFilter = security.rowFilter ?? "None";
       let lookupDisplayField: string | undefined;
       let lookupHasIsActive = false;
       let lookupIsActiveNullable = false;
@@ -450,7 +452,7 @@ export async function generateBackendFeature(
                   ? { days: rawGdpr.days || 90, anonymizePii: Boolean(rawGdpr.anonymizePii) }
                   : { days: 90, anonymizePii: true }
             : undefined;
-      const rowFilter = bpEntity?.security?.rowFilter || (multiTenant ? "TenantOnly" : "None");
+      const rowFilter = security.rowFilter || (multiTenant ? "TenantOnly" : "None");
       const hasTenantIdProperty = enrichedProperties.some((p) => p.name.toLowerCase() === "tenantid");
       const hasTenantId = multiTenant && !hasTenantIdProperty;
       const hasTenantScope = multiTenant || hasTenantIdProperty || ["TenantOnly", "TenantAndOwner"].includes(rowFilter);
@@ -458,7 +460,7 @@ export async function generateBackendFeature(
             throw new Error(`Data Exchange scaffolding on entity '${entityNaming.name}' requires tenant-scoped multi-tenancy.`);
       }
       const generateTenantIdProperty = (multiTenant || ["TenantOnly", "TenantAndOwner"].includes(rowFilter)) && !hasTenantIdProperty;
-      const distributedLock = bpEntity?.security?.distributedLock === true;
+      const distributedLock = security.distributedLock === true;
       const dxConfig = typeof bpEntity?.enterprise?.dataExchange === "object" && bpEntity.enterprise.dataExchange !== null
             ? bpEntity.enterprise.dataExchange
             : undefined;
@@ -511,7 +513,7 @@ export async function generateBackendFeature(
             autoSequenceProperties,
             hasAutoSequence,
             hasSequenceGenerator,
-            rateLimitPolicy: bpEntity?.security?.rateLimitPolicy || "per-user",
+            rateLimitPolicy: security.rateLimitPolicy || "per-user",
             operationalUserOnly: blueprintGuard || featureOptions.operationalUserOnly === true,
             endpoints: (bpEntity?.endpoints || []).map((ep) => ({
                   ...ep,

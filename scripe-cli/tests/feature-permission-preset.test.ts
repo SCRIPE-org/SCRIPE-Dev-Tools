@@ -41,9 +41,53 @@ describe("new-feature controller permission presets", () => {
     return file;
   }
 
+  function saveBlueprint(workspaceType: "Host" | "Module", operationalUserOnly?: boolean) {
+    const dir = join(root, ".scripe", "blueprints");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "Billing.blueprint.json");
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      source: "cli",
+      module: { name: "Billing", workspaceType },
+      entities: operationalUserOnly === undefined ? [] : [{
+        name: "Invoice", properties: [{ name: "Name", type: "string" }],
+        security: { operationalUserOnly, rateLimitPolicy: "read-api" },
+      }],
+    }));
+    return file;
+  }
+
   function savedSecurity() {
     return JSON.parse(readFileSync(join(root, ".scripe", "blueprints", "Billing.blueprint.json"), "utf-8")).entities[0].security;
   }
+
+  it("enforces a saved Host workspace even without --from-blueprint", async () => {
+    saveBlueprint("Host");
+    await generate("--backend-only");
+    expect(readFileSync(controller, "utf-8")).toContain("[OperationalUserOnly]");
+    expect(savedSecurity()?.operationalUserOnly).toBe(true);
+  });
+
+  it("keeps an existing entity's guard and security settings on regeneration", async () => {
+    saveBlueprint("Module", true);
+    await generate("--backend-only");
+    const source = readFileSync(controller, "utf-8");
+    expect(source).toContain("[OperationalUserOnly]");
+    expect(source).toContain('[EnableRateLimiting("read-api")]');
+    expect(savedSecurity()).toEqual({ operationalUserOnly: true, rateLimitPolicy: "read-api" });
+  });
+
+  it.each(["tenant", "conflicting import", "malformed"])("refuses %s against a saved Host before writes", async (mode) => {
+    const saved = saveBlueprint("Host");
+    if (mode === "malformed") writeFileSync(saved, "{bad json");
+    const args = mode === "tenant" ? ["--permission-preset", "tenant"]
+      : mode === "conflicting import" ? ["--from-blueprint", input("Module", false)] : [];
+    const before = readdirSync(root, { recursive: true });
+    const content = readFileSync(saved, "utf-8");
+    await expect(generate("--backend-only", ...args)).rejects.toThrow(/permission-preset|saved blueprint/i);
+    expect(readdirSync(root, { recursive: true })).toEqual(before);
+    expect(readFileSync(saved, "utf-8")).toBe(content);
+  });
 
   it("emits and saves the operational guard for the user preset", async () => {
     await generate("--backend-only", "--permission-preset", "user");

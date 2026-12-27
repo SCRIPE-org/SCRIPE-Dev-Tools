@@ -9,6 +9,8 @@
  *   scripe new-feature Products Invoice --properties "Title:string:required" --dry-run
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { loadConfig } from "../config/scripe-config.js";
 import { generateBackendFeature } from "../generators/backend/feature-generator.js";
 import { generateFrontendFeature } from "../generators/frontend/feature-generator.js";
@@ -30,7 +32,7 @@ import {
       rejectUnsupportedDurableIdempotency,
       UnsupportedCapabilitySelectionError,
 } from "../utils/shared-foundations-capabilities.js";
-import type { PropertySpec, EntitySpec, BlueprintV1 } from "@scripe/codegen";
+import { BlueprintV1Schema, type PropertySpec, type EntitySpec, type BlueprintV1 } from "@scripe/codegen";
 
 interface NewFeatureOptions {
       fromBlueprint?: string;
@@ -59,6 +61,22 @@ interface NewFeatureOptions {
       withMobile?: boolean;
       permissionPreset?: unknown;
       noTests?: boolean;
+}
+
+function readSavedBlueprint(path: string, moduleName: string): BlueprintV1 | undefined {
+      try {
+            const raw = JSON.parse(readFileSync(path, "utf-8").replace(/^\uFEFF/, ""));
+            // A bare Host can legitimately have no entities. Validate the structure without
+            // stripping extra metadata that must survive the next blueprint update.
+            BlueprintV1Schema.parse(raw);
+            if (raw.module.name !== moduleName || raw.entities.some((e: EntitySpec) => "securityPolicy" in e)) {
+                  throw new Error("Expected the target module and canonical entity security fields.");
+            }
+            return raw;
+      } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+            throw new UnsupportedCapabilitySelectionError("Invalid saved blueprint for " + moduleName + ": " + (error as Error).message);
+      }
 }
 
 function propertySpecsToDsl(properties: PropertySpec[]): string {
@@ -112,7 +130,6 @@ export async function newFeatureCommand(
       let loadedBlueprint: BlueprintV1 | undefined;
       if (opts?.fromBlueprint) {
             try {
-                  const { readFileSync } = await import("node:fs");
                   const { upgradeBlueprint } = await import("@scripe/codegen");
                   const cleanBlueprintPath = opts.fromBlueprint.replace(/^["']|["']$/g, "");
                   const content = readFileSync(cleanBlueprintPath, "utf-8").replace(/^\uFEFF/, "");
@@ -147,17 +164,6 @@ export async function newFeatureCommand(
             }
       }
 
-      const workspaceType = loadedBlueprint?.module.workspaceType;
-      const declaredGuard = loadedBlueprintEntity?.security?.operationalUserOnly;
-      if (preset === "tenant" && (opts.requiresPlatformContext || loadedBlueprint?.module.contextScope === "Global")) {
-            throw new UnsupportedCapabilitySelectionError("--permission-preset tenant conflicts with platform-only scope.");
-      }
-      if ((preset === "tenant" && (workspaceType === "Host" || declaredGuard === true)) ||
-            (preset === "user" && declaredGuard === false)) {
-            throw new UnsupportedCapabilitySelectionError("--permission-preset conflicts with the blueprint's operationalUserOnly guard.");
-      }
-      const requireOperationalUser = preset === "user" || workspaceType === "Host";
-
       if (!opts?.properties || !module || !entity) {
             if (process.stdout.isTTY && !process.env.CI) {
                   const wizardResult = await runFeatureWizard(module, entity);
@@ -177,6 +183,33 @@ export async function newFeatureCommand(
       const moduleName = toPascalCase(module);
       const entityName = toPascalCase(entity);
       const config = loadConfig();
+      const blueprintDir = join(config.rootDir, ".scripe", "blueprints");
+      const bpPath = join(blueprintDir, moduleName + ".blueprint.json");
+      const saved = readSavedBlueprint(bpPath, moduleName);
+      const matches = saved?.entities.filter(e => e.name.toLowerCase() === entityName.toLowerCase()) ?? [];
+      const savedSecurity = matches[0]?.security;
+      const savedWorkspace = saved?.module.workspaceType;
+      const importedWorkspace = loadedBlueprint?.module.workspaceType;
+      const importedGuard = loadedBlueprintEntity?.security?.operationalUserOnly;
+      const savedGuard = savedSecurity?.operationalUserOnly;
+      if (matches.length > 1 || (savedWorkspace && importedWorkspace && savedWorkspace !== importedWorkspace) ||
+            (savedGuard !== undefined && importedGuard !== undefined && savedGuard !== importedGuard)) {
+            throw new UnsupportedCapabilitySelectionError("The saved blueprint conflicts with the requested workspace or entity guard.");
+      }
+      const workspaceType = savedWorkspace ?? importedWorkspace;
+      const declaredGuard = savedGuard ?? importedGuard;
+      if (workspaceType === "Host" && declaredGuard === false) {
+            throw new UnsupportedCapabilitySelectionError("Host workspaces require operationalUserOnly. Check the saved blueprint and imported security policy.");
+      }
+      if (preset === "tenant" && (opts.requiresPlatformContext || loadedBlueprint?.module.contextScope === "Global" ||
+            saved?.module.contextScope === "Global")) {
+            throw new UnsupportedCapabilitySelectionError("--permission-preset tenant conflicts with platform-only scope.");
+      }
+      if ((preset === "tenant" && (workspaceType === "Host" || declaredGuard === true)) ||
+            (preset === "user" && declaredGuard === false)) {
+            throw new UnsupportedCapabilitySelectionError("--permission-preset conflicts with the blueprint's operationalUserOnly guard.");
+      }
+      const requireOperationalUser = preset === "user" || workspaceType === "Host" || declaredGuard === true;
 
  log.header(`SCRIPE CLI New Feature: ${entityName} in ${moduleName}`);
 
@@ -306,6 +339,7 @@ export async function newFeatureCommand(
                               isDdd,
                               stateMachine,
                               workspaceType,
+                              savedSecurity,
                               operationalUserOnly: requireOperationalUser,
                               blueprintEntity: loadedBlueprintEntity,
                               dataExchange,
@@ -375,22 +409,15 @@ export async function newFeatureCommand(
       if (!opts.dryRun) {
             // Persist or update .scripe/blueprints/{ModuleName}.blueprint.json
             try {
-                  const { readFileSync, writeFileSync, existsSync, mkdirSync } = await import("node:fs");
-                  const { join } = await import("node:path");
-                  const { upgradeBlueprint, addEntity, updateEntity } = await import("@scripe/codegen");
-                  const blueprintDir = join(config.rootDir, ".scripe", "blueprints");
+                  const { writeFileSync, mkdirSync } = await import("node:fs");
+                  const { addEntity, updateEntity } = await import("@scripe/codegen");
                   mkdirSync(blueprintDir, { recursive: true });
-                  const bpPath = join(blueprintDir, `${moduleName}.blueprint.json`);
-                  let bp: any;
-                  if (existsSync(bpPath)) {
-                        bp = upgradeBlueprint(JSON.parse(readFileSync(bpPath, "utf-8").replace(/^\uFEFF/, "")));
-                  } else {
-                        bp = {
-                              version: 1,
-                              module: { name: moduleName, stack: "full" },
-                              entities: [],
-                        };
-                  }
+                  let bp: BlueprintV1 = saved ?? {
+                        version: 1,
+                        module: { name: moduleName, stack: "full" },
+                        entities: [],
+                  };
+                  if (workspaceType) bp.module.workspaceType = workspaceType;
                   let newEntSpec: EntitySpec;
                   if (loadedBlueprintEntity) {
                         newEntSpec = {
@@ -496,12 +523,14 @@ export async function newFeatureCommand(
                               },
                         };
                   }
+                  if (savedSecurity) {
+                        newEntSpec.security = { ...savedSecurity, ...newEntSpec.security };
+                  }
                   if (requireOperationalUser) {
                         newEntSpec.security = { ...newEntSpec.security, operationalUserOnly: true };
                   }
-                  const existingIdx = bp.entities.findIndex((e: any) => e.name.toLowerCase() === entityName.toLowerCase());
-                  if (existingIdx >= 0) {
-                        bp = updateEntity(bp, entityName, newEntSpec);
+                  if (matches[0]) {
+                        bp = updateEntity(bp, matches[0].name, newEntSpec);
                   } else {
                         bp = addEntity(bp, newEntSpec);
                   }
@@ -512,7 +541,6 @@ export async function newFeatureCommand(
 
             // Warn if module has no background service
             try {
-                  const { join } = await import("path");
                   const { existsSync } = await import("fs");
                   const bgJobsDir = join(
                         config.paths.backend.modulesDir,
