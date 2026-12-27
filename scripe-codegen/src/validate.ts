@@ -118,6 +118,20 @@ export const SecuritySpecSchema = z.object({
   rowFilter: z.enum(SUPPORTED_ROW_FILTERS).optional(),
 }).strict().optional();
 
+/** A Host workspace always requires an operational principal, regardless of the caller. */
+export function resolveOperationalUserGuard(
+  workspaceType: BlueprintV1["module"]["workspaceType"],
+  explicit: boolean | undefined,
+): boolean {
+  if (explicit !== undefined && typeof explicit !== "boolean") {
+    throw new Error("security.operationalUserOnly must be a boolean.");
+  }
+  if (workspaceType === "Host" && explicit === false) {
+    throw new Error("Host workspaces require security.operationalUserOnly and cannot disable it.");
+  }
+  return workspaceType === "Host" || explicit === true;
+}
+
 export const LookupSpecSchema = z.union([
   z.boolean(),
   z.object({
@@ -280,6 +294,15 @@ export function validateBlueprint(
   const existingEntitiesSet = new Set(workspaceContext?.existingEntities ?? []);
 
   for (const entity of blueprint.entities) {
+    if (blueprint.module.workspaceType === "Host" && entity.security?.operationalUserOnly === false) {
+      diagnostics.push({
+        code: "HOST_GUARD_REQUIRED",
+        message: "Host workspaces require security.operationalUserOnly and cannot disable it.",
+        severity: "error",
+        entity: entity.name,
+        path: "security.operationalUserOnly",
+      });
+    }
     // Unique entity name
     if (entityNames.has(entity.name)) {
       diagnostics.push({

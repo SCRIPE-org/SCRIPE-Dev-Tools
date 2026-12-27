@@ -6782,7 +6782,7 @@
         {
           "flags": "--permission-preset <preset>",
           "long": "--permission-preset",
-          "description": "PBAC permission preset: user | tenant | coach | public (default: tenant)",
+          "description": "PBAC preset: tenant (default) or user (adds OperationalUserOnly). Requires a backend controller.",
           "required": true,
           "optional": false,
           "bool": false

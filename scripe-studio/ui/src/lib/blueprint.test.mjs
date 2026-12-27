@@ -30,3 +30,25 @@ test("an unknown workspace cannot silently become a Module", () => {
   const draft = { version: 1, module: "Billing", workspaceType: "Unknown", entities: [] };
   assert.throws(() => fromBlueprintJson(draft), /workspaceType/);
 });
+
+test("unknown security options fail closed in drafts and canonical blueprints", () => {
+  const entity = { name: "Invoice", properties: [] };
+  const draft = { version: 1, module: "Billing" };
+  const canonical = { version: 1, module: { name: "Billing" } };
+  for (const policy of [{ obsoleteOnly: true }, { operationalUserOnly: "true" }]) {
+    assert.throws(() => fromBlueprintJson({ ...draft, entities: [{ ...entity, securityPolicy: policy }] }));
+    assert.throws(() => fromModuleBlueprint({ ...canonical, entities: [{ ...entity, security: policy }] }));
+  }
+});
+
+test("Host imports preserve mandatory access and reject a contradictory guard", () => {
+  const module = { name: "Billing", workspaceType: "Host" };
+  const entity = { name: "Invoice", properties: [] };
+  const imported = fromModuleBlueprint({ module, entities: [entity] });
+  assert.equal(imported.entities[0].securityPolicy.operationalUserOnly, true);
+  const security = { operationalUserOnly: false };
+  assert.throws(() => fromModuleBlueprint({ module, entities: [{ ...entity, security }] }), /Host/);
+  assert.throws(() => fromBlueprintJson({
+    version: 1, module: "Billing", workspaceType: "User", entities: [{ ...entity, securityPolicy: security }],
+  }), /Host/);
+});

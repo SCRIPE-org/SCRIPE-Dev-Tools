@@ -8,7 +8,7 @@ import type { ResolvedConfig } from "../../config/scripe-config.js";
 import type { ParsedProperty } from "../../parsers/property-parser.js";
 import { renderStateMachineCsharp, validateStateMachine, type StateMachine } from "../../utils/state-machine.js";
 import { wireApplicationMappingRule, wireDbContext, wireDI, wirePermissionSeeder, wireWebhookEvents, wireWebhookRegistry, wireMenuProviderItem, wireEntityTypeCatalogEntry, wireEntityExistenceCheckerEntry } from "./feature-wirers.js";
-import { buildDataExchangeTemplateMetadata, isDataExchangeForbiddenTarget, type EntitySpec } from "@scripe/codegen";
+import { buildDataExchangeTemplateMetadata, isDataExchangeForbiddenTarget, resolveOperationalUserGuard, type ModuleSpec, type EntitySpec } from "@scripe/codegen";
 import { blueprintEnablesDataExchange } from "../../utils/shared-foundations-capabilities.js";
 
 export interface BackendFeatureResult {
@@ -37,6 +37,8 @@ export interface BackendFeatureOptions {
       stateMachine?: StateMachine;
       /** Optional BlueprintV1 EntitySpec when invoked via --from-blueprint */
       blueprintEntity?: EntitySpec;
+      workspaceType?: ModuleSpec["workspaceType"];
+      operationalUserOnly?: boolean;
       /** Generate IEntityDataExchangeProvider (Excel/CSV Import, Export, Smart Template) */
       dataExchange?: boolean;
 }
@@ -149,6 +151,7 @@ export async function generateBackendFeature(
       const moduleDir = join(config.paths.backend.modulesDir, moduleNaming.name);
       const templatesDir = config.paths.cli.templatesDir;
       const bpEntity = featureOptions.blueprintEntity;
+      const blueprintGuard = resolveOperationalUserGuard(featureOptions.workspaceType, bpEntity?.security?.operationalUserOnly);
       if (bpEntity?.security?.idempotent === true) {
             throw new Error(
                   `Blueprint entity '${entityName}' requests durable idempotency, but the CLI has no module-owned receipt/fingerprint contract. ` +
@@ -509,7 +512,7 @@ export async function generateBackendFeature(
             hasAutoSequence,
             hasSequenceGenerator,
             rateLimitPolicy: bpEntity?.security?.rateLimitPolicy || "per-user",
-            operationalUserOnly: bpEntity?.security?.operationalUserOnly === true,
+            operationalUserOnly: blueprintGuard || featureOptions.operationalUserOnly === true,
             endpoints: (bpEntity?.endpoints || []).map((ep) => ({
                   ...ep,
                   httpAttr: ep.method === "GET" ? "HttpGet" : ep.method === "POST" ? "HttpPost" : ep.method === "PUT" ? "HttpPut" : ep.method === "PATCH" ? "HttpPatch" : "HttpDelete",

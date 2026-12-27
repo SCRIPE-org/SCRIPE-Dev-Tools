@@ -434,6 +434,17 @@ it("emits IIdempotentCommand and ambient key resolution when durable idempotency
 });
 
 describe("renderArtifact comprehensive generator coverage", () => {
+  it("guards Host entity controllers by default and rejects explicit opt-out", () => {
+    const bp: BlueprintV1 = {
+      version: 1,
+      module: { name: "Inventory", workspaceType: "Host" },
+      entities: [{ name: "Item", properties: [{ name: "Name", type: "string" }] }],
+    };
+    expect(findContent(renderModule(bp).files, "ItemsController.cs")).toContain("[OperationalUserOnly]");
+    bp.entities[0].security = { operationalUserOnly: false };
+    expect(() => renderModule(bp)).toThrow(/Host.*operationalUserOnly/);
+  });
+
   it("maps the Host blueprint to the operational User workspace", () => {
     const out = renderModule({
       version: 1,

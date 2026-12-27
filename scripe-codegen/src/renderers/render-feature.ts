@@ -11,6 +11,7 @@ import {
   type RenderedFile,
   type EntitySpec,
 } from "../types.js";
+import { resolveOperationalUserGuard } from "../validate.js";
 import { DEFAULT_LAYOUT } from "../types.js";
 import type { WiringIntent } from "../wiring-intents.js";
 import { createNamingContext, toCamelCase } from "../utils/naming.js";
@@ -271,7 +272,7 @@ export function renderFeature(
   const hasTenantIdProperty = enrichedProperties.some(p => p.name.toLowerCase() === "tenantid");
   const hasTenantScope = multiTenant || hasTenantIdProperty || ["TenantOnly", "TenantAndOwner"].includes(rowFilter);
   const generateTenantIdProperty = (multiTenant || ["TenantOnly", "TenantAndOwner"].includes(rowFilter)) && !hasTenantIdProperty;
-  const operationalUserOnly = entitySpec.security?.operationalUserOnly === true;
+  const operationalUserOnly = resolveOperationalUserGuard(bp.module.workspaceType, entitySpec.security?.operationalUserOnly);
   const autoSequenceProperties = enrichedProperties.filter(p => Boolean(p.autoSequencePattern));
   const hasAutoSequence = autoSequenceProperties.length > 0;
 

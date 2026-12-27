@@ -57,7 +57,7 @@ interface NewFeatureOptions {
       stateMachine?: string;
       dryRun?: boolean;
       withMobile?: boolean;
-      permissionPreset?: "user" | "tenant" | "coach" | "public";
+      permissionPreset?: unknown;
       noTests?: boolean;
 }
 
@@ -90,6 +90,15 @@ export async function newFeatureCommand(
 ): Promise<void> {
       let opts = options as unknown as NewFeatureOptions;
 
+      const preset = opts.permissionPreset;
+      if (preset !== undefined && preset !== "tenant" && preset !== "user") {
+            throw new UnsupportedCapabilitySelectionError(
+                  "Unsupported --permission-preset. Use tenant (standard PBAC) or user (adds OperationalUserOnly). Coach and public controllers are not supported."
+            );
+      }
+      if (preset !== undefined && (opts.frontendOnly || opts.noController)) {
+            throw new UnsupportedCapabilitySelectionError("--permission-preset requires a generated backend controller. Remove --frontend-only or --no-controller.");
+      }
       rejectUnsupportedDurableIdempotency(opts.idempotent);
       rejectLookupProviderOnFrontendOnly(opts.lookupProvider, opts.frontendOnly);
       rejectDataExchangeOnFrontendOnly(opts.importExport, opts.frontendOnly);
@@ -137,6 +146,17 @@ export async function newFeatureCommand(
                   process.exit(1);
             }
       }
+
+      const workspaceType = loadedBlueprint?.module.workspaceType;
+      const declaredGuard = loadedBlueprintEntity?.security?.operationalUserOnly;
+      if (preset === "tenant" && (opts.requiresPlatformContext || loadedBlueprint?.module.contextScope === "Global")) {
+            throw new UnsupportedCapabilitySelectionError("--permission-preset tenant conflicts with platform-only scope.");
+      }
+      if ((preset === "tenant" && (workspaceType === "Host" || declaredGuard === true)) ||
+            (preset === "user" && declaredGuard === false)) {
+            throw new UnsupportedCapabilitySelectionError("--permission-preset conflicts with the blueprint's operationalUserOnly guard.");
+      }
+      const requireOperationalUser = preset === "user" || workspaceType === "Host";
 
       if (!opts?.properties || !module || !entity) {
             if (process.stdout.isTTY && !process.env.CI) {
@@ -285,6 +305,8 @@ export async function newFeatureCommand(
                               featureFlag: opts.featureFlag ?? loadedBlueprint?.module.featureFlag ?? undefined,
                               isDdd,
                               stateMachine,
+                              workspaceType,
+                              operationalUserOnly: requireOperationalUser,
                               blueprintEntity: loadedBlueprintEntity,
                               dataExchange,
                         }
@@ -473,6 +495,9 @@ export async function newFeatureCommand(
                                           : undefined,
                               },
                         };
+                  }
+                  if (requireOperationalUser) {
+                        newEntSpec.security = { ...newEntSpec.security, operationalUserOnly: true };
                   }
                   const existingIdx = bp.entities.findIndex((e: any) => e.name.toLowerCase() === entityName.toLowerCase());
                   if (existingIdx >= 0) {

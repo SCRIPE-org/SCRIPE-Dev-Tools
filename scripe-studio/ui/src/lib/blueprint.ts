@@ -538,6 +538,19 @@ export function parsePropertyDsl(dsl: string): PropertyItem[] {
   });
 }
 
+function validateDraftSecurity(policy: unknown, workspace: ModuleDraft["workspaceType"]) {
+  if (policy === undefined) return;
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)) {
+    throw new Error("Invalid securityPolicy object");
+  }
+  for (const key of Object.keys(policy)) {
+    if (key !== "operationalUserOnly" && !Object.hasOwn(DEFAULT_SECURITY_POLICY, key)) {
+      throw new Error("Unsupported securityPolicy option: " + key);
+    }
+  }
+  resolveOperationalUserGuard(workspace === "User" ? "Host" : "Module", (policy as SecurityGovernanceDef).operationalUserOnly);
+}
+
 export function fromBlueprintJson(raw: unknown): ModuleDraft {
   if (!raw || typeof raw !== "object") throw new Error("Blueprint must be a JSON object");
   const b = raw as Record<string, any>;
@@ -549,6 +562,8 @@ export function fromBlueprintJson(raw: unknown): ModuleDraft {
   }
   const entities: EntityDraft[] = b.entities.map((e: any, i: number) => {
     if (!e || typeof e.name !== "string") throw new Error(`Entity #${i + 1}: 'name' is required`);
+    if ("security" in e) throw new Error("Draft entities require securityPolicy instead of security");
+    validateDraftSecurity(e.securityPolicy, b.workspaceType ?? "Module");
     const props: PropertyItem[] = Array.isArray(e.propertiesAst) && e.propertiesAst.length
       ? e.propertiesAst.map((p: PropertyItem) => ({ ...p, id: newId("prop") }))
       : parsePropertyDsl(String(e.properties ?? ""));
@@ -586,7 +601,7 @@ export function downloadBlueprint(m: ModuleDraft): void {
 
 export const ENTITY_NAME_RE = /^[A-Z][A-Za-z0-9]*$/;
 
-import type { BlueprintV1 as CodegenModuleBlueprint, EntitySpec as CodegenEntitySpec } from "@scripe/codegen";
+import { resolveOperationalUserGuard, SecuritySpecSchema, type BlueprintV1 as CodegenModuleBlueprint, type EntitySpec as CodegenEntitySpec } from "@scripe/codegen";
 
 export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
   return {
@@ -607,6 +622,7 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
       icon: m.icon || "Folder",
     },
     entities: m.entities.map((e) => {
+      validateDraftSecurity(e.securityPolicy, m.workspaceType);
       // Invert rbacMatrix (role -> actions[]) into defaultRoleGrants (action -> roles[])
       const defaultRoleGrants: Record<string, string[]> = {};
       if (e.securityPolicy?.rbacMatrix) {
@@ -794,6 +810,9 @@ export function toModuleBlueprint(m: ModuleDraft): CodegenModuleBlueprint {
 
 export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
   const entities: EntityDraft[] = bp.entities.map((e: CodegenEntitySpec) => {
+    if ("securityPolicy" in e) throw new Error("Canonical entities require security instead of securityPolicy");
+    const security = SecuritySpecSchema.parse(e.security);
+    const operationalUserOnly = resolveOperationalUserGuard(bp.module.workspaceType, security?.operationalUserOnly);
     const props: PropertyItem[] = e.properties.map((p) => {
       const rel = e.relations?.find((r) => `${r.name}Id` === p.name || r.name === p.name);
       const isFk = Boolean(rel);
@@ -961,7 +980,7 @@ export function fromModuleBlueprint(bp: CodegenModuleBlueprint): ModuleDraft {
       })),
       securityPolicy: {
         ...DEFAULT_SECURITY_POLICY,
-        operationalUserOnly: e.security?.operationalUserOnly === true,
+        operationalUserOnly,
         rowOwnership,
         rateLimitPolicy: (e.security?.rateLimitPolicy as RateLimitPolicyName) || "per-user",
         retentionDays: gdprObj?.days ?? DEFAULT_SECURITY_POLICY.retentionDays,
