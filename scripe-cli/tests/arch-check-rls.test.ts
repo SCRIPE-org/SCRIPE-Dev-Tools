@@ -363,10 +363,15 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
     }
   });
 
-  it("includes contacts and excludes legacy partykernel from default PostgreSQL dev role grants (SCRIPE-848)", () => {
+  it("limits default PostgreSQL dev role grants to the canonical schemas (SCRIPE-848)", () => {
     const sql = generateDevRoleSetupSql("postgresql");
-    expect(sql).toContain("'contacts'");
-    expect(sql).not.toContain("'partykernel'");
+    const expectedSchemas = [
+      "core", "identity", "entitlements", "compliance", "plugins", "marketplace",
+      "analytics", "catalogpricing", "communication", "customfields", "datatransfer",
+      "finance", "hrms", "integrations", "media", "organizationcore", "contacts",
+      "sportscore", "academy", "venue", "workmanagement", "crm", "hangfire",
+    ];
+    expect(sql).toContain("FOREACH s IN ARRAY ARRAY['" + expectedSchemas.join("', '") + "']");
     expect(sql).toContain(
       "EXECUTE pg_catalog.format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', pg_catalog.current_database(), 'scripe_migrator');"
     );
@@ -406,7 +411,7 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
     ).toThrow(/must be distinct/);
   });
 
-  it("discovers contacts without adding legacy partykernel in discoverSchemasForDevRole (SCRIPE-848)", () => {
+  it("grants only discovered module schemas plus core and hangfire in discoverSchemasForDevRole (SCRIPE-848)", () => {
     const makeCfg = (modulesDir: string, coreDir: string) =>
       ({
         paths: {
@@ -427,17 +432,14 @@ describe("Architecture Security Gates — RLS Rules (BE-044 & BE-045)", () => {
       const postSchemas = discoverSchemasForDevRole(
         makeCfg(postModules, join(tmp, "post", "src", "Core"))
       );
-      expect(postSchemas).toContain("contacts");
-      expect(postSchemas).not.toContain("partykernel");
+      expect(postSchemas).toEqual(["core", "hangfire", "contacts"]);
 
       const otherModules = join(tmp, "other", "src", "Modules");
       createEfModule(otherModules, "Venue");
       const otherSchemas = discoverSchemasForDevRole(
         makeCfg(otherModules, join(tmp, "other", "src", "Core"))
       );
-      expect(otherSchemas).toContain("venue");
-      expect(otherSchemas).not.toContain("partykernel");
-      expect(otherSchemas).not.toContain("contacts");
+      expect(otherSchemas).toEqual(["core", "hangfire", "venue"]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

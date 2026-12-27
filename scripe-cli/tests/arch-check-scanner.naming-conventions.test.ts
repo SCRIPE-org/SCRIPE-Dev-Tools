@@ -60,7 +60,7 @@ describe("arch-check-scanner: BE-036 & FE-034 Domain-First Naming Governance", (
       "useClickToBookStep0.ts",
       "phased-rollout.ts",
       "PhasedActivationService.cs",
-      "AdminWorkspaceEntryCommandsTests.cs",
+      "UserWorkspaceEntryCommandsTests.cs",
       "nexus-shell-accessibility.test.tsx",
     ])("allows safe domain/UI identifier '%s'", (name) => {
       expect(findEphemeralNamingToken(name)).toBeNull();
@@ -96,10 +96,10 @@ describe("arch-check-scanner: BE-036 & FE-034 Domain-First Naming Governance", (
           ].join("\n")
         );
         writeFileSync(
-          join(testsDir, "Wave2AdminWorkspaceEntryTests.cs"),
+          join(testsDir, "Wave2UserWorkspaceEntryTests.cs"),
           [
             "namespace Identity.Application.Tests.Landing;",
-            "public sealed class Wave2AdminWorkspaceEntryTests { }",
+            "public sealed class Wave2UserWorkspaceEntryTests { }",
           ].join("\n")
         );
 
@@ -113,8 +113,8 @@ describe("arch-check-scanner: BE-036 & FE-034 Domain-First Naming Governance", (
           v.rule.startsWith("BE-036")
         );
         expect(rootViolations).toHaveLength(6); // 4 in src/Modules/Venue + 2 in tests/ (file + class)
-        expect(rootViolations.some((v) => v.message.includes("Wave2AdminWorkspaceEntryTests.cs"))).toBe(true);
-        expect(rootViolations.some((v) => v.message.includes("'Wave2AdminWorkspaceEntryTests'"))).toBe(true);
+        expect(rootViolations.some((v) => v.message.includes("Wave2UserWorkspaceEntryTests.cs"))).toBe(true);
+        expect(rootViolations.some((v) => v.message.includes("'Wave2UserWorkspaceEntryTests'"))).toBe(true);
       });
     });
 
@@ -150,8 +150,8 @@ describe("arch-check-scanner: BE-036 & FE-034 Domain-First Naming Governance", (
           ].join("\n")
         );
         writeFileSync(
-          join(testsDir, "AdminWorkspaceEntryCommandsTests.cs"),
-          "namespace Identity.Application.Tests;\npublic sealed class AdminWorkspaceEntryCommandsTests { }\n"
+          join(testsDir, "UserWorkspaceEntryCommandsTests.cs"),
+          "namespace Identity.Application.Tests;\npublic sealed class UserWorkspaceEntryCommandsTests { }\n"
         );
 
         const violations = scanBackendNamingGovernance(backendRoot);
@@ -168,7 +168,7 @@ describe("arch-check-scanner: BE-036 & FE-034 Domain-First Naming Governance", (
         const featureSrc = join(frontendRoot, "src", "modules", "custom-fields", "custom-field", "src", "presentation");
         const featureLocales = join(frontendRoot, "src", "modules", "custom-fields", "custom-field", "locales");
         const authLayouts = join(frontendRoot, "src", "modules", "shared", "auth", "signin", "src", "presentation", "layouts");
-        const tenantSteps = join(frontendRoot, "src", "modules", "admin", "identity", "tenants", "src", "presentation", "components");
+        const tenantSteps = join(frontendRoot, "src", "modules", "user", "identity", "tenants", "src", "presentation", "components");
         const e2eDir = join(frontendRoot, "e2e");
 
         mkdirSync(coreTests, { recursive: true });

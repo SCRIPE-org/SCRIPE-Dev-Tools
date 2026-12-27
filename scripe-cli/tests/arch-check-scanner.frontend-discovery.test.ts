@@ -17,7 +17,7 @@
  * off srcPath (one hop if flat, two if coreNested). That had two failure
  * modes:
  *   - Any mod whose real feature subdirectories were NOT literally named
- *     "core" (e.g. hrms/hrms/staff-member, admin/ecosystem/recycle-bin) was
+ *     "core" (e.g. hrms/hrms/staff-member, user/ecosystem/recycle-bin) was
  *     never discovered at all - contributed zero features, zero violations,
  *     with no error or warning.
  *   - A mod that had BOTH a literal core/ subdirectory AND real sibling
@@ -44,9 +44,12 @@ import { tmpdir } from "os";
 import { discoverFrontendModules, scanFrontendFeature } from "../src/commands/arch-check-scanner.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const frontendRoot = join(repoRoot, "SCRIPE-Frontend");
-
+// Isolated worktrees can point these read-only integration checks at a sibling checkout.
+const frontendRoot = process.env.SCRIPE_FRONTEND_ROOT || join(repoRoot, "SCRIPE-Frontend");
 const hasFrontend = existsSync(join(frontendRoot, "src", "modules"));
+if (process.env.SCRIPE_FRONTEND_ROOT && !hasFrontend) {
+  throw new Error("SCRIPE_FRONTEND_ROOT must contain src/modules");
+}
 
 function withFrontendFixture(assertions: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "scripe-arch-check-"));
@@ -56,6 +59,17 @@ function withFrontendFixture(assertions: (root: string) => void): void {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+it("discovers operational user identity features without a sibling frontend checkout", () => {
+  withFrontendFixture((root) => {
+    const moduleRoot = join(root, "src", "modules", "user", "identity");
+    mkdirSync(join(moduleRoot, "tenants", "src"), { recursive: true });
+    const identity = discoverFrontendModules(root).find((entry) => entry.module === "user/identity");
+    expect(identity?.features).toEqual([
+      expect.objectContaining({ name: "tenants", moduleRoot, srcPath: join(moduleRoot, "tenants", "src") }),
+    ]);
+  });
+});
 
 describe.skipIf(!hasFrontend)("discoverFrontendModules / scanFrontendFeature — module-root resolution", () => {
   it("marks a standalone direct-src module's moduleRoot as its own directory", () => {

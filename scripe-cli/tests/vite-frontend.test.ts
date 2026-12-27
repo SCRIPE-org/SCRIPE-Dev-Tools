@@ -100,7 +100,7 @@ describe("operations frontend", () => {
     const routes = [
       ...invoices, "_modules.crm.tsx", "_modules/crm/index.tsx", "_modules/_workspace-crm/crm.tsx",
       "_modules/_workspace-crm/crm.lazy.tsx", "_modules/_workspace-crm/_nested/crm/index.tsx",
-      "_modules/crm.invoice-summary.ts", "_modules.crm.invoices-old.tsx", "_modules/(admin)/crm.contacts.tsx",
+      "_modules/crm.invoice-summary.ts", "_modules.crm.invoices-old.tsx", "_modules/(user)/crm.contacts.tsx",
     ];
     const untouched = [
       "_modules/crm-tools.tsx", "_modules/billing/crm.tsx", "_modules/_workspace-crm.tsx",
@@ -140,7 +140,7 @@ describe("operations frontend", () => {
     put(app + retained + "helper.ts");
     put(app + retained + "UnrelatedPage.tsx");
     put(app + "workspace-hrms/Loading.tsx");
-    put(app + "hrms-admin/HrmsAdminPage.tsx");
+    put(app + "hrms-user/HrmsUserPage.tsx");
     put(app + "crm/CrmPage.tsx", 'const View = dynamic(() => import("@modules/crm/core/src/presentation/views/View"));');
     put(app + "crm/invoices/InvoicesPage.tsx", 'import { Invoice } from "@modules/crm/invoice/src/View";');
     put(app + "crm/notes.ts");

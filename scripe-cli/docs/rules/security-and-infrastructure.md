@@ -14,7 +14,7 @@ description: "Rules for 5-layer security defense, PBAC authorization, tenant dat
 
 ### Authentication & Authorization Attributes
 ```csharp
-[AdminOnly]                                    // Admin JWT required
+[OperationalUserOnly]                          // Operational user JWT required
 [CustomerAccountOnly]                          // CustomerAccount JWT required
 [PermissionRequired("module.resource.action")] // Dynamic RBAC check
 [EnableRateLimiting("per-user")]               // 100 req/min per user
@@ -199,14 +199,14 @@ public record CreateUserCommand(...) : ICommand<string>, IRequireFeature
 ## Multi-Tenant Auth, Pre-Auth Query Filters, Encrypted ID & Federated SSO Invariants
 
 ### 1. Pre-Auth & Cross-Tenant `.IgnoreQueryFilters()` Law
-- Global EF Core tenant/soft-delete query filters evaluate with `_currentTenant.Id == null` on anonymous auth, SSO callbacks, passwordless verification, PAT/`X-API-Key` authentication, and Platform-Admin cross-tenant management.
+- Global EF Core tenant/soft-delete query filters evaluate with `_currentTenant.Id == null` on anonymous auth, SSO callbacks, passwordless verification, PAT/`X-API-Key` authentication, and Platform User cross-tenant management.
 - Every pre-auth or cross-tenant lookup (`UserRepository.GetByEmailAsync`, `CustomerAccountRepository.FindByEmailAcrossTenantsAsync`, `QrLoginSessionRepository`, `IdentityProviderRepository`, `OAuthApplicationRepository.GetByClientIdIgnoreFiltersAsync`, `PersonalAccessTokenAuthenticator`, `ApiKeyUsageMiddleware`, `GetOidcIdentityQueryHandler`, and `PlatformTenantIdentityProvidersController` handlers) MUST call `.IgnoreQueryFilters()` and explicitly enforce `!e.IsDeleted` plus explicit tenant, active, suspension, and lockout predicates.
 - Never call `_userRepository.Update(user)` on login/callback paths that load synthetic roles; persist timestamps with atomic `ExecuteUpdateAsync` (e.g., `UpdateLastLoginAtAsync`) to avoid EF role-graph collisions.
 
 ### 2. Encrypted ID `EncryptedGuidModelBinder` / `_idEncryption.TryDecrypt` Law
 - **Zero `Guid.TryParse` on external encrypted IDs** (`tenantId`, `providerId`, `id`, `sessionId`, `externalLoginId`) in controllers, commands, or queries.
 - Always resolve encrypted identifiers through `EncryptedGuidModelBinder` or `_idEncryption.TryDecrypt(raw)`.
-- **Fail Closed:** When a non-empty encrypted `tenantId` fails decryption, return HTTP `422` (`ENTITY_INVALID_ID`) or `404` (`NotFound`). **NEVER** fall back to `null` (which would silently shift scope into Platform Admin context).
+- **Fail Closed:** When a non-empty encrypted `tenantId` fails decryption, return HTTP `422` (`ENTITY_INVALID_ID`) or `404` (`NotFound`). **NEVER** fall back to `null` (which would silently shift scope into Platform User context).
 
 ### 3. Federated Cryptographic Proof Law
 - **Signature & Claims Integrity:** Validate Apple, Microsoft Entra v2.0, Google, and OIDC ID tokens via `JsonWebTokenHandler` against issuer JWKS with `MapInboundClaims = false`, `ValidIssuer`, `ValidAudience`, `ValidateLifetime = true`, and `ValidateIssuerSigningKey = true` (never raw Base64 decode; never mutate shared `HttpClient.DefaultRequestHeaders` — use per-request `HttpRequestMessage`). Validate Facebook via `debug_token` (`is_valid && app_id`). Validate SAML 2.0 assertions against mandatory IdP X.509 certificates (`SamlCertificateHelper` PEM stripping) enforcing `AllowedAudienceUris`, `AllowedIssuer`, and `InResponseTo`.

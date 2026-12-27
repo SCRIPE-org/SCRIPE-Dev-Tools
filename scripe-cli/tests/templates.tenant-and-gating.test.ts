@@ -46,8 +46,8 @@ describe("CreateEntityCommandHandler.cs.hbs — trusted tenant stamping (D-07, c
 
     expect(handler).toContain("ICurrentUser");
     expect(handler).toContain("_currentUser.EffectiveTenantId");
-    // The raw claim (_currentUser.TenantId) ignores a system admin's X-Tenant-Context
-    // override and would write to the admin's home tenant instead of the tenant they
+    // The raw claim (_currentUser.TenantId) ignores a platform user's X-Tenant-Context
+    // override and would write to the user's home tenant instead of the tenant they
     // are operating in. It must never appear as the stamped value.
     expect(handler).not.toContain("_currentUser.TenantId");
   });

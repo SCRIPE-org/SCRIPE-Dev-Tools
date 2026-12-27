@@ -293,6 +293,7 @@ describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
       import { useEffect } from "react";
       export function OpportunitiesView() {
         useEffect(() => {
+          updateCurrentUserSettings({});
           setActiveWorkflow("pipeline");
           apiService.delete("/v1/crm/drafts/1");
         }, []);
@@ -306,7 +307,7 @@ describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
     );
     expect(fe042.some((v) => v.file === globalsFile)).toBe(true);
     expect(fe042.some((v) => v.file === badSettings)).toBe(true);
-    expect(fe042.filter((v) => v.file === badWorkflow)).toHaveLength(2);
+    expect(fe042.filter((v) => v.file === badWorkflow)).toHaveLength(3);
     expect(fe042.some((v) => v.file?.endsWith("SetupAccountView.tsx"))).toBe(false);
   });
 
@@ -423,13 +424,13 @@ describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
     // Clean workspace group with ModulesLoadingSkeleton & Error.tsx
     writeProjectFile(
       feRoot,
-      "src/shell/modules/workspace-admin/Loading.tsx",
-      `export default function AdminLoading() { return <ModulesLoadingSkeleton />; }`
+      "src/shell/modules/workspace-user/Loading.tsx",
+      `export default function UserLoading() { return <ModulesLoadingSkeleton />; }`
     );
     writeProjectFile(
       feRoot,
-      "src/shell/modules/workspace-admin/Error.tsx",
-      `export default function AdminError() { return <div />; }`
+      "src/shell/modules/workspace-user/Error.tsx",
+      `export default function UserError() { return <div />; }`
     );
     // Incomplete workspace group missing Loading.tsx & Error.tsx
     writeProjectFile(
@@ -444,7 +445,7 @@ describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
 
     expect(fe045.map((v) => v.file)).toEqual([badView]);
     expect(fe046.some((v) => v.file?.endsWith("AccountSkeletons.tsx"))).toBe(false);
-    expect(fe046.some((v) => v.file?.endsWith("workspace-admin\\Loading.tsx") || v.file?.endsWith("workspace-admin/Loading.tsx"))).toBe(false);
+    expect(fe046.some((v) => v.file?.endsWith("workspace-user\\Loading.tsx") || v.file?.endsWith("workspace-user/Loading.tsx"))).toBe(false);
     expect(fe046.filter((v) => v.file === badAuthLoading).length).toBeGreaterThanOrEqual(2);
     expect(fe046.some((v) => v.file === doublePaddingWs && v.message.includes("p-6"))).toBe(true);
     expect(fe046.some((v) => v.message.includes("workspace-academy") && v.message.includes("Loading.tsx"))).toBe(true);
@@ -459,7 +460,7 @@ describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
       JSON.stringify({
         compilerOptions: {
           paths: {
-            "@modules/identity/*": ["src/modules/admin/identity/*"],
+            "@modules/identity/*": ["src/modules/user/identity/*"],
             "@modules/*": ["src/modules/*"],
             "@core/*": ["src/core/*"],
           },
@@ -468,7 +469,7 @@ describe("Frontend Security, Core Boundary & Modernization Arch Gates", () => {
     );
     writeProjectFile(
       feRoot,
-      "src/modules/admin/identity/locales/index.ts",
+      "src/modules/user/identity/locales/index.ts",
       `export const identityEn = {};`
     );
     writeProjectFile(

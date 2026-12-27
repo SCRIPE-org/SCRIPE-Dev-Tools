@@ -6782,7 +6782,7 @@
         {
           "flags": "--permission-preset <preset>",
           "long": "--permission-preset",
-          "description": "PBAC permission preset: admin | tenant | coach | public (default: tenant)",
+          "description": "PBAC permission preset: user | tenant | coach | public (default: tenant)",
           "required": true,
           "optional": false,
           "bool": false
@@ -7142,7 +7142,7 @@
         {
           "flags": "--workspace-type <type>",
           "long": "--workspace-type",
-          "description": "Workspace type: Admin | Module (default: Module)",
+          "description": "Workspace type: User | Module (default: Module)",
           "required": true,
           "optional": false,
           "bool": false
@@ -7198,7 +7198,7 @@
         {
           "flags": "--workspace <workspace>",
           "long": "--workspace",
-          "description": "Frontend workspace directory (e.g. admin, billing, hrms, shared)",
+          "description": "Frontend workspace directory (e.g. user, billing, hrms, shared)",
           "required": true,
           "optional": false,
           "bool": false

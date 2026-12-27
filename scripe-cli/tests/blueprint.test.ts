@@ -14,6 +14,11 @@ const valid = {
 };
 
 describe("blueprint", () => {
+      it("keeps the User workspace and rejects unknown workspace types", () => {
+            expect(validateBlueprint({ ...valid, workspaceType: "User" }).workspaceType).toBe("User");
+            expect(() => validateBlueprint({ ...valid, workspaceType: "Unsupported" })).toThrow(/workspaceType/);
+      });
+
       it("normalises names to PascalCase", () => {
             const b = validateBlueprint(valid);
             expect(b.module).toBe("Billing");

@@ -370,7 +370,7 @@ public sealed class CourtConfiguration : IEntityTypeConfiguration<Court>
         const infraBadDesigner = join(modulesDir, "Contacts", "Contacts.Infrastructure");
         seedProviderMigrations(infraBadDesigner, "Contacts", { SqlServer: 6, PostgreSql: 6, Oracle: 0 });
         createProviderDesigner(infraBadDesigner, "Oracle", "Contacts", "20261225000001_InitialContacts", {
-          dbContext: "OraclePartyKernelDbContext",
+          dbContext: "OracleUnrelatedDbContext",
           withEntityBody: false,
         });
         const bad = scanBackendMigrationAndConfigParity(infraBadDesigner, "Contacts");
