@@ -63,7 +63,7 @@ public sealed class {{module.name}}MenuProvider : IModuleMenuProvider
                     {{#unless withNoEntity}}
                     new(Slug: "{{entity.kebabNamePlural}}", NameEn: "{{entity.namePlural}}",
                         NameAr: "{{entity.namePlural}}",
-                        Route: "/{{entity.kebabNamePlural}}", Icon: "List", SortOrder: 1,
+                        Route: "{{menuRoute}}", Icon: "List", SortOrder: 1,
                         Resource: "{{entity.kebabNamePlural}}"),
                     {{/unless}}
                 }.AsReadOnly()

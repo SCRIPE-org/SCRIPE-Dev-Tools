@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { renderModule } from "@scripe/codegen";
 import { fromBlueprintJson, fromModuleBlueprint, makeEntity, toModuleBlueprint } from "./blueprint.ts";
 
 test("the User workspace maps to Host and requires the operational guard", () => {
@@ -51,4 +52,20 @@ test("Host imports preserve mandatory access and reject a contradictory guard", 
   assert.throws(() => fromBlueprintJson({
     version: 1, module: "Billing", workspaceType: "User", entities: [{ ...entity, securityPolicy: security }],
   }), /Host/);
+});
+
+test("the system role receives no grants until selected explicitly", () => {
+  const invoice = makeEntity("Invoice", []);
+  const draft = { module: "Billing", workspaceType: "Module", contextScope: "TenantOnly", entities: [invoice] };
+  const grants = () => toModuleBlueprint(draft).entities[0].security.defaultRoleGrants;
+  const provider = () => renderModule(toModuleBlueprint(draft)).files.find(
+    file => file.path.endsWith("BillingPermissionProvider.cs")
+  ).content;
+  assert.deepEqual(invoice.securityPolicy.rbacMatrix.SYSTEM_SUPER_USER, []);
+  assert.doesNotMatch(provider(), /SYSTEM_SUPER_USER/);
+  assert.equal(Object.values(grants()).flat().includes("SYSTEM_SUPER_USER"), false);
+  invoice.securityPolicy.rbacMatrix.SYSTEM_SUPER_USER = ["View"];
+  assert.equal(grants().View.includes("SYSTEM_SUPER_USER"), true);
+  assert.equal(grants().Create.includes("SYSTEM_SUPER_USER"), false);
+  assert.equal(provider().match(/"SYSTEM_SUPER_USER"/g)?.length, 1);
 });

@@ -93,7 +93,7 @@ const TOGGLES: { key: keyof EnterpriseToggles; label: string; hint: string; capa
   { key: "dataExchange", label: "Data Exchange Studio", hint: "Typed Excel/CSV Import, Export & Smart Template", capabilityId: "enterprise.dataExchange" },
 ];
 
-const ROLES = ["SuperUser", "TenantUser", "Manager", "Operator", "Viewer"] as const;
+const ROLES = Object.keys(DEFAULT_SECURITY_POLICY.rbacMatrix);
 const BASE_ACTIONS = ["View", "Create", "Update", "Delete", "Export"] as const;
 
 const INPUT =

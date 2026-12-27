@@ -248,6 +248,8 @@ export async function generateBackendModule(
             lookupRepositoryClass: entityNaming ? `${entityNaming.name}Repository` : "EntityRepository",
             lookupSearchProperties: [{ name: "Name", isNullable: false }],
             entityTypeModulePrefix: naming.name.toLowerCase(),
+            // The starter entity is rendered by the module index, not a nested feature page.
+            menuRoute: "/" + naming.kebabName,
             workspaceType: moduleOptions.workspaceType || "Module",
             contextScope: moduleOptions.contextScope || "TenantOnly",
             featureFlag: moduleOptions.featureFlag || `${naming.name}.Access`,

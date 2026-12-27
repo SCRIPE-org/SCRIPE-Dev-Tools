@@ -67,6 +67,9 @@ describe("Codegen Golden Test Suite — 6 Canonical Reference Blueprints", () =>
 
     const res = renderModule(bp);
 
+    expect(findContent(res.files, "InventoryMenuProvider.cs")).toContain('Route: "/inventory/items"');
+    expect(findContent(res.files, "_modules/inventory/items/index.tsx")).toContain('createFileRoute("/_modules/inventory/items/")');
+
     // Backend Domain Entity
     const entityFile = findContent(res.files, "Domain/Entities/Item.cs");
     expect(entityFile).toBeTruthy();

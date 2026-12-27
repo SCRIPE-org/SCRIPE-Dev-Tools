@@ -810,6 +810,7 @@ export async function generateBackendFeature(
                   if (existsSync(menuProviderPath)) {
                         wireMenuProviderItem(
                               menuProviderPath,
+                              moduleNaming,
                               entityNaming,
                               featureOptions.requiresTenantContext ?? false,
                               featureOptions.requiresPlatformContext ?? false,

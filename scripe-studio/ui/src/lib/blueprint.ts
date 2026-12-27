@@ -196,8 +196,8 @@ export const DEFAULT_SECURITY_POLICY: SecurityGovernanceDef = {
   retentionDays: 90,
   gdprAnonymizePii: true,
   rbacMatrix: {
-    SuperUser: ["View", "Create", "Update", "Delete", "Export"],
-    TenantUser: ["View", "Create", "Update", "Delete", "Export"],
+    // Seeded system roles require explicit grants. Tenant role codes depend on the tenant.
+    SYSTEM_SUPER_USER: [],
     Manager: ["View", "Create", "Update", "Export"],
     Operator: ["View", "Create", "Update"],
     Viewer: ["View"],
