@@ -59,6 +59,7 @@ describe("scripe db rls — Command Registration, Guards, Builders & Formatters"
       expect.arrayContaining([
         "--env",
         "--dry-run",
+        "--grants-only",
         "--app-role",
         "--migrator-role",
         "--app-password",
@@ -141,6 +142,7 @@ describe("scripe db rls — Command Registration, Guards, Builders & Formatters"
       buildRlsHostArgs("setup-dev-role", {
         env: "Development",
         dryRun: true,
+        grantsOnly: true,
         appRole: "custom_app",
         migratorRole: "custom_mig",
         appPassword: "dev-app-password",
@@ -150,6 +152,7 @@ describe("scripe db rls — Command Registration, Guards, Builders & Formatters"
       "--rls-setup-dev-role",
       "--env=Development",
       "--dry-run",
+      "--grants-only",
       "--app-role=custom_app",
       "--migrator-role=custom_mig",
       "--app-password=dev-app-password",
@@ -405,9 +408,10 @@ describe("scripe db rls — Command Registration, Guards, Builders & Formatters"
       expect.objectContaining({ cwd: config.paths.backend.hostDir })
     );
 
-    // 5. setup-dev-role (live) -> forwards role/password flags and uses hostDir cwd
+    // 5. setup-dev-role (live) -> forwards role/password/grants-only flags and uses hostDir cwd
     await dbRlsSetupDevRoleCommand({
       env: "development",
+      grantsOnly: true,
       appRole: "scripe_app",
       migratorRole: "scripe_migrator",
       appPassword: "pwd1",
@@ -418,6 +422,7 @@ describe("scripe db rls — Command Registration, Guards, Builders & Formatters"
         cwd: config.paths.backend.hostDir,
         args: expect.arrayContaining([
           "--rls-setup-dev-role",
+          "--grants-only",
           "--app-role=scripe_app",
           "--migrator-role=scripe_migrator",
           "--app-password=pwd1",
@@ -497,6 +502,9 @@ describe("scripe db rls — Command Registration, Guards, Builders & Formatters"
     // Must verify rolsuper = false AND rolbypassrls = false post-check
     expect(pgSql).toContain("rolsuper, rolbypassrls");
     expect(pgSql).toContain("IF v_is_super THEN");
+    expect(pgSql).toContain("v_can_set_migrator_defaults");
+    expect(pgSql).toContain("d.deptype IN ('a', 'i')");
+    expect(pgSql).toContain("IF NOT v_app_login OR v_app_createdb OR v_app_createrole THEN");
     expect(pgSql).toContain("ALTER TABLE %I.%I OWNER TO %I");
     expect(pgSql).toContain("ALTER SEQUENCE %I.%I OWNER TO %I");
     expect(pgSql).toContain("'hangfire'");
@@ -504,6 +512,21 @@ describe("scripe db rls — Command Registration, Guards, Builders & Formatters"
     // Must NOT grant USAGE on schema public to scripe_app
     expect(pgSql).not.toMatch(/GRANT USAGE ON SCHEMA public TO/i);
     expect(pgSql).toContain('public."__EFMigrationsHistory"');
+
+    // --grants-only omits CREATE/ALTER ROLE across all 3 providers while keeping safety checks
+    const pgGrantsOnly = generateDevRoleSetupSql("PostgreSql", { grantsOnly: true });
+    expect(pgGrantsOnly).not.toMatch(/CREATE ROLE/i);
+    expect(pgGrantsOnly).not.toMatch(/ALTER ROLE/i);
+    expect(pgGrantsOnly).toContain("rolsuper, rolbypassrls");
+    expect(pgGrantsOnly).toContain("IF NOT v_app_login OR v_app_createdb OR v_app_createrole THEN");
+
+    const mssqlGrantsOnly = generateDevRoleSetupSql("SqlServer", { grantsOnly: true });
+    expect(mssqlGrantsOnly).not.toMatch(/CREATE LOGIN/i);
+    expect(mssqlGrantsOnly).toContain("ALTER ROLE [db_datareader] ADD MEMBER [scripe_app]");
+
+    const oraGrantsOnly = generateDevRoleSetupSql("Oracle", { grantsOnly: true });
+    expect(oraGrantsOnly).not.toMatch(/CREATE USER/i);
+    expect(oraGrantsOnly).toContain("RAISE_APPLICATION_ERROR(-20901");
 
     const instructions = formatDevRolePostSetupInstructions("PostgreSql").join("\n");
     expect(instructions).toContain("appsettings.local.json");
