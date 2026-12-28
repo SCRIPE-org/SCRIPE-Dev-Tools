@@ -176,6 +176,7 @@ export function registerDatabaseCommands(program: Command): void {
   rls.command("setup-dev-role").description("Provision local development scripe_app (least-privilege NOBYPASSRLS) and scripe_migrator roles")
     .option("-e, --env <environment>", "Target environment (development, local, uat)")
     .option("--dry-run", "Print exact idempotent SQL without mutating the database")
+    .option("--grants-only", "Skip CREATE/ALTER ROLE and only verify/apply schema, table, sequence, and default-privilege grants")
     .option("--app-role <name>", "Runtime least-privilege role name (default: scripe_app)")
     .option("--migrator-role <name>", "Migrator/DDL role name (default: scripe_migrator)")
     .option("--app-password <password>", "Runtime role password (or SCRIPE_DEV_APP_DB_PASSWORD)")

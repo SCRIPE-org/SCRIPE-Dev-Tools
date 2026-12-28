@@ -58,6 +58,7 @@ export interface RlsVerifyOptions extends RlsCommonOptions {
 export interface RlsSetupDevRoleOptions {
   env?: string;
   dryRun?: boolean;
+  grantsOnly?: boolean;
   appRole?: string;
   migratorRole?: string;
   appPassword?: string;
@@ -173,6 +174,7 @@ export function evaluateRlsSafetyGuard(
     env?: string;
     mode?: string;
     dryRun?: boolean;
+    grantsOnly?: boolean;
     confirm?: boolean;
     appRole?: string;
     migratorRole?: string;
@@ -271,6 +273,7 @@ export function buildRlsHostArgs(
     env?: string;
     mode?: RlsMode;
     dryRun?: boolean;
+    grantsOnly?: boolean;
     confirm?: boolean;
     json?: boolean;
     appRole?: string;
@@ -314,6 +317,9 @@ export function buildRlsHostArgs(
   }
 
   if (subcommand === "setup-dev-role") {
+    if (opts.grantsOnly) {
+      args.push("--grants-only");
+    }
     if (opts.appRole) {
       args.push(`--app-role=${assertSafeRoleName(opts.appRole, "app role name")}`);
     }
@@ -695,11 +701,13 @@ export function generateDevRoleSetupSql(
     migratorRole?: string;
     database?: string;
     schemas?: string[];
+    grantsOnly?: boolean;
   }
 ): string {
   const normalized = (provider || "postgresql").trim().toLowerCase();
   const appRole = (opts?.appRole || "scripe_app").trim();
   const migratorRole = (opts?.migratorRole || "scripe_migrator").trim();
+  const grantsOnly = opts?.grantsOnly === true;
   if (appRole.toLowerCase() === migratorRole.toLowerCase()) {
     throw new Error(
       `Runtime appRole ("${appRole}") and migratorRole ("${migratorRole}") must be distinct so least-privilege runtime isolation is preserved.`
@@ -713,22 +721,30 @@ export function generateDevRoleSetupSql(
       : DEFAULT_SCRIPE_SCHEMAS;
 
   if (normalized.includes("sqlserver") || normalized.includes("mssql")) {
+    const loginBlock = grantsOnly
+      ? [
+          `-- --grants-only: skipping CREATE LOGIN statements; assuming logins already exist.`,
+        ]
+      : [
+          `IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'${migratorRole}')`,
+          `BEGIN`,
+          `    CREATE LOGIN [${migratorRole}] WITH PASSWORD = N'<SET_LOCAL_MIGRATOR_PASSWORD>', CHECK_POLICY = OFF;`,
+          `END`,
+          `GO`,
+          ``,
+          `IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'${appRole}')`,
+          `BEGIN`,
+          `    CREATE LOGIN [${appRole}] WITH PASSWORD = N'<SET_LOCAL_APP_PASSWORD>', CHECK_POLICY = OFF;`,
+          `END`,
+          `GO`,
+        ];
+
     return [
       `-- SCRIPE Local Development RLS Role Setup (SQL Server — Idempotent)`,
       `-- Runtime role [${appRole}]: least-privilege DML only (non-sysadmin, non-db_owner).`,
       `-- Migrator role [${migratorRole}]: schema migrations & RLS security policies.`,
       ``,
-      `IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'${migratorRole}')`,
-      `BEGIN`,
-      `    CREATE LOGIN [${migratorRole}] WITH PASSWORD = N'<SET_LOCAL_MIGRATOR_PASSWORD>', CHECK_POLICY = OFF;`,
-      `END`,
-      `GO`,
-      ``,
-      `IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'${appRole}')`,
-      `BEGIN`,
-      `    CREATE LOGIN [${appRole}] WITH PASSWORD = N'<SET_LOCAL_APP_PASSWORD>', CHECK_POLICY = OFF;`,
-      `END`,
-      `GO`,
+      ...loginBlock,
       ``,
       `USE [${database}];`,
       `GO`,
@@ -750,6 +766,35 @@ export function generateDevRoleSetupSql(
   if (normalized.includes("oracle")) {
     const appUpper = appRole.toUpperCase();
     const migUpper = migratorRole.toUpperCase();
+    const ensureMigrator = grantsOnly
+      ? [
+          `  SELECT COUNT(*) INTO v_count FROM dba_users WHERE username = '${migUpper}';`,
+          `  IF v_count = 0 THEN`,
+          `    RAISE_APPLICATION_ERROR(-20901, 'Migrator user "${migUpper}" does not exist. Re-run without --grants-only.');`,
+          `  END IF;`,
+        ]
+      : [
+          `  SELECT COUNT(*) INTO v_count FROM dba_users WHERE username = '${migUpper}';`,
+          `  IF v_count = 0 THEN`,
+          `    EXECUTE IMMEDIATE 'CREATE USER ${migUpper} IDENTIFIED BY "<SET_LOCAL_MIGRATOR_PASSWORD>"';`,
+          `    EXECUTE IMMEDIATE 'GRANT CONNECT, RESOURCE, CREATE SESSION, CREATE TABLE, CREATE PROCEDURE, CREATE CONTEXT TO ${migUpper}';`,
+          `    EXECUTE IMMEDIATE 'GRANT EXECUTE ON DBMS_RLS TO ${migUpper}';`,
+          `  END IF;`,
+        ];
+    const ensureApp = grantsOnly
+      ? [
+          `  SELECT COUNT(*) INTO v_count FROM dba_users WHERE username = '${appUpper}';`,
+          `  IF v_count = 0 THEN`,
+          `    RAISE_APPLICATION_ERROR(-20901, 'Runtime user "${appUpper}" does not exist. Re-run without --grants-only.');`,
+          `  END IF;`,
+        ]
+      : [
+          `  SELECT COUNT(*) INTO v_count FROM dba_users WHERE username = '${appUpper}';`,
+          `  IF v_count = 0 THEN`,
+          `    EXECUTE IMMEDIATE 'CREATE USER ${appUpper} IDENTIFIED BY "<SET_LOCAL_APP_PASSWORD>"';`,
+          `    EXECUTE IMMEDIATE 'GRANT CREATE SESSION TO ${appUpper}';`,
+          `  END IF;`,
+        ];
     return [
       `-- SCRIPE Local Development RLS Role Setup (Oracle VPD — Idempotent)`,
       `-- Runtime user ${appUpper}: DML only, MUST NOT hold EXEMPT ACCESS POLICY.`,
@@ -758,18 +803,9 @@ export function generateDevRoleSetupSql(
       `DECLARE`,
       `  v_count NUMBER;`,
       `BEGIN`,
-      `  SELECT COUNT(*) INTO v_count FROM dba_users WHERE username = '${migUpper}';`,
-      `  IF v_count = 0 THEN`,
-      `    EXECUTE IMMEDIATE 'CREATE USER ${migUpper} IDENTIFIED BY "<SET_LOCAL_MIGRATOR_PASSWORD>"';`,
-      `    EXECUTE IMMEDIATE 'GRANT CONNECT, RESOURCE, CREATE SESSION, CREATE TABLE, CREATE PROCEDURE, CREATE CONTEXT TO ${migUpper}';`,
-      `    EXECUTE IMMEDIATE 'GRANT EXECUTE ON DBMS_RLS TO ${migUpper}';`,
-      `  END IF;`,
+      ...ensureMigrator,
       ``,
-      `  SELECT COUNT(*) INTO v_count FROM dba_users WHERE username = '${appUpper}';`,
-      `  IF v_count = 0 THEN`,
-      `    EXECUTE IMMEDIATE 'CREATE USER ${appUpper} IDENTIFIED BY "<SET_LOCAL_APP_PASSWORD>"';`,
-      `    EXECUTE IMMEDIATE 'GRANT CREATE SESSION TO ${appUpper}';`,
-      `  END IF;`,
+      ...ensureApp,
       `  -- Ensure ${appUpper} never holds EXEMPT ACCESS POLICY.`,
       `END;`,
       `/`,
@@ -790,41 +826,89 @@ export function generateDevRoleSetupSql(
         `  EXECUTE pg_catalog.format('GRANT CONNECT ON DATABASE %I TO %I', pg_catalog.current_database(), '${appRole}');`,
         `END $scripe_dev_db_grants$;`,
       ];
+  const pgRoleBlock = grantsOnly
+    ? [
+        `DO $scripe_dev_roles$`,
+        `DECLARE`,
+        `  v_app_login boolean := false;`,
+        `  v_app_createdb boolean := true;`,
+        `  v_app_createrole boolean := true;`,
+        `  v_app_super boolean := true;`,
+        `  v_app_bypass boolean := true;`,
+        `BEGIN`,
+        `  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${migratorRole}') THEN`,
+        `    RAISE EXCEPTION 'Migrator role % does not exist. Create it first without --grants-only using a superuser Database:MigrationConnectionString.', '${migratorRole}';`,
+        `  END IF;`,
+        ``,
+        `  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${appRole}') THEN`,
+        `    RAISE EXCEPTION 'Runtime role % does not exist. Create it first without --grants-only using a superuser Database:MigrationConnectionString.', '${appRole}';`,
+        `  END IF;`,
+        ``,
+        `  -- Post-check: fail closed if runtime role holds superuser, BYPASSRLS, or unsafe flags`,
+        `  SELECT rolcanlogin, rolcreatedb, rolcreaterole, rolsuper, rolbypassrls`,
+        `  INTO v_app_login, v_app_createdb, v_app_createrole, v_app_super, v_app_bypass`,
+        `  FROM pg_catalog.pg_roles WHERE rolname = '${appRole}';`,
+        `  IF v_app_super OR v_app_bypass THEN`,
+        `    RAISE EXCEPTION 'Runtime role % must have rolsuper=false AND rolbypassrls=false (got super=%, bypass=%)',`,
+        `      '${appRole}', v_app_super, v_app_bypass;`,
+        `  END IF;`,
+        `  IF NOT v_app_login OR v_app_createdb OR v_app_createrole THEN`,
+        `    RAISE EXCEPTION 'Runtime role % does not satisfy least-privilege flags (login=%, createdb=%, createrole=%)',`,
+        `      '${appRole}', v_app_login, v_app_createdb, v_app_createrole;`,
+        `  END IF;`,
+        `END $scripe_dev_roles$;`,
+      ]
+    : [
+        `DO $scripe_dev_roles$`,
+        `DECLARE`,
+        `  v_is_super boolean := false;`,
+        `  v_app_login boolean := false;`,
+        `  v_app_createdb boolean := true;`,
+        `  v_app_createrole boolean := true;`,
+        `  v_app_super boolean := true;`,
+        `  v_app_bypass boolean := true;`,
+        `BEGIN`,
+        `  SELECT rolsuper INTO v_is_super FROM pg_catalog.pg_roles WHERE rolname = current_user;`,
+        ``,
+        `  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${migratorRole}') THEN`,
+        `    CREATE ROLE "${migratorRole}" WITH LOGIN CREATEDB CREATEROLE PASSWORD '<SET_LOCAL_MIGRATOR_PASSWORD>';`,
+        `  END IF;`,
+        ``,
+        `  IF v_is_super THEN`,
+        `    ALTER ROLE "${migratorRole}" WITH BYPASSRLS;`,
+        `  END IF;`,
+        ``,
+        `  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${appRole}') THEN`,
+        `    CREATE ROLE "${appRole}" WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '<SET_LOCAL_APP_PASSWORD>';`,
+        `  ELSE`,
+        `    SELECT rolcanlogin, rolcreatedb, rolcreaterole INTO v_app_login, v_app_createdb, v_app_createrole`,
+        `    FROM pg_catalog.pg_roles WHERE rolname = '${appRole}';`,
+        `    IF NOT v_app_login OR v_app_createdb OR v_app_createrole THEN`,
+        `      BEGIN`,
+        `        ALTER ROLE "${appRole}" WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT;`,
+        `      EXCEPTION`,
+        `        WHEN insufficient_privilege THEN`,
+        `          RAISE EXCEPTION 'Role % requires attribute hardening but caller % lacks privilege to ALTER ROLE. Re-run with a superuser Database:MigrationConnectionString.', '${appRole}', current_user;`,
+        `      END;`,
+        `    END IF;`,
+        `  END IF;`,
+        ``,
+        `  -- Post-check: fail closed if runtime role holds superuser or BYPASSRLS`,
+        `  SELECT rolsuper, rolbypassrls INTO v_app_super, v_app_bypass`,
+        `  FROM pg_catalog.pg_roles WHERE rolname = '${appRole}';`,
+        `  IF v_app_super OR v_app_bypass THEN`,
+        `    RAISE EXCEPTION 'Runtime role % must have rolsuper=false AND rolbypassrls=false (got super=%, bypass=%)',`,
+        `      '${appRole}', v_app_super, v_app_bypass;`,
+        `  END IF;`,
+        `END $scripe_dev_roles$;`,
+      ];
+
   return [
     `-- SCRIPE Local Development RLS Role Setup (PostgreSQL / Supabase-Safe — Idempotent)`,
     `-- Runtime role "${appRole}": least-privilege DML role (verified rolsuper = false AND rolbypassrls = false)`,
     `-- Migrator role "${migratorRole}": schema owner / DDL / EF migrations / RLS policy provisioning`,
     ``,
-    `DO $scripe_dev_roles$`,
-    `DECLARE`,
-    `  v_is_super boolean;`,
-    `  v_app_super boolean;`,
-    `  v_app_bypass boolean;`,
-    `BEGIN`,
-    `  SELECT rolsuper INTO v_is_super FROM pg_catalog.pg_roles WHERE rolname = current_user;`,
-    ``,
-    `  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${migratorRole}') THEN`,
-    `    CREATE ROLE "${migratorRole}" WITH LOGIN CREATEDB CREATEROLE PASSWORD '<SET_LOCAL_MIGRATOR_PASSWORD>';`,
-    `  END IF;`,
-    ``,
-    `  IF v_is_super THEN`,
-    `    ALTER ROLE "${migratorRole}" WITH BYPASSRLS;`,
-    `  END IF;`,
-    ``,
-    `  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${appRole}') THEN`,
-    `    CREATE ROLE "${appRole}" WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '<SET_LOCAL_APP_PASSWORD>';`,
-    `  ELSE`,
-    `    ALTER ROLE "${appRole}" WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT;`,
-    `  END IF;`,
-    ``,
-    `  -- Post-check: fail closed if runtime role holds superuser or BYPASSRLS`,
-    `  SELECT rolsuper, rolbypassrls INTO v_app_super, v_app_bypass`,
-    `  FROM pg_catalog.pg_roles WHERE rolname = '${appRole}';`,
-    `  IF v_app_super OR v_app_bypass THEN`,
-    `    RAISE EXCEPTION 'Runtime role % must have rolsuper=false AND rolbypassrls=false (got super=%, bypass=%)',`,
-    `      '${appRole}', v_app_super, v_app_bypass;`,
-    `  END IF;`,
-    `END $scripe_dev_roles$;`,
+    ...pgRoleBlock,
     ``,
     ...pgDbGrantLines,
     `GRANT ALL ON SCHEMA public TO "${migratorRole}";`,
@@ -832,22 +916,48 @@ export function generateDevRoleSetupSql(
     ``,
     `DO $scripe_dev_grants$`,
     `DECLARE`,
-    `  v_is_super boolean;`,
+    `  v_is_super boolean := false;`,
+    `  v_can_set_migrator_defaults boolean := false;`,
     `  s text;`,
     `  r record;`,
     `BEGIN`,
     `  SELECT rolsuper INTO v_is_super FROM pg_catalog.pg_roles WHERE rolname = current_user;`,
+    `  v_can_set_migrator_defaults := v_is_super OR pg_catalog.pg_has_role(current_user, '${migratorRole}', 'MEMBER');`,
     ``,
     `  FOREACH s IN ARRAY ARRAY[${schemaListSql}]`,
     `  LOOP`,
-    `    EXECUTE pg_catalog.format('CREATE SCHEMA IF NOT EXISTS %I AUTHORIZATION %I', s, '${migratorRole}');`,
+    `    IF v_can_set_migrator_defaults THEN`,
+    `      EXECUTE pg_catalog.format('CREATE SCHEMA IF NOT EXISTS %I AUTHORIZATION %I', s, '${migratorRole}');`,
+    `    ELSE`,
+    `      EXECUTE pg_catalog.format('CREATE SCHEMA IF NOT EXISTS %I', s);`,
+    `    END IF;`,
     `    IF v_is_super THEN`,
     `      EXECUTE pg_catalog.format('ALTER SCHEMA %I OWNER TO %I', s, '${migratorRole}');`,
-    `      FOR r IN SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = s LOOP`,
-    `        EXECUTE pg_catalog.format('ALTER TABLE %I.%I OWNER TO %I', s, r.tablename, '${migratorRole}');`,
-    `      END LOOP;`,
-    `      FOR r IN SELECT sequencename FROM pg_catalog.pg_sequences WHERE schemaname = s LOOP`,
-    `        EXECUTE pg_catalog.format('ALTER SEQUENCE %I.%I OWNER TO %I', s, r.sequencename, '${migratorRole}');`,
+    `      FOR r IN`,
+    `        SELECT c.relname, c.relkind`,
+    `        FROM pg_catalog.pg_class c`,
+    `        INNER JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace`,
+    `        WHERE n.nspname = s`,
+    `          AND c.relkind IN ('r', 'p', 'S')`,
+    `          -- Skip sequences bound to a table column (SERIAL 'a' / IDENTITY 'i') to avoid PostgreSQL 0A000.`,
+    `          AND NOT (`,
+    `            c.relkind = 'S'`,
+    `            AND EXISTS (`,
+    `              SELECT 1`,
+    `              FROM pg_catalog.pg_depend d`,
+    `              WHERE d.classid = 'pg_catalog.pg_class'::regclass`,
+    `                AND d.refclassid = 'pg_catalog.pg_class'::regclass`,
+    `                AND d.objid = c.oid`,
+    `                AND d.deptype IN ('a', 'i')`,
+    `            )`,
+    `          )`,
+    `        ORDER BY CASE WHEN c.relkind = 'S' THEN 1 ELSE 0 END, c.relname`,
+    `      LOOP`,
+    `        IF r.relkind = 'S' THEN`,
+    `          EXECUTE pg_catalog.format('ALTER SEQUENCE %I.%I OWNER TO %I', s, r.relname, '${migratorRole}');`,
+    `        ELSE`,
+    `          EXECUTE pg_catalog.format('ALTER TABLE %I.%I OWNER TO %I', s, r.relname, '${migratorRole}');`,
+    `        END IF;`,
     `      END LOOP;`,
     `    END IF;`,
     ``,
@@ -858,13 +968,20 @@ export function generateDevRoleSetupSql(
     `    EXECUTE pg_catalog.format('GRANT USAGE ON SCHEMA %I TO %I', s, '${appRole}');`,
     `    EXECUTE pg_catalog.format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO %I', s, '${appRole}');`,
     `    EXECUTE pg_catalog.format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO %I', s, '${appRole}');`,
-    `    EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', '${migratorRole}', s, '${appRole}');`,
-    `    EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT USAGE, SELECT ON SEQUENCES TO %I', '${migratorRole}', s, '${appRole}');`,
+    `    IF v_can_set_migrator_defaults THEN`,
+    `      EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', '${migratorRole}', s, '${appRole}');`,
+    `      EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT USAGE, SELECT ON SEQUENCES TO %I', '${migratorRole}', s, '${appRole}');`,
+    `    END IF;`,
+    `    EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', s, '${appRole}');`,
+    `    EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT USAGE, SELECT ON SEQUENCES TO %I', s, '${appRole}');`,
     `  END LOOP;`,
     ``,
     `  IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'core') THEN`,
     `    EXECUTE pg_catalog.format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA "core" TO %I', '${appRole}');`,
-    `    EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA "core" GRANT EXECUTE ON FUNCTIONS TO %I', '${migratorRole}', '${appRole}');`,
+    `    IF v_can_set_migrator_defaults THEN`,
+    `      EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA "core" GRANT EXECUTE ON FUNCTIONS TO %I', '${migratorRole}', '${appRole}');`,
+    `    END IF;`,
+    `    EXECUTE pg_catalog.format('ALTER DEFAULT PRIVILEGES IN SCHEMA "core" GRANT EXECUTE ON FUNCTIONS TO %I', '${appRole}');`,
     `  END IF;`,
     `END $scripe_dev_grants$;`,
     ``,
@@ -1268,6 +1385,7 @@ export async function dbRlsSetupDevRoleCommand(
       schemas,
       appRole,
       migratorRole,
+      grantsOnly: opts.grantsOnly,
     });
     console.log(
       chalk.cyan(
@@ -1291,6 +1409,7 @@ export async function dbRlsSetupDevRoleCommand(
   const hostArgs = buildRlsHostArgs("setup-dev-role", {
     env: resolved.aspnetEnv,
     dryRun: false,
+    grantsOnly: opts.grantsOnly,
     appRole: opts.appRole,
     migratorRole: opts.migratorRole,
     appPassword: opts.appPassword,
