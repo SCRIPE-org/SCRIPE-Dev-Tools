@@ -723,7 +723,7 @@ export function generateDevRoleSetupSql(
   if (normalized.includes("sqlserver") || normalized.includes("mssql")) {
     const loginBlock = grantsOnly
       ? [
-          `-- --grants-only: skipping CREATE LOGIN statements; assuming logins already exist.`,
+          `-- --grants-only: skipping server-login provisioning; assuming logins already exist.`,
         ]
       : [
           `IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'${migratorRole}')`,
