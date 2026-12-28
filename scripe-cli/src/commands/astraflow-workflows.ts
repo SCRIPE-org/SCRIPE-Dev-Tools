@@ -14,11 +14,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join, relative, resolve } from "path";
 import { spawnSync } from "child_process";
 import chalk from "chalk";
-import { ASTRAFLOW_TOOL_PACKAGE, readPinnedAstraFlowVersions } from "./astraflow.js";
+import { astraFlowInvocation, getAstraFlowStatus, readPinnedAstraFlowVersions } from "./astraflow.js";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
-
-const TOOL_COMMAND = "astraflow";
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -87,8 +85,9 @@ export function generatorsMissingPrivateAssets(csproj: string): boolean {
 
 // ─── Process + filesystem helpers ────────────────────────────────
 
-function capture(args: string[], cwd: string): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync(TOOL_COMMAND, args, { cwd, encoding: "utf8", shell: false, maxBuffer: 256 * 1024 * 1024 });
+function capture(args: string[], cwd: string, local: boolean): { status: number; stdout: string; stderr: string } {
+  const invocation = astraFlowInvocation(local, args);
+  const r = spawnSync(invocation.command, invocation.args, { cwd, encoding: "utf8", shell: false, maxBuffer: 256 * 1024 * 1024 });
   if (r.error) return { status: 127, stdout: "", stderr: r.error.message };
   return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
@@ -121,14 +120,14 @@ function parseReport(json: string): AstraFlowReport {
   return JSON.parse(json) as AstraFlowReport;
 }
 
-function requireTool(): boolean {
-  const probe = spawnSync(TOOL_COMMAND, ["--help"], { encoding: "utf8", shell: false });
-  if (probe.error || probe.status !== 0) {
-    print.error("AstraFlow CLI is not installed. Run: scripe astraflow install");
+function requireTool(rootDir: string) {
+  const status = getAstraFlowStatus(rootDir);
+  if (!status.installed) {
+    print.error(status.problem ?? "AstraFlow CLI is unavailable. Check scripe astraflow status.");
     process.exitCode = 1;
-    return false;
+    return null;
   }
-  return true;
+  return status;
 }
 
 // ─── baseline / baselines ────────────────────────────────────────
@@ -156,13 +155,14 @@ export function listBaselines(rootDir: string): BaselineInfo[] {
 export async function astraflowBaselineCommand(
   name: string | undefined, path: string | undefined, opts: { json?: boolean },
 ): Promise<void> {
-  if (!requireTool()) return;
   const { rootDir } = loadConfig();
+  const tool = requireTool(rootDir);
+  if (!tool) return;
   let baseline: string;
   try { baseline = validateBaselineName(name ?? "baseline"); } catch (e) { print.error((e as Error).message); process.exitCode = 1; return; }
 
   const target = resolveTarget(rootDir, path);
-  const r = capture(["report", target, "-o", "json"], rootDir);
+  const r = capture(["report", target, "-o", "json"], rootDir, tool.local);
   if (r.status !== 0) { print.error(r.stderr || "astraflow report failed"); process.exitCode = r.status; return; }
 
   const dir = baselinesDir(rootDir);
@@ -196,15 +196,16 @@ export async function astraflowCompareCommand(
   name: string | undefined, path: string | undefined,
   opts: { output?: string; failOnChange?: boolean; json?: boolean },
 ): Promise<void> {
-  if (!requireTool()) return;
   const { rootDir } = loadConfig();
+  const tool = requireTool(rootDir);
+  if (!tool) return;
   let baseline: string;
   try { baseline = validateBaselineName(name ?? "baseline"); } catch (e) { print.error((e as Error).message); process.exitCode = 1; return; }
 
   const baselineFile = join(baselinesDir(rootDir), `${baseline}.json`);
   if (!existsSync(baselineFile)) { print.error(`Baseline "${baseline}" not found. Run: scripe astraflow baseline ${baseline}`); process.exitCode = 1; return; }
 
-  const now = capture(["report", resolveTarget(rootDir, path), "-o", "json"], rootDir);
+  const now = capture(["report", resolveTarget(rootDir, path), "-o", "json"], rootDir, tool.local);
   if (now.status !== 0) { print.error(now.stderr || "astraflow report failed"); process.exitCode = now.status; return; }
 
   const tmpDir = join(rootDir, ".scripe", "astraflow", "tmp");
@@ -212,7 +213,7 @@ export async function astraflowCompareCommand(
   const currentFile = join(tmpDir, "current.json");
   writeFileSync(currentFile, now.stdout, "utf8");
 
-  const asJson = capture(["diff", baselineFile, currentFile, "-o", "json"], rootDir);
+  const asJson = capture(["diff", baselineFile, currentFile, "-o", "json"], rootDir, tool.local);
   if (asJson.status !== 0) { print.error(asJson.stderr || "astraflow diff failed"); process.exitCode = asJson.status; return; }
   const diff = parseReport(asJson.stdout);
   const added = diff.sections.find((s) => s.name === "added")?.items.map((i) => i.id) ?? [];
@@ -222,7 +223,7 @@ export async function astraflowCompareCommand(
   if (opts.json) {
     console.log(JSON.stringify(result, null, 2));
   } else if (opts.output && opts.output !== "json") {
-    const formatted = capture(["diff", baselineFile, currentFile, "-o", opts.output], rootDir);
+    const formatted = capture(["diff", baselineFile, currentFile, "-o", opts.output], rootDir, tool.local);
     console.log(formatted.stdout);
   } else {
     print.header(`AstraFlow Compare vs "${baseline}"`, "");
@@ -243,8 +244,9 @@ export interface ExportEntry { file: string; command: string; ok: boolean; bytes
 export async function astraflowExportCommand(
   path: string | undefined, opts: { out?: string; json?: boolean },
 ): Promise<void> {
-  if (!requireTool()) return;
   const { rootDir } = loadConfig();
+  const tool = requireTool(rootDir);
+  if (!tool) return;
   const target = resolveTarget(rootDir, path);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const outDir = resolve(rootDir, opts.out ?? join("reports", "astraflow", stamp));
@@ -264,7 +266,7 @@ export async function astraflowExportCommand(
 
   const entries: ExportEntry[] = [];
   for (const job of jobs) {
-    const r = capture(job.args, rootDir);
+    const r = capture(job.args, rootDir, tool.local);
     const ok = r.status === 0;
     writeFileSync(join(outDir, job.file), ok || r.stdout ? r.stdout : r.stderr, "utf8");
     entries.push({ file: job.file, command: `astraflow ${job.args.join(" ")}`, ok, bytes: Buffer.byteLength(r.stdout) });
@@ -281,16 +283,6 @@ export async function astraflowExportCommand(
 
 // ─── doctor ──────────────────────────────────────────────────────
 
-function installedVersion(rootDir: string): string | null {
-  const r = spawnSync("dotnet", ["tool", "list", "--global"], { cwd: rootDir, encoding: "utf8", shell: false });
-  if (r.status !== 0) return null;
-  for (const line of (r.stdout ?? "").split(/\r?\n/)) {
-    const cols = line.trim().split(/\s+/);
-    if (cols.length >= 2 && cols[0].toLowerCase() === "astraflow.cli") return cols[1];
-  }
-  return null;
-}
-
 export function runDoctor(rootDir: string, pinned: Record<string, string>): DoctorCheck[] {
   const checks: DoctorCheck[] = [];
 
@@ -299,15 +291,10 @@ export function runDoctor(rootDir: string, pinned: Record<string, string>): Doct
     ? { id: "dotnet-sdk", title: ".NET SDK", status: "ok", message: `dotnet ${String(sdk.stdout).trim()}` }
     : { id: "dotnet-sdk", title: ".NET SDK", status: "fail", message: "dotnet was not found on PATH", fix: "Install the .NET 10 SDK" });
 
-  const cli = installedVersion(rootDir);
-  const pinnedCli = pinned[ASTRAFLOW_TOOL_PACKAGE] ?? null;
-  if (!cli) {
-    checks.push({ id: "cli-installed", title: "AstraFlow CLI", status: "fail", message: "Not installed", fix: "scripe astraflow install" });
-  } else if (pinnedCli && cli !== pinnedCli) {
-    checks.push({ id: "cli-installed", title: "AstraFlow CLI", status: "warn", message: `Installed ${cli}, pinned ${pinnedCli}`, fix: "scripe astraflow update" });
-  } else {
-    checks.push({ id: "cli-installed", title: "AstraFlow CLI", status: "ok", message: `Installed ${cli}${pinnedCli ? " (matches pin)" : ""}` });
-  }
+  const tool = getAstraFlowStatus(rootDir);
+  checks.push(tool.installed
+    ? { id: "cli-installed", title: "AstraFlow CLI", status: "ok", message: (tool.local ? "Local " : "Global ") + tool.installedVersion }
+    : { id: "cli-installed", title: "AstraFlow CLI", status: "fail", message: tool.problem ?? "Not installed", fix: "scripe astraflow status" });
 
   const lock = checkPackageLockstep(pinned);
   checks.push(Object.keys(pinned).length === 0
@@ -332,8 +319,8 @@ export function runDoctor(rootDir: string, pinned: Record<string, string>): Doct
     ? { id: "generators", title: "Generator isolation", status: "ok", message: "AstraFlow.Generators is scoped with PrivateAssets=all everywhere it is used" }
     : { id: "generators", title: "Generator isolation", status: "fail", message: `Missing PrivateAssets="all" in ${unscopedGenerators.join(", ")}`, fix: 'Add OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all"' });
 
-  if (cli) {
-    const scan = capture(["scan", backendDir(rootDir), "-o", "json"], rootDir);
+  if (tool.installed) {
+    const scan = capture(["scan", backendDir(rootDir), "-o", "json"], rootDir, tool.local);
     if (scan.status === 0) {
       const found = summarizeReport(parseReport(scan.stdout)).total;
       checks.push(found === 0

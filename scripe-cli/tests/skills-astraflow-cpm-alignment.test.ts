@@ -13,7 +13,14 @@ it.runIf(existsSync(propsPath))("keeps the local tool manifest aligned with the 
   const cliVersion = manifest.tools[ASTRAFLOW_TOOL_PACKAGE.toLowerCase()].version;
   expect(cliVersion).toBeTruthy();
   expect(pins[ASTRAFLOW_TOOL_PACKAGE]).toBe(cliVersion);
-  expect(pins.AstraFlow).toBe(cliVersion);
+  for (const name of [
+    "AstraFlow", "AstraFlow.Analyzers", "AstraFlow.AspNetCore", "AstraFlow.Assertions",
+    "AstraFlow.Contracts", "AstraFlow.Diagnostics", "AstraFlow.FluentValidation", "AstraFlow.Generators",
+    "AstraFlow.Mapper", "AstraFlow.Mapper.Conventions", "AstraFlow.Mapper.EntityFrameworkCore",
+    "AstraFlow.Mediator", "AstraFlow.OpenTelemetry", "AstraFlow.Security", "AstraFlow.Testing",
+  ]) {
+    expect(pins[name], name).toBe(cliVersion);
+  }
   expect(new Set(Object.values(pins))).toEqual(new Set([cliVersion]));
 });
 

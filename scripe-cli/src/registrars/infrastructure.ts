@@ -53,15 +53,15 @@ export function registerInfraCommands(program: Command): void {
 
   // ── AstraFlow (manages and calls the AstraFlow.Cli dotnet tool) ──
   const astraflow = program.command("astraflow").description("Install, manage and call the AstraFlow CLI (inspect, validate, report, diff, graph, scan)");
-  astraflow.command("install").description("Install AstraFlow.Cli (version pinned in Directory.Packages.props by default)")
-    .option("--tool-version <v>", "Install a specific version instead of the pinned one")
+  astraflow.command("install").description("Restore pinned local tools or install an explicit standalone AstraFlow.Cli version")
+    .option("--tool-version <v>", "Exact stable version for standalone use, must match project pins when present")
     .option("--dry-run", "Show command only")
     .action((opts) => astraflowInstallCommand(opts));
-  astraflow.command("update").description("Update AstraFlow.Cli to the pinned (or given) version")
-    .option("--tool-version <v>", "Target version")
+  astraflow.command("update").description("Restore reviewed local pins or update standalone AstraFlow.Cli without downgrading")
+    .option("--tool-version <v>", "Exact stable version for standalone use, must match project pins when present")
     .option("--dry-run", "Show command only")
     .action((opts) => astraflowUpdateCommand(opts));
-  astraflow.command("uninstall").description("Uninstall AstraFlow.Cli")
+  astraflow.command("uninstall").description("Uninstall the standalone global AstraFlow.Cli outside a managed project")
     .option("--dry-run", "Show command only")
     .action((opts) => astraflowUninstallCommand(opts));
   astraflow.command("status").description("Show installed vs pinned AstraFlow CLI version")

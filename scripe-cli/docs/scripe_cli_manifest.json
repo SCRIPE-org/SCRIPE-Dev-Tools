@@ -655,14 +655,14 @@
       "name": "install",
       "fullName": "scripe astraflow install",
       "namespace": "astraflow",
-      "description": "Install AstraFlow.Cli (version pinned in Directory.Packages.props by default)",
+      "description": "Restore pinned local tools or install an explicit standalone AstraFlow.Cli version",
       "aliases": [],
       "arguments": [],
       "options": [
         {
           "flags": "--tool-version <v>",
           "long": "--tool-version",
-          "description": "Install a specific version instead of the pinned one",
+          "description": "Exact stable version for standalone use, must match project pins when present",
           "required": true,
           "optional": false,
           "bool": false
@@ -838,7 +838,7 @@
       "name": "uninstall",
       "fullName": "scripe astraflow uninstall",
       "namespace": "astraflow",
-      "description": "Uninstall AstraFlow.Cli",
+      "description": "Uninstall the standalone global AstraFlow.Cli outside a managed project",
       "aliases": [],
       "arguments": [],
       "options": [
@@ -862,14 +862,14 @@
       "name": "update",
       "fullName": "scripe astraflow update",
       "namespace": "astraflow",
-      "description": "Update AstraFlow.Cli to the pinned (or given) version",
+      "description": "Restore reviewed local pins or update standalone AstraFlow.Cli without downgrading",
       "aliases": [],
       "arguments": [],
       "options": [
         {
           "flags": "--tool-version <v>",
           "long": "--tool-version",
-          "description": "Target version",
+          "description": "Exact stable version for standalone use, must match project pins when present",
           "required": true,
           "optional": false,
           "bool": false
