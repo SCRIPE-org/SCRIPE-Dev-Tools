@@ -5,12 +5,10 @@
 import type { Request, Response } from "express";
 import { execFileSync, spawnSync } from "child_process";
 import { existsSync, readFileSync } from "fs";
-import { join } from "path";
+import { join, resolve } from "path";
 import type { IController, ControllerContext } from "../interfaces/index.js";
 import { executeCommand } from "../services/cli-executor.js";
 import { sanitizeArg, validateTarget } from "../utils/sanitize.js";
-
-const TOOL_PACKAGE = "AstraFlow.Cli";
 
 /** Catalog of real AstraFlow CLI commands (mirrors `astraflow --help`); drives the Studio forms. */
 export const ASTRAFLOW_COMMANDS = [
@@ -66,28 +64,16 @@ export const ASTRAFLOW_COMMANDS = [
   },
 ] as const;
 
-function pinnedPackages(backendRoot: string): Record<string, string> {
-  const props = join(backendRoot, "Directory.Packages.props");
-  if (!existsSync(props)) return {};
-  const xml = readFileSync(props, "utf8");
-  const out: Record<string, string> = {};
-  const re = /<PackageVersion\s+Include="(AstraFlow[^"]*)"\s+Version="([^"]+)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xml)) !== null) out[m[1]] = m[2];
-  return out;
-}
-
-function installedCliVersion(): string | null {
-  try {
-    const out = execFileSync("dotnet", ["tool", "list", "--global"], { encoding: "utf8", timeout: 15000 });
-    for (const line of out.split(/\r?\n/)) {
-      const cols = line.trim().split(/\s+/);
-      if (cols.length >= 2 && cols[0].toLowerCase() === TOOL_PACKAGE.toLowerCase()) return cols[1];
-    }
-  } catch {
-    /* dotnet missing or timed out: treat as not installed */
-  }
-  return null;
+/** Use the same manifest checks and local readiness probe as the project CLI. */
+function projectStatus(scripeRoot: string) {
+  const cli = join(scripeRoot, "SCRIPE-Dev-Tools", "scripe-cli", "dist", "bin", "scripe.js");
+  const output = execFileSync(process.execPath, [cli, "astraflow", "status", "--json"], {
+    cwd: scripeRoot,
+    encoding: "utf8",
+    shell: false,
+    timeout: 15_000,
+  });
+  return JSON.parse(output);
 }
 
 export class AstraFlowController implements IController {
@@ -95,16 +81,8 @@ export class AstraFlowController implements IController {
 
   register({ router, io, scripeRoot, backendRoot }: ControllerContext): void {
     router.get("/astraflow/status", (_req: Request, res: Response) => {
-      const packages = pinnedPackages(backendRoot);
-      const installedVersion = installedCliVersion();
-      const pinnedCliVersion = packages[TOOL_PACKAGE] ?? null;
-      res.json({
-        installed: installedVersion !== null,
-        installedVersion,
-        pinnedCliVersion,
-        inSync: installedVersion && pinnedCliVersion ? installedVersion === pinnedCliVersion : null,
-        packages,
-      });
+      try { res.json(projectStatus(scripeRoot)); }
+      catch { res.status(503).json({ error: "Unable to read the project AstraFlow CLI status." }); }
     });
 
     router.get("/astraflow/commands", (_req: Request, res: Response) => {
@@ -138,16 +116,28 @@ export class AstraFlowController implements IController {
     router.post("/astraflow/preview", (req: Request, res: Response) => {
       try {
         const body = req.body ?? {};
-        const scripeArgs = buildRunArgs(body);
-        const astraflowArgs = scripeArgs.slice(1); // drop leading "astraflow"
-        if (installedCliVersion() === null) {
-          res.status(409).json({ error: "AstraFlow CLI is not installed. Install it first." });
+        const astraflowArgs = buildRunArgs(body).slice(1);
+        let status;
+        try { status = projectStatus(scripeRoot); }
+        catch { res.status(503).json({ error: "Unable to read the project AstraFlow CLI status." }); return; }
+        if (status?.local !== true || status.installed !== true || status.inSync !== true) {
+          res.status(409).json({ error: status?.problem || "Restore the matching project AstraFlow CLI first." });
           return;
+        }
+        // Always resolve the tool from the root, while preserving Backend-relative preview paths.
+        if (!body.path) {
+          if (body.command === "diff") {
+            astraflowArgs[1] = resolve(backendRoot, astraflowArgs[1]);
+            astraflowArgs[2] = resolve(backendRoot, astraflowArgs[2]);
+          } else {
+            astraflowArgs.splice(body.command === "inspect" && body.kind ? 2 : 1, 0, backendRoot);
+          }
         }
         const started = Date.now();
         try {
-          const stdout = execFileSync("astraflow", astraflowArgs, {
-            cwd: body.path ? scripeRoot : backendRoot,
+          const stdout = execFileSync("dotnet", ["tool", "run", "astraflow", "--", ...astraflowArgs], {
+            cwd: scripeRoot,
+            shell: false,
             encoding: "utf8",
             timeout: 120_000,
             maxBuffer: 20 * 1024 * 1024,
