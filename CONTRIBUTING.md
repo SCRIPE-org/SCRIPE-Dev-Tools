@@ -46,7 +46,7 @@ scripe arch-check --changed --base origin/development
 
 ## 3. Authoring Rules & Generators
 
-- **No Template Drift:** Generated C# and TypeScript outputs must match current `.agents/rules/` invariants (`AstraFlow 2.4.7`, `Result<T>`, 5-layer MVVM, `@core/ui/*`, `TanStackCrudTable`, EN/AR parity).
+- **No Template Drift:** Generated C# and TypeScript outputs must match current `.agents/rules/` invariants (AstraFlow versions from `SCRIPE-Backend/Directory.Packages.props`, `Result<T>`, 5-layer MVVM, `@core/ui/*`, `TanStackCrudTable`, EN/AR parity).
 - **Undo Journal Discipline:** Every mutating generator/scaffolder must register modified/created paths with the Undo Journal so `scripe undo` remains clean and atomic.
 - **Security Discipline:** Never pass unsanitized user input to shell commands; preserve loopback binding and Bearer token validation in Studio Engine.
 

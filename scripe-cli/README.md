@@ -238,6 +238,9 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
 
 ### 6. Infrastructure & Operations (29)
 
+- **AstraFlow version** — Use the `AstraFlow.Cli` pin in `SCRIPE-Backend/Directory.Packages.props` for .NET 10 and match the root `.config/dotnet-tools.json` manifest. Check with `scripe astraflow versions` before running `scripe astraflow update --dry-run`. Generated projects inherit central versions.
+  - In a SCRIPE checkout, `install` and `update` restore all tools in the reviewed root manifest. The CLI and report workflows run `dotnet tool run astraflow` from that root. A missing or conflicting pin blocks dispatch. Change both manifests through review before upgrading or removing the local tool.
+  - Outside a managed checkout, standalone global installs and updates require an explicit stable `--tool-version X.Y.Z` and refuse downgrades. Only a standalone global tool supports `uninstall`.
 - **AstraFlow CLI Suite (17 commands):** `scripe astraflow <install|update|uninstall|status|versions|doctor|inspect|validate|report|diff|graph|scan|baseline|baselines|compare|export|run>` — manages pinned `AstraFlow.Cli`, generates handler/mapping reports & Mermaid/DOT graphs, detects MediatR/AutoMapper leftovers, and compares JSON baselines (`--fail-on-change`).
 - **Docker Compose (5 commands):** `scripe docker <up|down|build|logs|status>` (`--monolith`, `--observability`, `--monitoring`, `--all`, `-d`, `-f`, `-v`, `--no-cache`, `--follow`, `--tail`, `--json`).
 - **Config & Runtime (7 commands):** `scripe config <show|get|set|reset>`, `scripe health [url]` (`--ready`, `--watch`, `--json`), `scripe logs <source> [service]` (`--level`, `--since`, `--json`), `scripe release <type>` (`--tag`, `--changelog-only`, `--dry-run`).
