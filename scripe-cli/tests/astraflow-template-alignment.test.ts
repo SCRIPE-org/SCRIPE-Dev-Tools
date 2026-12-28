@@ -7,7 +7,7 @@ const cliRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const template = (path: string) =>
   readFileSync(join(cliRoot, "templates", "backend", path), "utf8");
 
-describe("AstraFlow 2.4.7 backend scaffolding", () => {
+describe("AstraFlow 2.6.0 backend scaffolding", () => {
   it("keeps generated domain events on the dependency-light contracts package", () => {
     const domainProject = template("module/Domain.csproj.hbs");
     expect(domainProject).toContain('<PackageReference Include="AstraFlow.Contracts" />');

@@ -9,7 +9,7 @@ import { newMapperCommand, wireAstraFlowGeneratorsToCsproj } from "../src/comman
 import { registerCodegenCommands } from "../src/registrars/codegen.js";
 import { generateManifest } from "../scripts/export-manifest.js";
 
-describe("AstraFlow 2.4.7 Generator Alignment (new-event & new-mapper)", () => {
+describe("AstraFlow 2.6.0 Generator Alignment (new-event & new-mapper)", () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -114,8 +114,8 @@ describe("AstraFlow 2.4.7 Generator Alignment (new-event & new-mapper)", () => {
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="AstraFlow.Mediator" Version="2.4.7" />
-    <PackageReference Include="AstraFlow.Mapper" Version="2.4.7" />
+    <PackageReference Include="AstraFlow.Mediator" Version="2.6.0" />
+    <PackageReference Include="AstraFlow.Mapper" Version="2.6.0" />
   </ItemGroup>
 </Project>`;
       writeFileSync(csprojPath, initialCsproj, "utf-8");
@@ -128,7 +128,7 @@ describe("AstraFlow 2.4.7 Generator Alignment (new-event & new-mapper)", () => {
       expect(updatedContent).toContain('OutputItemType="Analyzer"');
       expect(updatedContent).toContain('ReferenceOutputAssembly="false"');
       expect(updatedContent).toContain('PrivateAssets="all"');
-      expect(updatedContent).not.toContain('Version="2.4.7"');
+      expect(updatedContent).not.toContain('Version="2.6.0"');
 
       // Subsequent call is idempotent and does not duplicate
       const secondPass = wireAstraFlowGeneratorsToCsproj(csprojPath);
@@ -146,7 +146,7 @@ describe("AstraFlow 2.4.7 Generator Alignment (new-event & new-mapper)", () => {
 
       const initialCsproj = `<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="AstraFlow.Generators" Version="2.4.7" />
+    <PackageReference Include="AstraFlow.Generators" Version="2.6.0" />
   </ItemGroup>
 </Project>`;
       writeFileSync(csprojPath, initialCsproj, "utf-8");
@@ -158,7 +158,7 @@ describe("AstraFlow 2.4.7 Generator Alignment (new-event & new-mapper)", () => {
       expect(updatedContent).toContain('OutputItemType="Analyzer"');
       expect(updatedContent).toContain('ReferenceOutputAssembly="false"');
       expect(updatedContent).toContain('PrivateAssets="all"');
-      expect(updatedContent).not.toContain('Version="2.4.7"');
+      expect(updatedContent).not.toContain('Version="2.6.0"');
     });
   });
 

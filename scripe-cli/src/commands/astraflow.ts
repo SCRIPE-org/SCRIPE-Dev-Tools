@@ -60,10 +60,12 @@ export function parseToolListVersion(output: string): string | null {
 /** Extract every pinned AstraFlow* PackageVersion from a Directory.Packages.props document. */
 export function parsePinnedAstraFlowVersions(xml: string): Record<string, string> {
   const result: Record<string, string> = {};
-  const re = /<PackageVersion\s+Include="(AstraFlow[^"]*)"\s+Version="([^"]+)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xml)) !== null) {
-    result[m[1]] = m[2];
+  // Read literal central package entries, independent of attribute order.
+  const active = xml.replace(/<!--[\s\S]*?-->/g, "");
+  for (const [tag] of active.matchAll(/<PackageVersion\s+[^>]*>/g)) {
+    const name = /\sInclude\s*=\s*["'](AstraFlow(?:\.[\w.-]+)?)["']/.exec(tag)?.[1];
+    const version = /\sVersion\s*=\s*["']([^"']+)["']/.exec(tag)?.[1];
+    if (name && version) result[name] = version;
   }
   return result;
 }
@@ -149,7 +151,7 @@ function backendDir(rootDir: string): string {
   return join(rootDir, "SCRIPE-Backend");
 }
 
-function readPinned(rootDir: string): Record<string, string> {
+export function readPinnedAstraFlowVersions(rootDir: string): Record<string, string> {
   const props = join(backendDir(rootDir), "Directory.Packages.props");
   if (!existsSync(props)) return {};
   return parsePinnedAstraFlowVersions(readFileSync(props, "utf8"));
@@ -182,7 +184,7 @@ export interface AstraFlowStatus {
 }
 
 export function getAstraFlowStatus(rootDir: string): AstraFlowStatus {
-  const packages = readPinned(rootDir);
+  const packages = readPinnedAstraFlowVersions(rootDir);
   const installedVersion = installedGlobalVersion(rootDir);
   const pinnedCliVersion = packages[ASTRAFLOW_TOOL_PACKAGE] ?? null;
   return {
@@ -208,6 +210,8 @@ export async function astraflowStatusCommand(opts: { json?: boolean }): Promise<
     print.warn(`CLI ${status.installedVersion} differs from pinned ${status.pinnedCliVersion}. Run: scripe astraflow update`);
   } else if (!status.installed) {
     print.info("Run: scripe astraflow install");
+  } else if (!status.pinnedCliVersion) {
+    print.warn("Cannot verify CLI alignment without an AstraFlow.Cli pin in Directory.Packages.props");
   } else {
     print.success("AstraFlow CLI matches the pinned package version");
   }
@@ -215,7 +219,7 @@ export async function astraflowStatusCommand(opts: { json?: boolean }): Promise<
 
 export async function astraflowVersionsCommand(opts: { json?: boolean }): Promise<void> {
   const { rootDir } = loadConfig();
-  const packages = readPinned(rootDir);
+  const packages = readPinnedAstraFlowVersions(rootDir);
   if (opts.json) {
     console.log(JSON.stringify(packages, null, 2));
     return;
@@ -229,7 +233,7 @@ async function lifecycle(
   opts: { toolVersion?: string; dryRun?: boolean },
 ): Promise<void> {
   const { rootDir } = loadConfig();
-  const pinned = readPinned(rootDir)[ASTRAFLOW_TOOL_PACKAGE];
+  const pinned = readPinnedAstraFlowVersions(rootDir)[ASTRAFLOW_TOOL_PACKAGE];
   const args = ["tool", verb, "--global", ASTRAFLOW_TOOL_PACKAGE];
   if (verb !== "uninstall") {
     const version = opts.toolVersion ?? pinned;

@@ -7,17 +7,14 @@
  *   export [path] --out dir  every output format + both graph formats + scan, in one go
  *   doctor                   verify tool, package family and project wiring
  *
- * Notes validated against the AstraFlow CLI 2.4.7 package:
- *  - report/inspect/scan/validate default to JSON; the default path is the current directory.
- *  - diff compares `<section>:<id>` sets, and item ids embed line numbers (`File.cs:42:request-handler`),
- *    so inserting a line above a handler shows up as removed+added. Treat large diffs accordingly.
- *  - validate exits 1 only when the target path is missing or a .json target is not valid JSON.
+ * Package pins are shared with the AstraFlow install, update and status commands.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { join, relative, resolve } from "path";
 import { spawnSync } from "child_process";
 import chalk from "chalk";
+import { ASTRAFLOW_TOOL_PACKAGE, readPinnedAstraFlowVersions } from "./astraflow.js";
 import { loadConfig } from "../config/scripe-config.js";
 import * as print from "../utils/printer.js";
 
@@ -303,7 +300,7 @@ export function runDoctor(rootDir: string, pinned: Record<string, string>): Doct
     : { id: "dotnet-sdk", title: ".NET SDK", status: "fail", message: "dotnet was not found on PATH", fix: "Install the .NET 10 SDK" });
 
   const cli = installedVersion(rootDir);
-  const pinnedCli = pinned["AstraFlow.Cli"] ?? null;
+  const pinnedCli = pinned[ASTRAFLOW_TOOL_PACKAGE] ?? null;
   if (!cli) {
     checks.push({ id: "cli-installed", title: "AstraFlow CLI", status: "fail", message: "Not installed", fix: "scripe astraflow install" });
   } else if (pinnedCli && cli !== pinnedCli) {
@@ -349,15 +346,7 @@ export function runDoctor(rootDir: string, pinned: Record<string, string>): Doct
 
 export async function astraflowDoctorCommand(opts: { json?: boolean }): Promise<void> {
   const { rootDir } = loadConfig();
-  const propsFile = join(backendDir(rootDir), "Directory.Packages.props");
-  const pinned: Record<string, string> = {};
-  if (existsSync(propsFile)) {
-    const re = /<PackageVersion\s+Include="(AstraFlow[^"]*)"\s+Version="([^"]+)"/g;
-    const xml = readFileSync(propsFile, "utf8");
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(xml)) !== null) pinned[m[1]] = m[2];
-  }
-  const checks = runDoctor(rootDir, pinned);
+  const checks = runDoctor(rootDir, readPinnedAstraFlowVersions(rootDir));
   if (opts.json) { console.log(JSON.stringify({ checks }, null, 2)); }
   else {
     print.header("AstraFlow Doctor", "");
