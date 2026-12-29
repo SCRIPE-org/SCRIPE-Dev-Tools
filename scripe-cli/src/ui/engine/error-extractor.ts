@@ -114,6 +114,62 @@ export function extractActionableError(
       };
     }
 
+    if (/permission denied for (?:schema|table|relation|sequence|function)/i.test(errorMsg)) {
+      return {
+        title: `PostgreSQL Schema / Object Permission Denied ${modName}`.trim(),
+        location: context.projectPath,
+        offense: errorMsg,
+        suggestion: [
+          "1. Provision least-privilege runtime grants on this database: scripe db rls setup-dev-role -e development --grants-only",
+          "2. Apply RLS bootstrap functions and policies: scripe db rls apply --all -e development",
+          "3. Verify runtime role posture and 100% RLS coverage: scripe db rls verify --all -e development",
+        ].join("\n"),
+        rawSnippet: extractStackTraceSnippet(lines, "Npgsql"),
+      };
+    }
+
+    if (/permission denied to (?:alter|create) role|must have ADMIN OPTION on role/i.test(errorMsg)) {
+      return {
+        title: `PostgreSQL Role Administration Permission Denied ${modName}`.trim(),
+        location: context.projectPath,
+        offense: errorMsg,
+        suggestion: [
+          "1. If roles already exist on a rebuilt DB, refresh grants only: scripe db rls setup-dev-role -e development --grants-only",
+          "2. For initial role creation or hardening, supply a superuser Database__MigrationConnectionString override.",
+          "3. Inspect current runtime role posture: scripe db rls status --all -e development",
+        ].join("\n"),
+        rawSnippet: extractStackTraceSnippet(lines, "Npgsql"),
+      };
+    }
+
+    if (/new row violates row-level security policy/i.test(errorMsg)) {
+      return {
+        title: `PostgreSQL Row-Level Security Policy Violation ${modName}`.trim(),
+        location: context.projectPath,
+        offense: errorMsg,
+        suggestion: [
+          "1. Verify tenant context, SeedingScope, or audited IRlsElevationScope is active for this write.",
+          "2. Inspect RLS enforcement mode and policy coverage: scripe db rls status --all -e development",
+          "3. Re-apply policies from compiled EF models: scripe db rls apply --all -e development",
+        ].join("\n"),
+        rawSnippet: extractStackTraceSnippet(lines, "Npgsql"),
+      };
+    }
+
+    if (/SSL handshake|SSL connection/i.test(errorMsg)) {
+      return {
+        title: `PostgreSQL SSL/TLS Handshake Failed ${modName}`.trim(),
+        location: context.projectPath,
+        offense: errorMsg,
+        suggestion: [
+          "1. Verify you did not accidentally boot in Production mode against remote Supabase (.env.production).",
+          "2. For local development, start with: scripe dev backend -e development",
+          "3. Check SSL Mode, network/proxy firewall, and TLS settings on the target PostgreSQL host.",
+        ].join("\n"),
+        rawSnippet: extractStackTraceSnippet(lines, "Npgsql"),
+      };
+    }
+
     // Generic Npgsql error
     return {
       title: `PostgreSQL Migration Error ${modName}`.trim(),
@@ -189,6 +245,31 @@ export function extractActionableError(
         "3. Rebuild backend: scripe build backend",
       ].join("\n"),
       rawSnippet: extractStackTraceSnippet(lines, "error CS"),
+    };
+  }
+
+  // 5b. Check for Redis Configuration / Endpoint Errors
+  if (
+    /No endpoints specified.*Parameter 'config'|StackExchange\.Redis|Cache:RedisConnectionString/i.test(
+      combined
+    )
+  ) {
+    const redisMatch = combined.match(
+      /(?:No endpoints specified[^\r\n]*|Cache:RedisConnectionString[^\r\n]*)/i
+    );
+    const offense = redisMatch
+      ? redisMatch[0].trim()
+      : "Invalid or unexpanded Redis connection configuration.";
+    return {
+      title: `Redis Configuration / Endpoint Error ${modName}`.trim(),
+      location: context.projectPath,
+      offense,
+      suggestion: [
+        "1. Check if the host booted in Production mode using .env.production with unexpanded template placeholders (e.g. ${{Redis.REDISHOST}}).",
+        "2. For local development, run with Development environment: scripe dev backend -e development",
+        "3. For Redis mode, set Cache__RedisConnectionString to a valid host:port endpoint (e.g. localhost:6379).",
+      ].join("\n"),
+      rawSnippet: extractStackTraceSnippet(lines, "Redis"),
     };
   }
 

@@ -1,7 +1,7 @@
 {
   "version": "5.3.1",
   "schemaVersion": "6.0.0",
-  "generatedAt": "2026-12-20T14:08:28.302Z",
+  "generatedAt": "2026-12-28T23:12:46.109Z",
   "totalNamespaces": 108,
   "totalLeafCommands": 202,
   "tierCounts": {
@@ -2324,6 +2324,14 @@
           "bool": false
         },
         {
+          "flags": "--role <role>",
+          "long": "--role",
+          "description": "Database connection role: migrator | runtime (default: migrator)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Preview backup command",
@@ -3028,6 +3036,14 @@
           "bool": false
         },
         {
+          "flags": "--role <role>",
+          "long": "--role",
+          "description": "Database connection role: migrator | runtime (default: migrator)",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
           "flags": "-e, --env <environment>",
           "short": "-e",
           "long": "--env",
@@ -3148,6 +3164,14 @@
           "flags": "--dry-run",
           "long": "--dry-run",
           "description": "Print exact idempotent SQL without mutating the database",
+          "required": false,
+          "optional": false,
+          "bool": true
+        },
+        {
+          "flags": "--grants-only",
+          "long": "--grants-only",
+          "description": "Skip CREATE/ALTER ROLE and only verify/apply schema, table, sequence, and default-privilege grants",
           "required": false,
           "optional": false,
           "bool": true
@@ -3363,6 +3387,14 @@
           "short": "-m",
           "long": "--module",
           "description": "Specific module",
+          "required": true,
+          "optional": false,
+          "bool": false
+        },
+        {
+          "flags": "--role <role>",
+          "long": "--role",
+          "description": "Database connection role: migrator | runtime (default: migrator)",
           "required": true,
           "optional": false,
           "bool": false
