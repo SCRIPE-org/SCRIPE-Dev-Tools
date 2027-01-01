@@ -5,9 +5,31 @@
  * to absolute paths for the generators.
  */
 
-import { readFileSync, writeFileSync, existsSync, readdirSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from "fs";
 import { resolve, join, dirname, basename, relative } from "path";
 import { fileURLToPath } from "url";
+
+export type IsolatedChildTarget = "backend" | "frontend" | "docs" | "mobile";
+
+let activeCwdOverride: string | null = null;
+
+/** Set or clear the explicit `--cwd` root-resolution override (validates directory exists). */
+export function setActiveCwdOverride(dir: string | null): void {
+      if (dir === null) {
+            activeCwdOverride = null;
+            return;
+      }
+      const abs = resolve(dir);
+      if (!existsSync(abs) || !statSync(abs).isDirectory()) {
+            throw new Error(`Invalid --cwd path "${dir}": directory does not exist.`);
+      }
+      activeCwdOverride = abs;
+}
+
+/** Return the active working directory respecting `--cwd` override. */
+export function getActiveCwd(): string {
+      return resolve(activeCwdOverride || process.cwd());
+}
 
 export interface DiagnosticsConfig {
       showErrors?: boolean;
@@ -58,10 +80,14 @@ export interface ScripeConfig {
 }
 
 export interface ResolvedConfig extends ScripeConfig {
-      /** Absolute path to the SCRIPE root directory */
+      /** Absolute path to the SCRIPE root directory (or active isolated child worktree) */
       rootDir: string;
       /** Absolute path to the resolved platform config file */
       configPath: string;
+      /** True when invoked inside a standalone child Git worktree without an enclosing scripe.config.json */
+      isIsolatedWorktree?: boolean;
+      /** Matching child repository kind when `isIsolatedWorktree` is true */
+      isolatedTarget?: IsolatedChildTarget;
       /** Resolved absolute paths */
       paths: {
             backend: {
@@ -214,13 +240,100 @@ function resolveRootForConfigPath(configPath: string): { rootDir: string; config
       };
 }
 
+function detectIsolatedChildWorktree(
+      dir: string
+): { target: IsolatedChildTarget; worktreeRoot: string } | null {
+      if (
+            existsSync(join(dir, "SCRIPE-Backend.slnx")) ||
+            existsSync(join(dir, "SCRIPE-Backend.sln")) ||
+            existsSync(join(dir, "src", "Host", "API", "API.csproj"))
+      ) {
+            return { target: "backend", worktreeRoot: dir };
+      }
+      if (
+            existsSync(join(dir, "package.json")) &&
+            existsSync(join(dir, "src", "modules")) &&
+            (existsSync(join(dir, "vite.config.ts")) ||
+                  existsSync(join(dir, "vite.config.js")) ||
+                  existsSync(join(dir, "vite.config.mts")))
+      ) {
+            return { target: "frontend", worktreeRoot: dir };
+      }
+      if (
+            existsSync(join(dir, "package.json")) &&
+            existsSync(join(dir, "src", "data")) &&
+            (existsSync(join(dir, "next.config.ts")) ||
+                  existsSync(join(dir, "next.config.mjs")) ||
+                  existsSync(join(dir, "next.config.js")))
+      ) {
+            return { target: "docs", worktreeRoot: dir };
+      }
+      if (existsSync(join(dir, "pubspec.yaml")) && existsSync(join(dir, "lib"))) {
+            return { target: "mobile", worktreeRoot: dir };
+      }
+      return null;
+}
+
+function findFallbackConfig(): { rootDir: string; configName: string; configPath: string } | null {
+      const currentDir = dirname(fileURLToPath(import.meta.url));
+      const fallbackCandidates = [
+            process.env.SCRIPE_CONFIG_PATH,
+            resolve(currentDir, "../../../../../scripe.config.json"),
+            resolve(currentDir, "../../../../scripe.config.json"),
+            resolve(currentDir, "../../../scripe.config.json"),
+            resolve(currentDir, "../../scripe.config.json"),
+            resolve(currentDir, "../scripe.config.json"),
+            resolve(currentDir, "../docs/scripe.config.json"),
+            resolve(currentDir, "../../docs/scripe.config.json"),
+            resolve(getActiveCwd(), "docs/scripe.config.json"),
+      ].filter(Boolean) as string[];
+
+      for (const candidate of fallbackCandidates) {
+            if (existsSync(candidate)) {
+                  return resolveRootForConfigPath(candidate);
+            }
+      }
+      return null;
+}
+
+export interface ProjectRootResolution {
+      rootDir: string;
+      configName: string;
+      configPath: string;
+      isIsolatedWorktree?: boolean;
+      isolatedTarget?: IsolatedChildTarget;
+      fallbackRootDir?: string;
+}
+
 /**
- * Find the project root by walking up from CWD looking for a platform config file.
- * Supports both the original scripe.config.json and any rebranded variant (e.g., sofa.config.json),
- * as well as configs stored under SCRIPE-Dev-Tools/ when the monorepo root copy is absent.
+ * Find the project root with precedence:
+ * 1. Explicit `cwdOverride` argument or global `--cwd`
+ * 2. `process.env.SCRIPE_ROOT`
+ * 3. Ancestor `scripe.config.json` (or `SCRIPE-Dev-Tools/*.config.json`)
+ * 4. Isolated child Git worktree detection (Backend/Frontend/Docs/Mobile)
+ * 5. Portable fallback config (CI / standalone Dev-Tools)
  */
-export function findProjectRoot(): { rootDir: string; configName: string; configPath: string } {
-      let dir = resolve(process.cwd());
+export function findProjectRoot(cwdOverride?: string): ProjectRootResolution {
+      const envRoot = process.env.SCRIPE_ROOT?.trim();
+      let startDir: string;
+      if (cwdOverride) {
+            startDir = resolve(cwdOverride);
+            if (!existsSync(startDir) || !statSync(startDir).isDirectory()) {
+                  throw new Error(`Invalid --cwd path "${cwdOverride}": directory does not exist.`);
+            }
+      } else if (activeCwdOverride) {
+            startDir = activeCwdOverride;
+      } else if (envRoot) {
+            startDir = resolve(envRoot);
+            if (!existsSync(startDir) || !statSync(startDir).isDirectory()) {
+                  throw new Error(`Invalid SCRIPE_ROOT "${envRoot}": directory does not exist.`);
+            }
+      } else {
+            startDir = resolve(process.cwd());
+      }
+
+      let dir = startDir;
+      let isolatedHit: { target: IsolatedChildTarget; worktreeRoot: string } | null = null;
 
       while (true) {
             const direct = findPlatformConfigInDir(dir);
@@ -235,29 +348,27 @@ export function findProjectRoot(): { rootDir: string; configName: string; config
                         configPath: devToolsConfig,
                   };
             }
+            if (!isolatedHit) {
+                  isolatedHit = detectIsolatedChildWorktree(dir);
+            }
             const parent = dirname(dir);
             if (parent === dir) break;
             dir = parent;
       }
 
-      // Standalone / portable fallback resolution (e.g. in CI or standalone Dev-Tools)
-      const currentDir = dirname(fileURLToPath(import.meta.url));
-      const fallbackCandidates = [
-            process.env.SCRIPE_CONFIG_PATH,
-            resolve(currentDir, "../../../../../scripe.config.json"),
-            resolve(currentDir, "../../../../scripe.config.json"),
-            resolve(currentDir, "../../../scripe.config.json"),
-            resolve(currentDir, "../../scripe.config.json"),
-            resolve(currentDir, "../scripe.config.json"),
-            resolve(currentDir, "../docs/scripe.config.json"),
-            resolve(currentDir, "../../docs/scripe.config.json"),
-            resolve(process.cwd(), "docs/scripe.config.json"),
-      ].filter(Boolean) as string[];
-
-      for (const candidate of fallbackCandidates) {
-            if (existsSync(candidate)) {
-                  return resolveRootForConfigPath(candidate);
-            }
+      const fallback = findFallbackConfig();
+      if (isolatedHit && fallback) {
+            return {
+                  rootDir: isolatedHit.worktreeRoot,
+                  configName: fallback.configName,
+                  configPath: fallback.configPath,
+                  isIsolatedWorktree: true,
+                  isolatedTarget: isolatedHit.target,
+                  fallbackRootDir: fallback.rootDir,
+            };
+      }
+      if (fallback) {
+            return fallback;
       }
 
       throw new Error(
@@ -268,20 +379,34 @@ export function findProjectRoot(): { rootDir: string; configName: string; config
 /**
  * Load and resolve the platform configuration
  */
-export function loadConfig(): ResolvedConfig {
-      const { rootDir, configPath } = findProjectRoot();
+export function loadConfig(cwdOverride?: string): ResolvedConfig {
+      const resolved = findProjectRoot(cwdOverride);
+      const { rootDir, configPath, isIsolatedWorktree, isolatedTarget, fallbackRootDir } = resolved;
       const raw = readFileSync(configPath, "utf-8");
       const config: ScripeConfig = JSON.parse(raw);
 
-      const backendRoot = resolve(rootDir, config.backend.root);
-      const frontendRoot = resolve(rootDir, config.frontend.root);
-      const docsRoot = resolve(rootDir, config.docs?.root || "./SCRIPE-Docs-Portal");
-      const mobileRoot = resolve(rootDir, config.mobile?.root || "./SCRIPE-Coach-App");
+      const baseRoot = isIsolatedWorktree && fallbackRootDir ? fallbackRootDir : rootDir;
+      const backendRoot =
+            isIsolatedWorktree && isolatedTarget === "backend"
+                  ? rootDir
+                  : resolve(baseRoot, config.backend.root);
+      const frontendRoot =
+            isIsolatedWorktree && isolatedTarget === "frontend"
+                  ? rootDir
+                  : resolve(baseRoot, config.frontend.root);
+      const docsRoot =
+            isIsolatedWorktree && isolatedTarget === "docs"
+                  ? rootDir
+                  : resolve(baseRoot, config.docs?.root || "./SCRIPE-Docs-Portal");
+      const mobileRoot =
+            isIsolatedWorktree && isolatedTarget === "mobile"
+                  ? rootDir
+                  : resolve(baseRoot, config.mobile?.root || "./SCRIPE-Coach-App");
 
       // Find the CLI tools dir dynamically
-      let cliDir = resolveDevToolDir(rootDir, "scripe-cli");
+      let cliDir = resolveDevToolDir(baseRoot, "scripe-cli");
       try {
-            const devToolsDir = join(rootDir, "SCRIPE-Dev-Tools");
+            const devToolsDir = join(baseRoot, "SCRIPE-Dev-Tools");
             if (existsSync(devToolsDir)) {
                   const toolEntries = readdirSync(devToolsDir);
                   const cliFolder = toolEntries.find((e: string) => e.endsWith("-cli"));
@@ -295,6 +420,7 @@ export function loadConfig(): ResolvedConfig {
             ...config,
             rootDir,
             configPath,
+            ...(isIsolatedWorktree ? { isIsolatedWorktree, isolatedTarget } : {}),
             paths: {
                   backend: {
                         root: backendRoot,

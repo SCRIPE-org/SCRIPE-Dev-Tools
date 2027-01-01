@@ -7,6 +7,7 @@ import type { Command } from "commander";
  */
 export function applyGlobalProgramOptions(program: Command): Command {
   return program
+    .option("--cwd <path>", "Run command against an explicit monorepo or child worktree directory")
     .option("--show-errors", "Display detailed diagnostic boxes and exception traces on failure")
     .option("--no-warnings", "Suppress warning diagnostic callout boxes")
     .option("--no-errors", "Suppress error diagnostic callout boxes")

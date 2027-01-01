@@ -116,6 +116,13 @@ export async function doctorCommand(opts: { full?: boolean; json?: boolean; fix?
       }
 
 const configFile = config.configPath;
+      results.push({
+            category: "Configuration",
+            label: "Workspace Root",
+            ok: existsSync(config.rootDir),
+            value: config.rootDir,
+            detail: config.isIsolatedWorktree ? `isolated ${config.isolatedTarget} worktree` : "monorepo root",
+      });
       results.push({ category: "Configuration", label: "scripe.config.json", ok: existsSync(configFile), value: existsSync(configFile) ? "found" : "missing" });
 
       const envExists = existsSync(envFile);

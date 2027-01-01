@@ -39,6 +39,15 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
 
       if (opts.json) {
             console.log(JSON.stringify({
+                  rootDir: config.rootDir,
+                  isIsolatedWorktree: Boolean(config.isIsolatedWorktree),
+                  isolatedTarget: config.isolatedTarget ?? null,
+                  paths: {
+                        backend: config.paths.backend.root,
+                        frontend: config.paths.frontend.root,
+                        docs: config.paths.docs.root,
+                        mobile: config.paths.mobile.root,
+                  },
                   cli: cliPkg?.version,
                   dotnet: dotnetVer,
                   node: nodeVer,
@@ -64,7 +73,11 @@ export async function infoCommand(opts: { json?: boolean }): Promise<void> {
       // Themed Output
       const theme = getActiveTheme();
 
+      const workspaceLabel = config.isIsolatedWorktree
+            ? `${config.rootDir} (isolated ${config.isolatedTarget} worktree)`
+            : config.rootDir;
       const runtimeLines: string[] = [
+            `${theme.colors.muted("Workspace Root   :")} ${theme.colors.accent(workspaceLabel)}`,
             `${theme.colors.muted("Backend Runtime  :")} ${theme.colors.highlight(`.NET ${dotnetVer} (C# 13 / Clean Architecture)`)}`,
             `${theme.colors.muted("Frontend Stack   :")} ${theme.colors.primary(`${frontendStack(fePkg)}`)}`,
             `${theme.colors.muted("Docs Portal      :")} ${theme.colors.primary(`Next.js ${docsPkg?.dependencies?.next ?? "?"} / Turbopack (:3002)`)}`,

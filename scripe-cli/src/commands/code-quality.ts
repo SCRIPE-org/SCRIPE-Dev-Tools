@@ -6,6 +6,7 @@
  * See utils/quality-plan.ts for the exact commands.
  */
 
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
@@ -19,6 +20,7 @@ import {
   formatPlan,
   isQualityTarget,
   lintPlan,
+  type CSharpierCommand,
   type QualityRoot,
   type QualityTarget,
   type ToolStep,
@@ -39,6 +41,29 @@ function hasOxfmtBinary(config: ResolvedConfig, target: "frontend" | "docs"): bo
     existsSync(join(rootDirForTarget(config, target), "node_modules", ".bin", binName)) ||
     existsSync(join(config.rootDir, "node_modules", ".bin", binName))
   );
+}
+
+function canRun(cmd: string, args: string[], cwd: string): boolean {
+  try {
+    execFileSync(cmd, args, { cwd, stdio: "ignore", timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolve local dotnet tool, global csharpier, or dotnet-subcommand csharpier. */
+export function resolveCSharpierCommand(backendRoot: string): CSharpierCommand | null {
+  if (canRun("dotnet", ["tool", "run", "csharpier", "--version"], backendRoot)) {
+    return { command: "dotnet", argsPrefix: ["tool", "run", "csharpier"] };
+  }
+  if (canRun("csharpier", ["--version"], backendRoot)) {
+    return { command: "csharpier", argsPrefix: [] };
+  }
+  if (canRun("dotnet", ["csharpier", "--version"], backendRoot)) {
+    return { command: "dotnet", argsPrefix: ["csharpier"] };
+  }
+  return null;
 }
 
 function resolveScopedChangedFilesForCommand(
@@ -184,10 +209,15 @@ export async function formatCommand(
         : ["frontend", "docs"];
   const missingOxfmtRoots = tsRoots.filter((r) => !oxfmtTargets[r]);
 
+  const includesBackend = !resolvedTarget || resolvedTarget === "all" || resolvedTarget === "backend";
+  const csharpierCmd =
+    includesBackend && !opts?.dryRun ? resolveCSharpierCommand(config.paths.backend.root) : undefined;
+
   const steps = formatPlan(resolvedTarget, {
     check: opts?.check,
     changedFiles: scoped?.changedFiles,
     oxfmtTargets,
+    csharpierCmd: csharpierCmd ?? undefined,
   });
 
   if (opts?.dryRun) {
@@ -199,6 +229,18 @@ export async function formatCommand(
       scoped?.scopeLines
     );
     return;
+  }
+
+  if (includesBackend && !csharpierCmd) {
+    console.error(
+      chalk.yellow(
+        "⚠ CSharpier is not available locally or globally (offline/missing tool).\n" +
+          "  Restore local tool : dotnet tool restore\n" +
+          "  Or install globally: dotnet tool install -g csharpier\n" +
+          "  Offline alternative: dotnet format whitespace --verify-no-changes"
+      )
+    );
+    process.exit(1);
   }
 
   if (isScoped && steps.length === 0) {
