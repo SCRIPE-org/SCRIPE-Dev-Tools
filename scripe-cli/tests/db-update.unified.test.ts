@@ -168,13 +168,43 @@ describe("db update orchestration with simulated dotnet output", () => {
 
   it.each([
     ["Data Source=localhost;Initial Catalog=scripe;User ID=app", "SqlServer"],
-    ['Data Source=ora;User ID=app;Application Name="test;Host=unused"', "Oracle"],
+    ['Data Source=ora:1521/xe;User ID=app;Application Name="test;Host=unused"', "Oracle"],
     ["Host=localhost;Database=scripe", "PostgreSql"],
   ])("infers %s by connection keys", async (connection, expected) => {
     vi.stubEnv("Database__Provider", "Auto");
     vi.stubEnv("Database__ConnectionString", connection);
     await runUnifiedUpdate({ module: "CRM" }, undefined, run);
     expect(calls("update")[0]).toContain(expected + "CRMDbContext");
+  });
+
+  it("requires an explicit provider for ambiguous Data Source aliases", async () => {
+    vi.stubEnv("Database__Provider", "Auto");
+    vi.stubEnv("Database__ConnectionString", "Data Source=localhost;User ID=app");
+    await expect(runUnifiedUpdate({ module: "CRM" }, undefined, run)).rejects.toThrow("Database.Provider");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("resolves module providers from local dotenv and prefixed process overrides", async () => {
+    const host = join(root, "API");
+    writeFileSync(join(host, ".env.development"), "Database__Mode=Multi\nDatabase__Modules__CRM__Provider=Oracle");
+    writeFileSync(join(host, ".env.local"), 'Database__Modules__CRM__Provider="SqlServer"');
+    await runUnifiedUpdate({ module: "CRM" }, undefined, run);
+    expect(calls("update")[0]).toContain("SqlServerCRMDbContext");
+    vi.stubEnv("SCRIPE_Database__Modules__CRM__Provider", "PostgreSql");
+    await runUnifiedUpdate({ module: "CRM" }, undefined, run);
+    expect(calls("update")[1]).toContain("PostgreSqlCRMDbContext");
+  });
+
+  it("reports a safe database reason without including row data", async () => {
+    run.mockImplementation(args => {
+      if (args.includes("update")) throw Object.assign(new Error("failed"), {
+        stderr: "Npgsql.PostgresException (0x80004005): 23505: duplicate key\nDETAIL: private",
+      });
+      return fakeHost(args);
+    });
+    const result = runUnifiedUpdate({ all: true, showErrors: true }, undefined, run);
+    await expect(result).rejects.toThrow("23505 duplicate key");
+    await expect(result).rejects.not.toThrow("private");
   });
 
   it.each(["verbose", "showErrors"])("preserves safe build details with %s", async flag => {

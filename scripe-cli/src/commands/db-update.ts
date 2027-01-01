@@ -60,20 +60,53 @@ function providerName(value: string) {
   return name;
 }
 
+// Keep credentials inside configuration resolution. Never export file contents
+// to child processes or include connection strings in previews and diagnostics.
 function databaseSettings(host: string, environment: string) {
-  const development = ["Local", "Development"].includes(environment);
-  const base = readMergedConfig(host, development ? "Development" : environment, true).Database;
-  // Design-time factories load local overrides last for development.
+  const development = environment !== "Production";
+  const aspnet = environment === "Local" ? "Development" : environment;
+  const config = readMergedConfig(host, aspnet, true);
+  const base = config.Database;
   const file = join(host, "appsettings.local.json");
-  const local = development && existsSync(file)
-    ? JSON.parse(stripJsonComments(readFileSync(file, "utf8").replace(/^\uFEFF/, ""))).Database : undefined;
-  const variables = new Map(Object.entries(process.env).map(([k, v]) => [k.toLowerCase(), v]));
-  const setting = (key: string) => variables.get("database__" + key.toLowerCase()) ?? local?.[key] ?? base?.[key];
+  const variables = new Map<string, string>();
+  const dotenv = (name: string) => {
+    const path = join(host, name);
+    if (!existsSync(path)) return;
+    for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+      const split = line.indexOf("=");
+      if (split < 1) continue;
+      const key = line.slice(0, split).trim().replaceAll(":", "__").toLowerCase();
+      if (!/^database__(mode|provider|connectionstring|modules__\w+__provider)$/.test(key)) continue;
+      variables.set(key, line.slice(split + 1).trim().replace(/^(["'])(.*)\1$/, "$2"));
+    }
+  };
+  const overlay = ".env." + aspnet.toLowerCase();
+  if (!development || !existsSync(join(host, overlay))) dotenv(".env");
+  dotenv(overlay);
+  if (development && existsSync(file)) {
+    const local = JSON.parse(stripJsonComments(readFileSync(file, "utf8").replace(/^\uFEFF/, ""))).Database;
+    for (const key of ["Provider", "Mode", "ConnectionString"]) {
+      if (local?.[key] != null) variables.set("database__" + key.toLowerCase(), local[key]);
+    }
+    for (const module of Object.keys(local?.Modules ?? {})) {
+      const value = local.Modules[module]?.Provider;
+      if (value) variables.set("database__modules__" + module.toLowerCase() + "__provider", value);
+    }
+  }
+  if (development) dotenv(".env.local");
+  const prefix = (config.Branding?.EnvironmentPrefix ?? "SCRIPE_").toLowerCase();
+  for (const p of ["", prefix]) {
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value !== undefined && key.toLowerCase().startsWith(p + "database__"))
+        variables.set(key.slice(p.length).toLowerCase(), value);
+    }
+  }
+  const setting = (key: string) => variables.get("database__" + key.toLowerCase()) ?? base?.[key];
   const mode = String(setting("Mode") ?? "Multi").toLowerCase();
   if (!["single", "multi"].includes(mode)) throw new Error("Invalid Database.Mode");
   return { mode, provider(module: string) {
     const key = "database__modules__" + module.toLowerCase() + "__provider";
-    const specific = variables.get(key) ?? local?.Modules?.[module]?.Provider ?? base?.Modules?.[module]?.Provider;
+    const specific = variables.get(key) ?? base?.Modules?.[module]?.Provider;
     if (mode === "multi" && specific && !/^auto$/i.test(specific)) return providerName(specific);
     const shared = setting("Provider") ?? "Auto";
     if (!/^auto$/i.test(shared)) return providerName(shared);
@@ -94,8 +127,9 @@ function inferProvider(connection: string) {
   if (fields.has("host") || fields.get("port") === "5432") return "PostgreSql";
   const sqlKeys = ["server", "database", "initial catalog", "integrated security",
     "trusted_connection", "trustservercertificate", "multipleactiveresultsets"];
-  return fields.has("data source") && fields.has("user id") && !sqlKeys.some(k => fields.has(k))
-    ? "Oracle" : "SqlServer";
+  if (!fields.has("data source") || sqlKeys.some(k => fields.has(k))) return "SqlServer";
+  if (fields.has("user id") && /\/|\(DESCRIPTION\s*=/i.test(fields.get("data source")!)) return "Oracle";
+  throw new Error("Ambiguous Data Source. Set Database.Provider to SqlServer or Oracle explicitly.");
 }
 
 function migrationState(output: string) {
@@ -198,12 +232,21 @@ export async function runUnifiedUpdate(opts: UpdateOptions, migration?: string, 
       plan.passes + " seed passes, " + warnings + " compiler warning lines.");
   } catch (error) {
     const child = error as { stdout?: string; stderr?: string; message?: string };
+    const sqlState = [child.stdout, child.stderr].join("\n").match(/(?:PostgresException[^\n]*?:\s*|SQLSTATE(?:\s*[:=])?\s*)([0-9A-Z]{5})\b/i)?.[1];
+    const reasons: Record<string, string> = {
+      "23505": "duplicate key violates a unique constraint",
+      "23503": "foreign key constraint violation",
+      "23502": "required column is null",
+      "42501": "insufficient privileges",
+      "42P01": "missing relation",
+    };
     const diagnostics = (opts.verbose || opts.showErrors) && [child.stdout, child.stderr]
       .join("\n").split(/\r?\n/)
       .filter(line => /\berror [A-Z]+\d+\b|permission denied for (schema|table)|\bat [\w.]+\(/i.test(line))
       .filter(line => !/password|pwd\s*=|secret|token|credential|user id|connectionstring|api[_-]?key|bearer|:\/\//i.test(line))
       .slice(0, opts.verbose ? 20 : 5).map(line => line.slice(0, 400)).join("\n");
-    const detail = diagnostics || (child.stdout !== undefined || child.stderr !== undefined
+    const detail = sqlState ? "SQLSTATE " + sqlState + " " + (reasons[sqlState] ?? "database error")
+      : diagnostics || (child.stdout !== undefined || child.stderr !== undefined
       ? ((child.stdout ?? "") + (child.stderr ?? "")).match(/(?:error [A-Z]+\d+|permission denied for (?:schema|table) \w+|[A-Z]\w+Exception|[A-Z]{2,5}\d{4,5})/i)?.[0] ?? "dotnet exited unsuccessfully"
       : child.message);
     throw new Error(stage + " failed. " + detail + " Correct the cause and rerun the same scope.");
