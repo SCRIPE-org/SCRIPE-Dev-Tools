@@ -214,6 +214,13 @@ describe("db update orchestration with simulated dotnet output", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("reads large indented policy plans after host diagnostics", async () => {
+    const body = JSON.stringify({ ok: true, statements: Array(1000).fill({ sql: "example" }) }, null, 2);
+    run.mockImplementation(args => args.includes("--rls-apply") ? "startup\r\n" + body : fakeHost(args));
+    await runUnifiedUpdate({ all: true }, undefined, run);
+    expect(calls("--seed")).toHaveLength(1);
+  });
+
   it("refuses an unknown module before running migrations", async () => {
     await expect(runUnifiedUpdate({ module: "Unknown" }, undefined, run)).rejects.toThrow();
     expect(calls("update")).toHaveLength(0);

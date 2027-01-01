@@ -384,6 +384,18 @@ function hasRlsPayloadShape(obj: Record<string, unknown>): boolean {
  * so leading or trailing MSBuild / Serilog `{...}` structured log fragments cannot corrupt parsing.
  */
 function extractTrailingRlsJsonObject(trimmed: string): Record<string, unknown> | null {
+  // The host prints indented JSON after startup diagnostics. A full policy plan
+  // can contain thousands of nested statements, beyond the fallback scan limit.
+  const opening = trimmed.lastIndexOf("\n{");
+  const closing = trimmed.lastIndexOf("\n}");
+  if (opening >= 0 && closing > opening) {
+    try {
+      const root = JSON.parse(trimmed.slice(opening + 1, closing + 2));
+      if (isPlainObject(root) && hasRlsPayloadShape(root)) return root;
+    } catch {
+      // Mixed log output can include unrelated braces.
+    }
+  }
   try {
     const direct = JSON.parse(trimmed);
     if (isPlainObject(direct)) return direct;

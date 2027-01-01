@@ -189,6 +189,10 @@ export async function runUnifiedUpdate(opts: UpdateOptions, migration?: string, 
       : child.message;
     throw new Error(stage + " failed. " + detail + " Correct the cause and rerun the same scope.");
   } finally {
-    unlinkSync(lock);
+    try {
+      if (readFileSync(lock, "utf8") === String(process.pid)) unlinkSync(lock);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("Check update lock " + lock);
+    }
   }
 }
