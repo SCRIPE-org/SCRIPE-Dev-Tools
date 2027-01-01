@@ -62,7 +62,7 @@ function providerName(value: string) {
 
 function databaseSettings(host: string, environment: string) {
   const development = ["Local", "Development"].includes(environment);
-  const base = readMergedConfig(host, development ? "Development" : environment).Database;
+  const base = readMergedConfig(host, development ? "Development" : environment, true).Database;
   // Design-time factories load local overrides last for development.
   const file = join(host, "appsettings.local.json");
   const local = development && existsSync(file)
@@ -71,18 +71,31 @@ function databaseSettings(host: string, environment: string) {
   const setting = (key: string) => variables.get("database__" + key.toLowerCase()) ?? local?.[key] ?? base?.[key];
   const mode = String(setting("Mode") ?? "Multi").toLowerCase();
   if (!["single", "multi"].includes(mode)) throw new Error("Invalid Database.Mode");
-  let shared = setting("Provider") ?? "Auto";
-  if (/^auto$/i.test(shared)) {
-    const connection = setting("ConnectionString") ?? "";
-    if (!connection) throw new Error("Cannot resolve Database.Provider without a connection.");
-    shared = /data source=/i.test(connection) && /user id=/i.test(connection) && !/server=/i.test(connection)
-      ? "Oracle" : /host=|port=5432/i.test(connection) ? "PostgreSql" : "SqlServer";
-  }
   return { mode, provider(module: string) {
     const key = "database__modules__" + module.toLowerCase() + "__provider";
     const specific = variables.get(key) ?? local?.Modules?.[module]?.Provider ?? base?.Modules?.[module]?.Provider;
-    return providerName(mode === "multi" && specific ? specific : shared);
+    if (mode === "multi" && specific && !/^auto$/i.test(specific)) return providerName(specific);
+    const shared = setting("Provider") ?? "Auto";
+    if (!/^auto$/i.test(shared)) return providerName(shared);
+    const connection = setting("ConnectionString") ?? "";
+    if (!connection) throw new Error("Cannot resolve Database.Provider without a connection.");
+    return inferProvider(connection);
   }};
+}
+
+// Match DatabaseOptions.DetectProvider without treating text inside a quoted
+// value (for example a password containing a semicolon) as a provider hint.
+function inferProvider(connection: string) {
+  const fields = new Map<string, string>();
+  const entries = /(?:^|;)\s*([^;=]+?)\s*=\s*("(?:[^"]|"")*"|'(?:[^']|'')*'|[^;]*)/g;
+  for (const [, key, value] of connection.matchAll(entries)) {
+    fields.set(key.trim().toLowerCase(), value.trim().replace(/^["']|["']$/g, ""));
+  }
+  if (fields.has("host") || fields.get("port") === "5432") return "PostgreSql";
+  const sqlKeys = ["server", "database", "initial catalog", "integrated security",
+    "trusted_connection", "trustservercertificate", "multipleactiveresultsets"];
+  return fields.has("data source") && fields.has("user id") && !sqlKeys.some(k => fields.has(k))
+    ? "Oracle" : "SqlServer";
 }
 
 function migrationState(output: string) {
@@ -129,6 +142,7 @@ export async function runUnifiedUpdate(opts: UpdateOptions, migration?: string, 
   function execute(label: string, args: string[]) {
     stage = label;
     console.log("→ " + label);
+    if (opts.verbose) console.log("dotnet", ...args);
     const output = run(args, env, hostDir);
     warnings += output.match(/: warning [A-Z]+\d+/g)?.length ?? 0;
     return output;
@@ -184,9 +198,14 @@ export async function runUnifiedUpdate(opts: UpdateOptions, migration?: string, 
       plan.passes + " seed passes, " + warnings + " compiler warning lines.");
   } catch (error) {
     const child = error as { stdout?: string; stderr?: string; message?: string };
-    const detail = child.stdout !== undefined || child.stderr !== undefined
+    const diagnostics = (opts.verbose || opts.showErrors) && [child.stdout, child.stderr]
+      .join("\n").split(/\r?\n/)
+      .filter(line => /\berror [A-Z]+\d+\b|permission denied for (schema|table)|\bat [\w.]+\(/i.test(line))
+      .filter(line => !/password|pwd\s*=|secret|token|credential|user id|connectionstring|api[_-]?key|bearer|:\/\//i.test(line))
+      .slice(0, opts.verbose ? 20 : 5).map(line => line.slice(0, 400)).join("\n");
+    const detail = diagnostics || (child.stdout !== undefined || child.stderr !== undefined
       ? ((child.stdout ?? "") + (child.stderr ?? "")).match(/(?:error [A-Z]+\d+|permission denied for (?:schema|table) \w+|[A-Z]\w+Exception|[A-Z]{2,5}\d{4,5})/i)?.[0] ?? "dotnet exited unsuccessfully"
-      : child.message;
+      : child.message);
     throw new Error(stage + " failed. " + detail + " Correct the cause and rerun the same scope.");
   } finally {
     try {

@@ -148,6 +148,47 @@ describe("db update orchestration with simulated dotnet output", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it.each(["Local", "Development", "Production"])("allows optional overlays in %s", async env => {
+    vi.mocked(settings.readMergedConfig).mockRestore();
+    const host = join(root, "API");
+    writeFileSync(join(host, "appsettings.json"), JSON.stringify({ Database: { Provider: "SqlServer" } }));
+    if (env === "Local") writeFileSync(join(host, "appsettings.local.json"),
+      JSON.stringify({ Database: { Provider: "Oracle" } }));
+    await runUnifiedUpdate({ module: "CRM", env, confirm: true, migrationOnly: true }, undefined, run);
+    expect(calls("update")[0]).toContain((env === "Local" ? "Oracle" : "SqlServer") + "CRMDbContext");
+  });
+
+  it("does not require unused shared settings in Multi mode", async () => {
+    vi.mocked(settings.readMergedConfig).mockReturnValue({ Database: {
+      Mode: "Multi", Modules: { CRM: { Provider: "PostgreSql", ConnectionString: "Database=CRM" } },
+    } });
+    await runUnifiedUpdate({ module: "CRM" }, undefined, run);
+    expect(calls("update")[0]).toContain("PostgreSqlCRMDbContext");
+  });
+
+  it.each([
+    ["Data Source=localhost;Initial Catalog=scripe;User ID=app", "SqlServer"],
+    ['Data Source=ora;User ID=app;Application Name="test;Host=unused"', "Oracle"],
+    ["Host=localhost;Database=scripe", "PostgreSql"],
+  ])("infers %s by connection keys", async (connection, expected) => {
+    vi.stubEnv("Database__Provider", "Auto");
+    vi.stubEnv("Database__ConnectionString", connection);
+    await runUnifiedUpdate({ module: "CRM" }, undefined, run);
+    expect(calls("update")[0]).toContain(expected + "CRMDbContext");
+  });
+
+  it.each(["verbose", "showErrors"])("preserves safe build details with %s", async flag => {
+    run.mockImplementation(args => {
+      if (args.includes("build")) throw Object.assign(new Error("failed"), {
+        stdout: "Foo.cs(2,4): error CS0103: missing field\nerror CS0123: Password=private",
+      });
+      return fakeHost(args);
+    });
+    const result = runUnifiedUpdate({ all: true, [flag]: true }, undefined, run);
+    await expect(result).rejects.toThrow("Foo.cs(2,4): error CS0103: missing field");
+    await expect(result).rejects.not.toThrow("private");
+  });
+
   it("blocks a second writer and preserves the first writer's lock", async () => {
     const competingRun = vi.fn(fakeHost);
     let competing: Promise<void> | undefined;
