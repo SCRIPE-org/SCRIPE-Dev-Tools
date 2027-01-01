@@ -27,7 +27,7 @@ import { doctorCommand } from "../src/commands/doctor.js";
 import { listCommand } from "../src/commands/list.js";
 import { undoCommand } from "../src/commands/undo.js";
 import { skillFindCommand, skillListCommand } from "../src/commands/skill.js";
-import { findProjectRoot } from "../src/config/scripe-config.js";
+import { findProjectRoot, setActiveCwdOverride } from "../src/config/scripe-config.js";
 import { isJournaledCommand, startJournal } from "../src/utils/journal.js";
 import { applyGlobalProgramOptions, mergeCommandOptions } from "../src/utils/command-options.js";
 
@@ -76,6 +76,18 @@ applyGlobalProgramOptions(program);
 // ── Universal Pre-Action Hook: Centered Hero Banner & Execution Context Card ──
 program.hook("preAction", (_thisCommand, actionCommand) => {
   const opts = actionCommand.optsWithGlobals ? actionCommand.optsWithGlobals() : actionCommand.opts();
+
+  // Apply explicit --cwd override before journal or command execution (fail closed if missing)
+  if (typeof opts?.cwd === "string" && opts.cwd.trim().length > 0) {
+    try {
+      setActiveCwdOverride(opts.cwd);
+    } catch (err: any) {
+      console.error(chalk.red(`✖ ${err?.message || String(err)}`));
+      process.exit(1);
+    }
+  } else {
+    setActiveCwdOverride(null);
+  }
 
   // Undo journal: record every file the mutating command touches (see `scripe undo`)
   if (isJournaledCommand(actionCommand.name(), (opts ?? {}) as Record<string, unknown>)) {

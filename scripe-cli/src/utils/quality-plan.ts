@@ -12,11 +12,17 @@ import { chunkFileArgs } from "./git-changed-files.js";
 export type QualityTarget = "frontend" | "backend" | "docs" | "mobile";
 export type QualityRoot = "frontend" | "docs" | "backend" | "mobile";
 
+export interface CSharpierCommand {
+      command: string;
+      argsPrefix: string[];
+}
+
 export interface ScopedPlanOptions {
       changedFiles?: Partial<Record<QualityRoot, string[]>>;
       maxFilesPerBatch?: number;
       maxCharsPerBatch?: number;
       oxfmtTargets?: Partial<Record<"frontend" | "docs", boolean>>;
+      csharpierCmd?: CSharpierCommand;
 }
 
 export interface ToolStep {
@@ -231,6 +237,7 @@ export function formatPlan(
                   const baseTitle = check
                         ? "Backend CSharpier Format Verification"
                         : "Backend CSharpier Deterministic Formatting";
+                  const csharpierCmd = opts.csharpierCmd ?? { command: "dotnet", argsPrefix: ["csharpier"] };
                   const scopedList = opts.changedFiles?.backend;
 
                   if (scopedList !== undefined) {
@@ -247,8 +254,8 @@ export function formatPlan(
                                           batches.length === 1
                                                 ? `${baseTitle} (${scopedList.length} files)`
                                                 : `${baseTitle} (${scopedList.length} files, batch ${i + 1}/${batches.length})`,
-                                    command: "dotnet",
-                                    args: ["csharpier", check ? "check" : "format", ...batch],
+                                    command: csharpierCmd.command,
+                                    args: [...csharpierCmd.argsPrefix, check ? "check" : "format", ...batch],
                                     root: "backend",
                                     kind: "csharpier",
                               });
@@ -257,8 +264,8 @@ export function formatPlan(
                         steps.push({
                               id: "backend-csharpier",
                               title: baseTitle,
-                              command: "dotnet",
-                              args: check ? ["csharpier", "check", "."] : ["csharpier", "format", "."],
+                              command: csharpierCmd.command,
+                              args: [...csharpierCmd.argsPrefix, check ? "check" : "format", "."],
                               root: "backend",
                               kind: "csharpier",
                         });
