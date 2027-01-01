@@ -24,7 +24,7 @@ function createProviderDesigner(
   provider: string,
   moduleName: string,
   fileName: string,
-  opts: { dbContext?: string; withEntityBody?: boolean; withMigrationAttr?: boolean } = {}
+  opts: { dbContext?: string; withEntityBody?: boolean; withMigrationAttr?: boolean; migrationId?: string } = {}
 ): void {
   const dir = join(infraDir, "Migrations", provider);
   mkdirSync(dir, { recursive: true });
@@ -33,7 +33,7 @@ function createProviderDesigner(
     opts.withEntityBody !== false
       ? `            modelBuilder.Entity("${moduleName}.Domain.Entities.Sample", b => { b.ToTable("Samples"); });`
       : `            modelBuilder.HasDefaultSchema("${moduleName.toLowerCase()}");`;
-  const migrationAttr = opts.withMigrationAttr !== false ? `    [Migration("${fileName}")]\n` : "";
+  const migrationAttr = opts.withMigrationAttr !== false ? `    [Migration("${opts.migrationId ?? fileName}")]\n` : "";
   writeFileSync(
     join(dir, `${fileName}.cs`),
     `public partial class ${fileName.replace(/^\d+_/, "")} : Migration { protected override void Up(MigrationBuilder migrationBuilder) {} }\n`,
@@ -285,6 +285,47 @@ public sealed class CourtConfiguration : IEntityTypeConfiguration<Court>
   });
 
   describe("BE043_LINEAGE_BASELINES (ADR-P03-02 / D-ORA-COUNT)", () => {
+    function cleanContacts(modulesDir: string): string {
+      const infra = join(modulesDir, "Contacts", "Contacts.Infrastructure");
+      createProviderDesigner(infra, "SqlServer", "Contacts", "20261227142517_Init");
+      createProviderDesigner(infra, "PostgreSql", "Contacts", "20261227135828_Init");
+      createProviderDesigner(infra, "Oracle", "Contacts", "20261227143018_Init");
+      return infra;
+    }
+
+    it("checks raw parity after the three approved SCRIPE-860 Contacts Init migrations", () => {
+      withTempBackend(modulesDir => {
+        const infra = cleanContacts(modulesDir);
+        expect(scanBackendMigrationAndConfigParity(infra, "Contacts")).toEqual([]);
+        createProviderDesigner(infra, "Oracle", "Contacts", "20270101120000_FollowUp");
+        const drift = scanBackendMigrationAndConfigParity(infra, "Contacts");
+        expect(drift).toHaveLength(1);
+        expect(drift[0].message).toContain("Cross-provider migration count mismatch in Contacts (SqlServer:1, PostgreSql:1, Oracle:2)");
+        for (const provider of ["SqlServer", "PostgreSql"]) {
+          createProviderDesigner(infra, provider, "Contacts", "20270101120000_FollowUp");
+        }
+        expect(scanBackendMigrationAndConfigParity(infra, "Contacts")).toEqual([]);
+      });
+    });
+
+    it.each(["missing migration", "missing designer", "wrong attribute", "previous migration", "wrong context", "empty model"])(
+      "retains historical Contacts checks for an unverified Init (%s)",
+      defect => {
+        withTempBackend(modulesDir => {
+          const infra = cleanContacts(modulesDir);
+          const id = "20261227143018_Init";
+          const file = join(infra, "Migrations", "Oracle", id);
+          if (defect === "missing migration") rmSync(file + ".cs");
+          if (defect === "missing designer") rmSync(file + ".Designer.cs");
+          if (defect === "previous migration") createProviderDesigner(infra, "Oracle", "Contacts", "20261225000000_Earlier");
+          if (defect === "wrong attribute") createProviderDesigner(infra, "Oracle", "Contacts", id, { migrationId: "20261227143019_Init" });
+          if (defect === "wrong context") createProviderDesigner(infra, "Oracle", "Contacts", id, { dbContext: "OracleOtherDbContext" });
+          if (defect === "empty model") createProviderDesigner(infra, "Oracle", "Contacts", id, { withEntityBody: false });
+          expect(scanBackendMigrationAndConfigParity(infra, "Contacts").some(v => v.message.includes("ADR-P03-02 lineage baseline"))).toBe(true);
+        });
+      },
+    );
+
     function seedProviderMigrations(
       infraDir: string,
       moduleName: string,
