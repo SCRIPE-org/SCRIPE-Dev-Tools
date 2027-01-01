@@ -5,7 +5,8 @@
 
 import type { Command } from "commander";
 import { mergeCommandOptions } from "../utils/command-options.js";
-import { dbAddMigrationCommand, dbUpdateCommand, dbRemoveMigrationCommand, dbUpdateAllCommand, dbDiffCommand } from "../commands/db.js";
+import { dbAddMigrationCommand, dbRemoveMigrationCommand, dbDiffCommand } from "../commands/db.js";
+import { runUnifiedUpdate } from "../commands/db-update.js";
 import { dbSeedCommand, dbReseedCommand, dbResetCommand, dbStatusCommand } from "../commands/db-lifecycle.js";
 import { dbBackupCommand, dbRestoreCommand } from "../commands/db-backup-restore.js";
 import { dbListBackupsCommand, dbPruneBackupsCommand } from "../commands/db-backup-manage.js";
@@ -51,13 +52,17 @@ export function registerDatabaseCommands(program: Command): void {
     });
 
   db.command("update")
-    .description("Update the database to the latest migration or a specific one")
+    .description("Migrate, enforce and verify RLS, seed and check migration status")
     .option("-m, --module <module>", "Target backend module name")
     .option("--all", "Update all modules at once")
     .option("-p, --provider <provider>", "Specific provider (SqlServer, Oracle, PostgreSql)")
-    .option("-e, --env <environment>", "Target environment (production, development, local)")
+    .option("-e, --env <environment>", "Target environment (production, development, local, uat)")
     .option("--confirm", "Required when targeting the Production environment")
-    .option("--no-build", "Use existing build outputs and skip EF's project build for a single module")
+    .option("--no-build", "Reuse existing API build outputs")
+    .option("--dry-run", "Preview targets and stages without building or writing")
+    .option("--migration-only", "Only migrate and verify migration status")
+    .option("--seed <mode>", "system, dev or none (default dev locally, system in UAT and Production)")
+    .option("--verify-idempotent", "Run seed twice outside Production")
     .option("--show-errors", "Display detailed diagnostic cards and stack traces for failed modules")
     .option("-v, --verbose", "Enable verbose error logs and telemetry")
     .argument("[migration]", "Target migration name (optional)")
@@ -65,26 +70,7 @@ export function registerDatabaseCommands(program: Command): void {
       const opts = mergeCommandOptions(rawOpts, command);
       if (!opts.module && !opts.all) { console.error("Error: Either -m/--module or --all must be specified."); process.exit(1); }
       if (opts.module && opts.all) { console.error("Error: Cannot use both -m/--module and --all."); process.exit(1); }
-      if (opts.all) {
-        await dbUpdateAllCommand(
-          opts.provider as string | undefined,
-          opts.env as string | undefined,
-          opts.confirm as boolean | undefined,
-          opts.showErrors as boolean | undefined,
-          opts.verbose as boolean | undefined
-        );
-      } else {
-        await dbUpdateCommand(
-          opts.module as string,
-          opts.provider as string | undefined,
-          migration,
-          opts.env as string | undefined,
-          opts.confirm as boolean | undefined,
-          opts.showErrors as boolean | undefined,
-          opts.verbose as boolean | undefined,
-          opts.noBuild === true || opts.build === false
-        );
-      }
+      await runUnifiedUpdate(opts, migration);
     });
 
   db.command("seed").description("Run database seeders")

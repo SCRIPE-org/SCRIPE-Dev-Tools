@@ -4,8 +4,7 @@ import { applyGlobalProgramOptions } from "../src/utils/command-options.js";
 
 const mockSpies = vi.hoisted(() => ({
   dbResetCommand: vi.fn(),
-  dbUpdateCommand: vi.fn(),
-  dbUpdateAllCommand: vi.fn(),
+  runUnifiedUpdate: vi.fn(),
   dbRemoveMigrationCommand: vi.fn(),
   dbRestoreCommand: vi.fn(),
   dbPruneBackupsCommand: vi.fn(),
@@ -29,12 +28,12 @@ vi.mock("../src/commands/db-lifecycle.js", async (importOriginal) => {
   };
 });
 
+vi.mock("../src/commands/db-update.js", () => ({ runUnifiedUpdate: mockSpies.runUnifiedUpdate }));
+
 vi.mock("../src/commands/db.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/commands/db.js")>();
   return {
     ...actual,
-    dbUpdateCommand: mockSpies.dbUpdateCommand,
-    dbUpdateAllCommand: mockSpies.dbUpdateAllCommand,
     dbRemoveMigrationCommand: mockSpies.dbRemoveMigrationCommand,
   };
 });
@@ -191,6 +190,24 @@ describe("CLI Evolution Fixes: Global Option Shadowing & Ergonomic Flags", () =>
   });
 
   describe("1. Commander v13 global --confirm / --force option shadowing", () => {
+    it("forwards the unified db update controls and optional migration", async () => {
+      await createFullProgram().parseAsync([
+        "node", "scripe", "db", "update", "--all", "-p", "Oracle", "-e", "uat",
+        "--dry-run", "--no-build", "--verify-idempotent", "--seed", "dev",
+      ]);
+      expect(mockSpies.runUnifiedUpdate).toHaveBeenCalledWith(expect.objectContaining({
+        all: true, provider: "Oracle", env: "uat", dryRun: true, build: false,
+        verifyIdempotent: true, seed: "dev",
+      }), undefined);
+
+      await createFullProgram().parseAsync([
+        "node", "scripe", "db", "update", "Initial", "-m", "Core", "--migration-only",
+      ]);
+      expect(mockSpies.runUnifiedUpdate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ module: "Core", migrationOnly: true }), "Initial",
+      );
+    });
+
     it("forwards --confirm on `scripe db reset -m Venue --confirm` despite root global -y/--confirm", async () => {
       const program = createFullProgram();
       await program.parseAsync(["node", "scripe", "db", "reset", "-m", "Venue", "--confirm"]);
@@ -226,7 +243,7 @@ describe("CLI Evolution Fixes: Global Option Shadowing & Ergonomic Flags", () =>
 
     it("forwards --confirm / --force across all other guarded commands (db, crypto, scaffolding, enterprise)", async () => {
       await createFullProgram().parseAsync(["node", "scripe", "db", "update", "-m", "Venue", "-e", "production", "--confirm"]);
-      expect(mockSpies.dbUpdateCommand).toHaveBeenCalledWith("Venue", undefined, undefined, "production", true, undefined, undefined, false);
+      expect(mockSpies.runUnifiedUpdate.mock.calls[0][0]).toMatchObject({ module: "Venue", env: "production", confirm: true });
 
       await createFullProgram().parseAsync(["node", "scripe", "db", "remove-migration", "-m", "Venue", "--force"]);
       expect(mockSpies.dbRemoveMigrationCommand).toHaveBeenCalledWith("Venue", undefined, undefined, true, false);
