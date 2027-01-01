@@ -198,7 +198,7 @@ The CLI discovers `scripe.config.json` by walking up from `cwd` and resolves all
 | Command | Tier | Description |
 |---|---|---|
 | `scripe db add-migration <name> -m <mod>` | `GENERATIVE` | Multi-DB migration across SqlServer, Oracle, PostgreSql (`-p`, `-e`, `--no-build`) |
-| `scripe db update [migration]` | `OPERATIONAL` | Apply migrations (`-m <mod> \| --all`, `-p`, `-e`, `--confirm`, `--no-build`, `--show-errors`) |
+| `scripe db update [migration]` | `OPERATIONAL` | [Migrate, enforce RLS, seed and verify](docs/database-update.md) with `-m <mod>` or `--all` |
 | `scripe db remove-migration -m <mod>` | `OPERATIONAL` | Remove latest migration (`-p <provider>` or `--force` for all providers, `-e`, `--no-build`) |
 | `scripe db diff` | `READ_ONLY` | Pre-build API host & check EF model vs migration snapshot drift (`-m`, `-p`, `--all-providers`, `-e`, `--no-build`) |
 | `scripe db status` | `READ_ONLY` | Applied vs pending migrations (`-m`, `--all`, `-e`, `--json`) |

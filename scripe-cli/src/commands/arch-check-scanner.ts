@@ -5276,6 +5276,14 @@ export function scanFrontendTailwindContrast(
 
 const BE043_PROVIDERS = ["SqlServer", "PostgreSql", "Oracle"] as const;
 
+// SCRIPE-860 (backend 3dfb33726) starts Contacts from aligned provider-specific
+// migrations. Earlier upgrade trees still use the ADR-P03-02 offsets below.
+const CONTACTS_CLEAN_INIT = {
+  SqlServer: "20261227142517_Init",
+  PostgreSql: "20261227135828_Init",
+  Oracle: "20261227143018_Init",
+} as const;
+
 export interface Be043LineageBaseline {
   SqlServer: number;
   PostgreSql: number;
@@ -5550,6 +5558,7 @@ export function scanBackendMigrationAndConfigParity(
   if (existsSync(migrationsDir)) {
     const providerCounts: Record<string, number> = {};
     const missingProviders: string[] = [];
+    let verifiedContactsRoots = 0;
 
     for (const provider of BE043_PROVIDERS) {
       const providerDir = join(migrationsDir, provider);
@@ -5562,14 +5571,14 @@ export function scanBackendMigrationAndConfigParity(
       const designerFiles = files.filter(f => f.endsWith(".Designer.cs")).sort();
       const migrationFiles = files.filter(
         f => f.endsWith(".cs") && !f.endsWith(".Designer.cs") && !f.endsWith("ModelSnapshot.cs")
-      );
+      ).sort();
       providerCounts[provider] = Math.max(designerFiles.length, migrationFiles.length);
 
       const expectedDbContext = `${provider}${moduleName}DbContext`;
       const expectedDbContextRe = new RegExp(
         `\\[\\s*DbContext\\s*\\(\\s*typeof\\s*\\(\\s*(?:[\\w.]+\\.)?${expectedDbContext}\\s*\\)\\s*\\)\\s*\\]`
       );
-      const migrationAttrRe = /\[\s*Migration\s*\(\s*"[^"]+"\s*\)\s*\]/;
+      const migrationAttrRe = /\[\s*Migration\s*\(\s*"([^"]+)"\s*\)\s*\]/;
 
       for (const designerFile of designerFiles) {
         const fullPath = join(providerDir, designerFile);
@@ -5591,7 +5600,8 @@ export function scanBackendMigrationAndConfigParity(
           });
         }
 
-        if (!migrationAttrRe.test(stripped)) {
+        const migrationId = migrationAttrRe.exec(stripped)?.[1];
+        if (!migrationId) {
           violations.push({
             id: vid(),
             severity: "critical",
@@ -5607,6 +5617,17 @@ export function scanBackendMigrationAndConfigParity(
 
         const hasBuildTargetModel = /\bBuildTargetModel\s*\([^)]*\)\s*\{/.test(stripped);
         const hasEntityMapping = hasBuildTargetModel && hasEntityMappingInMethod(stripped, "BuildTargetModel");
+        if (
+          moduleName === "Contacts" &&
+          migrationId === CONTACTS_CLEAN_INIT[provider] &&
+          designerFile === migrationId + ".Designer.cs" &&
+          designerFiles[0] === designerFile &&
+          migrationFiles[0] === migrationId + ".cs" &&
+          expectedDbContextRe.test(stripped) &&
+          hasEntityMapping
+        ) {
+          verifiedContactsRoots++;
+        }
         if (!hasBuildTargetModel || !hasEntityMapping) {
           violations.push({
             id: vid(),
@@ -5671,7 +5692,8 @@ export function scanBackendMigrationAndConfigParity(
         fix: `Generate matching migrations for ${missingProviders.join(", ")} using 'scripe db add-migration -m ${moduleName} -p <Provider>'.`,
       });
     } else if (Object.keys(providerCounts).length === BE043_PROVIDERS.length) {
-      const baseline = Object.prototype.hasOwnProperty.call(BE043_LINEAGE_BASELINES, moduleName)
+      const hasCleanContactsLineage = verifiedContactsRoots === BE043_PROVIDERS.length;
+      const baseline = !hasCleanContactsLineage && Object.prototype.hasOwnProperty.call(BE043_LINEAGE_BASELINES, moduleName)
         ? BE043_LINEAGE_BASELINES[moduleName]
         : undefined;
       const hasBaselineRegression = baseline

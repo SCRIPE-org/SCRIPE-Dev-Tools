@@ -106,7 +106,7 @@ function deepMerge(target: any, source: any): any {
 /**
  * Reads and merges base appsettings.json and the overlay file corresponding to the environment.
  */
-export function readMergedConfig(hostDir: string, envFlag?: string): any {
+export function readMergedConfig(hostDir: string, envFlag?: string, optionalOverlay = false): any {
   const envInfo = resolveEnvironment(envFlag);
   const basePath = join(hostDir, envInfo.appsettingsFile);
 
@@ -137,7 +137,7 @@ export function readMergedConfig(hostDir: string, envFlag?: string): any {
       } catch (err) {
         throw new Error(`Failed to parse overlay configuration file ${envInfo.overlayFile}: ${(err as Error).message}`);
       }
-    } else if (envFlag && envInfo.aspnetEnv !== "UAT") {
+    } else if (!optionalOverlay && envFlag && envInfo.aspnetEnv !== "UAT") {
       // If environment was explicitly requested via flag, but the overlay file is missing, throw an error
       throw new Error(`Requested environment configuration file not found: ${overlayPath}`);
     }
